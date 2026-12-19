@@ -78,6 +78,7 @@ fn hidden(item: &Value, vehicle: &Vehicle, device: &str) -> Result<bool, Error> 
     }
     if vehicle.hidden.contains(&name.as_str())
         || (!vehicle.hda1_ccnc && item.get("visible_hda1").truth())
+        || (!vehicle.usb2can && item.get("usb2can_only").truth())
     {
         return Ok(true);
     }
@@ -198,7 +199,8 @@ mod tests {
             {"name":"SoundVolumeAdjust","min":5},
             {"name":"SoundVolumeAdjustEngage","min":1},
             {"name":"Simple","hidden_devices":["mici"]},
-            {"name":"LateralTorqueKp","group":"조향토크"}
+            {"name":"LateralTorqueKp","group":"조향토크"},
+            {"name":"ManualTurnIndicator","group":"방향지시등","usb2can_only":true}
         ]}"#,
             )
             .unwrap(),
@@ -238,6 +240,39 @@ mod tests {
             &Value::parse("[55,60,70,80]").unwrap()
         );
         assert!(plain.groups.has("조향토크"));
+    }
+
+    #[test]
+    fn usb2can_settings_follow_only_the_developer_switch() {
+        let source = catalog();
+        let listed = |vehicle: &Vehicle| {
+            let menus = source.for_device(vehicle, "mici").unwrap();
+            menus.groups.get("방향지시등").truth()
+                && array(menus.groups.get("방향지시등"))
+                    .unwrap()
+                    .iter()
+                    .any(|item| item.get("name").text_eq("ManualTurnIndicator"))
+        };
+        let ev4 = |usb2can| Vehicle {
+            brand: "hyundai".into(),
+            fingerprint: "KIA_EV4".into(),
+            angle: true,
+            usb2can,
+            ..Vehicle::default()
+        };
+        assert!(!listed(&Vehicle::default()));
+        assert!(!listed(&ev4(false)));
+        assert!(listed(&ev4(true)));
+        assert!(listed(&Vehicle {
+            usb2can: true,
+            ..Vehicle::default()
+        }));
+        // Hiding a row leaves the source catalog, and so the value, intact.
+        assert!(source
+            .by_name
+            .get("ManualTurnIndicator")
+            .get("usb2can_only")
+            .truth());
     }
 
     #[test]

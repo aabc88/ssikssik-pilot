@@ -191,6 +191,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowPathEnd", {PERSISTENT, INT, "1"}},
     {"ShowPlotMode", {PERSISTENT, INT, "0"}},
     {"ShowLanePosition", {PERSISTENT, BOOL, "0"}},
+    {"ShowUsb2canSettings", {PERSISTENT, BOOL, "0"}},
     {"MochiScreensaver", {PERSISTENT, BOOL, "0"}},
     {"RobotFaceUI", {PERSISTENT, BOOL, "0"}},
     {"RobotFaceTest", {PERSISTENT, INT, "0"}},

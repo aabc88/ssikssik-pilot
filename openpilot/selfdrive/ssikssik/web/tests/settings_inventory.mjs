@@ -89,6 +89,7 @@ function visibility(p, { hidden, vehicleKeys }, bundles) {
   if (omitted("known") && !omitted("unknown")) rules.push(omitted("tesla") ? "차종 식별 시 KIA_EV4만" : "차종 식별 시 Tesla만");
   if (omitted("angle") && !omitted("known")) rules.push("차종 식별 시 각도 조향 숨김");
   if (omitted("noTorque") && !omitted("known")) rules.push("토크 제어 불가 시 숨김");
+  if (omitted("usb2canOff") && !omitted("unknown")) rules.push("개발자 USB2CAN 표시 켬 시만");
   if (vehicleKeys.includes(p.name)) rules.push(vehicleConditions[p.name] || "차종별 제한");
   return rules.join(" / ");
 }

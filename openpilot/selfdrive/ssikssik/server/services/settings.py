@@ -113,6 +113,22 @@ def current_vehicle_settings_context(params=None) -> VehicleSettingsContext:
   return VehicleSettingsContext()
 
 
+def usb2can_settings_visible(params=None) -> bool:
+  """Developer ShowUsb2canSettings switch; hidden unless it is readably on."""
+  if params is None:
+    from .params import HAS_PARAMS, Params
+    if not HAS_PARAMS or Params is None:
+      return False
+    params = Params()
+  try:
+    if hasattr(params, "get_bool"):
+      return bool(params.get_bool("ShowUsb2canSettings"))
+    value = params.get("ShowUsb2canSettings")
+    return value is True or _param_text(value) == "1"
+  except Exception:
+    return False
+
+
 def current_vehicle_brand(params=None) -> str:
   return current_vehicle_settings_context(params).brand
 
@@ -275,6 +291,7 @@ def filter_settings_catalog_for_brand(
   torque_available: bool | None = None,
   angle_control: bool = False,
   hidden_settings: frozenset[str] = frozenset(),
+  show_usb2can: bool = True,
 ) -> tuple[Dict[str, list], List[Dict[str, Any]], List[Dict[str, Any]] | None, set[str]]:
   """Return a catalog view with brand- and device-restricted settings removed.
 
@@ -301,6 +318,9 @@ def filter_settings_catalog_for_brand(
   if device_type:
     hidden_names.update(item["name"] for items in groups.values() for item in items
                         if device_type in item.get("hidden_devices", ()))
+  # usb2can_only: external-device indicator settings, listed only with the developer ShowUsb2canSettings switch
+  if not show_usb2can:
+    hidden_names.update(item["name"] for items in groups.values() for item in items if item.get("usb2can_only"))
   # A brand fallback alone cannot establish the vehicle's steering capabilities.
   if fingerprint and normalized_brand:
     if normalized_brand != "tesla":

@@ -1012,7 +1012,7 @@ fn paint_blinker_hazard_hard_accel_parked_and_test_banner() {
         .into_iter()
         .map(|(text, _, _, _)| text)
         .collect();
-    assert_eq!(texts, ["표정 테스트: 왼쪽 깜빡이 (8초 후 자동 복귀)"]);
+    assert_eq!(texts, ["표정 테스트: 왼쪽 방향지시등 (8초 후 자동 복귀)"]);
 
     // When toggle is ON, test banner omits countdown suffix.
     let snap_on = RobotFaceParams {

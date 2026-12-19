@@ -596,7 +596,7 @@ public final class MainActivity extends Activity {
   private void phoneResult(int token, LocalCommand command, String status) {
     String output;
     switch (status) {
-      case "opened": output = UiText.get("깜박이 설정을 열었어요.", "Opened the turn signal setting."); break;
+      case "opened": output = UiText.get("방향지시등 설정을 열었어요.", "Opened the turn signal setting."); break;
       case "waiting": output = command == LocalCommand.LEFT
         ? UiText.get("왼쪽 요청을 접수했어요.", "Left request received.")
         : UiText.get("오른쪽 요청을 접수했어요.", "Right request received."); break;

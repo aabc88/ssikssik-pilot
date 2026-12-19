@@ -13,12 +13,12 @@ UI만으로 동작한다. 표정은 눈 2개의 모양·색·움직임만으로 
 뜨는 네 갈래 반짝이. 인게이지하면 잠깐 핸들 모양이 떴다가 민트색 집중 눈이
 된다. 커브에서는 도는 방향의 반대로 얼굴이 쏠리고 현재 횡가속도를 보여준다.
 인게이지 상태에서는 하단에 최소 HUD(핸들·현재 속도·목표 속도·차간거리)가
-나온다. 깜빡이 때는 화살표 3개(90도 꺾쇠)가 눈 옆에서 시작해 신호 방향으로
+나온다. 방향지시등이 켜지면 화살표 3개(90도 꺾쇠)가 눈 옆에서 시작해 신호 방향으로
 화면 끝까지 흘러간다.
 
 표정 우선순위 (위쪽이 이김):
   운전자 주의 > 급제동 > 끼어들기 > 후진 > 앞차 근접 > 사각지대 >
-  차선 변경 ←/→ > 비상등 > 깜빡이 > 가속 페달 개입 > 급가속 > 급커브 >
+  차선 변경 ←/→ > 비상등 > 방향지시등 > 가속 페달 개입 > 급가속 > 급커브 >
   클램프 보정 > 앞차 출발 > 출발 인사 > 출발 > 주의 해제 > 디스인게이지 >
   주차 > 정체 > 신호 대기 > 인게이지 > 평소
 출발 인사/출발/주의 해제/디스인게이지/앞차 출발/끼어들기는
@@ -71,8 +71,8 @@ class FaceState(IntEnum):
   IDLE = 1               # 평소
   ENGAGED = 2            # 인게이지
   DISENGAGED = 3         # 디스인게이지
-  BLINKER_LEFT = 4       # 왼쪽 깜빡이
-  BLINKER_RIGHT = 5      # 오른쪽 깜빡이
+  BLINKER_LEFT = 4       # 왼쪽 방향지시등
+  BLINKER_RIGHT = 5      # 오른쪽 방향지시등
   LANE_CHANGE_LEFT = 6   # 차선 변경 ←
   LANE_CHANGE_RIGHT = 7  # 차선 변경 →
   DEPARTING = 8          # 출발
@@ -99,8 +99,8 @@ FACE_NAMES = {
   FaceState.IDLE: "평소",
   FaceState.ENGAGED: "인게이지",
   FaceState.DISENGAGED: "디스인게이지",
-  FaceState.BLINKER_LEFT: "왼쪽 깜빡이",
-  FaceState.BLINKER_RIGHT: "오른쪽 깜빡이",
+  FaceState.BLINKER_LEFT: "왼쪽 방향지시등",
+  FaceState.BLINKER_RIGHT: "오른쪽 방향지시등",
   FaceState.LANE_CHANGE_LEFT: "차선 변경 ←",
   FaceState.LANE_CHANGE_RIGHT: "차선 변경 →",
   FaceState.DEPARTING: "출발",
@@ -151,7 +151,7 @@ ENGAGE_FLASH_SEC = 0.8        # 인게이지 시 핸들 플래시 표시 시간
 BREATHE_PERIOD_SEC = 2.5      # 호흡(미세한 커짐/작아짐) 주기
 SPARKLE_COUNT = 3             # 반짝이 개수
 SPARKLE_PERIOD_SEC = 3.0      # 반짝이 깜빡임 사이클
-CHEVRON_SWEEP_SEC = 1.2       # 깜빡이 화살표 이동 주기 (눈 옆 → 화면 끝)
+CHEVRON_SWEEP_SEC = 1.2       # 방향지시등 화살표 이동 주기 (눈 옆 → 화면 끝)
 CHEVRON_COUNT = 3             # 동시에 이동하는 화살표 개수 (경로에 균등 배치)
 CHEVRON_FADE = 0.1            # 이동 시작/끝에서 페이드 인/아웃하는 진행도 구간
 LEAN_MAX_PX = 180.0           # 커브 쏠림 최대 이동량 (px)
@@ -217,9 +217,9 @@ HIGHLIGHT_COLOR = rl.Color(255, 255, 255, 235)  # 큰 하이라이트
 HIGHLIGHT_SMALL_COLOR = rl.Color(255, 255, 255, 130)  # 작은 하이라이트
 WHEEL_FLASH_COLOR = rl.Color(110, 230, 170, 255)  # 인게이지 핸들 플래시 (밝은 민트)
 LANE_LINE_COLOR = rl.Color(255, 255, 255, 90)  # 인게이지 차선 (희미한 흰색 점선)
-CHEVRON_RGB = (255, 165, 0)                     # 깜빡이 꺾쇠(< >) 색 (주황).
+CHEVRON_RGB = (255, 165, 0)                     # 방향지시등 꺾쇠(< >) 색 (주황).
 # rl.ORANGE 같은 이름 있는 색 상수는 기기의 pyray에서 .r/.g/.b 속성이 없어
-# AttributeError로 UI가 죽는다 (2026-11-18 깜빡이 켜면 콤마 로고로 바뀜).
+# AttributeError로 UI가 죽는다 (2026-11-18 방향지시등 켜면 콤마 로고로 바뀜).
 # 잔상용 알파 색을 만들 때 이 튜플 값을 직접 쓸 것.
 SPEED_LINE_COLOR = rl.Color(255, 150, 60, 180)   # 급가속 속도선 (주황, 반투명)
 HUD_GREEN = rl.Color(0x16, 0x7F, 0x40, 255)      # HUD 핸들·차간 막대
@@ -248,7 +248,7 @@ class _Signals:
   v_ego_display: float = 0.0  # HUD 표시용 속도 (m/s, 클러스터 우선)
   v_cruise_kph: float = 0.0   # 크루즈 목표 속도 (km/h, 0이면 미설정)
   gas_pressed: bool = False  # 운전자가 가속 페달 밟음 (carState.gasPressed)
-  hazard: bool = False       # 비상등 (좌우 깜빡이 동시)
+  hazard: bool = False       # 비상등 (좌우 방향지시등 동시)
   blind_spot: bool = False   # 사각지대 차량 (carState left/rightBlindspot)
   blind_spot_dir: int = 0    # -1 좌, +1 우, 0 양쪽/모름
   sharp_curve: bool = False  # |횡가속도| 2.0 m/s² 이상
@@ -541,7 +541,7 @@ class RobotFaceView(Widget):
     if sig.blind_spot:
       return FaceState.BLIND_SPOT
     if sig.lane_changing:
-      # 방향을 알면 좌/우로 나누고, 모르면 깜빡이 방향·없으면 왼쪽으로
+      # 방향을 알면 좌/우로 나누고, 모르면 방향지시등 방향·없으면 왼쪽으로
       if sig.lane_change_dir < 0:
         return FaceState.LANE_CHANGE_LEFT
       if sig.lane_change_dir > 0:
@@ -671,7 +671,7 @@ class RobotFaceView(Widget):
     # 반짝이
     self._draw_sparkles(rect, state, now, lean_x, motion_scale)
 
-    # 깜빡이 < > — 그리기 실패가 UI 전체를 죽이지 않게 가드한다
+    # 방향지시등 < > — 그리기 실패가 UI 전체를 죽이지 않게 가드한다
     # (2026-11-18: _draw_chevron 예외로 UI가 재시작돼 콤마 로고만 보임)
     try:
       if state == FaceState.BLINKER_LEFT:
@@ -966,11 +966,11 @@ class RobotFaceView(Widget):
       self._draw_sparkle(ax, ay, size, rl.Color(255, 255, 255, int(220 * tw)))
 
   def _draw_chevron(self, rect: rl.Rectangle, direction: int, now: float, lean_x: float, scale: float = 1.0) -> None:
-    """깜빡이 < >: 3개의 화살표가 눈 옆에서 시작해 신호 방향으로 화면 끝까지
+    """방향지시등 < >: 3개의 화살표가 눈 옆에서 시작해 신호 방향으로 화면 끝까지
     이동한다. 화살표들은 이동 경로에 균등하게 배치돼 끊기지 않고 흘러가며
     (끝에 닿으면 다시 시작점으로), 시작/끝 구간에서 페이드 인/아웃한다.
     꺾쇠 각도는 90도 — 팁 오프셋(가로)이 세로 절반과 같아 두 선이 직각으로
-    만난다. 점멸 대신 이동 자체가 깜빡이 신호다."""
+    만난다. 점멸 대신 이동 자체가 방향지시등 신호다."""
     cx = rect.x + rect.width / 2.0 + lean_x
     cy = rect.y + rect.height / 2.0
     eye_h = rect.height * 0.34

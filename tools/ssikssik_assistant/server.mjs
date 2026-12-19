@@ -27,7 +27,7 @@ export function createServer(onTool = () => {}, bridge = createBridge(), session
     can_drive: Boolean(sessionId && scopes.includes(DRIVE_SCOPE)), can_write: Boolean(sessionId && scopes.includes(SETTINGS_SCOPE)), can_navigate: true, can_use_tools: Boolean(sessionId && scopes.includes(TOOLS_SCOPE)), can_upload: Boolean(sessionId && scopes.includes(TOOLS_SCOPE)), navigation_requires_pairing: !sessionId,
     ...(sessionId ? { web: bridge.accountStatus(sessionId), vehicle_state: 'not_observed' } : {}), instructions: activeInstructions, source,
   }));
-  register('search_carrot_settings', '깜박이·앞차간격·밝기·음량·정지거리·가속 등 씩씩 설정 검색. 자연어 질문을 받아 실제 설정 ID와 원본 설명 후보를 반환합니다. 현재 차량값은 없습니다.', {
+  register('search_carrot_settings', '방향지시등·앞차간격·밝기·음량·정지거리·가속 등 씩씩 설정 검색. 자연어 질문을 받아 실제 설정 ID와 원본 설명 후보를 반환합니다. 현재 차량값은 없습니다.', {
     query: z.string().trim().min(1).max(300), limit: z.number().int().min(1).max(10).default(5),
   }, ({ query, limit }) => searchSettings(query, limit));
   register('get_carrot_setting', '검색 결과의 정확한 name으로 씩씩 설정 정의를 조회합니다. 첫 번째 등 지시어는 직전 대화 목록의 name으로 먼저 해석하세요.', {

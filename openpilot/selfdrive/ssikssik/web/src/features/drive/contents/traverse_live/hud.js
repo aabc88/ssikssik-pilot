@@ -7,7 +7,7 @@
 const TEXT = {
   ko: {
     unit: 'km/h', op: '오픈파일럿', both: '조향 · 가감속', lat: '조향', lon: '가감속', wait: '크루즈 대기', manual: '수동',
-    override: '운전자 조작', set: 'SET', lead: '앞차', sec: '초', brake: '브레이크', turnL: '◀ 깜빡이', turnR: '깜빡이 ▶',
+    override: '운전자 조작', set: 'SET', lead: '앞차', sec: '초', brake: '브레이크', turnL: '◀ 방향지시등', turnR: '방향지시등 ▶',
     hazard: '비상등', street: '가로등', high: '상향등 권장', caption: '3D 뷰 · 순정 카메라·레이더 CAN', steer: '핸들',
     gap: '차간', gapUnit: '단계', cam: '단속', red: '빨간불', green: '초록불',
   },

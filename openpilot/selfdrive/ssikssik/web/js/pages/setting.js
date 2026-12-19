@@ -444,6 +444,12 @@ async function presentSettingsEntry(catalog, options = {}) {
   return catalog;
 }
 
+// ShowUsb2canSettings decides which rows the server lists. Fetch the filtered
+// catalog again so menus and search follow the switch without a page reload.
+function refreshSettingCatalogVisibility() {
+  settingEntryController.prepare({ force: true }).catch(() => {});
+}
+
 function loadSettings(options = {}) {
   if (settingsEntryViewPromise) return settingsEntryViewPromise;
   const force = options.force === true;
@@ -3945,6 +3951,7 @@ async function renderItems(group, options = {}) {
           scheduleSettingGroupDecor();
           if (originGroup !== group) cacheSettingValue(name, next, originGroup);
           refreshSettingHistory();
+          if (name === "ShowUsb2canSettings") refreshSettingCatalogVisibility();
         }
       } catch (e) {
         if (val.dataset.committedValue !== undefined) syncSettingControlState(el, val.dataset.committedValue);

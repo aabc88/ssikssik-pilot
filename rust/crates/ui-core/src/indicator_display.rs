@@ -57,7 +57,7 @@ fn reason(key: &str) -> Option<&'static str> {
         "start" => "시작 조건 종료",
         "atc" => "다른 ATC 동작",
         "start_timeout" => "차선변경 시작 대기 초과",
-        "isolation" => "이전 표시 깜박이 종료 대기",
+        "isolation" => "이전 표시 방향지시등 종료 대기",
         "turn_started" => "턴 시작",
         "maneuver" => "차선변경 조건 종료",
         "interrupted" => "차선변경 중단",

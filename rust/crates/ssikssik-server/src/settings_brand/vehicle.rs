@@ -14,6 +14,8 @@ pub(crate) struct Vehicle {
     pub(super) angle: bool,
     pub(super) torque: bool,
     pub(super) hidden: Vec<&'static str>,
+    /// Developer `ShowUsb2canSettings`: list the `usb2can_only` settings.
+    pub(super) usb2can: bool,
 }
 
 const CANFD: u32 = 1 << 13;
@@ -82,6 +84,19 @@ impl Vehicle {
         let Some(native) = params.native_params() else {
             return Self::default();
         };
+        // A developer menu switch, independent of the vehicle snapshot.
+        let usb2can = native
+            .get("ShowUsb2canSettings")
+            .ok()
+            .flatten()
+            .is_some_and(|value| value == b"1");
+        Self {
+            usb2can,
+            ..Self::identify(params, native)
+        }
+    }
+
+    fn identify(params: &Backend, native: &openpilot_params::Params) -> Self {
         if let Ok(Some(bytes)) = native.get("CarParamsPersistent") {
             if let Some(context) = Self::decode(&bytes) {
                 return context;
@@ -143,6 +158,7 @@ impl Vehicle {
             angle,
             torque,
             hidden: Vec::new(),
+            usb2can: false,
         };
         if !vehicle.fingerprint.is_empty() {
             vehicle.hide_unavailable(cp);

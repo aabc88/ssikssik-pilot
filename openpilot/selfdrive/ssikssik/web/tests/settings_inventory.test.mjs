@@ -98,7 +98,10 @@ test("visibility covers vehicle filters, search-only rows, details and independe
     assert.equal(omitted("angle") && !omitted("known"), p.group === "조향토크", p.name);
     assert.equal(omitted("noTorque") && !omitted("known"), p.name.startsWith("LateralTorque"), p.name);
     assert.equal(omitted("known") && !omitted("tesla"), p.name.startsWith("Tesla"), p.name);
+    assert.equal(omitted("usb2canOff"), !!p.visible_hda1 || !!p.usb2can_only, p.name);
   }
+  assert.match(byName.get("ManualTurnIndicator").visibility, /개발자 USB2CAN 표시 켬 시만/);
+  assert.doesNotMatch(byName.get("AutoBlinkerControl").visibility, /USB2CAN/);
   assert.match(byName.get("LongTuningKpV").visibility, /Ray 페달 예외/);
   assert.match(byName.get("ClusterHudCameraViewMode").visibility, /접힘/);
   assert.match(byName.get("SoundVolumeAdjust").visibility, /펼침/);

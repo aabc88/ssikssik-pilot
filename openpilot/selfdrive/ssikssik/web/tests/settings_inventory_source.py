@@ -39,6 +39,7 @@ def inventory():
     "known": hidden("mock", fingerprint="TEST"), "tesla": hidden("tesla", fingerprint="TEST"),
     "angle": hidden("mock", fingerprint="TEST", angle_control=True),
     "noTorque": hidden("mock", fingerprint="TEST", torque_available=False),
+    "usb2canOff": hidden(show_usb2can=False),
   }
   vehicle_keys = {n.value for n in ast.walk(functions["_unavailable_vehicle_settings"])
                   if isinstance(n, ast.Constant) and n.value in by_name}

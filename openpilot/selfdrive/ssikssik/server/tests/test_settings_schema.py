@@ -18,6 +18,7 @@ from openpilot.selfdrive.ssikssik.server.services.settings import (
   current_vehicle_settings_context,
   filter_settings_catalog_for_brand,
   group_index,
+  usb2can_settings_visible,
 )
 
 SETTINGS_PATH = Path(__file__).resolve().parents[3] / "ssikssik_settings.json"
@@ -325,7 +326,7 @@ def test_web_driving_and_developer_settings(settings):
     "ClusterLaneTest", "ClusterLaneTestValue", "ClusterLaneTestFrom", "ClusterLaneTestTo", "Ioniq9ClusterTest",
     "SteerAngleTest", "SpasSteerTest", "CanfdBlinkerMenuTest", "CanfdHazardTest", "CanfdAprkDiag",
     "PalisadeBlinkerTest", "BlinkerStalkTest", "CanfdDebug", "VehicleNaviForkShadow", "ClusterHudDebug",
-    "ShowLanePosition", "ShowPlotMode", "SoftwareMenu", "ModelWideFov",
+    "ShowLanePosition", "ShowPlotMode", "SoftwareMenu", "ModelWideFov", "ShowUsb2canSettings",
   }
   assert "CanfdBlinkerSpas2Only" in groups["VEHICLE", "VEH_INDICATORS"]
   assert "SpasSteerAssist" in groups["VEHICLE", "LAB_TEST"]
@@ -939,6 +940,75 @@ def test_shared_indicator_settings_are_listed_under_vehicle(settings):
   for name in ("CanfdBlinkerKick", "CanfdBlinkerKickMode"):
     assert placements[name] == ("VEHICLE", "VEH_INDICATORS", "INDICATOR_OUTPUT")
   assert placements["CanfdBlinkerKickModelMode"] == ("VEHICLE", "VEH_INDICATORS", "INDICATOR_OUTPUT")
+
+
+USB2CAN_ONLY = {"ManualLaneChangeIndicator", "ManualTurnIndicator", "ModelDesireIndicator", "ModelPathIndicator"}
+
+
+def test_usb2can_switch_is_a_developer_toggle(settings):
+  _, by_name, _ = group_index(settings)
+  menu = build_menu_categories(settings, by_name)
+  locations = [(cat["id"], group["id"], section["id"]) for cat in menu for group in cat["groups"]
+               for section in group["sections"] for key in section["items"] if key == "ShowUsb2canSettings"]
+  assert locations == [("SYSTEM", "SYS_DEVELOPER", "DEV_MENU")]
+  switch = by_name["ShowUsb2canSettings"]
+  assert (switch["group"], switch["control"], switch["default"], switch["min"], switch["max"]) == ("개발자 설정", "toggle", 0, 0, 1)
+  assert '{"ShowUsb2canSettings", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  # Only the external-device observers. Automatic control and every Panda/SPAS option stay listed.
+  assert {name for name, item in by_name.items() if item.get("usb2can_only")} == USB2CAN_ONLY
+  for name in USB2CAN_ONLY:
+    assert by_name[name]["usb2can_only"] is True
+    assert "USB2CAN" in by_name[name]["descr"] and "USB2CAN" in by_name[name]["edescr"] and "USB2CAN" in by_name[name]["cdescr"]
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_usb2can_only_settings_follow_the_developer_switch(settings, shown):
+  groups, by_name, groups_list = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  filtered_groups, filtered_list, filtered_categories, hidden_names = filter_settings_catalog_for_brand(
+    groups, groups_list, categories, "hyundai", fingerprint="KIA_EV4", angle_control=True, hda1_ccnc=True,
+    show_usb2can=shown,
+  )
+  visible = {item["name"] for items in filtered_groups.values() for item in items}
+  menu = {name for category in filtered_categories for group in category["groups"] for section in group["sections"]
+          for name in section["items"]}
+  assert (USB2CAN_ONLY <= visible) == shown and (USB2CAN_ONLY <= menu) == shown
+  assert USB2CAN_ONLY.isdisjoint(visible) != shown and USB2CAN_ONLY.isdisjoint(menu) != shown
+  assert (USB2CAN_ONLY <= hidden_names) != shown
+  kept = {"AutoBlinkerControl", "CanfdBlinkerKick", "CanfdBlinkerKickMode", "CanfdBlinkerKickModelMode",
+          "CanfdBlinkerSpas2Only", "BlinkerLatchedTurn", "LaneChangeLeverWait", "ShowUsb2canSettings"}
+  assert kept <= visible and kept <= menu
+  indicators = next(g for c in filtered_categories for g in c["groups"] if g["id"] == "VEH_INDICATORS")
+  assert indicators["count"] == sum(len(s["items"]) for s in indicators["sections"])
+  count = {g["group"]: g["count"] for g in filtered_list}["방향지시등"]
+  assert count == len(filtered_groups["방향지시등"])
+  # The cached source catalogue keeps every definition, so saved values remain readable.
+  assert USB2CAN_ONLY <= {item["name"] for item in groups["방향지시등"]}
+
+
+def test_usb2can_switch_reads_params():
+  class Typed:
+    def __init__(self, value):
+      self.value = value
+
+    def get(self, key):
+      assert key == "ShowUsb2canSettings"
+      return self.value
+
+  class Native(Typed):
+    def get_bool(self, key):
+      assert key == "ShowUsb2canSettings"
+      return self.value
+
+  class Broken:
+    def get_bool(self, key):
+      raise RuntimeError("unreadable")
+
+  assert usb2can_settings_visible(Native(True))
+  assert not usb2can_settings_visible(Native(False))
+  assert usb2can_settings_visible(Typed(True)) and usb2can_settings_visible(Typed(b"1"))
+  assert not usb2can_settings_visible(Typed(None)) and not usb2can_settings_visible(Typed(b"0"))
+  assert not usb2can_settings_visible(Broken())
 
 
 def test_vehicle_navi_can_control_exposes_route_filter_modes(settings, params):

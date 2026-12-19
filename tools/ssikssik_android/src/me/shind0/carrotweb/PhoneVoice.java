@@ -110,7 +110,7 @@ final class PhoneVoice {
       if (Build.VERSION.SDK_INT >= 33) {
         List<String> hints = "ko".equals(language.getLanguage())
           ? Arrays.asList("왼쪽으로 차로 변경", "오른쪽으로 차로 변경", "좌측 차선 변경", "우측 차선 변경", "왼쪽 확인", "오른쪽 확인",
-                          "가속도 설정을 찾아줘", "깜박이 설정 열어줘", "챗GPT 열어줘")
+                          "가속도 설정을 찾아줘", "방향지시등 설정 열어줘", "챗GPT 열어줘")
           : Arrays.asList("change lanes left", "change lanes right", "confirm left", "confirm right",
                           "find acceleration settings", "open turn signal settings", "ChatGPT");
         intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, new ArrayList<>(hints));

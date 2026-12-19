@@ -123,7 +123,7 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-ssikssik Web lists 259 settings. All settings are organized in the four existing categories. The visible settings depend on the vehicle and device.
+ssikssik Web lists 266 settings. All settings are organized in the four existing categories. The visible settings depend on the vehicle and device.
 
 After identification, Tesla settings and EV4 shudder damping appear only on the corresponding vehicles. Vehicles with angle control hide the entire **Advanced Torque** menu and its entries in search results and favorites. Custom torque coefficients appear on vehicles that use or can switch to torque control. These settings stay visible while identification is pending. Hiding them preserves saved values.
 
@@ -131,10 +131,10 @@ On an angle-controlled EV4, the web settings hide the minimum steering speed ove
 
 | Category | Settings | Contents |
 |---|---:|---|
-| Driving | 156 | Startup, buttons, steering, speed and deceleration, cruise and following gap |
+| Driving | 162 | Startup, buttons, steering, speed and deceleration, cruise and following gap |
 | Vehicle & Hardware | 40 | Vehicle, CAN FD, indicators, radar, driver monitoring and device hardware |
 | Display | 30 | Information, brightness, driving view and external HUD |
-| System | 33 | Recording, power, camera, navigation, sound and software, clocks and developer settings |
+| System | 34 | Recording, power, camera, navigation, sound and software, clocks and developer settings |
 
 Open **Settings → Device → Device Info** to manage Jetlink USB and the selected Jetson model. Open **Settings → Device → Network** for [Jetson Wi-Fi sharing](ssikssik-web.md#jetson-wi-fi-sharing). USB and model selection are available while parked. On C4, open **Settings → Device → Jetlink**.
 
@@ -364,6 +364,8 @@ Manual lane-change detection retains an established approach when valid width re
 
 Settings > Vehicle & Hardware > Indicators contains Automatic Indicators, Lane Change Indicator Output and Lever Behavior. Automatic Indicators contains `AutoBlinkerControl`, `ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator` and `ModelPathIndicator`. Lane Change Indicator Output contains `CanfdBlinkerKick`, `CanfdBlinkerKickMode`, `CanfdBlinkerKickModelMode` and `CanfdBlinkerSpas2Only`. Lever Behavior contains `BlinkerLatchedTurn` and `LaneChangeLeverWait`.
 
+`ManualLaneChangeIndicator`, `ManualTurnIndicator`, `ModelDesireIndicator` and `ModelPathIndicator` work only with a USB2CAN or BLE external turn signal device. They do not run while Panda/SPAS output (`CanfdBlinkerKick`) is on, so they are hidden from the list and search by default. Turn on **System → Developer settings → Menu visibility → Show USB2CAN turn signal settings** (`ShowUsb2canSettings`) to show them again immediately. Hidden settings keep and apply their saved values. `AutoBlinkerControl` and the Panda/SPAS output and lever settings always stay visible.
+
 **Panda/SPAS Indicator Output** (`CanfdBlinkerKick`) transmits requests from the common indication policy through Panda. It supports camera-SCC CAN-FD with ECAN SPAS 0x165 (24 bytes), 0x16A (32 bytes) and stalk 0x3C1 or 0x417 (8 bytes each), without a model-name restriction. Manual lane changes, manual turns, model observations, navigation turns and voice lane changes use the existing common settings for starting, holding and ending indication. Physical lever input and stale inputs stop transmission. An ended request requires a new request to restart.
 
 Panda/SPAS also supports the ECAN 0x417 (8-byte) lever input identified in Carnival logs. It selects one observed lever protocol at startup, preferring 0x3C1 when both are present. The selected input must have a valid checksum, fresh reception and an established neutral state; lamp status 0x413 is not a substitute for driver input. Restart after updating and verify physical indication on the vehicle.
@@ -507,7 +509,7 @@ The Replay event timeline also identifies ssikssik Navi connection and route-ses
 <a id="system"></a>
 ## System
 
-System includes 33 settings covering recording, power, cameras, network, maps, sound, software, clock limits and developer settings.
+System includes 34 settings covering recording, power, cameras, network, maps, sound, software, clock limits and developer settings.
 
 | Group | Parameters | Purpose |
 |---|---|---|
@@ -516,6 +518,7 @@ System includes 33 settings covering recording, power, cameras, network, maps, s
 | Performance | `CpuClockMode`, `GpuClockMode` | CPU and GPU clock limits |
 | Developer settings | Cluster, steering, lamp and parking ECU connection tests | CAN diagnostics, stock navigation fork logging and external HUD debug |
 | Sound | `SoundLanguageSetting`, `SoundTtsPack`, `SoundChimePack`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language, voice, chimes and volume |
+| Developer settings → Menu visibility | `ShowUsb2canSettings` | Show USB2CAN turn signal settings |
 | Developer settings → Diagnostics and debug | `ShowLanePosition`, `ShowPlotMode`, `SoftwareMenu` | Lane position, debug graph and software menu visibility |
 | Developer settings → Experimental features | `ModelWideFov` | Model wide field of view |
 

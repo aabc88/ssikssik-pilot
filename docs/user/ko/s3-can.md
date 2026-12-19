@@ -1,4 +1,4 @@
-# S3 BLE 깜빡이 장치
+# S3 BLE 방향지시등 장치
 
 [지원 장치 목록으로 돌아가기](indicator-adapters.md)
 

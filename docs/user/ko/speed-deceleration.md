@@ -366,7 +366,7 @@ Kia PV5는 순정 내비의 같은 단속 상태·제한속도가 계속 수신�
 |---|---|
 | `VehicleNaviCurveControl` | 본선·램프 커브 감속의 상위 스위치. 기본 꺼짐 |
 | `VehicleNaviCurveMppControl` | 목적지 없는 예상 경로도 허용. 기본 켜짐이며 상위 스위치 필요 |
-| `VehicleNaviRampCurveControl` | 가까운 진출 방향과 단일 깜빡이가 일치할 때 램프 커브 허용. 기본 켜짐이며 상위 스위치 필요 |
+| `VehicleNaviRampCurveControl` | 가까운 진출 방향과 단일 방향지시등이 일치할 때 램프 커브 허용. 기본 켜짐이며 상위 스위치 필요 |
 | `VehicleNaviCurveSpeedFactor` | 목표속도 배율 50~200%, 기본 100%. 낮추면 목표속도가 낮아짐 |
 | `VehicleNaviCurveCtrlEnd` | 커브 지점 전 감속 완료 여유 0~10초, 기본 3초. 높이면 더 일찍 완료 |
 | `VehicleNaviJunctionAssist` | 별도 기본 꺼짐. 분기·합류 300m 이내에서 36km/h 초과 시 최대 가속 0.8m/s². 가속 페달로 해제 |

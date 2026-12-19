@@ -17,7 +17,7 @@ from ..services.setting_favorites import read_setting_favorites
 from ..services.setting_profiles import read_setting_profiles
 from ..services.setting_unit_index import read_setting_unit_index, update_setting_unit_index
 from ..services.settings import (current_vehicle_settings_context, filter_settings_catalog_for_brand,
-                                 get_settings_cached, settings_cache)
+                                 get_settings_cached, settings_cache, usb2can_settings_visible)
 from ..services.ssh_keys import get_ssh_key_status
 
 
@@ -29,6 +29,7 @@ def _settings_catalog_payload(cache_parts: tuple | None = None) -> dict:
     groups, groups_list, settings_cache.get("categories"), vehicle.brand, ray_pedal_control=vehicle.ray_pedal_control,
     hda1_ccnc=vehicle.hda1_ccnc, device_type=current_device_type(), fingerprint=vehicle.fingerprint,
     torque_available=vehicle.torque_available, angle_control=vehicle.angle_control, hidden_settings=vehicle.hidden_settings,
+    show_usb2can=usb2can_settings_visible(),
   )
   return {
     "path": path,

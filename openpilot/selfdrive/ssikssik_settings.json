@@ -499,13 +499,13 @@
         },
         {
           "id": "VEH_INDICATORS",
-          "ko": "깜빡이",
+          "ko": "방향지시등",
           "en": "Indicators",
           "zh": "转向灯",
           "groups": [
             {
               "id": "INDICATOR_AUTO",
-              "ko": "자동 깜빡이",
+              "ko": "자동 방향지시등",
               "en": "Automatic Indicators",
               "zh": "自动转向灯",
               "params": [
@@ -518,7 +518,7 @@
             },
             {
               "id": "INDICATOR_OUTPUT",
-              "ko": "차선변경 깜빡이 출력",
+              "ko": "차선변경 방향지시등 출력",
               "en": "Lane Change Indicator Output",
               "zh": "变道转向灯输出",
               "params": [
@@ -795,6 +795,15 @@
           "en": "Developer settings",
           "zh": "开发者设置",
           "groups": [
+            {
+              "id": "DEV_MENU",
+              "ko": "메뉴 표시",
+              "en": "Menu visibility",
+              "zh": "菜单显示",
+              "params": [
+                "ShowUsb2canSettings"
+              ]
+            },
             {
               "id": "DEV_CLUSTER",
               "ko": "계기판 시험",
@@ -1178,7 +1187,7 @@
       "group": "감속제어",
       "name": "VehicleNaviRampCurveControl",
       "title": "진출 램프 사전 커브 감속(조건부)",
-      "descr": "가까운 진출 방향과 깜박이 방향이 일치하면 램프 커브에서 미리 감속함.\n비상등은 제외함.",
+      "descr": "가까운 진출 방향과 방향지시등 방향이 일치하면 램프 커브에서 미리 감속함.\n비상등은 제외함.",
       "related": [
         "VehicleNaviCurveControl"
       ],
@@ -1267,7 +1276,7 @@
       "group": "크루즈·차간",
       "name": "Lead2PreDecelEnable",
       "title": "앞의 앞차 감속 선행 대응 사용",
-      "descr": "전방·코너 레이더(liveTracks)로 같은 경로 앞의 앞차(L2) 급감속을 확인하면 재가속을 억제하고 목표 차간시간(T_FOLLOW)을 일시적으로 +0.15~+0.35초 넓힘(기본 꺼짐).\n정지 클러터는 이동 이력으로 제외하며 가속 페달·깜박이 조작 시 즉시 해제됨. 저장 즉시 적용.",
+      "descr": "전방·코너 레이더(liveTracks)로 같은 경로 앞의 앞차(L2) 급감속을 확인하면 재가속을 억제하고 목표 차간시간(T_FOLLOW)을 일시적으로 +0.15~+0.35초 넓힘(기본 꺼짐).\n정지 클러터는 이동 이력으로 제외하며 가속 페달·방향지시등 조작 시 즉시 해제됨. 저장 즉시 적용.",
       "egroup": "Cruise & Gap",
       "etitle": "Anticipate braking two vehicles ahead",
       "edescr": "When multi-object radar tracks (liveTracks) confirm a previously moving vehicle ahead of leadOne (L2) braking sharply along the predicted path, gently caps acceleration and temporarily adds +0.15 to +0.35 s to T_FOLLOW without hard braking. Static clutter is rejected via moving-track history, and gas or turn signals release immediately. Off by default; applies without restarting.",
@@ -2101,31 +2110,32 @@
       "unit": 1
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "ManualLaneChangeIndicator",
       "title": "수동 차로 변경 시 자동 방향지시등(시험)",
-      "descr": "5km/h 이상에서 운전자 조향과 차선 접근을 감지해 깜박이만 켬.\n우측은 차선 밖 도로 가장자리까지 2.5m 이상 필요.\n좌측은 중앙선에서도 켜질 수 있음.",
+      "descr": "5km/h 이상에서 운전자 조향과 차선 접근을 감지해 방향지시등만 켬.\n우측은 차선 밖 도로 가장자리까지 2.5m 이상 필요.\n좌측은 중앙선에서도 켜질 수 있음.\n외부 방향지시등 장치(USB2CAN·BLE) 및 방향지시등 자동제어 1·2 전용(SPAS·Kick 켬 시 끔).",
       "related": [
         "AutoBlinkerControl"
       ],
       "egroup": "Indicators",
       "etitle": "Auto signals for manual lane changes (test)",
-      "edescr": "Signal only when steering toward a lane line at 5 km/h or more.\nRight signals require at least 2.5 m from the right lane line to the road edge.\nLeft signals may activate at the centerline.",
+      "edescr": "Signal only when steering toward a lane line at 5 km/h or more.\nRight signals require at least 2.5 m from the right lane line to the road edge.\nLeft signals may activate at the centerline.\nExternal blinker device (USB2CAN·BLE) with Automatic turn signals 1 or 2 only (off when SPAS/Kick is on).",
       "cgroup": "转向灯",
       "ctitle": "手动变道时自动打转向灯（测试）",
-      "cdescr": "车速达到 5 km/h 且驾驶员转向靠近车道线时，仅亮灯。\n右侧车道线到道路边缘至少需 2.5 米。\n靠近中央线时也可能亮左转向灯。",
+      "cdescr": "车速达到 5 km/h 且驾驶员转向靠近车道线时，仅亮灯。\n右侧车道线到道路边缘至少需 2.5 米。\n靠近中央线时也可能亮左转向灯。\n仅限外部转向灯设备(USB2CAN·BLE)且自动转向灯为 1·2 时生效（开启 SPAS/Kick 时关闭）。",
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
+      "usb2can_only": true,
       "control": "toggle",
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "ManualTurnIndicator",
       "title": "수동 좌·우회전 시 자동 방향지시등(시험)",
-      "descr": "5~60km/h에서 수동 회전을 감지해 깜박이를 켬.\n외부 깜박이 장치(USB2CAN·BLE) 및 깜박이 자동제어 1·2 전용(SPAS·Kick 켬 시 끔). 주차장·커브 오점등 가능.",
+      "descr": "5~60km/h에서 수동 회전을 감지해 방향지시등을 켬.\n외부 방향지시등 장치(USB2CAN·BLE) 및 방향지시등 자동제어 1·2 전용(SPAS·Kick 켬 시 끔). 주차장·커브 오점등 가능.",
       "related": [
         "AutoBlinkerControl"
       ],
@@ -2139,14 +2149,15 @@
       "max": 1,
       "default": 0,
       "unit": 1,
+      "usb2can_only": true,
       "control": "toggle",
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "ModelDesireIndicator",
       "title": "모델 주행 의도 기반 방향지시등(시험)",
-      "descr": "자동 조향 중 모델 예측 방향(회전·차선변경)으로 깜박이만 켬.\n외부 깜박이 장치(USB2CAN·BLE) 및 깜박이 자동제어 1·2 전용(SPAS·Kick 켬 시 끔). 턴 10km/h·차선변경 30km/h 이상. 오점등 가능.",
+      "descr": "자동 조향 중 모델 예측 방향(회전·차선변경)으로 방향지시등만 켬.\n외부 방향지시등 장치(USB2CAN·BLE) 및 방향지시등 자동제어 1·2 전용(SPAS·Kick 켬 시 끔). 턴 10km/h·차선변경 30km/h 이상. 오점등 가능.",
       "related": [
         "AutoBlinkerControl"
       ],
@@ -2160,27 +2171,29 @@
       "max": 1,
       "default": 0,
       "unit": 1,
+      "usb2can_only": true,
       "control": "toggle",
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "ModelPathIndicator",
       "title": "모델 예상 경로 기반 방향지시등(시험)",
-      "descr": "30km/h 이상에서 예측 경로(1~3초)가 차선을 넘고 조향 방향이 일치하면 깜박이만 켬.\n외부 깜박이 장치(USB2CAN·BLE) 및 깜박이 자동제어 1·2 전용. 오점등 가능.",
+      "descr": "30km/h 이상에서 예측 경로(1~3초)가 차선을 넘고 조향 방향이 일치하면 방향지시등만 켬.\n외부 방향지시등 장치(USB2CAN·BLE) 및 방향지시등 자동제어 1·2 전용(SPAS·Kick 켬 시 끔). 오점등 가능.",
       "related": [
         "AutoBlinkerControl"
       ],
       "egroup": "Indicators",
       "etitle": "Turn signals based on predicted path (test)",
-      "edescr": "Signal when the 1–3 s predicted path crosses a lane line in the steering direction at 30 km/h or more (signals only).\nExternal blinker device (USB2CAN·BLE) with Automatic turn signals 1 or 2 only. False activations possible.",
+      "edescr": "Signal when the 1–3 s predicted path crosses a lane line in the steering direction at 30 km/h or more (signals only).\nExternal blinker device (USB2CAN·BLE) with Automatic turn signals 1 or 2 only (off when SPAS/Kick is on). False activations possible.",
       "cgroup": "转向灯",
       "ctitle": "根据模型预测路径打转向灯（测试）",
-      "cdescr": "车速达到 30 km/h，预测路径(1–3 秒)沿转向方向越线时仅亮灯。\n仅限外部转向灯设备(USB2CAN·BLE)且自动转向灯为 1·2 时生效。可能误亮。",
+      "cdescr": "车速达到 30 km/h，预测路径(1–3 秒)沿转向方向越线时仅亮灯。\n仅限外部转向灯设备(USB2CAN·BLE)且自动转向灯为 1·2 时生效（开启 SPAS/Kick 时关闭）。可能误亮。",
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1,
+      "usb2can_only": true,
       "control": "toggle",
       "risk": "high"
     },
@@ -2188,7 +2201,7 @@
       "group": "조향일반",
       "name": "AutoTurnControlRightLaneChange",
       "title": "우회전 전 자동 차선변경 거리(m)",
-      "descr": "0m: 사용 안 함\nATC 1·2에서 우회전·우측 분기 전에 작동함.\n고속도로·자동차전용도로: 설정 거리\n그 외: 최대 500m\n30km/h 이상에서 안전 조건 충족 시 차선변경함.\n깜박이는 설정에 따라 작동함.",
+      "descr": "0m: 사용 안 함\nATC 1·2에서 우회전·우측 분기 전에 작동함.\n고속도로·자동차전용도로: 설정 거리\n그 외: 최대 500m\n30km/h 이상에서 안전 조건 충족 시 차선변경함.\n방향지시등은 설정에 따라 작동함.",
       "related": [
         "AutoBlinkerControl",
         "LaneChangeNeedTorque"
@@ -2698,7 +2711,7 @@
       "group": "개발자 설정",
       "name": "CanfdAprkDiag",
       "title": "CANFD(HDA2·comma four) APRK 진단 연결",
-      "descr": "주차 ECU 진단 연결을 1회 시험함(깜박이·조향 명령 미송신).\n1: 1회 실행(P단 정차·미인게이지 상태 전용)\n시험 전 SPAS·Kick·깜박이 시험 해제 필요.",
+      "descr": "주차 ECU 진단 연결을 1회 시험함(방향지시등·조향 명령 미송신).\n1: 1회 실행(P단 정차·미인게이지 상태 전용)\n시험 전 SPAS·Kick·방향지시등 시험 해제 필요.",
       "egroup": "Developer settings",
       "etitle": "HDA2 APRK diagnostics (comma four)",
       "edescr": "Tests the parking ECU diagnostic connection once. Sends no blinker or steering commands.\n1: Run once (only parked in P, not engaged)\nTurn off SPAS, Kick and blinker tests first.",
@@ -2750,7 +2763,7 @@
       "group": "시작",
       "name": "TeslaManualLaneSignals",
       "title": "Tesla 수동 차로변경 램프",
-      "descr": "30km/h 이상에서 수동 차선변경을 감지해 깜박이만 켬.\n차선 색상·진행 방향은 구분 못 함. 재부팅 필요. 폐쇄 시험장 전용.",
+      "descr": "30km/h 이상에서 수동 차선변경을 감지해 방향지시등만 켬.\n차선 색상·진행 방향은 구분 못 함. 재부팅 필요. 폐쇄 시험장 전용.",
       "related": [
         "TeslaAutoTurnSignals",
         "ShareData"
@@ -2771,7 +2784,7 @@
       "group": "시작",
       "name": "TeslaModelDesireSignals",
       "title": "Tesla 모델 의도 램프",
-      "descr": "자동 조향 중 모델의 차선변경 예측에 따라 깜박이만 켬.\n30km/h 이상. 오점등 가능. 재부팅 필요. 폐쇄 시험장 전용.",
+      "descr": "자동 조향 중 모델의 차선변경 예측에 따라 방향지시등만 켬.\n30km/h 이상. 오점등 가능. 재부팅 필요. 폐쇄 시험장 전용.",
       "related": [
         "TeslaAutoTurnSignals",
         "ShareData"
@@ -2792,7 +2805,7 @@
       "group": "시작",
       "name": "TeslaModelPathSignals",
       "title": "Tesla 모델 경로 램프",
-      "descr": "자동 조향 중 예측 경로가 차선을 넘으면 깜박이만 켬.\n30km/h 이상. 오점등 가능. 재부팅 필요. 폐쇄 시험장 전용.",
+      "descr": "자동 조향 중 예측 경로가 차선을 넘으면 방향지시등만 켬.\n30km/h 이상. 오점등 가능. 재부팅 필요. 폐쇄 시험장 전용.",
       "related": [
         "TeslaAutoTurnSignals",
         "ShareData"
@@ -2810,10 +2823,10 @@
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "CanfdBlinkerKick",
       "title": "Panda/SPAS 방향지시등 출력",
-      "descr": "지원 차량에서 USB2CAN·BT2CAN 대신 기존 SPAS 출력으로 깜박이를 제어함(WIP 네이티브 Panda Kick·0x417 입력 비활성).\n켬: 다음 주행부터 적용\n끔: 즉시 중단\nPanda 펌웨어 업데이트·재시작 후 실제 점등 확인 필요.",
+      "descr": "지원 차량에서 USB2CAN·BT2CAN 대신 기존 SPAS 출력으로 방향지시등을 제어함(WIP 네이티브 Panda Kick·0x417 입력 비활성).\n켬: 다음 주행부터 적용\n끔: 즉시 중단\nPanda 펌웨어 업데이트·재시작 후 실제 점등 확인 필요.",
       "related": [
         "AutoBlinkerControl",
         "CanfdBlinkerKickMode"
@@ -2832,7 +2845,7 @@
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "CanfdBlinkerKickMode",
       "title": "Panda/SPAS 송신 방식",
       "descr": "0: 주차 ECU 응답과 순정 송신 중단을 확인한 뒤 송신함.\n1: 응답이 없으면 순정 신호 직후에 송신함(피기백).",
@@ -3043,7 +3056,7 @@
       "unit": 10
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "RoundaboutLaneChangeHold",
       "title": "CCNC 회전교차로 방향지시등·차로 변경 보류",
       "descr": "0: 사용 안 함\n1: 사용(기본)\n계기판 회전교차로 표지(5초 신호) 후 20초간(60km/h 미만) Turnlight 자동(Kick)을 보류하고 운전자 토크 시에만 차선변경함(계기판 배경 빨강 점멸).",
@@ -3060,7 +3073,7 @@
       "control": "toggle"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "TunnelLaneChangeHold",
       "title": "CAN FD 터널 방향지시등·차로변경 보류",
       "descr": "ccNC는 순정 내비가 차로변경 금지를 알린 터널에서 자동 차로변경을 보류함.\nccNC 신호가 없는 GV80은 터널 표시와 도로 등급에 따라 금지 안내가 없어도 보류할 수 있음.",
@@ -3578,6 +3591,23 @@
     },
     {
       "group": "개발자 설정",
+      "name": "ShowUsb2canSettings",
+      "title": "USB2CAN 방향지시등 설정 표시",
+      "descr": "켜면 USB2CAN·BLE 외부 장치 전용 방향지시등 설정 4개를 표시함.\n끄면 목록과 검색에서 숨김. 저장된 값은 그대로 적용됨.\nPanda/SPAS 방향지시등 설정과 방향지시등 자동 제어는 항상 표시됨.",
+      "egroup": "Developer settings",
+      "etitle": "Show USB2CAN turn signal settings",
+      "edescr": "On: show the four turn signal settings for USB2CAN·BLE external devices.\nOff: hide them from the list and search. Saved values still apply.\nPanda/SPAS turn signal settings and automatic turn signal control always show.",
+      "cgroup": "开发者设置",
+      "ctitle": "显示 USB2CAN 转向灯设置",
+      "cdescr": "开启: 显示 USB2CAN·BLE 外部设备专用的 4 项转向灯设置。\n关闭: 从列表和搜索中隐藏。已保存的值仍然生效。\nPanda/SPAS 转向灯设置和自动转向灯控制始终显示。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "개발자 설정",
       "name": "ShowPlotMode",
       "title": "디버그 그래프",
       "descr": "0: 표시 안 함\n1: 가속도\n2: 속도 + 가속도\n3: 모델\n4: 앞차 가속도 + 상대속도\n5: 앞차 가속도 + 저크\n6: Steer\n7: SteerA\n8: 곡률",
@@ -3610,7 +3640,7 @@
       "unit": 1
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "AutoBlinkerControl",
       "title": "외부 장치 방향지시등 자동 제어",
       "descr": "0: 자동 제어 끔(BT 원터치 유지)\n1: 저속 BT 입력·ATC 회전 시 회전 완료까지 점등\n2: 1번 + ATC 차선변경 중 점등\n지원 장치(Jetson USB-CAN·B1 등) 필요. 순정 레버 우선. CANCEL로 자동 요청 중단.",
@@ -3630,9 +3660,9 @@
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "BlinkerLatchedTurn",
-      "title": "깜빡이 레버로 회전/차선변경 구분 (km/h, 0=끔)",
+      "title": "방향지시등 레버로 회전/차선변경 구분 (km/h, 0=끔)",
       "descr": "0: 사용 안 함\n설정속도 이하에서 원터치로 두 번 점등 후 레버를 고정하면 회전으로 판단함.\n그 외에는 차선변경으로 판단함. 현대 CAN-FD 지원 차량 전용.",
       "egroup": "Indicators",
       "etitle": "Turn-signal lever selects turn / lane change (km/h, 0=off)",
@@ -3648,10 +3678,10 @@
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "LaneChangeLeverWait",
       "title": "원터치 차선변경 요청 5회 대기",
-      "descr": "원터치 후 깜박이 5회(약 4초) 동안 차선변경 조건을 기다림.\n조건을 충족하지 못하면 취소함. 현대 CAN-FD 지원 차량 전용.",
+      "descr": "원터치 후 방향지시등 5회(약 4초) 동안 차선변경 조건을 기다림.\n조건을 충족하지 못하면 취소함. 현대 CAN-FD 지원 차량 전용.",
       "egroup": "Indicators",
       "etitle": "One-touch lane change request waits 5 flashes",
       "edescr": "After a tap, wait up to five flashes (about 4 s) for lane-change conditions, then cancel.\nSupported Hyundai CAN-FD only.",
@@ -3668,7 +3698,7 @@
       "group": "조향일반",
       "name": "LaneChangeDelay",
       "title": "차로 변경 지연 시간",
-      "descr": "깜박이를 켠 뒤 차선변경을 시작하기까지의 대기 시간.",
+      "descr": "방향지시등을 켠 뒤 차선변경을 시작하기까지의 대기 시간.",
       "egroup": "LAT",
       "etitle": "Lane change delay",
       "edescr": "Delay between signaling and starting a lane change.",
@@ -4052,10 +4082,10 @@
       "risk": "high"
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "CanfdBlinkerKickModelMode",
       "title": "모델 차로 변경 시 방향지시등 유지 방식",
-      "descr": "리모컨·앱·음성·내비 차로변경 시에도 깜박이를 켬(「Turnlight 자동」 필요).\n0: 새 차로 진입 완료까지(기본)\n1: 사용 안 함\n2/3/4: 3/5/7회 점멸\n주의: 시작 후 최소 12초간 같은 쪽 레버가 무시될 수 있음.",
+      "descr": "리모컨·앱·음성·내비 차로변경 시에도 방향지시등을 켬(「Turnlight 자동」 필요).\n0: 새 차로 진입 완료까지(기본)\n1: 사용 안 함\n2/3/4: 3/5/7회 점멸\n주의: 시작 후 최소 12초간 같은 쪽 레버가 무시될 수 있음.",
       "egroup": "Indicators",
       "etitle": "Model lane signal hold",
       "edescr": "Also lights the blinker for remote, app, voice and navigation lane changes (needs \"automatic turn signals\").\n0: Until the car is in the new lane (default)\n1: Off\n2/3/4: 3/5/7 flashes\nCaution: the same-side lever may be ignored for at least 12 s after it starts.",
@@ -4109,10 +4139,10 @@
       "unit": 1
     },
     {
-      "group": "깜빡이",
+      "group": "방향지시등",
       "name": "CanfdBlinkerSpas2Only",
       "title": "CANFD(HDA1·HDA2) Kick SPAS2만 송신",
-      "descr": "주차 ECU 응답 차량 중 깜박이 시험 시 크루즈 오류가 나는 차(쏘렌토 HEV)용(Kick·명령 시험 공통 적용).\n0: 끔(기본)\n1: 주차 ECU 유지, SPAS2만 송신\n2: 주차 ECU 정지, SPAS2만 송신\n3: 1을 0.35초씩 끊어 송신\n4: 1을 0.45초씩 끊어 송신",
+      "descr": "주차 ECU 응답 차량 중 방향지시등 시험 시 크루즈 오류가 나는 차(쏘렌토 HEV)용(Kick·명령 시험 공통 적용).\n0: 끔(기본)\n1: 주차 ECU 유지, SPAS2만 송신\n2: 주차 ECU 정지, SPAS2만 송신\n3: 1을 0.35초씩 끊어 송신\n4: 1을 0.45초씩 끊어 송신",
       "egroup": "Indicators",
       "etitle": "CAN FD Kick SPAS2 only (HDA1/HDA2)",
       "edescr": "For cars whose parking ECU answers and that show a cruise fault during the blinker test (Sorento HEV). Applies to both Kick and the command test.\n0: Off (default)\n1: Keep the parking ECU, SPAS2 only\n2: Silence the parking ECU, SPAS2 only\n3: 1 sent in 0.35 s bursts (test to avoid the cruise fault)\n4: 1 sent in 0.45 s bursts (same test, longer)",
@@ -4144,7 +4174,7 @@
       "group": "개발자 설정",
       "name": "PalisadeBlinkerTest",
       "title": "CAN(CGW1) 방향지시등 상태 시험(P단 3초)",
-      "descr": "P단 정차 중 깜박이 신호를 3초 송신하는 시험(CGW1 일반 CAN 전용).\n1/2: 왼쪽/오른쪽 · 3/4: + 램프 상태 신호\n주의: 일부 차량은 계기판만 점등되고 외부 램프는 미점등.",
+      "descr": "P단 정차 중 방향지시등 신호를 3초 송신하는 시험(CGW1 일반 CAN 전용).\n1/2: 왼쪽/오른쪽 · 3/4: + 램프 상태 신호\n주의: 일부 차량은 계기판만 점등되고 외부 램프는 미점등.",
       "egroup": "Developer settings",
       "etitle": "CAN (CGW1) turn signal status test (3 s in P)",
       "edescr": "Test that sends a blinker signal for 3 s while parked in P (classic CAN cars with CGW1 only).\n1/2: Left/right · 3/4: + lamp status signal\nCaution: on some cars only the cluster lights, not the outside lamps.",
@@ -4160,7 +4190,7 @@
       "group": "개발자 설정",
       "name": "BlinkerStalkTest",
       "title": "레버 재생·상향등 (CAN-FD 0x3C1 · CAN CGW1)",
-      "descr": "깜박이·상향등 레버 신호를 모의 송신하는 시험(값 변경마다 1회 송신).\n1/2: 좌/우 유지 · 3/4: 좌/우 탭(CAN-FD 0x3C1, 주행 중 동작)\n5: 상향등 1회 · 6: 패싱 1회(CAN-FD 0x3C1 밀기/당기기, 일반 CAN CGW1)\n주의: 1~4는 아이오닉5 PE 미점등. 5는 오토 상향등 없는 차에서 상향등 즉시 점등 가능.",
+      "descr": "방향지시등·상향등 레버 신호를 모의 송신하는 시험(값 변경마다 1회 송신).\n1/2: 좌/우 유지 · 3/4: 좌/우 탭(CAN-FD 0x3C1, 주행 중 동작)\n5: 상향등 1회 · 6: 패싱 1회(CAN-FD 0x3C1 밀기/당기기, 일반 CAN CGW1)\n주의: 1~4는 아이오닉5 PE 미점등. 5는 오토 상향등 없는 차에서 상향등 즉시 점등 가능.",
       "egroup": "Developer settings",
       "etitle": "Stalk replay and high beams (CAN FD 0x3C1 · CAN CGW1)",
       "edescr": "Test that imitates the blinker and high-beam lever signals.\n1/2: Left/right hold · 3/4: Left/right tap (CAN-FD 0x3C1, also while driving)\n5: One high beam · 6: One flash-to-pass (CAN-FD 0x3C1 push/pull, classic CAN CGW1 bits). Sends once each time the value changes.\nCaution: 1–4 did not light on the IONIQ 5 PE. 5 can switch the high beam on at once on cars without Auto High Beam.",
@@ -6028,8 +6058,8 @@
           "평소",
           "인게이지",
           "디스인게이지",
-          "왼쪽 깜빡이",
-          "오른쪽 깜빡이",
+          "왼쪽 방향지시등",
+          "오른쪽 방향지시등",
           "차선 변경 ←",
           "차선 변경 →",
           "출발",
