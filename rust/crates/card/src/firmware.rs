@@ -38,6 +38,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn facelift_hybrid_is_a_manual_selection_only() {
+        let catalog = super::Catalog::load().unwrap();
+        assert_eq!(
+            catalog.selected_platform("Kia K8 Hybrid PE (with HDA II) 2026"),
+            Some("KIA_K8_HEV_PE")
+        );
+        assert_eq!(
+            catalog.selected_platform("Kia K8 Hybrid (with HDA II) 2023"),
+            Some("KIA_K8_HEV_1ST_GEN")
+        );
+        assert!(!catalog.models.iter().any(|m| m.name == "KIA_K8_HEV_PE"));
+    }
+
+    #[test]
     fn hyundai_requires_identification_evidence() {
         let mut catalog = Catalog::load().unwrap();
         catalog.models.retain(|m| m.name == "HYUNDAI_AZERA_7TH_GEN");

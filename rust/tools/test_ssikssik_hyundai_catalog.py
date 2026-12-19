@@ -12,8 +12,9 @@ def test_hyundai_firmware_catalog():
   firmware = json.loads((data / "firmware.json").read_bytes())
   vehicles = json.loads((data / "vehicle.json").read_bytes())
   supported = {v["candidate"] for v in vehicles["platforms"] if v["brand"] == "hyundai"}
-  # The PE does not have a Rust vehicle profile. Never identify it as a pre-facelift GV80.
-  assert set(CAR) - supported == {CAR.GENESIS_GV80_PE}
+  assert set(CAR) == supported
+  assert CAR.KIA_K8_HEV_PE in supported and CAR.KIA_K8_HEV_1ST_GEN in supported
+  assert CAR.KIA_K8_HEV_PE not in FW_VERSIONS  # manual only until PE-specific firmware is verified
   models = [m for m in firmware["models"] if m["brand"] == "hyundai"]
   assert {m["name"] for m in models} == supported & FW_VERSIONS.keys()
   assert len(models) == len(supported & FW_VERSIONS.keys())
