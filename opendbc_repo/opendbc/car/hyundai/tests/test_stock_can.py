@@ -7,6 +7,7 @@ from opendbc.can.parser import MessageState
 from opendbc.car import Bus, structs
 from opendbc.car.hyundai import carstate, hyundaicanfd
 from opendbc.car.hyundai.fingerprints import FW_VERSIONS
+from opendbc.car.hyundai.interface import CarInterface
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 from opendbc.car.interfaces import get_torque_params
 from opendbc.car.selected_car import get_selected_car_platform
@@ -184,3 +185,173 @@ def test_nav_rejects_invalid_frames_and_bounds_bursts(vehicle):
   assert not state.stockNaviSamples
   rows = tick(cs, parsers, (T + 1, [curve(0x4BA, 8, i) for i in range(70)])).stockNaviSamples
   assert [s.offsetM for s in rows] == list(range(64))
+
+
+@pytest.mark.parametrize("power,mode,active", [(0, 8, False), (2, 8, False), (1, 7, False), (1, 8, True), (1, 9, True)])
+def test_monitor_switch_keeps_alternate_segment_optional(vehicle, power, mode, active):
+  cs, parsers, _ = vehicle()
+  pt = parsers[Bus.pt]
+  before = set(pt.addresses)
+  cs.op_params.get_int.side_effect = lambda k: {"ClusterHud": power, "ClusterHudScreenMode": mode}.get(k, 0)
+  cs._refresh_stock_display()
+  assert (cs.stock_can.display is not None) == active
+  assert (0x4C1 in pt.frame_observers) == active
+  assert set(pt.addresses) == before
+  assert not tick(cs, parsers, (T, [(0x4C1, bytes.fromhex("1480010015000000"), pt.bus)])).stockNaviSamples
+  cs.op_params.get_int.side_effect = lambda k: 0
+  cs._refresh_stock_display()
+  assert cs.stock_can.display is None and 0x4C1 not in pt.frame_observers
+
+
+def _monitor(vehicle, hda2=False):
+  cs, parsers, packer = vehicle(hda2=hda2)
+  cs.op_params.get_int.side_effect = lambda k: {"ClusterHud": 1, "ClusterHudScreenMode": 8}.get(k, 0)
+  cs._refresh_stock_display()
+  ci = CarInterface.__new__(CarInterface)
+  ci.CS, ci.can_parsers, ci.v_ego_cluster_seen = cs, parsers, False
+  return ci, packer
+
+
+def test_monitor_lane_number_separate_from_atc_and_map_only(vehicle):
+  ci, packer = _monitor(vehicle)
+  cam = ci.can_parsers[Bus.cam]
+  cam._add_message("ADRV_0x1ea")
+
+  def read(ts, packed, count=3, speed=12., blink=False):
+    frames = [packer.make_can_msg("ADRV_0x1ea", 2, {"SET_ME_FF": packed}),
+              packer.make_can_msg("NEW_MSG_4B4", 0, {"MAP_LANE_COUNT": count})]
+    for parser in ci.can_parsers.values():
+      parser.update([(ts, frames)])
+    ret = structs.CarState(canValid=True, vEgo=speed, rightBlinker=blink)
+    ci.CS.stock_can.display.publish(ret, ci.can_parsers[Bus.pt], cam, 0., ci.CS.navi_turn, True)
+    assert not ret.vehicleNaviLaneCount and not ret.vehicleNaviCurrentLane and not ret.vehicleNaviMappedLaneCount
+    return ret.stockDisplayCurrentLane, ret.stockDisplayLaneCount, ret.stockMapLaneCount
+
+  assert read(T, 0xff) == (0, 0, 3)
+  for i in range(21):
+    pair = read(T + (i + 1) * 50_000_000, 0x23)
+  assert pair == (2, 3, 3)
+  for i in range(15):
+    pair = read(T + (i + 22) * 50_000_000, 0x33, blink=True)
+  assert pair == (3, 3, 3)
+  assert read(3 * T, 0x23, speed=0.) == (3, 3, 3)
+  assert read(3 * T + 1, 0x24, count=4) == (0, 0, 4)
+
+
+def _fork_frames(bus, *, straight=False, opposite=False):
+  def frame(addr, value):
+    return addr, value.to_bytes(8, "little"), bus
+
+  selected = 80 | (8 << 13)
+  other_road, other_angle = (0x22, 0) if straight else (0x15, -2)
+  a, b = (-7, 2) if opposite else (7, other_angle)
+  return [
+    frame(0x4B9, selected | (1 << 22) | (0x25 << 32)),
+    frame(0x4C1, 80 | (9 << 13) | (other_road << 32)),
+    frame(0x4BF, selected | (169 << 24) | (1 << 35) | ((a & 255) << 40) | (0x25 << 48)),
+    frame(0x4BF, selected | (1 << 21) | (73 << 24) | (1 << 35) | ((b & 255) << 40) | (other_road << 48)),
+    curve(0x4BA, 8, 82, 411, bus), curve(0x4BA, 8, 115, 411, bus),
+    curve(0x4DC, 9, 82, 611, bus), curve(0x4DC, 9, 115, 611, bus),
+  ]
+
+
+@pytest.mark.parametrize("straight", [False, True])
+@pytest.mark.parametrize("hda2", [False, True])
+def test_monitor_draws_confirmed_pair_without_turn_command(vehicle, straight, hda2):
+  ci, _ = _monitor(vehicle, hda2)
+  pt = ci.can_parsers[Bus.pt]
+  bus = pt.bus
+  live = [(0x4A3, bytes([1]) + bytes(7), bus), (0x4B4, bytes([12]) + bytes(7), bus)]
+
+  def read(time, frames, active=True):
+    pt.update([(time, live + frames)])
+    ret = structs.CarState(canValid=True, gearShifter="drive", vEgo=22., vehicleNaviTurnSource=2, vehicleNaviTurnInfo=-1,
+                           vehicleNaviCurveRouteActive=active, vehicleNaviCurveRouteState=1 if active else 3,
+                           vehicleNaviControlledAccessRoad=True)
+    ci.CS.stock_can.publish(time, ret)
+    ci.CS.stock_can.display.publish(ret, pt, ci.can_parsers[Bus.cam], (time - T) * 20 / T, ci.CS.navi_turn, True)
+    assert (ret.vehicleNaviTurnSource, ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance) == (2, -1, 0.)
+    assert all(s.address != 0x4C1 for s in ret.stockNaviSamples)
+    return ret.stockDisplayFork
+
+  assert not read(T, _fork_frames(bus, straight=straight)).distanceM
+  # As in a repeated ADASIS burst, keep the alternate road in the bounded
+  # history even when more than 192 selected-road samples are received.
+  burst = [curve(0x4BA, 8, 82, 411, bus)] * 50
+  for dt in (10, 20, 30, 40):
+    assert not read(T + dt * 1_000_000, burst).distanceM
+  assert len(ci.CS.stock_can.display.curves) == 4
+  assert not read(T + 200_000_000, burst[:1]).distanceM
+  assert len(ci.CS.stock_can.display.curves) == 5
+  assert not read(T + 500_000_000, []).distanceM
+  pair = read(2 * T, [(0x4B9, b"\xff" * 8, bus)])
+  assert pair.distanceM == 60 and pair.selectedDeg > pair.otherDeg
+  assert list(pair.selectedCurve) == [263] * 10 and list(pair.otherCurve) == [-263] * 10
+  assert bool(read(2 * T + 1, [], active=False).distanceM) != straight
+  assert not read(2 * T + 2, [(0x4B9, (8 << 13 | 2 << 22).to_bytes(8, "little"), bus)]).distanceM
+
+
+def test_monitor_existing_turn_only_and_no_explicit_fallback(vehicle):
+  ci, packer = _monitor(vehicle)
+  pt, cam = ci.can_parsers[Bus.pt], ci.can_parsers[Bus.cam]
+  turn = ci.CS.navi_turn
+  live = [packer.make_can_msg(0x4A3, pt.bus, {"LinkClass": 5}), packer.make_can_msg(0x4B4, pt.bus, {"POS_OFFSET": 9})]
+  for t, frames in [(T, [_fork_frames(pt.bus)[0]]), (T + 1, [packer.make_can_msg(0x4BF, pt.bus, {
+      "STUB_PATH_INDEX": 8, "STUB_BRANCH_TYPE": 169, "STUB_TURN_ANGLE": -90, "STUB_ROAD_ATTR": 8, "STUB_OFFSET": 120})]), (2 * T + 1, [])]:
+    pt.update([(t, live + frames)])
+    command = turn.update(pt, 0., hda_fresh=True, link_class=5)
+    state = structs.CarState(canValid=True, gearShifter="drive", vEgo=15., vehicleNaviTurnSource=2, vehicleNaviTurnInfo=-1)
+    ci.CS.stock_can.publish(t, state)
+    if command is not None:
+      state.vehicleNaviTurnInfo, state.vehicleNaviTurnDistance = command
+    ci.CS.stock_can.display.publish(state, pt, cam, 0., turn, True)
+  assert command == (1, 120.)
+  assert state.vehicleNaviTurnAngle == -90
+  turn.explicit_tbt_seen = True
+  state.vehicleNaviTurnAngle = 0.
+  ci.CS.stock_can.display.publish(state, pt, cam, 0., turn, True)
+  assert not state.vehicleNaviTurnAngle and (state.vehicleNaviTurnInfo, state.vehicleNaviTurnDistance) == command
+
+
+@pytest.mark.parametrize("fault", ["reverse_time", "missing_position", "invalid_position", "missing_signal", "stale_hda",
+                                   "wrong_dlc", "timeout", "explicit", "reverse", "overflow", "conflict"])
+def test_monitor_discards_bad_inputs_without_retaining_a_fork(vehicle, fault):
+  ci, _ = _monitor(vehicle)
+  pt, cam = ci.can_parsers[Bus.pt], ci.can_parsers[Bus.cam]
+  live = [(0x4A3, bytes([1]) + bytes(7), pt.bus), (0x4B4, bytes([12]) + bytes(7), pt.bus)]
+  observer = ci.CS.stock_can.display
+
+  def read(ts, frames, bad=False):
+    pt.update([(ts, frames)])
+    if bad and fault == "missing_signal":
+      pt.vl["NEW_MSG_4B4"].pop("POS_OFFSET")
+    state = structs.CarState(canValid=True, canTimeout=bad and fault == "timeout", vEgo=20., vehicleNaviTurnInfo=-1,
+                             gearShifter="reverse" if bad and fault == "reverse" else "drive",
+                             vehicleNaviTurnSource=1 if bad and fault == "explicit" else 2,
+                             vehicleNaviCurveRouteState=1, vehicleNaviCurveRouteActive=True)
+    ci.CS.stock_can.publish(ts, state)
+    observer.publish(state, pt, cam, 0., ci.CS.navi_turn, True)
+    return state.stockDisplayFork.distanceM
+
+  assert not read(T, live + _fork_frames(pt.bus))
+  assert read(2 * T, live) == 80.
+  stamp, frames = 2 * T + T // 10, live
+  if fault == "reverse_time":
+    stamp = T
+  elif fault == "missing_position":
+    read(3 * T, live[:1])
+    stamp, frames = 3 * T + 1, live[:1]
+  elif fault == "invalid_position":
+    frames = live[:1] + [(0x4B4, b"\xff" * 8, pt.bus)]
+  elif fault == "stale_hda":
+    read(3 * T, live[1:])
+    read(4 * T, live[1:])
+    stamp, frames = 4 * T + 1, live[1:]
+  elif fault == "wrong_dlc":
+    frames = live + [(0x4C1, bytes(7), pt.bus)]
+  elif fault == "overflow":
+    frames = live + [_fork_frames(pt.bus)[1]] * 65
+  elif fault == "conflict":
+    frames = live + _fork_frames(pt.bus, opposite=True)
+  assert not read(stamp, frames, bad=True)
+  assert not read(stamp + 1, live)

@@ -501,9 +501,9 @@ export function createDialogController(environment = {}) {
       const isPrompt = mode === "prompt" || isForm;
       appDialogInputWrap.hidden = !isPrompt;
       appDialogInput.disabled = false;
+      appDialogInput.type = ["password", "time"].includes(options.inputType) ? options.inputType : "text";
       appDialogInput.value = options.defaultValue ?? "";
       appDialogInput.placeholder = options.placeholder || "";
-      appDialogInput.type = options.inputType === "password" ? "password" : "text";
       const autocomplete = options.autocomplete ?? (isForm ? "off" : "");
       const autocapitalize = options.autocapitalize ?? (isForm ? "none" : "");
       if (autocomplete) appDialogInput.autocomplete = autocomplete;
@@ -558,7 +558,7 @@ export function createDialogController(environment = {}) {
         appDialog.classList.add("is-open");
         if ((mode === "prompt" || isForm) && appDialogInput) {
           appDialogInput.focus();
-          appDialogInput.select();
+          if (appDialogInput.type !== "time") appDialogInput.select();
         } else if (hasChoices && appDialogChoices) {
           const currentChoice = appDialogChoices.querySelector(".is-current");
           const firstChoice = currentChoice || appDialogChoices.querySelector("button");
@@ -674,6 +674,7 @@ export function createDialogController(environment = {}) {
       defaultActionValue: options.defaultActionValue,
       showCancel: options.showCancel,
       placeholder: options.placeholder,
+      inputType: options.inputType,
     });
   }
 

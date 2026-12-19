@@ -26,7 +26,7 @@ test("fixed-unit settings convert, existing selected-unit cruise presets do not 
 });
 
 test("all convertible integer values round-trip without changing saved settings", () => {
-  for (const p of catalog.params.filter((p) => ["speedKph", "distanceCm", "distanceM", "speedSelected"].includes(p.display_unit))) {
+  for (const p of catalog.params.filter((p) => ["speedKph", "distanceCm", "distanceM", "speedSelected", "clockTime"].includes(p.display_unit))) {
     for (const metric of [true, false]) {
       const units = settingUnits(p, metric);
       for (let raw = p.min; raw <= p.max; raw++) {
@@ -46,6 +46,31 @@ test("real number dialog converts edited mph back to km/h, but no-op and cancel 
       p, val: { dataset: { rawValue: "35" } }, title: "Bump", name: p.name, rangeMeta: "mph",
       getSettingUnits: () => settingUnits(p, false), getUIText: (_, fallback) => fallback,
       appPrompt: async (_, options) => { assert.equal(options.defaultValue, "21.75"); return input; },
+      showAppToast() {}, commitSettingValue: async (value) => writes.push(value),
+    });
+    vm.runInContext(fn("normalizeSettingNumericValue"), context);
+    context.normalizeSettingValue = (value) => context.normalizeSettingNumericValue(value, p);
+    vm.runInContext(fn("promptSettingValue", "    "), context);
+    await context.promptSettingValue();
+    assert.deepEqual(writes, expected == null ? [] : [expected]);
+  }
+});
+
+test("HUD schedule editor shows local time and saves minutes since midnight", async () => {
+  const p = item("ClusterHudDayStart");
+  const units = settingUnits(p);
+  assert.equal(units.format(p.default), "07:30");
+  assert.equal(units.format(item("ClusterHudNightStart").default), "16:50");
+  for (const [input, expected] of [["00:00", 0], ["23:59", 1439], ["07:30", null], ["24:00", null], ["08:60", null], ["", null], [null, null]]) {
+    const writes = [];
+    const context = vm.createContext({
+      p, val: { dataset: { rawValue: "450" } }, title: p.etitle, name: p.name, rangeMeta: "",
+      getSettingUnits: () => units, getUIText: (_, fallback) => fallback,
+      appPrompt: async (_, options) => {
+        assert.equal(options.inputType, "time");
+        assert.equal(options.defaultValue, "07:30");
+        return input;
+      },
       showAppToast() {}, commitSettingValue: async (value) => writes.push(value),
     });
     vm.runInContext(fn("normalizeSettingNumericValue"), context);

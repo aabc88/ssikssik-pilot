@@ -10,6 +10,20 @@ export function isMetricValue(value) {
 
 export function settingUnits(item = {}, metric = true) {
   const type = item.display_unit || "raw";
+  if (type === "clockTime") {
+    // Store minutes since midnight. The stepper uses raw minutes and the editor uses HH:mm.
+    const number = (value) => {
+      const minute = Number(value);
+      if (!Number.isInteger(minute) || minute < 0 || minute >= 1440) return String(value);
+      return [Math.floor(minute / 60), minute % 60].map((v) => String(v).padStart(2, "0")).join(":");
+    };
+    const toRaw = (value) => {
+      if (typeof value === "number") return value;
+      const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(value).trim());
+      return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
+    };
+    return Object.freeze({ unit: "", scale: 1, step: 1, toDisplay: Number, toRaw, number, format: number, inputType: "time" });
+  }
   let unit = DISPLAY_UNITS[type] || "";
   let scale = 1;
   let precision = 4;

@@ -1134,9 +1134,14 @@ class CarState(CarStateBase):
         self._clear_vehicle_navi_school_zone()
     self.roundabout_hold_enabled = self.op_params.get_bool("RoundaboutLaneChangeHold")
     self.tunnel_hold_enabled = self.op_params.get_bool("TunnelLaneChangeHold")
+    if getattr(self, "stock_can", None) is not None:
+      self._refresh_stock_display()
     self._read_vehicle_navi_curve_params()
     self._read_speedcam_params()
     return changed
+
+  def _refresh_stock_display(self):
+    self.stock_can.set_display_enabled(self._read_op_int("ClusterHud", 0) == 1 and self._read_op_int("ClusterHudScreenMode", 0) in (8, 9))
 
   def _read_op_int(self, key, default):
     try:
@@ -4180,6 +4185,8 @@ class CarState(CarStateBase):
       self.gv80_radar = None
       if CP.carFingerprint == CAR.KIA_K8_HEV_PE:
         self.stock_can = StockCan(parsers[Bus.pt], parsers[Bus.cam], parsers[Bus.alt])
+        if isinstance(self, CarState):  # Standalone parser tools may only supply a namespace.
+          self._refresh_stock_display()
     if (self is not None and CP.carFingerprint == CAR.GENESIS_GV80 and
         CP.extFlags & _HEF.CORNER_RADAR_OBJECTS_241 and self.op_params.get_int("EnableCornerRadar") in (1, 2)):
       from opendbc.car.hyundai.gv80_radar import Gv80CornerRadar

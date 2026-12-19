@@ -6,7 +6,7 @@
       "kind": "bundle",
       "source": "src/entries/app.js",
       "path": "js/generated/app.js",
-      "hash": "069ccaaf2c260a7991682b752f97da0a118d3605ce928bb984c5dc9f300310e9"
+      "hash": "8554f238760984647ce80f51a024c9d412f67a83a66f7cdf985c02644cba7ed8"
     },
     {
       "id": "drive.runtime",
@@ -27,7 +27,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.js",
       "path": "js/generated/settings.js",
-      "hash": "e9261f199c219579355b3adfb64b237ccd1c6f9688dae3f76067c4d1711bbadd"
+      "hash": "21b1344e30cc8918a6377df857a28bd91683d4aa075aa2c33a5860d160e0c2c4"
     },
     {
       "id": "tools.runtime",

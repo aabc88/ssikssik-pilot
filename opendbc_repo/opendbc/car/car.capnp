@@ -360,6 +360,21 @@ struct CarState {
   stockAmbientDark @170 :Bool;
   stockNaviSamples @171 :List(StockNaviSample); # new samples this cycle, never a maneuver request
 
+  # External display observations only. Keep estimated lanes separate from the controller's lane inputs.
+  stockMapLaneCount @172 :UInt8; # fresh POSITION count, independent of camera
+  stockDisplayCurrentLane @173 :UInt8; # stabilized camera estimate, numbered from the left
+  stockDisplayLaneCount @174 :UInt8; # verified against the map count
+  stockDisplayFork @175 :StockDisplayFork;
+  vehicleNaviTurnAngle @176 :Float32; # displayed ADASIS city turn in degrees, positive right, zero if unknown
+
+  struct StockDisplayFork {
+    distanceM @0 :Float32;
+    selectedDeg @1 :Float32;
+    otherDeg @2 :Float32;
+    selectedCurve @3 :List(Int16); # +right, 1e-5/m at 0,10,...,90 m from split
+    otherCurve @4 :List(Int16);
+  }
+
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;
     leftCode @1 :UInt8; # OEM 0x161 display state, not a lane paint classification
