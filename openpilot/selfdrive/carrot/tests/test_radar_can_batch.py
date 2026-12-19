@@ -94,20 +94,3 @@ def test_consecutive_updates_keep_ego_history_cadence_through_batched_can():
   assert [len(item[1]) for item in delivered] == [2, 1, 0]
   assert all(item[2] is None for item in delivered)
   assert list(buffer.can) == [(80, [])]
-
-
-def test_shared_scc_is_bound_to_one_serialized_batch():
-  state = car.CarState.new_message()
-  state.radarInput.firstCanMonoTime = 10
-  state.radarInput.lastCanMonoTime = 20
-  state.radarInput.canPacketCount = 2
-  state.radarInput.receiveMonoTime = 30
-  state.radarInput.sharedScc = b'first'
-  batches = RadarCanBatches()
-  with car.CarState.from_bytes(state.to_bytes()) as received:
-    batches.add_state(RadarEgoSample.from_car_state(received))
-  batches.add_state(sample(40, 40, 1, 50))
-  batches.add_can([(10, []), (20, []), (40, [])])
-  assert batches.take(50)[0].shared_scc == b'first'
-  assert not batches.take(50)[0].shared_scc
-  assert not RadarEgoSample.from_car_state(car.CarState.new_message()).shared_scc

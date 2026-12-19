@@ -72,21 +72,6 @@ def test_only_pe_observes_and_no_extra_required_messages(vehicle):
     assert parser.bus_timeout == baseline[bus].bus_timeout
 
 
-@pytest.mark.parametrize("car", [PE, ORIGINAL])
-def test_scc_cache_follows_existing_carstate_registration(vehicle, car):
-  cs, parsers, packer = vehicle(car)
-  pt = parsers[Bus.pt]
-  first = packer.make_can_msg("SCC_CONTROL", pt.bus, {"COUNTER": 1, "ACC_ObjDist": 35})
-  second = packer.make_can_msg("SCC_CONTROL", pt.bus, {"COUNTER": 2, "ACC_ObjDist": 32})
-  assert not tick(cs, parsers, (T, [first])).radarInput.sharedScc
-  if 0x1A0 not in pt.addresses:
-    pt._add_message("SCC_CONTROL", 50)
-  state = tick(cs, parsers, (T + 20_000_000, [second]))
-  assert bool(state.radarInput.sharedScc) == (car == PE)
-  assert pt.vl["SCC_CONTROL"]["ACC_ObjDist"] == 32
-  assert not tick(cs, parsers, (T + 30_000_000, [])).radarInput.sharedScc
-
-
 @pytest.mark.parametrize("hda2,pandas", [(False, 1), (True, 1), (False, 2), (True, 2)])
 def test_bus_mapping_and_expiry(vehicle, hda2, pandas):
   cs, parsers, packer = vehicle(hda2=hda2, pandas=pandas)

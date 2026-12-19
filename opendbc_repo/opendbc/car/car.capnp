@@ -486,8 +486,6 @@ struct CarState {
     lastCanMonoTime @1 :UInt64;
     canPacketCount @2 :UInt32;
     receiveMonoTime @3 :UInt64;
-    # Optional per-batch cache of validated SCC_CONTROL frames. See hyundai/shared_scc.py.
-    sharedScc @4 :Data;
   }
   struct Tpms {
     fl @0 :Float32;

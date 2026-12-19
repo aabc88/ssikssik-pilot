@@ -17,14 +17,13 @@ class RadarEgoSample:
   receive_ns: int
   v_ego: float
   a_ego: float
-  shared_scc: bytes = b""
 
   @classmethod
   def from_car_state(cls, cs: Any) -> 'RadarEgoSample':
     batch = cs.radarInput
     return cls(int(batch.firstCanMonoTime), int(batch.lastCanMonoTime),
                int(batch.canPacketCount), int(batch.receiveMonoTime),
-               float(cs.vEgo), float(cs.aEgo), batch.sharedScc)
+               float(cs.vEgo), float(cs.aEgo))
 
 
 class RadarCanBatches:

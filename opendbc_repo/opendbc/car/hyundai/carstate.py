@@ -14,7 +14,6 @@ from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
-from opendbc.car.hyundai.shared_scc import SccPublisher
 from opendbc.car.hyundai.stock_can import StockCan
 from opendbc.car.hyundai.rear_gap import ev4_rear_targets, tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import SteeringRateSign, ev4_drive_power_estimate, ev4_lane_position, ev4_mainline_lane_count, fresh_values, front_bsd
@@ -324,7 +323,6 @@ class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
     self.stock_can: StockCan | None = None
-    self.scc_publisher: SccPublisher | None = None
     can_define = CANDefine(DBC[CP.carFingerprint][Bus.pt])
 
     self.cruise_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
@@ -4103,8 +4101,6 @@ class CarState(CarStateBase):
 
     if self.stock_can is not None:
       self.stock_can.publish(now, ret)
-    if self.scc_publisher is not None:
-      self.scc_publisher.publish(ret)
     return ret
 
   def get_can_parsers_canfd(self, CP):
@@ -4184,7 +4180,6 @@ class CarState(CarStateBase):
       self.gv80_radar = None
       if CP.carFingerprint == CAR.KIA_K8_HEV_PE:
         self.stock_can = StockCan(parsers[Bus.pt], parsers[Bus.cam], parsers[Bus.alt])
-        self.scc_publisher = SccPublisher(parsers[Bus.cam if CP.flags & _HF.CANFD_CAMERA_SCC else Bus.pt])
     if (self is not None and CP.carFingerprint == CAR.GENESIS_GV80 and
         CP.extFlags & _HEF.CORNER_RADAR_OBJECTS_241 and self.op_params.get_int("EnableCornerRadar") in (1, 2)):
       from opendbc.car.hyundai.gv80_radar import Gv80CornerRadar

@@ -19,7 +19,6 @@ from opendbc.car.hyundai.values import CAR, DBC, HyundaiFlags, HyundaiExtFlags
 from openpilot.common.params import Params
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_group3 import Group3Object, Group3TrackIds
-from opendbc.car.hyundai.shared_scc import SccRadarParser
 
 SCC_TID = 0
 RADAR_START_ADDR = 0x500
@@ -273,13 +272,16 @@ def get_corner_object_430_can_parser(CP, enabled):
 
 def get_radar_can_parser_scc(CP):
   CAN = CanBus(CP)
-  bus = CAN.CAM if CP.flags & HyundaiFlags.CAMERA_SCC else CAN.ECAN
-  dbc = DBC[CP.carFingerprint][Bus.pt]
-  if CP.flags & HyundaiFlags.CANFD and CP.carFingerprint == CAR.KIA_K8_HEV_PE:
-    return SccRadarParser(dbc, bus)
+  if CP.flags & HyundaiFlags.CANFD:
+    messages = [("SCC_CONTROL", 50)]
+    bus = CAN.ECAN
+  else:
+    messages = [("SCC11", 50)]
+    bus = CAN.ECAN
 
-  message = "SCC_CONTROL" if CP.flags & HyundaiFlags.CANFD else "SCC11"
-  return CANParser(dbc, [(message, 50)], bus, ignore_counter=CP.carFingerprint == CAR.KIA_EV4)
+  print("$$$$$$$$ ECAN = ", CAN.ECAN)    
+  bus = CAN.CAM if CP.flags & HyundaiFlags.CAMERA_SCC else bus
+  return CANParser(DBC[CP.carFingerprint][Bus.pt], messages, bus, ignore_counter=CP.carFingerprint == CAR.KIA_EV4)
 
 from opendbc.car.hyundai.radar_bosch import (  # noqa: E402
   BOSCH_INACTIVE_WORD,
@@ -765,10 +767,6 @@ class RadarInterface(RadarInterfaceBase):
     else:
       self.bosch.road_edge_filter.invalidate_model()
     self._bosch_context = (int(now_ns), yaw, cues, path, model_ns, source_ns)
-
-  def set_shared_scc(self, data: bytes) -> None:
-    if isinstance(self.rcp_scc, SccRadarParser):
-      self.rcp_scc.set_batch(data)
 
   def update_carrot(self, v_ego, a_ego, rcv_time, can_packets):
     # Keep the legacy SCC/corner MyTrack processing intact. Bosch objects are

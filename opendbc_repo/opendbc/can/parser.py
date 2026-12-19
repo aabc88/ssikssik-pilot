@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from opendbc.car.carlog import carlog
-from opendbc.can.dbc import DBC, Signal, SignalType
+from opendbc.can.dbc import DBC, Signal
 from opendbc.can import native
 
 
@@ -184,8 +184,7 @@ class CANParser:
     # frame; the inputs change only when a message is registered or update() learns a frequency.
     self._bus_timeout_limits: tuple[int, bool, float] | None = None
 
-  def _add_message(self, name_or_addr: str | int, freq: int | None = None, ignore_counter: bool = False,
-                   *, only_signals: frozenset[str] | None = None) -> None:
+  def _add_message(self, name_or_addr: str | int, freq: int | None = None, ignore_counter: bool = False) -> None:
     if isinstance(name_or_addr, numbers.Number):
       msg = self.dbc.addr_to_msg.get(int(name_or_addr))
     else:
@@ -193,28 +192,21 @@ class CANParser:
     assert msg is not None
     assert msg.address not in self.addresses
 
-    signals = msg.sigs
-    if only_signals is not None:
-      if missing := only_signals - signals.keys():
-        raise ValueError(f"Unknown signals for {msg.name}: {sorted(missing)}")
-      # Keep integrity checks and DBC order without changing the shared message definition.
-      signals = {name: sig for name, sig in signals.items()
-                 if name in only_signals or sig.type != SignalType.DEFAULT or sig.calc_checksum is not None}
-
     self.addresses.add(msg.address)
-    signals_dict = {s: 0.0 for s in signals}
+    signal_names = list(msg.sigs.keys())
+    signals_dict = {s: 0.0 for s in signal_names}
     dict.__setitem__(self.vl, msg.address, signals_dict)
     dict.__setitem__(self.vl, msg.name, signals_dict)
     self.vl_all[msg.address] = defaultdict(list)
     self.vl_all[msg.name] = self.vl_all[msg.address]
-    self.ts_nanos[msg.address] = {s: 0 for s in signals}
+    self.ts_nanos[msg.address] = {s: 0 for s in signal_names}
     self.ts_nanos[msg.name] = self.ts_nanos[msg.address]
 
     state = MessageState(
       address=msg.address,
       name=msg.name,
       size=msg.size,
-      signals=list(signals.values()),
+      signals=list(msg.sigs.values()),
       ignore_alive=freq is not None and math.isnan(freq),
       ignore_counter=ignore_counter or self.ignore_counter,
     )
