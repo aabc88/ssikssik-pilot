@@ -272,16 +272,16 @@ def get_corner_object_430_can_parser(CP, enabled):
 
 def get_radar_can_parser_scc(CP):
   CAN = CanBus(CP)
-  if CP.flags & HyundaiFlags.CANFD:
-    messages = [("SCC_CONTROL", 50)]
-    bus = CAN.ECAN
-  else:
-    messages = [("SCC11", 50)]
-    bus = CAN.ECAN
+  bus = CAN.CAM if CP.flags & HyundaiFlags.CAMERA_SCC else CAN.ECAN
+  dbc = DBC[CP.carFingerprint][Bus.pt]
+  if CP.flags & HyundaiFlags.CANFD and CP.carFingerprint == CAR.KIA_K8_HEV_PE:
+    # Only the radar consumer needs this subset. CarState still receives the full SCC_CONTROL.
+    parser = CANParser(dbc, [], bus)
+    parser._add_message("SCC_CONTROL", 50, only_signals=frozenset({"ACC_ObjDist", "ACC_ObjRelSpd"}))
+    return parser
 
-  print("$$$$$$$$ ECAN = ", CAN.ECAN)    
-  bus = CAN.CAM if CP.flags & HyundaiFlags.CAMERA_SCC else bus
-  return CANParser(DBC[CP.carFingerprint][Bus.pt], messages, bus, ignore_counter=CP.carFingerprint == CAR.KIA_EV4)
+  message = "SCC_CONTROL" if CP.flags & HyundaiFlags.CANFD else "SCC11"
+  return CANParser(dbc, [(message, 50)], bus, ignore_counter=CP.carFingerprint == CAR.KIA_EV4)
 
 from opendbc.car.hyundai.radar_bosch import (  # noqa: E402
   BOSCH_INACTIVE_WORD,
