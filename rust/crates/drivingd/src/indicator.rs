@@ -127,12 +127,9 @@ fn config(params: &Params, support: Support, ev4: bool) -> Result<IndicatorConfi
     let kick = flag(params, "CanfdBlinkerKick")?;
     let legacy_control = flag(params, "CanfdBlinkerControl")?;
     let model_mode_ok = parameters::integer(params, "CanfdBlinkerKickModelMode")? != 1;
-    let supported = if kick {
-        support.kick || support.kick_no_lever
-    } else {
-        support.external
-    };
-    let lamp = supported && matches!(mode, 1 | 2) && !legacy_control;
+    // carrot `lamp_mode`: the lamp-only observers drive the external receivers
+    // and stay off while the Panda/SPAS Kick output is selected.
+    let lamp = support.any() && matches!(mode, 1 | 2) && !legacy_control && !kick;
     let city_signal =
         (support.kick || (ev4 && model_mode_ok)) && kick && mode == 2 && !legacy_control;
     Ok(IndicatorConfig {
@@ -564,6 +561,75 @@ mod tests {
             false,
         )?;
         assert_eq!(non_ev4_cfg.city_signal, Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn lamp_observers_follow_lamp_mode_and_stay_off_with_the_kick() -> Result<(), Error> {
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "ind").unwrap();
+        for key in [
+            "ManualLaneChangeIndicator",
+            "ManualTurnIndicator",
+            "ModelDesireIndicator",
+            "ModelPathIndicator",
+        ] {
+            params.put(key, b"1").unwrap();
+        }
+        let observers = |cfg: &IndicatorConfig| {
+            [
+                cfg.boundary,
+                cfg.manual_turn,
+                cfg.model_desire,
+                cfg.model_path,
+            ]
+        };
+        let external = Support {
+            external: true,
+            kick: false,
+            kick_no_lever: false,
+        };
+        let lever = Support {
+            kick: true,
+            ..external
+        };
+        let no_lever = Support {
+            kick_no_lever: true,
+            ..external
+        };
+
+        // An external receiver with AutoBlinkerControl 1/2 runs every observer.
+        for mode in [b"1", b"2"] {
+            params.put("AutoBlinkerControl", mode).unwrap();
+            assert_eq!(observers(&config(&params, external, false)?), [true; 4]);
+        }
+        // AutoBlinkerControl 0, the legacy control output, or a passive car stays off.
+        params.put("AutoBlinkerControl", b"0").unwrap();
+        assert_eq!(observers(&config(&params, external, false)?), [false; 4]);
+        params.put("AutoBlinkerControl", b"2").unwrap();
+        params.put("CanfdBlinkerControl", b"1").unwrap();
+        assert_eq!(observers(&config(&params, external, false)?), [false; 4]);
+        params.put("CanfdBlinkerControl", b"0").unwrap();
+        assert_eq!(
+            observers(&config(&params, Support::default(), false)?),
+            [false; 4]
+        );
+
+        // carrot `not kick`: the Panda/SPAS Kick output disables them on every
+        // Kick car, with or without a lever message and on EV4.
+        params.put("CanfdBlinkerKick", b"1").unwrap();
+        for (support, ev4) in [
+            (lever, false),
+            (no_lever, false),
+            (external, false),
+            (lever, true),
+        ] {
+            let cfg = config(&params, support, ev4)?;
+            assert_eq!(observers(&cfg), [false; 4]);
+            assert!(cfg.kick);
+        }
+        // The Kick's own lane signals keep working.
+        assert_eq!(config(&params, lever, false)?.city_signal, Some(true));
         Ok(())
     }
 }
