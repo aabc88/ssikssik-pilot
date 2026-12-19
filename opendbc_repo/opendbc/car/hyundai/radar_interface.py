@@ -19,6 +19,7 @@ from opendbc.car.hyundai.values import CAR, DBC, HyundaiFlags, HyundaiExtFlags
 from openpilot.common.params import Params
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_group3 import Group3Object, Group3TrackIds
+from opendbc.car.hyundai.shared_scc import SccRadarParser
 
 SCC_TID = 0
 RADAR_START_ADDR = 0x500
@@ -275,10 +276,7 @@ def get_radar_can_parser_scc(CP):
   bus = CAN.CAM if CP.flags & HyundaiFlags.CAMERA_SCC else CAN.ECAN
   dbc = DBC[CP.carFingerprint][Bus.pt]
   if CP.flags & HyundaiFlags.CANFD and CP.carFingerprint == CAR.KIA_K8_HEV_PE:
-    # Only the radar consumer needs this subset. CarState still receives the full SCC_CONTROL.
-    parser = CANParser(dbc, [], bus)
-    parser._add_message("SCC_CONTROL", 50, only_signals=frozenset({"ACC_ObjDist", "ACC_ObjRelSpd"}))
-    return parser
+    return SccRadarParser(dbc, bus)
 
   message = "SCC_CONTROL" if CP.flags & HyundaiFlags.CANFD else "SCC11"
   return CANParser(dbc, [(message, 50)], bus, ignore_counter=CP.carFingerprint == CAR.KIA_EV4)
@@ -767,6 +765,10 @@ class RadarInterface(RadarInterfaceBase):
     else:
       self.bosch.road_edge_filter.invalidate_model()
     self._bosch_context = (int(now_ns), yaw, cues, path, model_ns, source_ns)
+
+  def set_shared_scc(self, data: bytes) -> None:
+    if isinstance(self.rcp_scc, SccRadarParser):
+      self.rcp_scc.set_batch(data)
 
   def update_carrot(self, v_ego, a_ego, rcv_time, can_packets):
     # Keep the legacy SCC/corner MyTrack processing intact. Bosch objects are

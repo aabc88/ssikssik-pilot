@@ -115,6 +115,8 @@ def main():
           bosch_replay_ns = max(bosch_replay_ns, ego.last_can_ns)
         context_ns = bosch_replay_ns if replay else ego.receive_ns
         _set_bosch_context(radar, bosch_context_sm, context_ns)
+      if ego.shared_scc and hasattr(radar, 'set_shared_scc'):
+        radar.set_shared_scc(ego.shared_scc)
       result = radar.update_carrot(ego.v_ego, ego.a_ego, ego.receive_ns * 1e-9, packets)
       processed += 1
       if now() - ego.receive_ns > MAX_INPUT_AGE_NS:
