@@ -7,6 +7,7 @@ import numpy as np
 from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
 
 FRAME_BUDGET = .050
+STOPPED_SPEED_MIN = float(np.float32(-.002))  # CarState.vEgo is a Float32 on the wire.
 
 
 def prepare(log):
@@ -18,34 +19,53 @@ def prepare(log):
     return False
 
 
-def eligible(mode, sm, main, extra, calibrated, now):
+def motion_speed(cs):
+  # Filter residue is not motion. Never accept reverse or nonzero wheel speed.
+  if (STOPPED_SPEED_MIN <= cs.vEgo < 0 and getattr(cs, 'standstill', False) and
+      getattr(cs, 'vEgoRaw', None) == 0 and str(getattr(cs, 'gearShifter', '')) == 'drive'):
+    return 0.
+  return cs.vEgo
+
+
+def valid_input(mode, sm, main, extra, calibrated, now):
   cs = sm['carState']
-  if (mode not in (1, 2) or cs.carrotCruise <= 0 or not calibrated or
-      cs.gasPressed or cs.brakePressed or cs.softHoldActive or
+  if (mode not in (1, 2) or not calibrated or str(getattr(cs, 'gearShifter', '')) != 'drive' or
       not sm.valid['liveCalibration'] or not sm.alive['liveCalibration'] or
       not all(sm.valid[k] and sm.alive[k] and 0 <= now - sm.recv_time[k] < .15 for k in ('carState', 'controlsState')) or
       not 0 <= now - main.timestamp_eof * 1e-9 < .15 or abs(main.timestamp_sof - extra.timestamp_sof) > 10_000_000 or
-      not math.isfinite(cs.vEgo) or cs.vEgo < 0 or not math.isfinite(sm['controlsState'].curvature)):
+      not math.isfinite(cs.vEgo) or motion_speed(cs) < 0 or not math.isfinite(sm['controlsState'].curvature)):
     return False
   return True
 
 
+def engaged(cs):
+  return cs.carrotCruise > 0 and not (cs.gasPressed or cs.brakePressed or cs.softHoldActive)
+
+
+def eligible(mode, sm, main, extra, calibrated, now):
+  return engaged(sm['carState']) and valid_input(mode, sm, main, extra, calibrated, now)
+
+
 def request(mode, sm, main, extra, calibrated, now):
-  if not eligible(mode, sm, main, extra, calibrated, now):
+  if not valid_input(mode, sm, main, extra, calibrated, now):
     return None
   from jetlink.parallax_wire import motion
   cs = sm['carState']
-  return motion(mode, cs.vEgo, sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
+  if not engaged(cs):
+    # Valid history only. A zeroed packet still resets the current stream.
+    mode = 0
+  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
 
 
 def sample(mode, sm, main, extra, calibrated, now, traffic_convention):
-  if not eligible(mode, sm, main, extra, calibrated, now):
+  if not valid_input(mode, sm, main, extra, calibrated, now):
     return None
   side = np.asarray(traffic_convention, dtype=float).reshape(-1).tolist()
   if side not in ([1., 0.], [0., 1.]):
     return None
   cs = sm['carState']
-  return (mode, float(cs.vEgo), float(sm['controlsState'].curvature),
+  # V3 evaluates the policy locally. None resets history, while mode 0 only advances it.
+  return (mode if engaged(cs) else 0, float(motion_speed(cs)), float(sm['controlsState'].curvature),
           int(bool(cs.leftBlinker)), int(bool(cs.rightBlinker)),
           int(main.frame_id), int(main.timestamp_eof), bool(side[1] > 0.5))
 

@@ -24,12 +24,14 @@ import {
   createTraverseLiveContentFactory,
   installTraverseLiveContentGlobal,
 } from "./contents/traverse_live/content.js";
+import { createMapboxContent, MAPBOX_CONTENT_ID } from "./contents/mapbox/content.js";
 import { TEMPORARY_TELEMETRY_SURFACES } from "../telemetry/temporary_surface_flags.js";
 
 export const NAVIGATION_CONTENT_ID = "navigation";
 export const DRIVE_CONTENT_FACTORY_IDS = Object.freeze([
   VISION_CONTENT_ID,
   NAVIGATION_CONTENT_ID,
+  MAPBOX_CONTENT_ID,
   DRIVE_INSIGHTS_CONTENT_ID,
   TRAVERSE_LIVE_CONTENT_ID,
 ]);
@@ -67,6 +69,9 @@ export function createDriveContentFactories(target = globalThis, options = {}) {
     [NAVIGATION_CONTENT_ID](context = {}) {
       const content = navigation(context);
       return content ? installSsikssikNaviContentGlobal(target, content) : null;
+    },
+    [MAPBOX_CONTENT_ID](context = {}) {
+      return createMapboxContent({ target, ...context });
     },
     [DRIVE_INSIGHTS_CONTENT_ID](context = {}) {
       if (!TEMPORARY_TELEMETRY_SURFACES.driveInsights) {

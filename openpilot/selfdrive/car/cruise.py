@@ -234,6 +234,7 @@ class VCruiseSsikssik:
     self._cruise_speed_min, self._cruise_speed_max = 5, 161
     self._gas_tap_unit = 10
     self._cruise_speed_unit_basic = 1
+    self._carrot_cruise_mode = 0
     self._cancel_button_mode = 0
     self._lfa_button_mode = 0
     self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
@@ -336,6 +337,7 @@ class VCruiseSsikssik:
       self._cruise_button_long_delay = self.params.get_int("CruiseButtonLongDelay")
       self._cruise_speed_unit_basic = self.params.get_int("CruiseSpeedUnitBasic")
       self._paddle_mode = self.params.get_int("PaddleMode")
+      self._carrot_cruise_mode = self.params.get_int("CarrotCruiseMode")
       self._cancel_button_mode = self.params.get_int("CancelButtonMode")
       self._lfa_button_mode = self.params.get_int("LfaButtonMode")
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
@@ -713,12 +715,14 @@ class VCruiseSsikssik:
         self._add_log(f"Cruise Cancel state RESET {button_type}")
         self._cruise_cancel_state = False
 
+    # Speed adjustment preserves an active selection independently of transient model availability.
+    keep_cruise = self.ssikssik_cruise_active and CC.enabled and self._carrot_cruise_mode in (1, 2)
     if not long_pressed:
       if button_type in (ButtonType.setCruise, ButtonType.resumeCruise):
         self._lat_enabled = True
         self._soft_hold_active = 0
         self._cruise_ready = False
-        self.ssikssik_cruise_active = False
+        self.ssikssik_cruise_active = keep_cruise
         self._pause_auto_speed_up = button_type == ButtonType.setCruise
         if button_type == ButtonType.setCruise:
           v_cruise_kph = self._current_speed_for_initial_resume()
@@ -734,7 +738,7 @@ class VCruiseSsikssik:
         self._pause_auto_speed_up = False
         if self._soft_hold_active > 0:
           self._soft_hold_active = 0
-        elif self.ssikssik_cruise_active:
+        elif self.ssikssik_cruise_active and (not keep_cruise or self._cruise_ready or CS.cruiseState.standstill):
           self._v_cruise_kph_at_brake = 0
         elif not CC.enabled and self._last_engaged_kph > 0:
           # RES+ engage returns to the set speed last used while engaged, not a road limit (11-05 user)
@@ -760,12 +764,11 @@ class VCruiseSsikssik:
           self._v_cruise_kph_at_brake = 0
           v_cruise_kph = button_kph
         self._cruise_speed_initialized = True
-        self.ssikssik_cruise_active = False
+        self.ssikssik_cruise_active = keep_cruise
 
       elif button_type == ButtonType.decelCruise:
         self._lat_enabled = True
         self._pause_auto_speed_up = True
-        #self.ssikssik_cruise_active = False
 
         if self._soft_hold_active > 0:
           self._cruise_control(-1, -1, "Cruise off,softhold mode (decelCruise)")
@@ -828,7 +831,7 @@ class VCruiseSsikssik:
 
     if remote == 'carrotCruise':
       # Same acceleration-limiting mode as LFA mode 2 / paddle mode 3.
-      # Repeated requests keep the mode on; RES/+ retains its existing exit path.
+      # Repeated requests keep the mode on. RES/+ exits in standard mode.
       self.ssikssik_cruise_active = True
     elif remote == 'paddleDecel':
       if self._paddle_highway:

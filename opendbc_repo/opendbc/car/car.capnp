@@ -347,6 +347,7 @@ struct CarState {
   stockFcaFaultConfirmed @160 :Bool; # persistent FCA failure or explicit AEB failure
   stockSccLeadUnavailable @161 :Bool; # sustained or repeated loss of SCC11 data
   stockSccLeadFrozen @162 :Bool; # fresh SCC11 frames with implausibly frozen object data
+  stockSccLeadInvalid @163 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
 
   struct VehicleNaviForkPreview {
     distance @0 :Float32; # metres to the nearest corroborated diverge, 0 when absent

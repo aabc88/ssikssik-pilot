@@ -48,6 +48,7 @@ def make_cruise_helper(button_kph, ssikssik_cruise_active, cruise_enabled,
   helper._v_cruise_kph_at_brake = cruise_speed_at_brake
   helper._cruise_speed_initialized = cruise_speed_initialized
   helper._gas_tap_unit = 10
+  helper._carrot_cruise_mode = 0
   helper._cruise_speed_min = 5
   helper._paddle_mode = 0
   helper.v_ego_kph_set = 70
@@ -1106,3 +1107,43 @@ def test_ev4_gas_tok_tags_moving_valid_resume_only(ev4, standstill, can_valid, v
   helper.desiredSpeed = 80.
   helper._update_cruise_state(cs, cc, 50.)
   assert helper._activate_cruise == expected
+
+
+@pytest.mark.parametrize("mode", [1, 2])
+@pytest.mark.parametrize("button,step,target", [
+  (ButtonType.accelCruise, 81, 81), (ButtonType.decelCruise, 79, 79),
+  (ButtonType.resumeCruise, 80, 95), (ButtonType.setCruise, 80, 70),
+])
+def test_parallax_speed_adjustment_keeps_ssikssik_cruise(mode, button, step, target):
+  helper, CS, CC = make_cruise_helper(step, True, True, cruise_speed_at_brake=95)
+  helper._carrot_cruise_mode = mode
+  helper._prepare_buttons = lambda *args: (step, button, False)
+  helper.is_metric = True
+  assert helper._update_cruise_buttons(CS, CC, 80) == target
+  assert helper.ssikssik_cruise_active
+  assert helper._v_cruise_kph_at_brake == 0
+
+
+@pytest.mark.parametrize("mode", [1, 2])
+@pytest.mark.parametrize("enabled,active,standstill,ready,expected", [
+  (False, True, False, False, 80), (True, False, False, False, 81), (True, True, True, False, 80), (True, True, False, True, 80),
+])
+def test_parallax_plus_does_not_engage_or_skip_standstill(mode, enabled, active, standstill, ready, expected):
+  helper, CS, CC = make_cruise_helper(81, active, enabled)
+  helper._carrot_cruise_mode = mode
+  helper._cruise_ready = ready
+  CS.cruiseState.standstill = standstill
+  assert helper._update_cruise_buttons(CS, CC, 80) == expected
+  assert helper.ssikssik_cruise_active == (active and enabled)
+
+
+@pytest.mark.parametrize("mode,active,expected", [(0, False, 83), (1, True, 84), (2, True, 84)])
+def test_parallax_button_uses_current_mode_and_basic_step(mode, active, expected):
+  helper, CS, CC = make_remote_helper("accelCruise", enabled=True)
+  helper.ssikssik_cruise_active = True
+  helper.frame = 0
+  values = {"CarrotCruiseMode": mode, "CruiseSpeedUnitBasic": 1, "CruiseButtonLongDelay": 40}
+  helper.params = SimpleNamespace(get_int=lambda name: values.get(name, 0), get_float=lambda name: 0., get_bool=lambda name: False)
+  helper.update_params(True)
+  assert helper._update_cruise_buttons(CS, CC, 83) == expected
+  assert helper.ssikssik_cruise_active == active

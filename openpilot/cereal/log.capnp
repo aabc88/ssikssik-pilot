@@ -178,6 +178,9 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     checkExitLane @141;
     checkRouteGuidance @142;
     jetlinkLost @143;
+    stockSccLeadFrozen @144;
+    stockSccLeadUnavailable @145;
+    stockFcaFault @146;
 
     soundsUnavailableDEPRECATED @47;
   }
