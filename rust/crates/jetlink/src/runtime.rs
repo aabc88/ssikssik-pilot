@@ -180,8 +180,9 @@ enum Peer {
 
 impl Peer {
     fn ssikssik(params: &openpilot_params::Params) -> Self {
-        // The manager alone promotes the pending slot. Hold the live id for
-        // this run, even if a different model is queued during inference.
+        // The manager alone promotes the pending slot; it is never read here.
+        // A model queued during inference waits for that promotion
+        // (`Runtime::follow_promotion`).
         if !params.get_bool(openpilot_ssikssik::USB).unwrap_or(false) {
             return Self::Off;
         }
@@ -202,6 +203,8 @@ impl Peer {
 
 pub struct Runtime {
     peer: Peer,
+    /// Re-read when a connected model differs from `peer`.
+    selection: Option<openpilot_params::Params>,
     work: Option<SyncSender<Work>>,
     results: Receiver<Result<Complete, Error>>,
     worker: Option<JoinHandle<()>>,
@@ -243,6 +246,7 @@ impl Runtime {
     pub fn for_ssikssik(path: &Path, params: &openpilot_params::Params) -> Result<Self, Error> {
         let mut runtime = Self::new(path)?;
         runtime.peer = Peer::ssikssik(params);
+        runtime.selection = Some(params.clone());
         Ok(runtime)
     }
     /// Construct before assigning the realtime frame thread's scheduler/affinity.
@@ -263,6 +267,7 @@ impl Runtime {
         let now = Instant::now();
         Ok(Self {
             peer: Peer::Legacy,
+            selection: None,
             work: Some(work_tx),
             results,
             worker: Some(worker),
@@ -371,6 +376,41 @@ impl Runtime {
         self.retry_at = Instant::now() + Duration::from_secs(5);
         // A cancelled worker is drained before any new work is submitted.
     }
+    /// A link serving the manager's promoted selection runs it. The manager
+    /// promotes a pending pick only while parked, and jetlinkd rejoins with
+    /// it only then. Without this the run held its startup model and refused
+    /// a model switched in P until the next ignition cycle. A model that is
+    /// still only pending stays refused, and the peer joins at the usual gate.
+    /// Only a stored selection naming this model counts: the startup fallback
+    /// for a missing or unknown one is never a promotion.
+    fn follow_promotion(&mut self, sha: &str) -> bool {
+        let Some(params) = &self.selection else {
+            return false;
+        };
+        if !matches!(self.peer, Peer::Selected(_)) {
+            return false;
+        }
+        let stored = params
+            .get(openpilot_ssikssik::ACTIVE)
+            .ok()
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+        if stored
+            .as_ref()
+            .and_then(|value| value.get("sha256"))
+            .and_then(serde_json::Value::as_str)
+            != Some(sha)
+        {
+            return false;
+        }
+        let promoted = Peer::ssikssik(params);
+        if !promoted.accepts(sha) {
+            return false;
+        }
+        eprintln!("Jetlink selection promoted to {sha}; following it");
+        self.peer = promoted;
+        true
+    }
     fn collect(&mut self, result: Result<Complete, Error>) -> Option<DrivingPrediction> {
         let was_connecting = self.connecting;
         self.pending = false;
@@ -381,7 +421,8 @@ impl Runtime {
         }
         match result {
             Ok(Complete::Connected(model)) => {
-                if !self.peer.accepts(&model.client.session.spec.sha256) {
+                let sha = &model.client.session.spec.sha256;
+                if !self.peer.accepts(sha) && !self.follow_promotion(sha) {
                     self.detail = "Jetlink model differs from active selection".into();
                     self.retry_at = Instant::now() + Duration::from_secs(5);
                     return None;
@@ -813,6 +854,151 @@ mod tests {
         let fallback = Peer::ssikssik(&params);
         assert!(fallback.accepts(openpilot_ssikssik::catalog::FAIRY_SHA));
         assert!(!fallback.accepts("invalid"));
+    }
+
+    /// A session as jetlinkd hands it over: the owner's hello names the model.
+    fn connected(spec: &str) -> Box<Model> {
+        let spec: serde_json::Value = serde_json::from_str(spec).unwrap();
+        let (mut owner, stream) = UnixStream::pair().unwrap();
+        let hello = thread::spawn(move || {
+            let deadline = Deadline::after(Duration::from_secs(2)).unwrap();
+            assert_eq!(crate::rpc::recv_packet(&mut owner, deadline).unwrap(), b"H");
+            let hello = crate::rpc::Hello {
+                ready: true,
+                generation: crate::rpc::encode_generation([7; 16]),
+                spec,
+                identity: contract::Identity::new(),
+                protocol: 3,
+                shared_input: false,
+                parallax: None,
+            };
+            let mut reply = vec![b'J'];
+            reply.extend(serde_json::to_vec(&hello).unwrap());
+            crate::rpc::send_packet(&mut owner, &reply, deadline).unwrap();
+        });
+        let client = ProxyClient::from_stream(stream).unwrap();
+        hello.join().unwrap();
+        let adapter = Adapter::for_spec(&client.session.spec).unwrap();
+        Box::new(Model {
+            client,
+            adapter,
+            warped: vec![0; contract::WARPED_BYTES],
+        })
+    }
+
+    #[test]
+    fn a_model_switched_in_park_runs_once_the_manager_promotes_it() {
+        use crate::jetson_pick::{LS2_L10B_SHA, T6W5_SHA};
+        use openpilot_ssikssik::{catalog::FAIRY_SHA, ACTIVE, NEXT, USB};
+        const LS2: &str = include_str!("../data/ls2nav.json");
+        // Selection only looks at the model id; the LS2 graph stands in for
+        // the other models' contracts.
+        let spec_as = |sha: &str| {
+            let mut spec = serde_json::from_str::<serde_json::Value>(LS2).unwrap();
+            spec["sha256"] = sha.into();
+            spec.to_string()
+        };
+        let root = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(root.path(), "d").unwrap();
+        let set = |key, sha: &str| {
+            params
+                .put(
+                    key,
+                    serde_json::json!({"sha256": sha}).to_string().as_bytes(),
+                )
+                .unwrap();
+        };
+        params.put_bool(USB, true).unwrap();
+        set(ACTIVE, T6W5_SHA);
+        let mut runtime = Runtime::for_ssikssik(&root.path().join("mock"), &params).unwrap();
+
+        // T6w5 drives, then its link drops when jetlinkd switches the Jetson.
+        assert!(runtime
+            .collect(Ok(Complete::Connected(connected(&spec_as(T6W5_SHA)))))
+            .is_none());
+        assert!(runtime.model.is_some());
+        runtime.status.validated = true;
+        runtime.probe_passed = true;
+        runtime.shadow_streak = WARM_JOIN_FRAMES;
+        runtime.controls.join_allowed = true;
+        runtime.status.decision = runtime
+            .transition
+            .update(true, runtime.controls, Outcome::Valid);
+        assert_eq!(runtime.status.decision.source, Source::Jetlink);
+        runtime.lost("Jetlink session closed");
+        // The cancelled in-flight frame is drained before the next connection.
+        assert!(runtime.collect(Err(Error::Closed)).is_none());
+        assert_eq!(runtime.status.decision.source, Source::Native);
+
+        // Picked while driving: only queued, so the link to it stays refused.
+        set(NEXT, LS2_L10B_SHA);
+        assert!(runtime
+            .collect(Ok(Complete::Connected(connected(LS2))))
+            .is_none());
+        assert!(runtime.model.is_none());
+        assert_eq!(
+            runtime.detail,
+            "Jetlink model differs from active selection"
+        );
+        assert!(!runtime.peer.accepts(LS2_L10B_SHA));
+
+        // The manager promoted it in P and jetlinkd rejoined with it. In the
+        // car (2026-12-19) the Jetson was ready on L10B while drivingd held T6w5.
+        set(ACTIVE, LS2_L10B_SHA);
+        assert!(runtime
+            .collect(Ok(Complete::Connected(connected(LS2))))
+            .is_none());
+        assert!(runtime.model.is_some());
+        assert!(runtime.detail.is_empty());
+        assert_eq!(runtime.selected_sha(), LS2_L10B_SHA);
+        assert!(runtime.navigation_model());
+        assert!(runtime.peer.accepts(LS2_L10B_SHA));
+        assert!(!runtime.peer.accepts(T6W5_SHA));
+        // Connecting is not joining: the new model qualifies from scratch
+        // while the internal model drives.
+        assert_eq!(runtime.status.decision.source, Source::Native);
+        assert!(!runtime.status.validated);
+        assert!(!runtime.probe_passed);
+        assert_eq!(runtime.shadow_streak, 0);
+
+        // A missing, corrupt or unknown selection falls back to FAIRY at
+        // startup, but that fallback is never followed as a promotion.
+        let fairy = spec_as(FAIRY_SHA);
+        for stored in [
+            None,
+            Some(&b"not json"[..]),
+            Some(&br#"{"sha256":"invalid"}"#[..]),
+        ] {
+            match stored {
+                Some(bytes) => params.put(ACTIVE, bytes).unwrap(),
+                None => params.remove(ACTIVE).unwrap(),
+            }
+            assert!(Peer::ssikssik(&params).accepts(FAIRY_SHA));
+            runtime.model = None;
+            assert!(runtime
+                .collect(Ok(Complete::Connected(connected(&fairy))))
+                .is_none());
+            assert!(runtime.model.is_none());
+            assert!(runtime.peer.accepts(LS2_L10B_SHA));
+        }
+
+        // Turning USB off is never followed into a model.
+        params.put_bool(USB, false).unwrap();
+        set(ACTIVE, T6W5_SHA);
+        assert!(runtime
+            .collect(Ok(Complete::Connected(connected(&spec_as(T6W5_SHA)))))
+            .is_none());
+        assert!(runtime.model.is_none());
+
+        // A runtime without the ssikssik selection keeps its pinned peer.
+        let mut pinned = Runtime::new(&root.path().join("mock")).unwrap();
+        pinned.peer = Peer::Selected(T6W5_SHA.to_owned());
+        params.put_bool(USB, true).unwrap();
+        set(ACTIVE, LS2_L10B_SHA);
+        assert!(pinned
+            .collect(Ok(Complete::Connected(connected(LS2))))
+            .is_none());
+        assert!(pinned.model.is_none());
     }
 
     #[test]
