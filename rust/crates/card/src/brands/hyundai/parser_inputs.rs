@@ -1,5 +1,9 @@
 use super::{config::CarConfig, flags as f, wire::Values, Error};
-use openpilot_can::{dbc::Dbc, parser::Parser, Packet};
+use openpilot_can::{
+    dbc::Dbc,
+    parser::{Decoded, Parser},
+    Frame, Packet,
+};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -216,8 +220,18 @@ impl Inputs {
     }
 
     pub fn update(&mut self, packets: &[Packet]) -> Result<(), Error> {
+        self.update_observed(packets, |_, _, _| {})
+    }
+
+    // Observe each physical bus once. Pedal and TBT are secondary parsers
+    // and may share a bus with PT/Alt.
+    pub(super) fn update_observed(
+        &mut self,
+        packets: &[Packet],
+        mut observe: impl FnMut(u64, &Frame, Option<Decoded<'_>>),
+    ) -> Result<(), Error> {
         self.diagnostics.seen((&self.pt, Channel::Pt), packets)?;
-        self.pt.update(packets)?;
+        self.pt.update_observed(packets, &mut observe)?;
         self.diagnostics.retain_warnings(&mut self.pt);
         if self.cam_ignore_counter() {
             for state in self.cam.states.values_mut() {
@@ -226,11 +240,11 @@ impl Inputs {
             }
         }
         self.diagnostics.seen((&self.cam, Channel::Cam), packets)?;
-        self.cam.update(packets)?;
+        self.cam.update_observed(packets, &mut observe)?;
         self.diagnostics.retain_warnings(&mut self.cam);
         if let Some(alt) = &mut self.alt {
             self.diagnostics.seen((alt, Channel::Alt), packets)?;
-            alt.update(packets)?;
+            alt.update_observed(packets, &mut observe)?;
             self.diagnostics.retain_warnings(alt);
         }
         if let Some(navi_tbt) = &mut self.navi_tbt {

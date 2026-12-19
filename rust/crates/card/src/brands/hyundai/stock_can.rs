@@ -1,22 +1,59 @@
-//! PE opt-in. Display CAN has separate, read-only parsers and cannot make primary CAN valid.
-use super::{bus::CanBus, parser_inputs::Inputs, Error};
-use openpilot_can::{parser::Parser, Packet};
+//! PE display-only data. Borrow approved primary decodes without registering
+//! optional IDs in the primary parser or changing CAN validity.
+use super::bus::CanBus;
+use openpilot_can::{dbc::Dbc, parser::Decoded, state::MessageState, Frame};
 use openpilot_cereal::car_capnp::car_state::{self, stock_display_icon::Kind};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 mod road;
 
 pub(super) struct Profile {
-    nav_bus: u8,
-    body: Parser,
-    icons: Parser,
+    bus: CanBus,
+    dbc: Arc<Dbc>,
+    fallback: BTreeMap<u32, MessageState>,
+    road: road::Burst,
+    light: Signals<2>,
+    brake: Signals<2>,
+    blink: Signals<4>,
+    geometry: Signals<9>,
+    hud: Signals<6>,
+    icons: Signals<18>,
     lane_counter: Option<u8>,
     lane_stamp: u64,
 }
 
-fn stamp(parser: &Parser, id: u32, now: u64, age: u64) -> Option<u64> {
-    let t = *parser.states.get(&id)?.timestamps.back()?;
-    (t > 0 && now.checked_sub(t)? <= age).then_some(t)
+// Bind signal names once. Only keep display fields, not whole frames or
+// per-signal histories. An older DBC may lack individual fields.
+struct Signals<const N: usize> {
+    indices: [Option<usize>; N],
+    values: [Option<f64>; N],
+    stamp: u64,
+}
+
+impl<const N: usize> Signals<N> {
+    fn new(dbc: &Dbc, address: u32, names: [&str; N]) -> Self {
+        let indices = names.map(|name| {
+            dbc.messages
+                .get(&address)?
+                .signals
+                .iter()
+                .position(|s| s.name == name)
+        });
+        Self {
+            indices,
+            values: [None; N],
+            stamp: 0,
+        }
+    }
+
+    fn save(&mut self, ts: u64, values: &[f64]) {
+        self.values = self.indices.map(|i| values.get(i?).copied());
+        self.stamp = ts;
+    }
+
+    fn fresh(&self, now: u64, age: u64) -> Option<u64> {
+        (self.stamp > 0 && now.checked_sub(self.stamp)? <= age).then_some(self.stamp)
+    }
 }
 
 fn kind(zone: usize, code: u8) -> Option<Kind> {
@@ -34,79 +71,180 @@ fn kind(zone: usize, code: u8) -> Option<Kind> {
     }
 }
 
-const ZONES: [(&str, &str, &str); 6] = [
-    ("FF_DETECT", "FF_DISTANCE", "FF_LATERAL"),
-    ("FF_DETECT_ALT", "FF_DISTANCE_ALT", "FF_LATERAL_ALT"),
-    ("LF_DETECT", "LF_DETECT_DISTANCE", "LF_DETECT_LATERAL"),
-    ("RF_DETECT", "RF_DETECT_DISTANCE", "RF_DETECT_LATERAL"),
-    ("LR_DETECT", "LR_DETECT_DISTANCE", "LR_DETECT_LATERAL"),
-    ("RR_DETECT", "RR_DETECT_DISTANCE", "RR_DETECT_LATERAL"),
-];
-
 impl Profile {
-    pub(super) fn new(inputs: &Inputs, bus: CanBus, now: u64) -> Result<Self, Error> {
-        let offset = bus.cam / 4 * 4;
-        let mut body = Parser::new(Arc::clone(&inputs.pt.dbc), offset, now);
-        let mut icons = Parser::new(Arc::clone(&inputs.pt.dbc), offset + 2, now);
-        for (p, ids) in [
-            (&mut body, &[0x1b5, 0x412, 0x413, 0x41c][..]),
-            (&mut icons, &[0x161, 0x162][..]),
-        ] {
-            for &id in ids {
-                if p.dbc.messages.contains_key(&id) {
-                    p.add_address(id, Some(f64::NAN), false, now)?;
-                }
-            }
-            p.set_enforce_size(true);
-        }
-        Ok(Self {
-            body,
-            icons,
-            nav_bus: bus.ecan,
+    pub(super) fn new(dbc: &Arc<Dbc>, bus: CanBus) -> Self {
+        Self {
+            bus,
+            dbc: Arc::clone(dbc),
+            fallback: BTreeMap::new(),
+            road: road::Burst::default(),
+            light: Signals::new(dbc, 0x41c, ["LIGHT_LEVEL", "IS_DARK"]),
+            brake: Signals::new(
+                dbc,
+                0x412,
+                ["DISPLAY_STOP_LAMP", "DISPLAY_STOP_LAMP_CONFIRM"],
+            ),
+            blink: Signals::new(
+                dbc,
+                0x413,
+                ["LEFT_LAMP", "LEFT_LAMP_ALT", "RIGHT_LAMP", "RIGHT_LAMP_ALT"],
+            ),
+            geometry: Signals::new(
+                dbc,
+                0x1b5,
+                [
+                    "COUNTER",
+                    "LEFT_QUAL",
+                    "LEFT_POSITION",
+                    "LEFT_HEADING",
+                    "LEFT_CURVATURE",
+                    "RIGHT_QUAL",
+                    "RIGHT_POSITION",
+                    "RIGHT_HEADING",
+                    "RIGHT_CURVATURE",
+                ],
+            ),
+            hud: Signals::new(
+                dbc,
+                0x161,
+                [
+                    "LANELINE_LEFT",
+                    "LANELINE_RIGHT",
+                    "LANELINE_LEFT_POSITION",
+                    "LANELINE_RIGHT_POSITION",
+                    "LANELINE_CURVATURE",
+                    "LANELINE_CURVATURE_DIRECTION",
+                ],
+            ),
+            icons: Signals::new(
+                dbc,
+                0x162,
+                [
+                    "FF_DETECT",
+                    "FF_DISTANCE",
+                    "FF_LATERAL",
+                    "FF_DETECT_ALT",
+                    "FF_DISTANCE_ALT",
+                    "FF_LATERAL_ALT",
+                    "LF_DETECT",
+                    "LF_DETECT_DISTANCE",
+                    "LF_DETECT_LATERAL",
+                    "RF_DETECT",
+                    "RF_DETECT_DISTANCE",
+                    "RF_DETECT_LATERAL",
+                    "LR_DETECT",
+                    "LR_DETECT_DISTANCE",
+                    "LR_DETECT_LATERAL",
+                    "RR_DETECT",
+                    "RR_DETECT_DISTANCE",
+                    "RR_DETECT_LATERAL",
+                ],
+            ),
             lane_counter: None,
             lane_stamp: 0,
-        })
+        }
     }
 
-    pub(super) fn update(&mut self, packets: &[Packet], now: u64, mut out: car_state::Builder<'_>) {
-        road::publish(self.nav_bus, packets, now, out.reborrow());
-        // These optional parsers must never invalidate the car state or gate primary CAN.
-        self.body.diagnostics.clear();
-        self.icons.diagnostics.clear();
-        if self.body.update(packets).is_ok() {
-            self.body_signals(now, out.reborrow());
+    pub(super) fn begin_cycle(&mut self) {
+        self.road.clear();
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        now: u64,
+        ts: u64,
+        frame: &Frame,
+        decoded: Option<Decoded<'_>>,
+    ) {
+        let bus = match frame.address {
+            0x161 | 0x162 => self.bus.cam,
+            0x1b5 | 0x412 | 0x413 | 0x41c => self.bus.cam / 4 * 4,
+            0x4b9 | 0x4ba | 0x4be | 0x4bf | 0x4dc => {
+                self.road.observe(self.bus.ecan, now, ts, frame, decoded);
+                return;
+            }
+            _ => return,
+        };
+        if frame.bus != bus {
+            return;
         }
-        if self.icons.update(packets).is_ok() {
-            self.camera_signals(now, out);
+        let Some(msg) = self.dbc.messages.get(&frame.address) else {
+            return;
+        };
+        if frame.data.len() != msg.size {
+            return;
         }
+        let values = if let Some(decoded) = decoded {
+            // These indices belong to this DBC. Never interpret overlay data
+            // against a differently ordered list of signals.
+            if !std::ptr::eq(decoded.message, msg) {
+                return;
+            }
+            // Drop startup-only counter and history buffers after handover.
+            self.fallback.remove(&frame.address);
+            decoded.values
+        } else {
+            // Optional messages and startup before monitor registration only.
+            // Rejected primary frames cannot enter this branch.
+            let state = self
+                .fallback
+                .entry(frame.address)
+                .or_insert_with(|| MessageState::new(msg, Some(f64::NAN), now));
+            for history in &mut state.all_values {
+                history.clear();
+            }
+            if !matches!(
+                state.parse(msg, (ts, &frame.data), &mut Vec::new()),
+                Ok(true)
+            ) {
+                return;
+            }
+            &state.values
+        };
+        match frame.address {
+            0x41c => self.light.save(ts, values),
+            0x412 => self.brake.save(ts, values),
+            0x413 => self.blink.save(ts, values),
+            0x1b5 => self.geometry.save(ts, values),
+            0x161 => self.hud.save(ts, values),
+            0x162 => self.icons.save(ts, values),
+            _ => unreachable!(),
+        }
+    }
+
+    pub(super) fn publish(&mut self, now: u64, mut out: car_state::Builder<'_>) {
+        self.road.publish(out.reborrow());
+        self.body_signals(now, out.reborrow());
+        self.camera_signals(now, out);
     }
 
     fn body_signals(&mut self, now: u64, mut out: car_state::Builder<'_>) {
-        let p = &self.body;
-        let sig = |msg, name| p.signal(msg, name).ok();
-        if stamp(p, 0x41c, now, 500_000_000).is_some() {
-            if let Some(level) =
-                sig("LIGHT_SENSOR", "LIGHT_LEVEL").filter(|v| (256.0..1023.).contains(v))
-            {
+        if self.light.fresh(now, 500_000_000).is_some() {
+            let [level, dark] = self.light.values;
+            if let Some(level) = level.filter(|v| (256.0..1023.).contains(v)) {
                 out.set_stock_ambient_level(level as u16);
-                out.set_stock_ambient_dark(sig("LIGHT_SENSOR", "IS_DARK") == Some(1.));
+                out.set_stock_ambient_dark(dark == Some(1.));
             }
         }
-        let blink = stamp(p, 0x413, now, 500_000_000).is_some();
-        let brake = stamp(p, 0x412, now, 500_000_000)
-            .and_then(|_| sig("BRAKE_LIGHT_412", "DISPLAY_STOP_LAMP"))
-            .filter(|v| Some(*v) == sig("BRAKE_LIGHT_412", "DISPLAY_STOP_LAMP_CONFIRM"));
+        let blink = self.blink.fresh(now, 500_000_000).is_some();
+        let [stop, confirm] = self.brake.values;
+        let brake = self
+            .brake
+            .fresh(now, 500_000_000)
+            .and(stop)
+            .filter(|v| Some(*v) == confirm);
         if blink || brake.is_some() {
+            let [left, left_alt, right, right_alt] = self.blink.values;
             let mut lamps = out.reborrow().init_rear_lamps();
-            let on = |n| blink && sig("BLINKERS", n) == Some(1.);
             lamps.set_available(true);
-            lamps.set_left_turn(on("LEFT_LAMP") || on("LEFT_LAMP_ALT"));
-            lamps.set_right_turn(on("RIGHT_LAMP") || on("RIGHT_LAMP_ALT"));
+            lamps.set_left_turn(blink && (left == Some(1.) || left_alt == Some(1.)));
+            lamps.set_right_turn(blink && (right == Some(1.) || right_alt == Some(1.)));
             lamps.set_brake(brake == Some(1.));
         }
-        if let Some(ts) = stamp(p, 0x1b5, now, 150_000_000) {
-            let lane = |n| sig("CCNC_0x1B5", n).unwrap_or(f64::NAN);
-            let counter = lane("COUNTER") as u8;
+        if let Some(ts) = self.geometry.fresh(now, 150_000_000) {
+            let [count, lq, lp, lh, lc, rq, rp, rh, rc] =
+                self.geometry.values.map(|v| v.unwrap_or(f64::NAN));
+            let counter = count as u8;
             if ts > self.lane_stamp && self.lane_counter != Some(counter) {
                 self.lane_counter = Some(counter);
                 self.lane_stamp = ts;
@@ -118,22 +256,9 @@ impl Profile {
             {
                 let mut g = out.reborrow().init_stock_lane_geometry();
                 g.set_received_mono_time(self.lane_stamp);
-                for left in [true, false] {
-                    let (quality, pos, heading, curve) = if left {
-                        (
-                            lane("LEFT_QUAL") as u8,
-                            lane("LEFT_POSITION"),
-                            lane("LEFT_HEADING"),
-                            lane("LEFT_CURVATURE"),
-                        )
-                    } else {
-                        (
-                            lane("RIGHT_QUAL") as u8,
-                            lane("RIGHT_POSITION"),
-                            lane("RIGHT_HEADING"),
-                            lane("RIGHT_CURVATURE"),
-                        )
-                    };
+                for (left, quality, pos, heading, curve) in
+                    [(true, lq as u8, lp, lh, lc), (false, rq as u8, rp, rh, rc)]
+                {
                     let valid = matches!(quality, 2 | 3)
                         && pos.abs() < 511. * 0.0039625
                         && if left { pos < 0. } else { pos > 0. };
@@ -168,16 +293,10 @@ impl Profile {
     }
 
     fn camera_signals(&self, now: u64, mut out: car_state::Builder<'_>) {
-        if let Some(ts) = stamp(&self.icons, 0x161, now, 150_000_000) {
-            let raw = |name| self.icons.signal("ADRV_0x161", name).ok().map(|v| v as u8);
-            if let [Some(left), Some(right), Some(lp), Some(rp), Some(curve), Some(direction)] = [
-                raw("LANELINE_LEFT"),
-                raw("LANELINE_RIGHT"),
-                raw("LANELINE_LEFT_POSITION"),
-                raw("LANELINE_RIGHT_POSITION"),
-                raw("LANELINE_CURVATURE"),
-                raw("LANELINE_CURVATURE_DIRECTION"),
-            ] {
+        if let Some(ts) = self.hud.fresh(now, 150_000_000) {
+            if let [Some(left), Some(right), Some(lp), Some(rp), Some(curve), Some(direction)] =
+                self.hud.values.map(|v| v.map(|x| x as u8))
+            {
                 let mut lanes = out.reborrow().init_stock_hud_lanes();
                 lanes.set_received_mono_time(ts);
                 lanes.set_left_code(left);
@@ -188,14 +307,13 @@ impl Profile {
                 lanes.set_curvature_direction(direction != 0);
             }
         }
-        if let Some(ts) = stamp(&self.icons, 0x162, now, 100_000_000) {
+        if let Some(ts) = self.icons.fresh(now, 100_000_000) {
             out.set_stock_display_icon_mono_time(ts);
             out.set_stock_display_icon_age_ms(((now - ts) / 1_000_000) as u16);
-            let signal = |n| self.icons.signal("CCNC_0x162", n).ok();
             let mut rows = [None; 6];
             let mut count = 0;
-            for (zone, (tag, x, y)) in ZONES.iter().enumerate() {
-                if let (Some(code), Some(dx), Some(dy)) = (signal(tag), signal(x), signal(y)) {
+            for (zone, fields) in self.icons.values.chunks_exact(3).enumerate() {
+                if let [Some(code), Some(dx), Some(dy)] = *fields {
                     if let Some(k) = kind(zone, code as u8) {
                         rows[count] = Some((zone, code, k, dx, dy));
                         count += 1;
@@ -220,6 +338,88 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use openpilot_can::{parser::Parser, Packet};
+
+    fn dbc() -> Arc<Dbc> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        Arc::new(Dbc::load(&path).unwrap())
+    }
+
+    #[test]
+    fn optional_lamps_handover_without_changing_primary_registration() {
+        let dbc = dbc();
+        let bus = CanBus::with_offset(4, true, 0);
+        let mut profile = Profile::new(&dbc, bus);
+        let mut parser = Parser::new(dbc, bus.acan, 0);
+        let packet = |ts, lamps| Packet {
+            mono_time: ts,
+            frames: vec![Frame {
+                address: 0x413,
+                bus: 4,
+                data: vec![0, 0, lamps, 0, 0, 0, 0, 0],
+            }],
+        };
+        let mut wrong = packet(1, 0x40);
+        wrong.frames[0].bus = bus.ecan;
+        profile.observe(1, 1, &wrong.frames[0], None);
+        assert!(profile.fallback.is_empty());
+
+        parser
+            .update_observed(&[packet(2, 0x10)], |ts, f, d| profile.observe(2, ts, f, d))
+            .unwrap();
+        assert!(!parser.states.contains_key(&0x413));
+        assert!(profile.fallback.contains_key(&0x413));
+        assert_eq!(profile.blink.values[0], Some(1.));
+
+        parser.add_address(0x413, None, false, 3).unwrap();
+        parser
+            .update_observed(&[packet(4, 0x40)], |ts, f, d| profile.observe(4, ts, f, d))
+            .unwrap();
+        assert!(profile.fallback.is_empty());
+        assert_eq!(profile.blink.values[0], Some(0.));
+        assert_eq!(profile.blink.values[2], Some(1.));
+        assert_eq!(profile.blink.fresh(500_000_004, 500_000_000), Some(4));
+        assert_eq!(profile.blink.fresh(500_000_005, 500_000_000), None);
+    }
+
+    #[test]
+    fn primary_navigation_keeps_order_scale_and_cycle_boundary() {
+        let dbc = dbc();
+        let mut profile = Profile::new(&dbc, CanBus::with_offset(0, false, 0));
+        let mut pt = Parser::new(dbc, 0, 0);
+        pt.add_address(0x4bf, Some(f64::NAN), false, 0).unwrap();
+        let packet = |ts, turn| Packet {
+            mono_time: ts,
+            frames: vec![Frame {
+                address: 0x4bf,
+                bus: 0,
+                data: vec![100, 0, 1, 169, 0, turn, 0, 0],
+            }],
+        };
+        profile.begin_cycle();
+        pt.update_observed(&[packet(10, 192), packet(11, 64)], |ts, f, d| {
+            assert!(d.is_some());
+            profile.observe(12, ts, f, d);
+        })
+        .unwrap();
+        let mut m = capnp::message::Builder::new_default();
+        let mut out = m.init_root::<car_state::Builder<'_>>();
+        profile.publish(12, out.reborrow());
+        let samples = out.into_reader().get_stock_navi_samples().unwrap();
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples.get(0).get_received_mono_time(), 10);
+        assert_eq!(samples.get(0).get_turn_angle_deg(), -90.);
+        assert_eq!(samples.get(1).get_received_mono_time(), 11);
+        assert_eq!(samples.get(1).get_turn_angle_deg(), 90.);
+
+        profile.begin_cycle();
+        let mut next = capnp::message::Builder::new_default();
+        let mut out = next.init_root::<car_state::Builder<'_>>();
+        profile.publish(13, out.reborrow());
+        assert!(!out.into_reader().has_stock_navi_samples());
+    }
 
     #[test]
     fn icon_association_is_zone_specific() {

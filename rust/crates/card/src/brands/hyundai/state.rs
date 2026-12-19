@@ -171,8 +171,9 @@ impl State {
         };
         let stock_can = if config.candidate == "KIA_K8_HEV_PE" {
             Some(Box::new(super::stock_can::Profile::new(
-                &inputs, config.bus, now_ns,
-            )?))
+                &inputs.pt.dbc,
+                config.bus,
+            )))
         } else {
             None
         };
@@ -248,7 +249,14 @@ impl State {
         packets: &[Packet],
         now: u64,
     ) -> Result<Builder<HeapAllocator>, Error> {
-        self.inputs.update(packets)?;
+        if let Some(profile) = &mut self.stock_can {
+            profile.begin_cycle();
+            self.inputs.update_observed(packets, |ts, frame, decoded| {
+                profile.observe(now, ts, frame, decoded);
+            })?;
+        } else {
+            self.inputs.update(packets)?;
+        }
         if let Some((parser, _)) = &mut self.gv80_radar {
             parser.update(packets)?;
         }
@@ -281,7 +289,7 @@ impl State {
         ret.set_can_valid(valid);
         ret.set_can_timeout(timeout);
         if let Some(profile) = &mut self.stock_can {
-            profile.update(packets, now, ret.reborrow());
+            profile.publish(now, ret.reborrow());
         }
         if super::vehicle_gps::supports_any(&self.inputs.pt.dbc) {
             let speed = f64::from(ret.reborrow_as_reader().get_v_ego_raw());

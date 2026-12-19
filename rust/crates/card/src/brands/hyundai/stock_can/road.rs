@@ -1,7 +1,7 @@
 //! Publish the individual horizon messages from this read cycle. No extrapolation,
 //! route selection or feedback into the planner, even for a path-8 warning.
 use super::super::navigation::{curve::CURVE_RADIUS_SCALE, EventType, Profile};
-use openpilot_can::Packet;
+use openpilot_can::{parser::Decoded, Frame};
 use openpilot_cereal::car_capnp::car_state;
 
 const MAX_BURST: usize = 64;
@@ -16,7 +16,7 @@ enum Detail {
         kind: u8,
         flags: u8,
         attrs: u8,
-        turn: i8,
+        turn: f32,
         lanes: u8,
     },
     Curve {
@@ -35,50 +35,87 @@ struct Sample {
 }
 
 impl Sample {
-    fn decode(stamp: u64, address: u32, bytes: &[u8]) -> Option<Self> {
-        let data: [u8; 8] = bytes.try_into().ok()?;
+    fn decode(stamp: u64, frame: &Frame, decoded: Option<Decoded<'_>>) -> Option<Self> {
+        let address = frame.address;
+        let data: [u8; 8] = frame.data.as_slice().try_into().ok()?;
         if data == [0xff; 8] || data == [0; 8] {
             return None;
         }
-        let bits = u64::from_le_bytes(data);
-        // SEGMENT, STUB and PROSHORT share the first 19 bits. PROLONG
-        // carries the path and offset in its second word instead.
-        let (path, offset, detail) = if address == 0x4be {
-            let p = Profile::decode_slot1(data)?;
-            (p.path, p.offset as u16, Detail::Warning(p))
-        } else {
-            let offset = (bits & 0x1fff) as u16;
-            let path = ((bits >> 13) & 63) as u8;
-            let detail = match (address, path) {
-                (0x4b9, _) => Detail::Segment {
-                    state: ((bits >> 22) & 3) as u8,
-                    attrs: data[4],
-                },
-                (0x4bf, _) => Detail::Branch {
-                    kind: data[3],
-                    flags: data[2] >> 5,
-                    attrs: data[4],
-                    turn: data[5] as i8,
-                    lanes: data[6],
-                },
-                // Both IDs use the same PROSHORT layout on the PE. Other
-                // kinds of short profiles (e.g. lane taper) are not bends.
-                (0x4ba, 8) | (0x4dc, 9) if (bits >> 53) & 31 == 1 => {
-                    let span = ((bits >> 23) & 1023) as u16 * 2;
-                    let code = ((bits >> 33) & 1023) as u16;
-                    let radius = (f32::from(code) - 511.) * CURVE_RADIUS_SCALE as f32;
-                    if offset > 2500
-                        || !(10..=500).contains(&span)
-                        || !(1..1023).contains(&code)
-                        || radius.abs() < 25.
-                    {
-                        return None;
+        // Use the physical values from this exact frame. Keep the wire
+        // layout for 0x4DC and installations missing an optional DBC field.
+        let signal = |name| decoded.and_then(|d| d.signal(name));
+        let field = |name, shift: u32, mask: u64| {
+            signal(name)
+                .map(|v| v as u64)
+                .unwrap_or_else(|| (u64::from_le_bytes(data) >> shift) & mask)
+        };
+        let (path, offset, detail) = match address {
+            0x4be => {
+                let p = if decoded.is_some() {
+                    Profile {
+                        value: field("PROLONG_VALUE", 0, 0xffff_ffff) as u32,
+                        offset: field("PROLONG_OFFSET", 32, 8191) as u32,
+                        counter: field("PROLONG_CYCLIC_COUNTER", 45, 3) as u32,
+                        update: field("PROLONG_UPDATE", 47, 1) as u32,
+                        path: field("PROLONG_PATH_INDEX", 48, 63) as u8,
+                        profile_type: field("PROLONG_PROFILE_TYPE", 54, 31) as u8,
                     }
-                    Detail::Curve { span, radius }
+                } else {
+                    Profile::decode_slot1(data)?
+                };
+                (p.path, p.offset as u16, Detail::Warning(p))
+            }
+            0x4b9 => {
+                // The segment DBC exposes the header as bytes, not named fields.
+                let header = field("BYTE_1", 0, 255)
+                    | (field("BYTE_2", 8, 255) << 8)
+                    | (field("BYTE_3", 16, 255) << 16);
+                let attrs =
+                    field("SEGMENT_FOW", 32, 15) | (field("SEGMENT_LANE_COUNT", 36, 15) << 4);
+                (
+                    ((header >> 13) & 63) as u8,
+                    (header & 8191) as u16,
+                    Detail::Segment {
+                        state: (header >> 22) as u8,
+                        attrs: attrs as u8,
+                    },
+                )
+            }
+            0x4bf => (
+                field("STUB_PATH_INDEX", 13, 63) as u8,
+                field("STUB_OFFSET", 0, 8191) as u16,
+                Detail::Branch {
+                    kind: field("STUB_BRANCH_TYPE", 24, 255) as u8,
+                    flags: field("STUB_SUB_PATH_FLAGS", 21, 7) as u8,
+                    attrs: field("STUB_ROAD_ATTR", 32, 255) as u8,
+                    // The DBC already applies the signed angle scale.
+                    turn: signal("STUB_TURN_ANGLE")
+                        .map(|v| v as f32)
+                        .unwrap_or_else(|| f32::from(data[5] as i8) * 1.40625),
+                    lanes: field("STUB_LANE_FOW", 48, 255) as u8,
+                },
+            ),
+            0x4ba | 0x4dc => {
+                let path = field("PROSHORT_PATH_INDEX", 13, 63) as u8;
+                if !matches!((address, path), (0x4ba, 8) | (0x4dc, 9))
+                    || field("PROSHORT_PROFILE_TYPE", 53, 31) != 1
+                {
+                    return None;
                 }
-                _ => return None,
-            };
-            (path, offset, detail)
+                let offset = field("PROSHORT_OFFSET", 0, 8191) as u16;
+                let span = field("PROSHORT_DISTANCE", 23, 1023) as u16 * 2;
+                let code = field("PROSHORT_VALUE_0", 33, 1023) as u16;
+                let radius = (f32::from(code) - 511.) * CURVE_RADIUS_SCALE as f32;
+                if offset > 2500
+                    || !(10..=500).contains(&span)
+                    || !(1..1023).contains(&code)
+                    || radius.abs() < 25.
+                {
+                    return None;
+                }
+                (path, offset, Detail::Curve { span, radius })
+            }
+            _ => return None,
         };
         if path == 63 || offset == 8191 {
             return None;
@@ -113,7 +150,7 @@ impl Sample {
                 out.set_branch_type(kind);
                 out.set_sub_path_flags(flags);
                 out.set_road_attr(attrs);
-                out.set_turn_angle_deg(f32::from(turn) * 1.40625);
+                out.set_turn_angle_deg(turn);
                 out.set_road_form(lanes & 15);
                 out.set_lane_count_raw(lanes >> 4);
             }
@@ -131,29 +168,41 @@ impl Sample {
     }
 }
 
-pub(super) fn publish(bus: u8, packets: &[Packet], now: u64, out: car_state::Builder<'_>) {
-    let mut samples = Vec::new();
-    'packets: for packet in packets {
-        let ts = packet.mono_time;
-        if ts == 0 || ts > now || now - ts > MAX_AGE_NS {
-            continue;
+#[derive(Default)]
+pub(super) struct Burst(Vec<Sample>);
+
+impl Burst {
+    pub(super) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(super) fn observe(
+        &mut self,
+        bus: u8,
+        now: u64,
+        ts: u64,
+        frame: &Frame,
+        decoded: Option<Decoded<'_>>,
+    ) {
+        if frame.bus != bus
+            || self.0.len() >= MAX_BURST
+            || ts == 0
+            || ts > now
+            || now - ts > MAX_AGE_NS
+        {
+            return;
         }
-        for frame in &packet.frames {
-            if frame.bus != bus || !matches!(frame.address, 0x4b9 | 0x4ba | 0x4be | 0x4bf | 0x4dc) {
-                continue;
-            }
-            if let Some(s) = Sample::decode(ts, frame.address, &frame.data) {
-                samples.push(s);
-                if samples.len() == MAX_BURST {
-                    break 'packets;
-                }
-            }
+        if let Some(sample) = Sample::decode(ts, frame, decoded) {
+            self.0.push(sample);
         }
     }
-    if !samples.is_empty() {
-        let mut list = out.init_stock_navi_samples(samples.len() as u32);
-        for (i, s) in samples.iter().enumerate() {
-            s.write(list.reborrow().get(i as u32));
+
+    pub(super) fn publish(&self, out: car_state::Builder<'_>) {
+        if !self.0.is_empty() {
+            let mut list = out.init_stock_navi_samples(self.0.len() as u32);
+            for (i, sample) in self.0.iter().enumerate() {
+                sample.write(list.reborrow().get(i as u32));
+            }
         }
     }
 }
@@ -161,7 +210,17 @@ pub(super) fn publish(bus: u8, packets: &[Packet], now: u64, out: car_state::Bui
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openpilot_can::Frame;
+    use openpilot_can::Packet;
+
+    fn publish(bus: u8, packets: &[Packet], now: u64, out: car_state::Builder<'_>) {
+        let mut samples = Burst::default();
+        for packet in packets {
+            for f in &packet.frames {
+                samples.observe(bus, now, packet.mono_time, f, None);
+            }
+        }
+        samples.publish(out);
+    }
 
     fn frame(address: u32, bits: u64) -> Frame {
         Frame {
