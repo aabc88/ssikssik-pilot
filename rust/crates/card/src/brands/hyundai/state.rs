@@ -41,6 +41,7 @@ pub struct State {
     pub inputs: Inputs,
     pub monitor: Monitor,
     pub navigation: Navigation,
+    stock_can: Option<Box<super::stock_can::Profile>>,
     pub vehicle_gps: super::vehicle_gps::VehicleGps,
     /// Optional GV80 ACAN `0x241..0x24F` / `0x279..0x287` corner-radar blindspot supplement.
     pub gv80_radar: Option<(
@@ -168,9 +169,17 @@ impl State {
         } else {
             None
         };
+        let stock_can = if config.candidate == "KIA_K8_HEV_PE" {
+            Some(Box::new(super::stock_can::Profile::new(
+                &inputs, config.bus, now_ns,
+            )?))
+        } else {
+            None
+        };
         Ok(Self {
             config,
             settings,
+            stock_can,
             inputs,
             monitor,
             navigation_config,
@@ -271,6 +280,9 @@ impl State {
         let [valid, timeout] = self.inputs.validity();
         ret.set_can_valid(valid);
         ret.set_can_timeout(timeout);
+        if let Some(profile) = &mut self.stock_can {
+            profile.update(packets, now, ret.reborrow());
+        }
         if super::vehicle_gps::supports_any(&self.inputs.pt.dbc) {
             let speed = f64::from(ret.reborrow_as_reader().get_v_ego_raw());
             let reverse = ret.reborrow_as_reader().get_gear_shifter()? == GearShifter::Reverse;
