@@ -32,6 +32,9 @@ pub const N16_BYTES: u64 = 814_591_107;
 pub const N16_T6W5_BYTES: u64 = 817_151_022;
 
 pub const N16_SHAS: [&str; 4] = [N16_SHA, N16_KR5_SHA, N16_KR8_SHA, N16_T6W5_SHA];
+pub const LS2_A0_SHA: &str = openpilot_jetlink::jetson_pick::LS2_A0_SHA;
+pub const LS2_L10B_SHA: &str = openpilot_jetlink::jetson_pick::LS2_L10B_SHA;
+pub const LS2_BYTES: u64 = openpilot_jetlink::jetson_pick::LS2_BYTES;
 
 pub const CATALOG_LIMIT: usize = 256 * 1024;
 const MAX_CATALOG_ROWS: usize = 512;
@@ -95,6 +98,13 @@ const BUILTIN_GROUPS: &[(&str, &[BuiltinRow])] = &[
             (N16_KR5_SHA, "N16 KR v5", N16_BYTES),
             (N16_KR8_SHA, "N16 KR v8", N16_BYTES),
             (N16_T6W5_SHA, "N16 KR T6w5 (v9)", N16_T6W5_BYTES),
+        ],
+    ),
+    (
+        "LS2 Nav",
+        &[
+            (LS2_A0_SHA, "LS2 Nav v2 A0", LS2_BYTES),
+            (LS2_L10B_SHA, "LS2 Nav L10B", LS2_BYTES),
         ],
     ),
     (
@@ -266,6 +276,11 @@ const BUILTIN_GROUPS: &[(&str, &[BuiltinRow])] = &[
 
 pub fn is_n16(sha: &str) -> bool {
     N16_SHAS.contains(&sha)
+}
+
+/// Graphs that take the route map and so need the ssikssik N16 Jetson server.
+pub fn needs_n16_server(sha: &str) -> bool {
+    is_n16(sha) || openpilot_jetlink::jetson_pick::LS2_SHAS.contains(&sha)
 }
 
 pub fn is_valid_sha256(sha: &str) -> bool {
@@ -632,7 +647,7 @@ pub fn model_detail(sha: &str, size: u64, current_sha: &str, group: &str) -> Str
     } else {
         format!("{} MB", size / 1_000_000)
     };
-    if is_n16(sha) {
+    if needs_n16_server(sha) {
         detail.push_str(" · N16 server");
     } else if matches!(group, "Archive" | "Exports") {
         detail.push_str(" · test");

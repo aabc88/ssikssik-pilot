@@ -31,8 +31,8 @@ from typing import NamedTuple
 import numpy as np
 
 from jetlink import protocol as P
-from jetlink.spec import (CHUNK, DEFAULT_FRAME_SKIP, N16_BYTES, N16_SHAS, N16_T6W5_BYTES, N16_T6W5_SHA,
-                          PARALLAX_BYTES, PARALLAX_OUTPUTS, PARALLAX_SHA, ModelSpec)
+from jetlink.spec import (CHUNK, DEFAULT_FRAME_SKIP, LS2_BYTES, LS2_OUTPUTS, LS2_SHAS, N16_BYTES, N16_SHAS, N16_T6W5_BYTES,
+                          N16_T6W5_SHA, NAV_SHAS, PARALLAX_BYTES, PARALLAX_OUTPUTS, PARALLAX_SHA, ModelSpec)
 from jetlink.transport.base import LinkError, LinkTimeout, Message, Transport
 
 
@@ -357,7 +357,7 @@ class JetlinkClient:
     `progress(stage, frac, msg)` has stage in
     download/upload/patch/parse/build/load. `should_stop` is polled during long waits.
     """
-    if sha256 in N16_SHAS and not self.n16:
+    if sha256 in NAV_SHAS and not self.n16:
       raise LinkError("N16 requires the ssikssik Jetlink server")
     self._last_map = None
     self._force_hidden = False
@@ -402,6 +402,14 @@ class JetlinkClient:
               and (not t6w5 or spec.output_slices.get('noo_aux') == slice(18580, 18597))
               and spec.nbytes == (N16_T6W5_BYTES if t6w5 else N16_BYTES)):
         raise LinkError("wrong N16 layout")
+    elif sha256 in LS2_SHAS:
+      # No map/navigation state queues; 2 pad floats, then 17 auxiliary values.
+      if not (spec.stateful and spec.input_shapes.get('nav_map') == (1, 1, 256, 256)
+              and spec.input_shapes.get('navigation') == (1, 47) and spec.output_shapes.get('outputs') == (1, LS2_OUTPUTS)
+              and spec.output_slices.get('hidden_state') == slice(2066, 18450)
+              and spec.output_slices.get('noo_aux') == slice(18452, LS2_OUTPUTS)
+              and spec.nbytes == LS2_BYTES):
+        raise LinkError("wrong LS2 layout")
     elif sha256 == PARALLAX_SHA:
       if not (spec.stateful and spec.output_shapes.get('outputs') == (1, PARALLAX_OUTPUTS)
               and spec.output_slices.get('hidden_state') == slice(2066, 18450)
@@ -536,7 +544,7 @@ class JetlinkClient:
              | (P.Flag.WANT_HIDDEN if (self.want_hidden or self._force_hidden) else 0))
     include_map = False
     if nav_map is not None:
-      if not self.n16 or self.spec.sha256 not in N16_SHAS or not isinstance(nav_map, bytes) or len(nav_map) != 65536:
+      if not self.n16 or self.spec.sha256 not in NAV_SHAS or not isinstance(nav_map, bytes) or len(nav_map) != 65536:
         raise LinkError("invalid route map or server")
       include_map = reset or self.t.datagrams or nav_map != self._last_map
       flags |= P.Flag.NAV_MAP if include_map else P.Flag.REUSE_MAP

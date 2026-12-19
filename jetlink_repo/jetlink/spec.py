@@ -53,6 +53,16 @@ N16_T6W5_SHA = '2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a
 N16_T6W5_BYTES = 817151022
 N16_SHAS = frozenset((N16_SHA, N16_KR5_SHA, N16_KR8_SHA, N16_T6W5_SHA))
 N16_BYTES = 814591107
+# Light Speed 2 navigation exports from Jetlink carrot .94. They take the N16 map
+# and maneuver inputs on the same server, without its map/navigation state queues.
+# hidden_state 2066:18450, pad 18450:18452, then the same 17 noo_aux values as T6w5.
+LS2_A0_SHA = '27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7'
+LS2_L10B_SHA = '5f6ce9e2e401edb76171957b3f5d424a3590dc481b49653a327532c8f418f117'
+LS2_BYTES = 793583033
+LS2_OUTPUTS = 18469
+LS2_SHAS = frozenset((LS2_A0_SHA, LS2_L10B_SHA))
+# Every graph that takes nav_map + navigation and needs the ssikssik N16 server.
+NAV_SHAS = N16_SHAS | LS2_SHAS
 PARALLAX_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 PARALLAX_BYTES = 766236295
 PARALLAX_OUTPUTS = 22040
@@ -133,7 +143,7 @@ class ModelSpec:
     scalars = {'traffic_convention': tuple(self.input_shapes['traffic_convention']),
                'action_t': tuple(self.input_shapes['action_t'])}
     if self.stateful:
-      if self.sha256 in N16_SHAS:
+      if self.sha256 in NAV_SHAS:
         scalars['navigation'] = (1, 47)
       # the pulse is the graph's own input
       return {'desire': (math.prod(self.input_shapes['desire']),), **scalars}

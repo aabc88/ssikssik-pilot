@@ -15,7 +15,8 @@ def editable():
 class JetlinkModelPage(NavScroller):
   def __init__(self, settings, group: str | None = None):
     super().__init__()
-    from openpilot.jetlink_models import N16_SHAS, base_sha, lookup, model_groups, selected_sha
+    from jetlink.spec import NAV_SHAS
+    from openpilot.jetlink_models import base_sha, lookup, model_groups, selected_sha
     groups = model_groups()
     self._settings = settings
     current = selected_sha(ui_state.params)
@@ -30,7 +31,7 @@ class JetlinkModelPage(NavScroller):
     else:
       for sha, (name, size, _) in groups.get(group, {}).items():
         detail = "selected" if sha == base_current else f"{size // 1_000_000} MB"
-        if sha in N16_SHAS:
+        if sha in NAV_SHAS:
           detail += " · N16 server"
         elif group in ("Archive", "Exports"):
           detail += " · test"

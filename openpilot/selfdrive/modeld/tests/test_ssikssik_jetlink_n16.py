@@ -20,7 +20,7 @@ from jetlink.openpilot.parts import Parts
 from jetlink.openpilot.provision import ProvisioningRun
 from jetlink.registry.index import RegistryError, VerifyError
 from jetlink.registry.lfs import Pointer
-from jetlink.spec import N16_KR5_SHA, N16_KR8_SHA, N16_SHAS, N16_T6W5_SHA, ModelSpec
+from jetlink.spec import LS2_A0_SHA, LS2_L10B_SHA, LS2_SHAS, N16_KR5_SHA, N16_KR8_SHA, N16_SHAS, N16_T6W5_SHA, ModelSpec
 from jetlink.transport.base import LinkError, LinkTimeout
 from openpilot import jetlink_adapter as bridge
 from openpilot.common.params import ParamKeyFlag, Params
@@ -135,11 +135,12 @@ class TestPicker(unittest.TestCase):
 
   def test_catalog_has_distinct_choices_and_cache_files(self):
     keys = [sha for group in MODEL_GROUPS.values() for sha in group]
-    self.assertEqual(len(keys), 41)
+    self.assertEqual(len(keys), 43)
     self.assertEqual(list(MODELS), keys)
     self.assertEqual(len({sha[:16] for sha in keys}), len(keys))
     self.assertEqual(len({name for name, _, _ in MODELS.values()}), len(keys))
     self.assertEqual(set(MODEL_GROUPS["N16"]), N16_SHAS)
+    self.assertEqual(set(MODEL_GROUPS["LS2 Nav"]), LS2_SHAS)
     self.assertNotIn(BEHAVIOR_SOURCE, MODELS)
     exports = [url for _, _, url in MODELS.values() if url]
     self.assertEqual(len(exports), len(set(exports)))
@@ -220,6 +221,14 @@ class TestPicker(unittest.TestCase):
         self.assertEqual((pointer.oid, pointer.size, dest), (sha, 817151022 if sha == N16_T6W5_SHA else 814591107, path))
         urls.add(url)
     self.assertEqual((len(paths), len(urls)), (4, 4))
+
+  def test_ls2_exports_download_on_comma_for_usb_transfer(self):
+    for sha, share in ((LS2_A0_SHA, "4548806a63b5447f9674e6365772b5b2"), (LS2_L10B_SHA, "bee3c7ad1c6a4db595ee257c8c4dadcb")):
+      with self.subTest(sha=sha):
+        self.params.put(bridge.MODEL_KEY, {"sha256": sha})
+        model = self.parts.models.selected_model()
+        self.assertEqual((model["oid"], model["size"], model["server_fetch"]), (sha, 793583033, False))
+        self.assertIn(f"ssid={share}&fid={share}", MODELS[sha][2])
 
   def test_server_only_fetches_public_engine_hashes(self):
     for sha in (BEHAVIOR, FAIRY):
@@ -359,6 +368,32 @@ class TestFrames(unittest.TestCase):
                 replace(spec, output_slices={}), replace(spec, sha256=N16_KR8_SHA, nbytes=self.spec.nbytes)):
       with self.assertRaisesRegex(LinkError, "wrong N16 layout"):
         ensure(bad)
+
+  def test_ls2_requires_its_own_layout_and_comma_upload(self):
+    self.c.n16 = True
+    # The ONNX metadata of both carrot .94 exports: N16 inputs without its map and
+    # navigation state queues, 18469 outputs with 2 pad floats and 17 noo_aux values.
+    states = {k: v for k, v in self.spec.input_shapes.items() if k not in ("state_map_features_q", "state_navigation_features_q")}
+    for sha in (LS2_A0_SHA, LS2_L10B_SHA):
+      with self.subTest(sha=sha):
+        spec = replace(self.spec, sha256=sha, nbytes=793583033, input_shapes=states, output_shapes={"outputs": (1, 18469)},
+                       output_slices={"hidden_state": slice(2066, 18450), "pad": slice(18450, 18452), "noo_aux": slice(18452, 18469)})
+        def ensure(candidate):
+          reply = json.dumps({"state": "ready", "spec": candidate.to_dict()}).encode()
+          with patch.object(self.c, "_expect", return_value=SimpleNamespace(payload=reply)):
+            return self.c.ensure_engine(candidate.sha256, candidate.nbytes)
+        ready = ensure(spec)
+        self.assertEqual((ready.packed_nelem, ready.reply_nelem), (59, 2085))
+        self.c.infer_begin(self.image, self.floats, nav_map=self.map)
+        self.assertEqual(P.unpack_infer_req(self.tx.send.call_args.args[2][0])[1] & 48, 16)
+        for bad in (replace(spec, nbytes=self.spec.nbytes), replace(spec, output_shapes=self.spec.output_shapes),
+                    replace(spec, output_slices={"hidden_state": slice(2066, 18450)})):
+          with self.assertRaisesRegex(LinkError, "wrong LS2 layout"):
+            ensure(bad)
+    self.c.n16 = False
+    for sha in LS2_SHAS:
+      with self.assertRaisesRegex(LinkError, "N16 requires"):
+        self.c.ensure_engine(sha, 793583033)
 
   def test_malformed_korean_export_is_refused(self):
     self.c.n16 = True
