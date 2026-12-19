@@ -350,15 +350,15 @@ struct CarState {
   stockSccLeadInvalid @163 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
 
   # Optional, read-only observations. Missing or expired data has no presence/timestamp.
-  stockHudLanes @163 :StockHudLanes;
-  stockDisplayIcons @164 :List(StockDisplayIcon);
-  stockDisplayIconMonoTime @165 :UInt64;
-  stockDisplayIconAgeMs @166 :UInt16;
-  stockLaneGeometry @167 :StockLaneGeometry;
-  rearLamps @168 :RearLamps;
-  stockAmbientLevel @169 :UInt16;
-  stockAmbientDark @170 :Bool;
-  stockNaviSamples @171 :List(StockNaviSample); # new samples this cycle, never a maneuver request
+  stockHudLanes @164 :StockHudLanes;
+  stockDisplayIcons @165 :List(StockDisplayIcon);
+  stockDisplayIconMonoTime @166 :UInt64;
+  stockDisplayIconAgeMs @167 :UInt16;
+  stockLaneGeometry @168 :StockLaneGeometry;
+  rearLamps @169 :RearLamps;
+  stockAmbientLevel @170 :UInt16;
+  stockAmbientDark @171 :Bool;
+  stockNaviSamples @172 :List(StockNaviSample); # new samples this cycle, never a maneuver request
 
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;
