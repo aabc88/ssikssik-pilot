@@ -2417,6 +2417,25 @@
       }
     },
     {
+      "candidate": "KIA_K8_HEV_PE",
+      "brand": "hyundai",
+      "mass": 1630,
+      "wheelbase": 2.895,
+      "steer_ratio": 13.27,
+      "center_front_ratio": 0.5,
+      "min_enable_speed": -1.0,
+      "min_steer_speed": 0.0,
+      "tire_stiffness_factor": 1.0,
+      "flags": 8192,
+      "dbc_pt": "hyundai_canfd_generated",
+      "dbc_radar": "hyundai_canfd_radar_generated",
+      "torque": {
+        "LAT_ACCEL_FACTOR": 2.5,
+        "MAX_LAT_ACCEL_MEASURED": 2.5,
+        "FRICTION": 0.1
+      }
+    },
+    {
       "candidate": "KIA_NIRO_EV",
       "brand": "hyundai",
       "mass": 1607.076456,
