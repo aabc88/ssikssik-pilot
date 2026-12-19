@@ -140,12 +140,13 @@ impl Catalog {
         {
             return Ok(epoch);
         }
-        let epoch = source_video_end_epoch(
+        let (epoch, complete) = selectors::source_time(
             &self
                 .root
                 .join(paths::value_path(&Value::Text(points.clone()))?),
-        );
-        if epoch > 0 {
+        )
+        .unwrap_or_default();
+        if complete {
             self.end_epochs
                 .lock()
                 .map_err(|_| Error::Source("dashcam epoch lock poisoned".into()))?
@@ -153,11 +154,11 @@ impl Catalog {
         }
         Ok(epoch)
     }
-    pub fn compute_segment_times(
+    pub(super) fn timed_segments<'a>(
         &self,
-        segments: &[Value],
+        segments: &'a [Value],
         seed: &Value,
-    ) -> Result<Value, Failure> {
+    ) -> Result<Vec<(&'a Value, i64, i64)>, Failure> {
         let mut times = Vec::new();
         let mut previous_index: Option<BigInt> = None;
         let mut previous_end = 0;
@@ -177,7 +178,7 @@ impl Catalog {
                 continue;
             }
             let contiguous = previous_end > 0
-                && end >= previous_end
+                && (1..=60).contains(&(end - previous_end))
                 && previous_index
                     .as_ref()
                     .is_some_and(|previous| index == previous + 1);
@@ -187,6 +188,19 @@ impl Catalog {
                 end.saturating_sub(60)
             }
             .clamp(0, end);
+            times.push((name, start, end));
+            previous_index = Some(index);
+            previous_end = end;
+        }
+        Ok(times)
+    }
+    pub fn compute_segment_times(
+        &self,
+        segments: &[Value],
+        seed: &Value,
+    ) -> Result<Value, Failure> {
+        let mut times = Vec::new();
+        for (name, start, end) in self.timed_segments(segments, seed)? {
             let Value::Text(key) = name else {
                 return Err(Error::Source("unhashable segment name".into()).into());
             };
@@ -198,28 +212,23 @@ impl Catalog {
                     ("endEpoch", Value::integer(end)),
                 ]),
             );
-            previous_index = Some(index);
-            previous_end = end;
         }
         Ok(Value::Object(times))
     }
     pub fn route_time_bounds(&self, segments: &[Value]) -> Result<(i64, i64), Failure> {
-        let Some(first) = segments.first() else {
-            return Ok((0, 0));
-        };
-        let first_end = self.end_epoch(first)?;
-        let last_end = if segments.last() == Some(first) {
-            first_end
-        } else {
-            self.end_epoch(&segments[segments.len() - 1])?
-        };
-        Ok((
+        for first in segments {
+            let first_end = self.end_epoch(first)?;
             if first_end > 0 {
-                first_end.saturating_sub(60).max(0)
-            } else {
-                0
-            },
-            last_end.max(0),
-        ))
+                let start = (first_end - 60).max(0);
+                for last in segments.iter().rev() {
+                    let end = self.end_epoch(last)?;
+                    if end > 0 {
+                        return Ok((start, end));
+                    }
+                }
+                return Ok((start, first_end));
+            }
+        }
+        Ok((0, 0))
     }
 }

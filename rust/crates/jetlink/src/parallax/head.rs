@@ -1,15 +1,20 @@
-//! Port of `openpilot/selfdrive/modeld/parallax/heads/head.py` (Personal v3.5, seed 11).
+//! Port of `openpilot/selfdrive/modeld/parallax/heads/head.py` (Personal v3.9, seed 43).
 use super::npz::{load_npz, NpyArray, NpyData};
 use std::{collections::HashMap, sync::OnceLock};
 
 pub const WEIGHTS_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
-pub const WEIGHTS_SHA256: &str =
-    "4a7925cb1f4925a976c864e0732889f4c92d394e34855d60a9c524cf20dfbdd1";
-pub const SIGNATURE: &str = "5e7887fa704608950516f2cfb870e329c01344d7d3dd578ab324b58684176d00";
+pub const WEIGHTS_SHA256: &str = "5dd532e086f768729ef13bec64e483c72a3287d0cc63330abe5b1b43bfea7ea7";
+pub const SIGNATURE: &str = "8f285332a4fcce5e9e910ea1dc740033ec5bd7042dea9394522c755192f639ae";
 pub const EXPECTED_STEP: i32 = 950;
-pub const EXPECTED_SEED: i32 = 11;
+pub const EXPECTED_SEED: i32 = 43;
 pub const EXPECTED_SCALE: [f32; 6] = [1.0, 5.0, 1.0, 2.0, 2.0, 10.0];
+
+const MOTION_DIM: usize = 96;
+const FEATURES: usize = MOTION_DIM + 16;
+const BRANCH_DIM: usize = 128;
+const QUERY_DIM: usize = 64;
+pub type Plan = [[f32; 6]; 8];
 
 pub struct Linear {
     pub out_dim: usize,
@@ -88,12 +93,12 @@ pub struct OccWeights {
     pub std: [f32; 4],
     pub center: [f32; 512],
     pub scale: [f32; 512],
-    pub w1: Vec<f32>,       // [512, 24]
+    pub w1: Vec<f32>, // [512, 24]
     pub b1: [f32; 24],
     pub position: Vec<f32>, // [32, 24]
     pub w2: Vec<f32>,       // [24, 11]
     pub b2: [f32; 11],
-    pub bias: Vec<f32>,     // [32, 9]
+    pub bias: Vec<f32>, // [32, 9]
     pub bins: [f32; 9],
 }
 
@@ -124,6 +129,12 @@ pub struct Weights {
     pub path: Linear,
     pub look: Linear,
     pub mix_1: Linear,
+    pub plan_norm: LayerNorm,
+    pub plan_hidden: Linear,
+    pub plan_out: Linear,
+    pub plan_horizons: [f32; 8],
+    pub plan_mean: [f32; 40],
+    pub plan_std: [f32; 40],
     pub occ: OccWeights,
 }
 
@@ -177,11 +188,7 @@ fn take_linear(
     })
 }
 
-fn take_norm(
-    map: &HashMap<String, NpyArray>,
-    name: &str,
-    dim: usize,
-) -> Result<LayerNorm, String> {
+fn take_norm(map: &HashMap<String, NpyArray>, name: &str, dim: usize) -> Result<LayerNorm, String> {
     Ok(LayerNorm {
         dim,
         weight: take_f32(map, &format!("{name}.weight"), &[1, dim])?,
@@ -250,31 +257,37 @@ pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
 
     Ok(Weights {
         scale,
-        motion: take_recent(&map, "motion", 40, 48, 3)?,
+        motion: take_recent(&map, "motion", 40, MOTION_DIM, 3)?,
         signal: take_recent(&map, "signal", 5, 16, 2)?,
-        summary_1: take_linear(&map, "summary.1", 48, 64, false)?,
-        request_0: take_norm(&map, "request.0", 64)?,
-        request_1: take_linear(&map, "request.1", 16, 64, true)?,
+        summary_1: take_linear(&map, "summary.1", MOTION_DIM, 64, false)?,
+        request_0: take_norm(&map, "request.0", FEATURES)?,
+        request_1: take_linear(&map, "request.1", 16, FEATURES, true)?,
         content: take_linear(&map, "content", 1024, 16, false)?,
         position: take_linear(&map, "position", 64, 16, true)?,
         spatial_1: take_linear(&map, "spatial.1", 16, 512, false)?,
-        gridout: take_linear(&map, "gridout", 48, 32, false)?,
+        gridout: take_linear(&map, "gridout", MOTION_DIM, 32, false)?,
         memoryk: take_linear(&map, "memoryk", 16, 72, true)?,
         memoryv: take_linear(&map, "memoryv", 24, 72, true)?,
-        memoryout: take_linear(&map, "memoryout", 48, 24, false)?,
-        intent_0: take_linear(&map, "intent.0", 32, 64, true)?,
-        intent_2: take_linear(&map, "intent.2", 16, 32, true)?,
-        branch_0_0: take_linear(&map, "branch.0.0", 64, 64, true)?,
-        branch_0_2: take_linear(&map, "branch.0.2", 48, 64, true)?,
-        branch_1_0: take_linear(&map, "branch.1.0", 64, 64, true)?,
-        branch_1_2: take_linear(&map, "branch.1.2", 48, 64, true)?,
-        read_0: take_linear(&map, "read.0", 3, 48, true)?,
-        read_1: take_linear(&map, "read.1", 3, 48, true)?,
-        query_0: take_norm(&map, "query.0", 64)?,
-        query_1: take_linear(&map, "query.1", 32, 64, true)?,
-        path: take_linear(&map, "path", 32, 6, false)?,
-        look: take_linear(&map, "look", 72, 32, true)?,
-        mix_1: take_linear(&map, "mix.1", 48, 72, false)?,
+        memoryout: take_linear(&map, "memoryout", MOTION_DIM, 24, false)?,
+        intent_0: take_linear(&map, "intent.0", 64, FEATURES, true)?,
+        intent_2: take_linear(&map, "intent.2", 16, 64, true)?,
+        branch_0_0: take_linear(&map, "branch.0.0", BRANCH_DIM, FEATURES, true)?,
+        branch_0_2: take_linear(&map, "branch.0.2", MOTION_DIM, BRANCH_DIM, true)?,
+        branch_1_0: take_linear(&map, "branch.1.0", BRANCH_DIM, FEATURES, true)?,
+        branch_1_2: take_linear(&map, "branch.1.2", MOTION_DIM, BRANCH_DIM, true)?,
+        read_0: take_linear(&map, "read.0", 3, MOTION_DIM, true)?,
+        read_1: take_linear(&map, "read.1", 3, MOTION_DIM, true)?,
+        query_0: take_norm(&map, "query.0", FEATURES)?,
+        query_1: take_linear(&map, "query.1", QUERY_DIM, FEATURES, true)?,
+        path: take_linear(&map, "path", QUERY_DIM, 6, false)?,
+        look: take_linear(&map, "look", 72, QUERY_DIM, true)?,
+        mix_1: take_linear(&map, "mix.1", MOTION_DIM, 72, false)?,
+        plan_norm: take_norm(&map, "plan_head.0", FEATURES)?,
+        plan_hidden: take_linear(&map, "plan_head.1", BRANCH_DIM, FEATURES, true)?,
+        plan_out: take_linear(&map, "plan_head.3", 40, BRANCH_DIM, true)?,
+        plan_horizons: take_fixed::<8>(&map, "plan_horizons")?,
+        plan_mean: take_fixed::<40>(&map, "plan_mean")?,
+        plan_std: take_fixed::<40>(&map, "plan_std")?,
         occ: OccWeights {
             mean: take_fixed::<4>(&map, "occ.mean")?,
             std: take_fixed::<4>(&map, "occ.std")?,
@@ -357,8 +370,10 @@ impl Head {
 
         let mut normed = vec![0.0_f32; 4 * dim];
         for t in 0..4 {
-            w.norm
-                .apply_vec(&z[t * dim..(t + 1) * dim], &mut normed[t * dim..(t + 1) * dim]);
+            w.norm.apply_vec(
+                &z[t * dim..(t + 1) * dim],
+                &mut normed[t * dim..(t + 1) * dim],
+            );
         }
 
         let mut qkv = vec![0.0_f32; 4 * 3 * dim];
@@ -405,12 +420,16 @@ impl Head {
         mixed
     }
 
-    fn decode(&self, motion: &[f32; 48], signal: &[f32; 16]) -> ([f32; 64], [f32; 6]) {
-        let mut pair = [0.0_f32; 64];
-        pair[..48].copy_from_slice(motion);
-        pair[48..].copy_from_slice(signal);
+    fn decode(
+        &self,
+        motion: &[f32; MOTION_DIM],
+        signal: &[f32; 16],
+    ) -> ([f32; FEATURES], [f32; 6]) {
+        let mut pair = [0.0_f32; FEATURES];
+        pair[..MOTION_DIM].copy_from_slice(motion);
+        pair[MOTION_DIM..].copy_from_slice(signal);
 
-        let mut intent_h = [0.0_f32; 32];
+        let mut intent_h = [0.0_f32; 64];
         self.w.intent_0.apply_vec(&pair, &mut intent_h);
         for v in &mut intent_h {
             *v = silu(*v);
@@ -421,9 +440,9 @@ impl Head {
             intent[i] += signal[i];
         }
 
-        let mut features = [0.0_f32; 64];
-        features[..48].copy_from_slice(motion);
-        features[48..].copy_from_slice(&intent);
+        let mut features = [0.0_f32; FEATURES];
+        features[..MOTION_DIM].copy_from_slice(motion);
+        features[MOTION_DIM..].copy_from_slice(&intent);
 
         let mut out = [0.0_f32; 6];
         for (i, (b0, b2, read)) in [
@@ -433,14 +452,14 @@ impl Head {
         .into_iter()
         .enumerate()
         {
-            let mut h = [0.0_f32; 64];
+            let mut h = [0.0_f32; BRANCH_DIM];
             b0.apply_vec(&features, &mut h);
             for v in &mut h {
                 *v = silu(*v);
             }
-            let mut branch = [0.0_f32; 48];
+            let mut branch = [0.0_f32; MOTION_DIM];
             b2.apply_vec(&h, &mut branch);
-            for k in 0..48 {
+            for k in 0..MOTION_DIM {
                 branch[k] += motion[k];
             }
             read.apply_vec(&branch, &mut out[i * 3..(i + 1) * 3]);
@@ -449,6 +468,15 @@ impl Head {
     }
 
     pub fn predict(&self, inputs: &HeadInputs<'_>) -> Result<[f32; 6], String> {
+        self.predict_with_plan(inputs, 0.0)
+            .map(|(forecast, _)| forecast)
+    }
+
+    pub fn predict_with_plan(
+        &self,
+        inputs: &HeadInputs<'_>,
+        speed: f32,
+    ) -> Result<([f32; 6], Plan), String> {
         if !inputs.valid[0] || !inputs.history[0] {
             return Err("Current motion and visual slots are required".to_owned());
         }
@@ -472,10 +500,12 @@ impl Head {
             x_flat[t * 40..(t + 1) * 40].copy_from_slice(row);
         }
         let motion_recent = Self::recent(&self.w.motion, &x_flat, inputs.valid);
-        let mut summary_proj = [0.0_f32; 48];
-        self.w.summary_1.apply_vec(inputs.summary, &mut summary_proj);
-        let mut motion = [0.0_f32; 48];
-        for i in 0..48 {
+        let mut summary_proj = [0.0_f32; MOTION_DIM];
+        self.w
+            .summary_1
+            .apply_vec(inputs.summary, &mut summary_proj);
+        let mut motion = [0.0_f32; MOTION_DIM];
+        for i in 0..MOTION_DIM {
             motion[i] = motion_recent[i] + 0.18 * summary_proj[i];
         }
 
@@ -487,10 +517,10 @@ impl Head {
         let mut signal = [0.0_f32; 16];
         signal.copy_from_slice(&signal_vec);
 
-        let mut ms = [0.0_f32; 64];
-        ms[..48].copy_from_slice(&motion);
-        ms[48..].copy_from_slice(&signal);
-        let mut request = [0.0_f32; 64];
+        let mut ms = [0.0_f32; FEATURES];
+        ms[..MOTION_DIM].copy_from_slice(&motion);
+        ms[MOTION_DIM..].copy_from_slice(&signal);
+        let mut request = [0.0_f32; FEATURES];
         self.w.request_0.apply_vec(&ms, &mut request);
         let mut ask = [0.0_f32; 16];
         self.w.request_1.apply_vec(&request, &mut ask);
@@ -529,7 +559,7 @@ impl Head {
         self.w
             .spatial_1
             .apply_rows(2, &attended_grid, &mut spatial_out);
-        let mut image = [0.0_f32; 48];
+        let mut image = [0.0_f32; MOTION_DIM];
         self.w.gridout.apply_vec(&spatial_out, &mut image);
 
         // Remote memory with extra null key at index 6 (zero logit and zero value).
@@ -566,25 +596,25 @@ impl Head {
                 *d += a * vv;
             }
         }
-        let mut remote = [0.0_f32; 48];
+        let mut remote = [0.0_f32; MOTION_DIM];
         self.w.memoryout.apply_vec(&mem_weighted, &mut remote);
 
-        let mut root = [0.0_f32; 48];
-        for i in 0..48 {
+        let mut root = [0.0_f32; MOTION_DIM];
+        for i in 0..MOTION_DIM {
             root[i] = motion[i] + 0.12 * image[i] + 0.10 * remote[i];
         }
 
         let (mut features, mut out) = self.decode(&root, &signal);
         let mut scores = [0.0_f32; 1024];
         for _ in 0..2 {
-            let mut q_norm = [0.0_f32; 64];
+            let mut q_norm = [0.0_f32; FEATURES];
             self.w.query_0.apply_vec(&features, &mut q_norm);
-            let mut q1 = [0.0_f32; 32];
+            let mut q1 = [0.0_f32; QUERY_DIM];
             self.w.query_1.apply_vec(&q_norm, &mut q1);
-            let mut p_out = [0.0_f32; 32];
+            let mut p_out = [0.0_f32; QUERY_DIM];
             self.w.path.apply_vec(&out, &mut p_out);
-            let mut query = [0.0_f32; 32];
-            for i in 0..32 {
+            let mut query = [0.0_f32; QUERY_DIM];
+            for i in 0..QUERY_DIM {
                 query[i] = silu(q1[i]) + p_out[i];
             }
             let mut rays = [0.0_f32; 72];
@@ -624,10 +654,10 @@ impl Head {
                     }
                 }
             }
-            let mut mix = [0.0_f32; 48];
+            let mut mix = [0.0_f32; MOTION_DIM];
             self.w.mix_1.apply_vec(&view, &mut mix);
-            let mut next_motion = [0.0_f32; 48];
-            for i in 0..48 {
+            let mut next_motion = [0.0_f32; MOTION_DIM];
+            for i in 0..MOTION_DIM {
                 next_motion[i] = root[i] + 0.15 * mix[i];
             }
             (features, out) = self.decode(&next_motion, &signal);
@@ -640,6 +670,26 @@ impl Head {
         for i in 0..6 {
             scaled[i] = out[i] * self.w.scale[i];
         }
-        Ok(scaled)
+        // The plan reads the final latent state, independently of the control targets.
+        let mut normalized = [0.0; FEATURES];
+        self.w.plan_norm.apply_vec(&features, &mut normalized);
+        let mut hidden = [0.0; BRANCH_DIM];
+        self.w.plan_hidden.apply_vec(&normalized, &mut hidden);
+        let mut path = [0.0; 40];
+        self.w.plan_out.apply_vec(&hidden.map(silu), &mut path);
+        let mut plan = [[0.0; 6]; 8];
+        for (i, row) in plan.iter_mut().enumerate() {
+            row[0] = self.w.plan_horizons[i];
+            for (j, dst) in row[1..].iter_mut().enumerate() {
+                let k = i * 5 + j;
+                *dst = path[k] * self.w.plan_std[k] + self.w.plan_mean[k];
+            }
+            row[1] += speed * row[0];
+            row[3] += speed;
+        }
+        if !plan.iter().flatten().all(|v| v.is_finite()) {
+            return Err("Nonfinite Parallax plan".to_owned());
+        }
+        Ok((scaled, plan))
     }
 }

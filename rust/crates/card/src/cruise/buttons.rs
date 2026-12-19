@@ -356,13 +356,16 @@ impl CruiseCarrot {
                 self.s._cruise_cancel_state = false;
             }
         }
+        // Speed changes retain an engaged Parallax session, never start one.
+        let keep_carrot =
+            self.s.carrot_cruise_active && enabled && matches!(self.s._carrot_cruise_mode, 1 | 2);
         if !long {
             match button {
                 Button::SetCruise | Button::ResumeCruise => {
                     self.s._lat_enabled = true;
                     self.s._soft_hold_active = 0;
                     self.s._cruise_ready = false;
-                    self.s.carrot_cruise_active = false;
+                    self.s.carrot_cruise_active = keep_carrot;
                     self.s._pause_auto_speed_up = button == Button::SetCruise;
                     if button == Button::SetCruise {
                         speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
@@ -379,7 +382,11 @@ impl CruiseCarrot {
                     self.s._pause_auto_speed_up = false;
                     if self.s._soft_hold_active > 0 {
                         self.s._soft_hold_active = 0;
-                    } else if self.s.carrot_cruise_active {
+                    } else if self.s.carrot_cruise_active
+                        && (!keep_carrot
+                            || self.s._cruise_ready
+                            || cs.get_cruise_state()?.get_standstill())
+                    {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
                     } else if !enabled && self.s._last_engaged_kph > 0. {
                         speed = Number::float(self.s._last_engaged_kph);
@@ -402,7 +409,7 @@ impl CruiseCarrot {
                         speed = button_speed;
                     }
                     self.s._cruise_speed_initialized = true;
-                    self.s.carrot_cruise_active = false;
+                    self.s.carrot_cruise_active = keep_carrot;
                 }
                 Button::DecelCruise => {
                     self.s._lat_enabled = true;
@@ -621,7 +628,9 @@ mod tests {
     use super::{Button, Number};
     use openpilot_cereal::car_capnp::car_state;
 
-    fn cs_with_button(kind: Option<(Button, bool)>) -> capnp::message::Builder<capnp::message::HeapAllocator> {
+    fn cs_with_button(
+        kind: Option<(Button, bool)>,
+    ) -> capnp::message::Builder<capnp::message::HeapAllocator> {
         let mut msg = capnp::message::Builder::new_default();
         {
             let mut cs = msg.init_root::<car_state::Builder>();
@@ -754,6 +763,66 @@ mod tests {
     }
 
     #[test]
+    fn parallax_speed_adjustment_preserves_only_an_active_session() {
+        for mode in [0, 1, 2, 3] {
+            let parallax = matches!(mode, 1 | 2);
+            for (button, enabled, active, stopped, expected) in [
+                (
+                    Button::AccelCruise,
+                    true,
+                    true,
+                    false,
+                    if parallax { 81. } else { 80. },
+                ),
+                (Button::DecelCruise, true, true, false, 79.),
+                (Button::SetCruise, true, true, false, 70.),
+                (Button::ResumeCruise, true, true, false, 95.),
+                (Button::AccelCruise, false, true, false, 80.),
+                (Button::AccelCruise, true, false, false, 81.),
+                (Button::AccelCruise, true, true, true, 80.),
+            ] {
+                let mut c = super::super::pedals::tests::cruise();
+                c.s.is_metric = true;
+                c.s._cruise_speed_unit_basic = 1;
+                c.s._cruise_button_long_delay = 25;
+                c.s._cruise_available = true;
+                c.s._carrot_cruise_mode = mode;
+                c.s.carrot_cruise_active = active;
+                c.s.v_ego_kph_set = 70.;
+                c.s._v_cruise_kph_at_brake = Number::int(95.);
+                let press = cs_with_button(Some((button, true)));
+                c.update_buttons(
+                    press.get_root_as_reader().unwrap(),
+                    enabled,
+                    Number::int(80.),
+                    1.0,
+                )
+                .unwrap();
+                let mut release = cs_with_button(Some((button, false)));
+                release
+                    .get_root::<car_state::Builder>()
+                    .unwrap()
+                    .get_cruise_state()
+                    .unwrap()
+                    .set_standstill(stopped);
+                let speed = c
+                    .update_buttons(
+                        release.get_root_as_reader().unwrap(),
+                        enabled,
+                        Number::int(80.),
+                        1.05,
+                    )
+                    .unwrap();
+                assert_eq!(speed.value, expected, "button={button:?}, mode={mode}");
+                // Normal DECEL retains its previous latch behavior.
+                let retained = button == Button::DecelCruise || (enabled && parallax);
+                assert_eq!(c.s.carrot_cruise_active, active && retained);
+                assert_eq!(c.s._v_cruise_kph_at_brake.value, 0.);
+            }
+        }
+    }
+
+    #[test]
     fn retired_cruise_params_remain_normal_mode_zero_and_never_toggle_lane_line_speed() {
         let mut c = super::super::pedals::tests::cruise();
         c.s.is_metric = true;
@@ -770,20 +839,40 @@ mod tests {
         // Short AccelCruise while engaged steps by basic unit (+1), never CruiseButtonMode desired() (+10).
         let press = cs_with_button(Some((Button::AccelCruise, true)));
         let release = cs_with_button(Some((Button::AccelCruise, false)));
-        c.update_buttons(press.get_root_as_reader().unwrap(), true, Number::int(60.), 1.0)
-            .unwrap();
+        c.update_buttons(
+            press.get_root_as_reader().unwrap(),
+            true,
+            Number::int(60.),
+            1.0,
+        )
+        .unwrap();
         let up = c
-            .update_buttons(release.get_root_as_reader().unwrap(), true, Number::int(60.), 1.05)
+            .update_buttons(
+                release.get_root_as_reader().unwrap(),
+                true,
+                Number::int(60.),
+                1.05,
+            )
             .unwrap();
         assert_eq!(up.value, 61.);
 
         // Short DecelCruise while engaged steps by basic unit (-1), never _cruise_speed_unit (-10) or carrot_cruise_active.
         let d_press = cs_with_button(Some((Button::DecelCruise, true)));
         let d_release = cs_with_button(Some((Button::DecelCruise, false)));
-        c.update_buttons(d_press.get_root_as_reader().unwrap(), true, Number::int(61.), 1.1)
-            .unwrap();
+        c.update_buttons(
+            d_press.get_root_as_reader().unwrap(),
+            true,
+            Number::int(61.),
+            1.1,
+        )
+        .unwrap();
         let down = c
-            .update_buttons(d_release.get_root_as_reader().unwrap(), true, Number::int(61.), 1.15)
+            .update_buttons(
+                d_release.get_root_as_reader().unwrap(),
+                true,
+                Number::int(61.),
+                1.15,
+            )
             .unwrap();
         assert_eq!(down.value, 60.);
         assert!(!c.s.carrot_cruise_active);
@@ -791,8 +880,13 @@ mod tests {
         // Long LfaButton never toggles retired UseLaneLineSpeed.
         let lfa_press = cs_with_button(Some((Button::LfaButton, true)));
         let empty = cs_with_button(None);
-        c.update_buttons(lfa_press.get_root_as_reader().unwrap(), true, Number::int(60.), 1.2)
-            .unwrap();
+        c.update_buttons(
+            lfa_press.get_root_as_reader().unwrap(),
+            true,
+            Number::int(60.),
+            1.2,
+        )
+        .unwrap();
         for i in 1..=60 {
             c.update_buttons(
                 empty.get_root_as_reader().unwrap(),

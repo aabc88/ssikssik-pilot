@@ -10,8 +10,63 @@ struct Steering {
     kind: Option<SteeringOutputKind>,
 }
 
+// Only the winning speed constraint may use the current guidance. In
+// particular, xTurnInfo never describes the next constraint (atc2).
+fn maneuver(source: &str, turn: Option<i64>, atc_type: &str) -> Option<(&'static str, u8)> {
+    use presentation::ColorMode::{Apply, External, Vehicle};
+    let source = source.trim().to_ascii_lowercase();
+    let (base, mode) = match source.rsplit_once(':') {
+        Some((base, "v")) => (base, Vehicle),
+        Some((base, "n")) => (base, External),
+        Some((base, "c")) => (base, Apply),
+        _ => (source.as_str(), Apply),
+    };
+    let (label, mode) = match base {
+        "atc" | "hda_atc" => {
+            let label = match turn {
+                Some(1 | 2) => "turn",
+                Some(3 | 4) => "fork",
+                Some(7) => "uturn",
+                Some(_) => "atc",
+                None => {
+                    let text = atc_type.to_ascii_lowercase();
+                    let mut words = text.split_whitespace();
+                    match (words.next(), words.next()) {
+                        (Some("uturn"), _) => "uturn",
+                        (Some("turn" | "atc"), Some("left" | "right")) => "turn",
+                        (Some("fork"), Some("left" | "right")) => "fork",
+                        _ => "atc",
+                    }
+                }
+            };
+            (
+                label,
+                if base == "hda_atc" {
+                    Vehicle
+                } else if source == "atc" {
+                    External
+                } else {
+                    mode
+                },
+            )
+        }
+        "atc2" => ("atc2", External),
+        "stock_turn" => ("turn", Vehicle),
+        "stock_ramp" | "hda_ramp" => ("ramp", Vehicle),
+        "hda_curve" => ("curve", Vehicle),
+        "vturn" => ("vturn", Apply),
+        "model" => ("model", Apply),
+        "curve" => ("curve", mode),
+        "ramp" => ("ramp", mode),
+        "turn" => ("turn", mode),
+        "route" => ("route", if source == "route" { External } else { mode }),
+        _ => return None,
+    };
+    Some((label, mode.code()))
+}
+
 impl Input {
-    pub(super) fn hud(&self, state: &mut ClusterUiState) -> Result<(), Error> {
+    pub(super) fn hud(&self, state: &mut ClusterUiState, now: f64) -> Result<(), Error> {
         state.onroad = self.onroad_state()?.unwrap_or(false);
         let car = self.data("carState")?;
         let controls = self.data("controlsState")?;
@@ -88,7 +143,7 @@ impl Input {
         {
             let source = man.field("desiredSource").text().unwrap_or_default();
             let provider = man.field("decelProvider").text().unwrap_or_default();
-            let result = presentation::SetSpeed {
+            let mut result = presentation::SetSpeed {
                 cruise_target: Data(plan.data()?).field("cruiseTarget").float(),
                 desired_speed: man.field("desiredSpeed").float(),
                 source: &source,
@@ -98,6 +153,18 @@ impl Input {
                 vehicle_navi_active: state.vehicle_navi_available && !state.external_nav_active,
             }
             .compute();
+            if result.active && result.speed_color_mode != presentation::ColorMode::Eco.code() {
+                if let Some((label, mode)) = maneuver(
+                    &source,
+                    man.field("xTurnInfo").int(),
+                    &man.field("atcType").text().unwrap_or_default(),
+                ) {
+                    let topic = self.subscriber.state.topic("carrotMan")?;
+                    result.active = (0.0..1.0).contains(&(now - topic.receive_time));
+                    label.clone_into(&mut result.label);
+                    result.speed_color_mode = mode;
+                }
+            }
             if result.active {
                 state.cruise_override_kph = Some(result.speed_kph);
                 state.cruise_override_label = Some(result.label);
@@ -217,6 +284,70 @@ mod tests {
     use openpilot_cereal::log_capnp::event;
     use openpilot_messaging::state::Mirror;
 
+    #[test]
+    fn winning_maneuver_expires_without_hiding_ordinary_slowdowns() {
+        assert_eq!(
+            super::maneuver("atc", None, "Fork right"),
+            Some(("fork", 4))
+        );
+        assert_eq!(
+            super::maneuver("atc", Some(0), "Fork right"),
+            Some(("atc", 4))
+        );
+        let mut input = Input::detached(0.0).unwrap();
+        for (source, turn, label, mode) in [
+            ("atc", 1, "turn", 4),
+            ("atc", 2, "turn", 4),
+            ("atc", 3, "fork", 4),
+            ("hda_atc", 4, "fork", 3),
+            ("hda_atc", 7, "uturn", 3),
+            ("atc", 8, "atc", 4),
+            ("atc2", 7, "atc2", 4),
+            ("vturn", 1, "vturn", 2),
+            ("model", 3, "model", 2),
+            ("route", 4, "route", 4),
+            ("hda_curve", 7, "curve", 3),
+            ("hda_ramp", 1, "ramp", 3),
+            ("turn:v", 3, "turn", 3),
+            ("atc:n", 7, "uturn", 4),
+            ("cam", 1, "cam", 4),
+        ] {
+            let mut message = Builder::new_default();
+            let mut man = message.init_root::<event::Builder<'_>>().init_carrot_man();
+            man.set_desired_source(source);
+            man.set_desired_speed(42);
+            man.set_x_turn_info(turn);
+            let bytes = serialize::write_message_to_words(&message);
+            input
+                .subscriber
+                .state
+                .mirror(&[Mirror {
+                    name: "carrotMan",
+                    event: Some(&bytes),
+                    valid: true,
+                    alive: true,
+                    receive_time: 10.0,
+                    log_mono_time: 1,
+                }])
+                .unwrap();
+            let mut state = ClusterUiState {
+                cruise_kph: Some(80),
+                cruise_display_state: super::CruiseDisplayState::Engaged,
+                ..ClusterUiState::default()
+            };
+            input.hud(&mut state, 10.999).unwrap();
+            assert_eq!(state.cruise_override_label.as_deref(), Some(label));
+            assert_eq!(state.cruise_override_color_mode, mode);
+            assert_eq!(state.cruise_override_kph, Some(42.0));
+            input.hud(&mut state, 11.0).unwrap();
+            assert_eq!(
+                state.cruise_override_label.as_deref(),
+                (source == "cam").then_some(label)
+            );
+            assert_eq!(state.cruise_override_kph, (source == "cam").then_some(42.0));
+        }
+    }
+
     #[derive(Clone, Copy)]
     struct ForkPreviewCase {
         can_valid: bool,
@@ -309,19 +440,34 @@ mod tests {
             ])
             .unwrap();
         let mut state = ClusterUiState::default();
-        input.hud(&mut state).unwrap();
+        input.hud(&mut state, 1.0).unwrap();
         state.vehicle_navi_junction_badge
     }
 
     #[test]
     fn fork_preview_formats_main_fork_and_nav_badges() {
-        assert_eq!(format_vehicle_navi_fork_preview(2, 2000.0, false), "FORK 2.0km");
-        assert_eq!(format_vehicle_navi_fork_preview(2, 383.0, true), "NAV -> 383m");
-        assert_eq!(format_vehicle_navi_fork_preview(1, 383.0, true), "<- NAV 383m");
-        assert_eq!(format_vehicle_navi_fork_preview(3, 381.0, true), "MAIN 381m");
+        assert_eq!(
+            format_vehicle_navi_fork_preview(2, 2000.0, false),
+            "FORK 2.0km"
+        );
+        assert_eq!(
+            format_vehicle_navi_fork_preview(2, 383.0, true),
+            "NAV -> 383m"
+        );
+        assert_eq!(
+            format_vehicle_navi_fork_preview(1, 383.0, true),
+            "<- NAV 383m"
+        );
+        assert_eq!(
+            format_vehicle_navi_fork_preview(3, 381.0, true),
+            "MAIN 381m"
+        );
         assert_eq!(format_vehicle_navi_fork_preview(3, 381.0, false), "");
         assert_eq!(format_vehicle_navi_fork_preview(1, 0.2, false), "FORK 1m");
-        assert_eq!(format_vehicle_navi_fork_preview(2, 1000.0, false), "FORK 1.0km");
+        assert_eq!(
+            format_vehicle_navi_fork_preview(2, 1000.0, false),
+            "FORK 1.0km"
+        );
         assert_eq!(format_vehicle_navi_fork_preview(2, 0.0, false), "");
         assert_eq!(format_vehicle_navi_fork_preview(2, 2000.5, false), "");
         assert_eq!(format_vehicle_navi_fork_preview(0, 500.0, true), "");

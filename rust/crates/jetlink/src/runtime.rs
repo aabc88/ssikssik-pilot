@@ -112,7 +112,7 @@ pub struct FrameInput {
     pub action: [f32; 2],
     /// N16 `navigation` (zeros without a route); ignored by other graphs.
     pub navigation: [f32; crate::model_spec::NAVIGATION_FLOATS],
-    /// Parallax per-frame motion sample (zeros when ineligible); ignored by other graphs.
+    /// Parallax motion sample. Passive history carries mode zero and a timestamp. Invalid inputs clear the sample.
     pub parallax_motion: Option<[f32; crate::parallax::MOTION_FLOATS]>,
 }
 /// How long modeld waits for the peer's answer to one frame: carrot's local
@@ -230,7 +230,7 @@ pub struct Runtime {
     shadow_streak: u32,
     /// The connected graph takes N16 navigation inputs.
     navigation_model: bool,
-    /// The connected graph is the pinned Parallax Personal v3.5 export.
+    /// The connected graph is the pinned Parallax Personal v3.9 export.
     parallax_model: bool,
     speed: SpeedGate,
     /// Stage times of the peer frame collected since the last `begin`.
@@ -433,7 +433,8 @@ impl Runtime {
                     // its local IPC listener yet (waiting/connecting/loading), not
                     // an inference fault. Recording it in `carrot-jetlink-model.json`
                     // masked jetlinkd's real state behind a red os error 2 banner.
-                    if matches!(&error, Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound) {
+                    if matches!(&error, Error::Io(io) if io.kind() == std::io::ErrorKind::NotFound)
+                    {
                         self.detail.clear();
                     } else {
                         self.detail = error.to_string().chars().take(240).collect();
@@ -465,7 +466,7 @@ impl Runtime {
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
     }
-    /// Whether the pinned or connected Jetlink model is Parallax Personal v3.5.
+    /// Whether the pinned or connected Jetlink model is Parallax Personal v3.9.
     pub fn parallax_selected(&self) -> bool {
         self.parallax_model
             || self.selected_sha == crate::parallax::PARALLAX_SHA
@@ -913,8 +914,8 @@ mod tests {
         runtime.begin(test_frame_input(true), |_| Ok(()));
         assert_eq!(runtime.status.decision.source, Source::Native);
         assert_eq!(runtime.shadow_streak, 0);
-        let written = std::fs::read_to_string(&fault)
-            .expect("handback must write carrot-jetlink-fault");
+        let written =
+            std::fs::read_to_string(&fault).expect("handback must write carrot-jetlink-fault");
         let ts: f64 = written.trim().parse().expect("finite monotonic seconds");
         assert!(ts.is_finite() && ts >= 0.0);
     }
@@ -964,7 +965,10 @@ mod tests {
         let mut runtime = Runtime::new(&sock).unwrap();
         assert!(!runtime.link_ready_for_connect());
         runtime.begin(test_frame_input(true), |_| Ok(()));
-        assert!(!runtime.connecting, "must not connect while jetlinkd is not ready");
+        assert!(
+            !runtime.connecting,
+            "must not connect while jetlinkd is not ready"
+        );
         assert!(
             runtime.detail.is_empty(),
             "must not record os error 2 while socket is absent: {:?}",

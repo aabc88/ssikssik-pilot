@@ -123,8 +123,7 @@ impl CasperSccMonitor {
         );
         if raw == (2., 2047., 2395.) {
             if let Some(since) = self.empty_since.filter(|_| self.loss_since == Some(stamp)) {
-                self.empty_loss =
-                    (stamp.saturating_sub(since) >= STABLE_EMPTY_NS).then_some(stamp);
+                self.empty_loss = (stamp.saturating_sub(since) >= STABLE_EMPTY_NS).then_some(stamp);
                 self.empty_paired = false;
             }
             self.empty_since = None;
@@ -216,23 +215,19 @@ impl CasperSccMonitor {
         if !(valid || empty) {
             if self.loss_since.is_none() {
                 self.loss_since = Some(stamp);
-                self.loss_limit = if self.last_lead != 0 && stamp.saturating_sub(self.last_lead) <= FRESH_NS
-                {
-                    CONFIRM_NS
-                } else {
-                    LOSS_LIMIT_NS
-                };
+                self.loss_limit =
+                    if self.last_lead != 0 && stamp.saturating_sub(self.last_lead) <= FRESH_NS {
+                        CONFIRM_NS
+                    } else {
+                        LOSS_LIMIT_NS
+                    };
             }
         } else if let Some(since) = self.loss_since.take() {
             self.losses.push_back((since, stamp));
         }
 
         let cutoff = stamp.saturating_sub(WINDOW_NS);
-        while self
-            .losses
-            .front()
-            .is_some_and(|&(_, end)| end <= cutoff)
-        {
+        while self.losses.front().is_some_and(|&(_, end)| end <= cutoff) {
             self.losses.pop_front();
         }
         let current = self
@@ -291,6 +286,12 @@ impl CasperSccMonitor {
         let v_ego = f64::from(ret.reborrow_as_reader().get_v_ego());
         self.update_object(stamp, obj, v_ego);
         ret.set_stock_scc_lead_frozen(self.frozen);
+        // A short dropout can interrupt recovery but cannot trigger an alert by itself.
+        ret.set_stock_scc_lead_invalid(
+            self.loss_since.is_some()
+                || stamp != self.counter_stamp
+                || !is_fresh(now, self.counter_stamp),
+        );
 
         // At shutdown all camera streams can stop together. Leave that to
         // transport validity checks, while still catching a stuck SCC11 alone.
@@ -425,6 +426,7 @@ mod tests {
         scc_fault: bool,
         fca_confirmed: bool,
         unavailable: bool,
+        invalid: bool,
         frozen: bool,
         legacy_recovery: bool,
         legacy_interruption: bool,
@@ -531,11 +533,62 @@ mod tests {
                 scc_fault: cs.get_stock_scc_fault(),
                 fca_confirmed: cs.get_stock_fca_fault_confirmed(),
                 unavailable: cs.get_stock_scc_lead_unavailable(),
+                invalid: cs.get_stock_scc_lead_invalid(),
                 frozen: cs.get_stock_scc_lead_frozen(),
                 legacy_recovery: cs.get_stock_scc_no_lead_recovery(),
                 legacy_interruption: cs.get_stock_scc_no_lead_interruption(),
             }
         }
+    }
+
+    #[test]
+    fn recovery_requires_fresh_valid_scc11_even_without_confirmed_loss() {
+        let mut h = Harness::new();
+        let empty = || Sample {
+            state: TrackState::Empty,
+            ..Sample::default()
+        };
+        assert!(!h.step(0, empty()).invalid);
+        assert!(
+            !h.step(
+                20,
+                Sample {
+                    status: 3.,
+                    ..Sample::default()
+                }
+            )
+            .invalid
+        );
+        let lost = h.step(
+            40,
+            Sample {
+                state: TrackState::Missing,
+                ..Sample::default()
+            },
+        );
+        assert!(lost.invalid && !lost.unavailable);
+        assert!(!h.step(60, empty()).invalid);
+        assert!(
+            h.step(
+                80,
+                Sample {
+                    counter: Some(3.),
+                    ..empty()
+                }
+            )
+            .invalid
+        );
+        assert!(
+            h.step(
+                140,
+                Sample {
+                    scc11_age_ms: 60,
+                    ..empty()
+                }
+            )
+            .invalid
+        );
+        assert!(!h.step(160, Sample::default()).invalid);
     }
 
     #[test]
@@ -642,12 +695,7 @@ mod tests {
     #[test]
     fn paired_fca_warning_or_aeb_command_disqualifies_extended_limit() {
         for active in [
-            "none",
-            "takeover",
-            "aeb_cmd",
-            "vsm_warn",
-            "fca_cmd",
-            "vsm_dec",
+            "none", "takeover", "aeb_cmd", "vsm_warn", "fca_cmd", "vsm_dec",
         ] {
             let mut h = Harness::new();
             let mut sample = Sample {

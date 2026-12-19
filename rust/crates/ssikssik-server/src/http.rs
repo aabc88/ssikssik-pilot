@@ -14,6 +14,9 @@ use http_body_util::Full;
 use std::sync::{Arc, Mutex};
 
 pub type Body = Full<Bytes>;
+/// Keep ordinary replies inline while large downloads stream with backpressure.
+pub type RoutedBody =
+    http_body_util::Either<Body, http_body_util::combinators::UnsyncBoxBody<Bytes, std::io::Error>>;
 
 pub struct Application {
     pub config: Config,

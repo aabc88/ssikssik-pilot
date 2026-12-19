@@ -46,8 +46,7 @@ fn navi_motorway(sm: &State, now: f64) -> Option<bool> {
         return None;
     }
     if let Ok(nav_status) = navi.get_navigation_status() {
-        if nav_status.get_meta().ok().is_some_and(|m| m.get_present())
-            && nav_status.get_off_route()
+        if nav_status.get_meta().ok().is_some_and(|m| m.get_present()) && nav_status.get_off_route()
         {
             return None;
         }
@@ -239,6 +238,7 @@ impl CruiseCarrot {
         self.s._cruise_speed_unit_basic = self.int("CruiseSpeedUnitBasic")?;
         self.s._paddle_mode = self.int("PaddleMode")?;
         self.s._cruise_button_mode = 0;
+        self.s._carrot_cruise_mode = self.int("CarrotCruiseMode")?;
         self.s._cancel_button_mode = self.int("CancelButtonMode")?;
         self.s._lfa_button_mode = self.int("LfaButtonMode")?;
         self.s.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")?;
@@ -636,8 +636,14 @@ mod ev4_lateral_tests {
             cs.set_can_valid(false);
             cs.set_navi_motorway(true);
         }
-        let cs_invalid = cs_invalid_msg.get_root_as_reader::<car_state::Reader>().unwrap();
-        assert!(!signal_detection_suspended(&sm_off_route, 100.5, cs_invalid));
+        let cs_invalid = cs_invalid_msg
+            .get_root_as_reader::<car_state::Reader>()
+            .unwrap();
+        assert!(!signal_detection_suspended(
+            &sm_off_route,
+            100.5,
+            cs_invalid
+        ));
     }
 
     #[test]

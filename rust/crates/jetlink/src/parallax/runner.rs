@@ -1,26 +1,42 @@
 //! Port of `openpilot/selfdrive/modeld/parallax/runner.py` and `jetlink/parallax_wire.py:HostPolicy`.
 use super::{
     context::Context,
-    head::{Head, HeadInputs},
+    head::{Head, HeadInputs, Plan},
     FULL_OUTPUTS, MOTION_FLOATS, PREFIX_FLOATS, REPLY_FLOATS, STOCK_OUTPUTS,
 };
 use crate::Error;
 use openpilot_modeld::{parse::sigmoid, polyfit::path_coefficients};
 
 pub const MIN_SPEED: f64 = 1.0;
-pub const MIN_STEER_SPEED: f64 = 0.3;
+const K2_LOW: f64 = 3.0;
+const K2_HIGH: f64 = 5.0;
+const PLAN_REFERENCE: f64 = 1.75;
 pub const MIN_ACCEL: f64 = -3.5;
 pub const MAX_ACCEL: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Forecast {
-    /// Acceleration, yaw rate (deg/s), lateral acceleration, lateral position, speed change, heading change (deg).
+    /// Acceleration, yaw rate (deg/s), twice curvature (deg/m), lateral position, speed change, heading change (deg).
     pub prediction: [f32; 6],
     pub acceleration: f64,
     pub curvature: f64,
     pub should_stop: bool,
     pub source_frame: u64,
     pub source_timestamp_ns: u64,
+    /// Rear-axle prediction, kept local. JetLink's wire reply and stock UI path are unchanged.
+    pub plan: Plan,
+}
+
+impl Forecast {
+    #[must_use]
+    pub fn ui_plan(&self) -> Plan {
+        self.plan.map(|mut row| {
+            let heading = f64::from(row[5]).to_radians();
+            row[1] = (f64::from(row[1]) + PLAN_REFERENCE * (heading.cos() - 1.0)) as f32;
+            row[2] = (f64::from(row[2]) + PLAN_REFERENCE * heading.sin()) as f32;
+            row
+        })
+    }
 }
 
 pub struct Taps {
@@ -68,9 +84,8 @@ pub fn decode_plan(row: &[f32]) -> Result<([f64; 4], [[f64; 5]; 2]), String> {
     let lanes = [lane_left_y, lane_right_y, lane_left_prob, lane_right_prob];
 
     let plan_slice = &row[917..917 + 495];
-    let plan: [[f32; 15]; 33] = std::array::from_fn(|i| {
-        std::array::from_fn(|j| plan_slice[i * 15 + j])
-    });
+    let plan: [[f32; 15]; 33] =
+        std::array::from_fn(|i| std::array::from_fn(|j| plan_slice[i * 15 + j]));
     let coeffs = path_coefficients(&plan);
     let path = [
         std::array::from_fn(|k| f64::from(coeffs[0][k] as f32)),
@@ -111,6 +126,7 @@ impl ParallaxRunner {
         early: &[[f32; 24]; 128],
         off_summary: [f32; 512],
         prefix: bool,
+        history_only: bool,
     ) -> Result<Option<Forecast>, String> {
         let result = (|| {
             if !speed.is_finite() || !curvature.is_finite() || speed < 0.0 {
@@ -133,26 +149,32 @@ impl ParallaxRunner {
             else {
                 return Ok(None);
             };
-            let prediction = self.heads.predict(&HeadInputs {
-                x: &inputs.x,
-                valid: &inputs.valid,
-                sig: &inputs.sig,
-                summary: &inputs.summary,
-                grid: &inputs.grid,
-                older: &inputs.older,
-                available: &inputs.available,
-                cells: &inputs.cells,
-                history: &inputs.history,
-            })?;
+            if history_only {
+                return Ok(None);
+            }
+            let (prediction, plan) = self.heads.predict_with_plan(
+                &HeadInputs {
+                    x: &inputs.x,
+                    valid: &inputs.valid,
+                    sig: &inputs.sig,
+                    summary: &inputs.summary,
+                    grid: &inputs.grid,
+                    older: &inputs.older,
+                    available: &inputs.available,
+                    cells: &inputs.cells,
+                    history: &inputs.history,
+                },
+                speed as f32,
+            )?;
             if !prediction.iter().all(|v| v.is_finite()) {
                 return Err("Invalid prediction".to_owned());
             }
             let acceleration = f64::from(prediction[0]).clamp(MIN_ACCEL, MAX_ACCEL);
-            let desired_curvature = if speed > MIN_STEER_SPEED {
-                f64::from(prediction[1].to_radians()) / speed.max(MIN_SPEED)
-            } else {
-                0.0
-            };
+            // At walking speed column 2 directly predicts twice the desired curvature.
+            let blend = ((K2_HIGH - speed) / (K2_HIGH - K2_LOW)).clamp(0.0, 1.0);
+            let from_yaw = f64::from(prediction[1].to_radians()) / speed.max(MIN_SPEED);
+            let from_curvature = f64::from((prediction[2] / 2.0).to_radians());
+            let desired_curvature = blend * from_curvature + (1.0 - blend) * from_yaw;
             let should_stop = speed < 0.3 && acceleration < 0.1;
             let source_frame = self
                 .context
@@ -169,6 +191,7 @@ impl ParallaxRunner {
                 should_stop,
                 source_frame,
                 source_timestamp_ns,
+                plan,
             }))
         })();
         if result.is_err() {
@@ -188,6 +211,7 @@ impl ParallaxRunner {
         right: bool,
         output: &[f32],
         prefix: bool,
+        history_only: bool,
     ) -> Result<Option<Forecast>, String> {
         let unpacked = (|| {
             let taps = unpack(output)?;
@@ -219,6 +243,7 @@ impl ParallaxRunner {
             &taps.early,
             taps.off_summary,
             prefix,
+            history_only,
         )
     }
 }
@@ -231,7 +256,8 @@ pub struct HostPolicy {
 
 impl HostPolicy {
     pub fn new() -> Result<Self, Error> {
-        let runner = ParallaxRunner::new(1).map_err(|_| Error::Contract("Parallax weights/stats"))?;
+        let runner =
+            ParallaxRunner::new(1).map_err(|_| Error::Contract("Parallax weights/stats"))?;
         Ok(Self {
             runner,
             next_log_ns: 0,
@@ -247,7 +273,11 @@ impl HostPolicy {
         if row.len() >= PREFIX_FLOATS {
             result[..PREFIX_FLOATS].copy_from_slice(&row[..PREFIX_FLOATS]);
         }
-        if sample.first().copied() == Some(0.0) {
+        // A timestamped mode-zero sample is passive history. An empty sample resets it.
+        if sample.len() == MOTION_FLOATS
+            && sample[0] == 0.0
+            && sample[6..].iter().all(|&x| x == 0.0)
+        {
             if self.runner.context.last_frame_id.is_some() {
                 self.reset();
             }
@@ -262,7 +292,7 @@ impl HostPolicy {
             let curvature = sample[2];
             let blinkers = sample[3];
             let valid_limb = |x: f32| x.fract() == 0.0 && (0.0..=65535.0).contains(&x);
-            if (mode != 1.0 && mode != 2.0)
+            if (mode != 0.0 && mode != 1.0 && mode != 2.0)
                 || blinkers.fract() != 0.0
                 || !(0.0..=3.0).contains(&blinkers)
                 || !sample[4..10].iter().copied().all(valid_limb)
@@ -288,8 +318,9 @@ impl HostPolicy {
                 (bl & 2) != 0,
                 row,
                 false,
+                mode == 0.0,
             )?;
-            Ok(pred.map(|p| (mode, p)))
+            Ok(pred.filter(|_| mode != 0.0).map(|p| (mode, p)))
         })();
 
         match step_result {

@@ -20,7 +20,11 @@ fn inhibits_controls(event: log_capnp::onroad_event::Reader<'_>) -> bool {
     use log_capnp::onroad_event::EventName;
     matches!(
         event.get_name(),
-        Ok(EventName::PandaCanFault | EventName::StockSccFault)
+        Ok(EventName::PandaCanFault
+            | EventName::StockSccFault
+            | EventName::StockSccLeadFrozen
+            | EventName::StockSccLeadUnavailable
+            | EventName::StockFcaFault)
     )
 }
 
@@ -564,6 +568,9 @@ mod tests {
         for (name, inhibit) in [
             (EventName::PandaCanFault, true),
             (EventName::StockSccFault, true),
+            (EventName::StockSccLeadFrozen, true),
+            (EventName::StockSccLeadUnavailable, true),
+            (EventName::StockFcaFault, true),
             (EventName::GasPressedOverride, false),
         ] {
             let mut msg = capnp::message::Builder::new_default();
@@ -966,7 +973,10 @@ mod tests {
             .unwrap();
         let late_eof = decode(&state, 20.15).unwrap();
         assert!(!late_eof.parallax_fresh);
-        assert!(!late_eof.car.carrot_cruise, "negative carrotCruise must stay false");
+        assert!(
+            !late_eof.car.carrot_cruise,
+            "negative carrotCruise must stay false"
+        );
 
         // Invalid modelV2 fails freshness.
         state

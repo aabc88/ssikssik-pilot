@@ -98,7 +98,7 @@ pub struct Client<T: Transport> {
     ncm_active: bool,
     /// Injectable base directory for `server-version.json` (defaults to AGNOS model root or cache).
     server_version_dir: Option<std::path::PathBuf>,
-    /// V2 peer negotiated `carrot_parallax_v1` and runs Parallax server-side (22->2070).
+    /// V2 peer negotiated `carrot_parallax_v39` and runs Parallax server-side (22->2070).
     parallax_v2: bool,
     /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2070).
     parallax_host: Option<crate::parallax::HostPolicy>,
@@ -144,8 +144,8 @@ impl<T: Transport> Client<T> {
         (contract.version == wire::Version::V3
             && contract.spec.stateful()
             && !contract.spec.is_parallax())
-            .then(|| contract.spec.range("hidden_state").ok())
-            .flatten()
+        .then(|| contract.spec.range("hidden_state").ok())
+        .flatten()
     }
 
     /// HELLO: our identity, and on protocol 3 the model picked on the comma.
@@ -171,8 +171,7 @@ impl<T: Transport> Client<T> {
             // In P, stopped and disengaged counts (crate::park): in cars whose
             // comma turns off with the ignition there is no other park.
             .filter(|app| {
-                self.transport.version() == wire::Version::V3
-                    && ((app.parked)() || (app.in_park)())
+                self.transport.version() == wire::Version::V3 && ((app.parked)() || (app.in_park)())
             })
             .and_then(|app| crate::app_pick::current(&app.cache));
         if let Some(pick) = &pick {
@@ -273,7 +272,13 @@ impl<T: Transport> Client<T> {
             value["preparation"] = json!({"stage":stage});
             if let Some(peer) = peer {
                 let mut identity = serde_json::Map::new();
-                for key in ["protocol", "carrot_host", "backend", "device", "sleep_after"] {
+                for key in [
+                    "protocol",
+                    "carrot_host",
+                    "backend",
+                    "device",
+                    "sleep_after",
+                ] {
                     if let Some(item) = peer.get(key) {
                         identity.insert(
                             key.into(),
@@ -850,15 +855,10 @@ impl<T: Transport> Client<T> {
             && hello["stateful_v2"] == true
             && hello[crate::parallax::CAPABILITY].as_str()
                 == Some(crate::parallax::PARALLAX_SPEC_SHA);
-        let orin_peer = path == "usb"
-            && hello["backend"] == "trt"
-            && crate::physical::legacy_usb_peer(&hello);
+        let orin_peer =
+            path == "usb" && hello["backend"] == "trt" && crate::physical::legacy_usb_peer(&hello);
         self.orin_peer = orin_peer;
-        let park_token = if orin_peer {
-            crate::park::pending()
-        } else {
-            0
-        };
+        let park_token = if orin_peer { crate::park::pending() } else { 0 };
         let orin_id = if orin_peer {
             let app = self
                 .app
@@ -875,10 +875,7 @@ impl<T: Transport> Client<T> {
         self.last_n16_map = None;
         self.ssikssik_n16 = n16_v3 && orin.is_some();
         if let Some(entry) = &orin_id {
-            if orin.is_some()
-                && self.transport.version() == wire::Version::V3
-                && !n16_v3
-            {
+            if orin.is_some() && self.transport.version() == wire::Version::V3 && !n16_v3 {
                 return Err(Error::Contract("N16 requires the ssikssik Jetlink server"));
             }
             if orin.is_some()
@@ -944,7 +941,7 @@ impl<T: Transport> Client<T> {
             && self.transport.version() == wire::Version::V2
             && !parallax_v2
         {
-            return Err(Error::Contract("Jetson Parallax v1 unavailable"));
+            return Err(Error::Contract("Jetson Parallax v3.9 unavailable"));
         }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
@@ -1050,7 +1047,7 @@ impl<T: Transport> Client<T> {
         if session.spec.is_parallax() {
             if self.transport.version() == wire::Version::V2 {
                 if !parallax_v2 {
-                    return Err(Error::Contract("Jetson Parallax v1 unavailable"));
+                    return Err(Error::Contract("Jetson Parallax v3.9 unavailable"));
                 }
                 self.parallax_v2 = true;
                 self.parallax_host = None;
@@ -2683,7 +2680,8 @@ mod tests {
                 client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
                 let err = client.connect().unwrap_err();
                 assert!(
-                    err.to_string().contains("N16 requires the ssikssik Jetlink server"),
+                    err.to_string()
+                        .contains("N16 requires the ssikssik Jetlink server"),
                     "key={key} hello={hello} err={err}"
                 );
                 // Must reject immediately after HELLO, never sending ENGINE_REQ.
@@ -2696,7 +2694,8 @@ mod tests {
         let fairy_sha = openpilot_ssikssik::model("default").unwrap().0;
         let cache = tempfile::tempdir().unwrap();
         crate::jetson_pick::save(cache.path(), fairy_sha).unwrap();
-        let older_hello = json!({"protocol":3,"backend":"trt","device":"NVIDIA Orin","loaded":null});
+        let older_hello =
+            json!({"protocol":3,"backend":"trt","device":"NVIDIA Orin","loaded":null});
         let wire = AppWire {
             version: wire::Version::V3,
             replies: [json_reply(2, 1, older_hello.clone())].into(),
@@ -2708,8 +2707,8 @@ mod tests {
         assert!(client.connect().is_err());
         assert_eq!(client.transport.sent.len(), 2);
         let req_pkt = &client.transport.sent[1];
-        let hdr = Header::decode_version(req_pkt[..32].try_into().unwrap(), wire::Version::V3)
-            .unwrap();
+        let hdr =
+            Header::decode_version(req_pkt[..32].try_into().unwrap(), wire::Version::V3).unwrap();
         let req: Value = serde_json::from_slice(&req_pkt[32..32 + hdr.length as usize]).unwrap();
         assert_eq!(req["sha256"], fairy_sha);
 
@@ -2803,10 +2802,8 @@ mod tests {
             Some(json!({"addresses": []}))
         );
         assert_eq!(
-            parse_v3_health(
-                &json!({"addresses": ["10.0.0.5", "10.0.0.5", null, "192.168.1.9"]})
-            )
-            .map(Value::Object),
+            parse_v3_health(&json!({"addresses": ["10.0.0.5", "10.0.0.5", null, "192.168.1.9"]}))
+                .map(Value::Object),
             Some(json!({"addresses": ["10.0.0.5", "192.168.1.9"]}))
         );
 
@@ -2829,8 +2826,8 @@ mod tests {
         let mut client = Client::app(transport, cache.path().to_owned());
         client.connect().unwrap();
         let hello_pkt = &client.transport.sent[0];
-        let hdr = Header::decode_version(hello_pkt[..32].try_into().unwrap(), wire::Version::V3)
-            .unwrap();
+        let hdr =
+            Header::decode_version(hello_pkt[..32].try_into().unwrap(), wire::Version::V3).unwrap();
         let sent_hello: Value =
             serde_json::from_slice(&hello_pkt[32..32 + hdr.length as usize]).unwrap();
         assert_eq!(sent_hello["client"]["ssikssik_host_ip"], 1);
@@ -2982,7 +2979,11 @@ mod tests {
         }
         let mut replies = VecDeque::from([
             json_reply(2, 1, hello),
-            json_reply(4, 2, json!({"state": "ready", "sha256": spec.sha256, "spec": spec})),
+            json_reply(
+                4,
+                2,
+                json!({"state": "ready", "sha256": spec.sha256, "spec": spec}),
+            ),
         ]);
         for frame in 0..10 {
             replies.push_back(reply(3 + frame, frame, 0, &vec![0.; count]));
@@ -3073,16 +3074,24 @@ mod tests {
         let decode_client = |bytes: &[u8]| -> Value {
             let hdr =
                 Header::decode_version(bytes[..32].try_into().unwrap(), wire::Version::V3).unwrap();
-            serde_json::from_slice::<Value>(&bytes[32..32 + hdr.length as usize]).unwrap()
-                ["client"]
+            serde_json::from_slice::<Value>(&bytes[32..32 + hdr.length as usize]).unwrap()["client"]
                 .clone()
         };
-        assert_eq!(decode_client(&parked_client.transport.sent[12])["name"], "provision");
+        assert_eq!(
+            decode_client(&parked_client.transport.sent[12])["name"],
+            "provision"
+        );
         assert!(decode_client(&parked_client.transport.sent[12])
             .get("ssikssik_wifi")
             .is_none());
-        assert_eq!(decode_client(&parked_client.transport.sent[13])["name"], "jetlinkd-rs");
-        assert_eq!(decode_client(&parked_client.transport.sent[13])["ssikssik_host_ip"], 1);
+        assert_eq!(
+            decode_client(&parked_client.transport.sent[13])["name"],
+            "jetlinkd-rs"
+        );
+        assert_eq!(
+            decode_client(&parked_client.transport.sent[13])["ssikssik_host_ip"],
+            1
+        );
         let saved: Value =
             serde_json::from_slice(&std::fs::read(vdir.join("server-version.json")).unwrap())
                 .unwrap();
@@ -3342,8 +3351,16 @@ mod tests {
     #[test]
     fn shutdown_jetson_sends_fresh_hello_then_shutdown_req_17_and_reads_resp_18() {
         let replies: VecDeque<Message> = vec![
-            json_reply(2, 1, json!({"protocol": 3, "backend": "trt", "device": "NVIDIA Orin"})),
-            json_reply(SHUTDOWN_RESP, 2, json!({"ok": true, "detail": "powering off"})),
+            json_reply(
+                2,
+                1,
+                json!({"protocol": 3, "backend": "trt", "device": "NVIDIA Orin"}),
+            ),
+            json_reply(
+                SHUTDOWN_RESP,
+                2,
+                json!({"ok": true, "detail": "powering off"}),
+            ),
         ]
         .into();
         let mut client = Client::new(AppWire {
@@ -3371,10 +3388,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!((h2.kind, h2.sequence), (SHUTDOWN_REQ, 2));
-        let p2: Value = serde_json::from_slice(
-            &client.transport.sent[1][32..32 + h2.length as usize],
-        )
-        .unwrap();
+        let p2: Value =
+            serde_json::from_slice(&client.transport.sent[1][32..32 + h2.length as usize]).unwrap();
         assert_eq!(p2, json!({"reason": "low-battery"}));
     }
 
@@ -3429,19 +3444,23 @@ mod tests {
         assert!(client.omitted_hidden().is_none());
         assert_eq!(client.session_contract().packed_count(), 22);
         assert_eq!(client.session_contract().wire_packed_count().unwrap(), 12);
-        assert_eq!(client.session_contract().local_output_count().unwrap(), 2070);
+        assert_eq!(
+            client.session_contract().local_output_count().unwrap(),
+            2070
+        );
 
-        // V3 HELLO must NOT advertise carrot_parallax_v1.
+        // V3 HELLO must NOT advertise carrot_parallax_v39.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V3,
         )
         .unwrap();
-        let hello_json: Value = serde_json::from_slice(
-            &client.transport.sent[0][32..32 + h_hello.length as usize],
-        )
-        .unwrap();
-        assert!(hello_json["client"].get(crate::parallax::CAPABILITY).is_none());
+        let hello_json: Value =
+            serde_json::from_slice(&client.transport.sent[0][32..32 + h_hello.length as usize])
+                .unwrap();
+        assert!(hello_json["client"]
+            .get(crate::parallax::CAPABILITY)
+            .is_none());
 
         // Check first warmup INFER_REQ: WANT_HIDDEN (4) set and wire payload has 12 floats (48 B), not 22.
         let h_inf = Header::decode_version(
@@ -3480,7 +3499,10 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(out.len(), crate::parallax::REPLY_FLOATS);
-            assert_eq!(&out[..crate::parallax::PREFIX_FLOATS], &raw_row[..crate::parallax::PREFIX_FLOATS]);
+            assert_eq!(
+                &out[..crate::parallax::PREFIX_FLOATS],
+                &raw_row[..crate::parallax::PREFIX_FLOATS]
+            );
             if i < 30 {
                 assert_eq!(&out[crate::parallax::PREFIX_FLOATS..], &[0.0; 4]);
             } else {
@@ -3580,7 +3602,7 @@ mod tests {
         crate::jetson_pick::save(&cache, crate::parallax::PARALLAX_SHA).unwrap();
         let spec_val: Value = serde_json::from_slice(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
 
-        // 1. V2 server WITHOUT carrot_parallax_v1 must be rejected.
+        // The v3.5 host uses the same graph SHA but cannot serve the v3.9 policy.
         let mut bad_replies = VecDeque::new();
         bad_replies.push_back(json_reply(
             2,
@@ -3591,6 +3613,7 @@ mod tests {
                 "device": "NVIDIA Orin",
                 "carrot_host": "jetson",
                 "stateful_v2": true,
+                "carrot_parallax_v1": crate::parallax::PARALLAX_SPEC_SHA,
                 "loaded": crate::parallax::PARALLAX_SHA,
             }),
         ));
@@ -3606,9 +3629,12 @@ mod tests {
         if let Some(app) = &mut bad_client.app {
             app.parked = std::sync::Arc::new(|| true);
         }
-        assert!(bad_client.connect().is_err());
+        assert!(matches!(
+            bad_client.connect(),
+            Err(Error::Contract("Jetson Parallax v3.9 unavailable"))
+        ));
 
-        // 2. V2 server WITH carrot_parallax_v1 connects, sends 22 floats, and decodes 2070 directly.
+        // V2 server WITH carrot_parallax_v39 connects, sends 22 floats, and decodes 2070 directly.
         let mut replies = VecDeque::new();
         replies.push_back(json_reply(
             2,
@@ -3654,20 +3680,22 @@ mod tests {
         assert!(client.parallax_host.is_none());
         assert_eq!(client.session_contract().packed_count(), 22);
         assert_eq!(client.session_contract().wire_packed_count().unwrap(), 22);
-        assert_eq!(client.session_contract().local_output_count().unwrap(), 2070);
+        assert_eq!(
+            client.session_contract().local_output_count().unwrap(),
+            2070
+        );
 
-        // V2 HELLO advertised carrot_parallax_v1 == PARALLAX_SPEC_SHA.
+        // V2 HELLO advertised carrot_parallax_v39 == PARALLAX_SPEC_SHA.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
         )
         .unwrap();
-        let hello_json: Value = serde_json::from_slice(
-            &client.transport.sent[0][32..32 + h_hello.length as usize],
-        )
-        .unwrap();
+        let hello_json: Value =
+            serde_json::from_slice(&client.transport.sent[0][32..32 + h_hello.length as usize])
+                .unwrap();
         assert_eq!(
-            hello_json["client"][crate::parallax::CAPABILITY],
+            hello_json["client"]["carrot_parallax_v39"],
             crate::parallax::PARALLAX_SPEC_SHA
         );
 
@@ -3792,7 +3820,7 @@ mod tests {
         proxy.close();
         server.stop(Duration::from_secs(2)).unwrap();
 
-        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v1`.
+        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v39`.
         let (mut server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
         let handle = std::thread::spawn(move || {
             let dl = Deadline::after(Duration::from_secs(2)).unwrap();

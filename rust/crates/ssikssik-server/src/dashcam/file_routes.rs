@@ -1,9 +1,10 @@
-use super::{metadata, mime::DownloadMime, raw_files, Failure, Service};
+use super::{downloads, metadata, mime::DownloadMime, raw_files, Failure, Service};
 use crate::{
-    http::{Body, RequestBody},
+    http::{Body, RoutedBody},
     http_response::{json_response, text},
     Value,
 };
+use http_body_util::Either;
 use hyper::{
     header::{self, HeaderValue},
     Method, Request, Response, StatusCode,
@@ -11,8 +12,8 @@ use hyper::{
 use std::{path::PathBuf, sync::Arc};
 
 pub struct MetadataFiles {
-    service: Arc<Service>,
-    mime: DownloadMime,
+    pub(super) service: Arc<Service>,
+    pub(super) mime: DownloadMime,
 }
 impl MetadataFiles {
     pub fn original(service: Arc<Service>) -> Arc<Self> {
@@ -33,6 +34,8 @@ enum Route<'a> {
     Replay(&'a str),
     ReplayFile(&'a str, &'a str),
     Download(&'a str, &'a str),
+    Preview,
+    Range,
 }
 fn decoded_is(value: &str, literal: &str) -> bool {
     percent_encoding::percent_decode_str(value)
@@ -45,6 +48,12 @@ fn route(path: &str) -> Option<Route<'_>> {
         return None;
     }
     let kind = parts.next()?;
+    if decoded_is(kind, "download-preview") {
+        return parts.next().is_none().then_some(Route::Preview);
+    }
+    if decoded_is(kind, "download-range") {
+        return parts.next().is_none().then_some(Route::Range);
+    }
     let id = parts.next().filter(|value| !value.is_empty())?;
     let suffix = parts.next();
     if parts.next().is_some() {
@@ -118,8 +127,8 @@ fn rejected(status: u16, error: &str, head: bool, no_store: bool) -> Response<Bo
         no_store,
     )
 }
-async fn file(
-    request: Request<RequestBody>,
+async fn file<T>(
+    request: Request<T>,
     result: Result<(PathBuf, hyper::HeaderMap), Failure>,
 ) -> Response<Body> {
     let head = request.method() == Method::HEAD;
@@ -137,21 +146,23 @@ async fn file(
         Err(Failure::InvalidRecent | Failure::Runtime(_)) => failed(head),
     }
 }
-pub async fn handle(request: Request<RequestBody>, files: Arc<MetadataFiles>) -> Response<Body> {
+pub async fn handle<T>(request: Request<T>, files: Arc<MetadataFiles>) -> Response<RoutedBody> {
     let head = request.method() == Method::HEAD;
     let Some(route) = route(request.uri().path()) else {
-        return text(StatusCode::NOT_FOUND, "404: Not Found", head);
+        return text(StatusCode::NOT_FOUND, "404: Not Found", head).map(Either::Left);
     };
-    if !matches!(request.method(), &Method::GET | &Method::HEAD) {
+    let get_only = matches!(route, Route::Preview | Route::Range);
+    if request.method() != Method::GET && (get_only || !head) {
         let mut result = text(
             StatusCode::METHOD_NOT_ALLOWED,
             "405: Method Not Allowed",
             head,
         );
-        result
-            .headers_mut()
-            .insert(header::ALLOW, HeaderValue::from_static("GET,HEAD"));
-        return result;
+        result.headers_mut().insert(
+            header::ALLOW,
+            HeaderValue::from_static(if get_only { "GET" } else { "GET,HEAD" }),
+        );
+        return result.map(Either::Left);
     }
     match route {
         Route::Summary(raw) => {
@@ -187,10 +198,20 @@ pub async fn handle(request: Request<RequestBody>, files: Arc<MetadataFiles>) ->
             file(request, result).await
         }
         Route::Download(raw, kind) => {
-            let segment = Value::text(&decoded(raw));
+            let segment = decoded(raw);
             let kind = stripped(&decoded(kind));
-            let result = raw_files::download(&files.service, &files.mime, &segment, &kind);
-            file(request, result).await
+            let duplicate_range = request.headers().get_all(header::RANGE).iter().count() > 1;
+            let file_request = crate::static_web::request::FileRequest::from_request(&request);
+            return downloads::artifact(file_request, duplicate_range, files, segment, kind).await;
+        }
+        Route::Preview | Route::Range => {
+            return downloads::range(
+                request.uri().query().unwrap_or(""),
+                files.service.clone(),
+                matches!(route, Route::Preview),
+            )
+            .await;
         }
     }
+    .map(Either::Left)
 }

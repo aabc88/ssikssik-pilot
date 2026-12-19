@@ -182,8 +182,7 @@ impl ClusterUiRenderer {
     }
     fn draw_model_traffic_state(&mut self, state: i64) -> Result<()> {
         if openpilot_ui_core::signal_display::display_requested() {
-            let (color, held, _) =
-                openpilot_ui_core::signal_display::signal_display_status();
+            let (color, held, _) = openpilot_ui_core::signal_display::signal_display_status();
             let [r, g, b] = openpilot_ui_core::signal_display::ring_rgb(color, held);
             for offset in [2., 3., 4.] {
                 self.gfx.circle_lines(
@@ -281,6 +280,19 @@ impl ClusterUiRenderer {
             _ => self.current_theme().text,
         };
         let label = state.cruise_override_label.as_deref().unwrap_or("");
+        let label = match (self.language.as_str(), label) {
+            ("ko", "vturn") => "비전커브",
+            ("ko", "curve") => "커브",
+            ("ko", "ramp") => "램프",
+            ("ko", "turn") => "회전",
+            ("ko", "atc") => "ATC",
+            ("ko", "atc2") => "다음 안내",
+            ("ko", "fork") => "분기",
+            ("ko", "uturn") => "유턴",
+            ("ko", "route") => "경로",
+            ("ko", "model") => "모델",
+            _ => label,
+        };
         let count = label
             .chars()
             .count()

@@ -1,4 +1,4 @@
-use super::{catalog, metadata, mime::DownloadMime, Failure, Service};
+use super::{catalog, metadata, mime::DownloadMime, selectors, Failure, Service};
 use crate::{Error, Value};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use std::{fs, path::PathBuf};
@@ -44,34 +44,32 @@ pub(super) fn replay(
 pub(super) fn download(
     service: &Service,
     mime: &DownloadMime,
-    segment: &Value,
+    segment: &str,
     kind: &str,
-) -> Result<(PathBuf, HeaderMap), Failure> {
-    let directory = metadata::directory(service, segment)?;
-    let names: &[&str] = match kind {
-        "qcamera" => &["qcamera.ts", "qcamera.mp4"],
-        "fcamera" => &["fcamera.hevc"],
-        "ecamera" => &["ecamera.hevc"],
-        "rlog" => &["rlog.zst", "rlog.bz2", "rlog"],
-        "qlog" => &["qlog.zst", "qlog.bz2", "qlog"],
-        _ => &[],
-    };
-    for name in names {
-        let path = directory.join(name);
-        if !fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-            continue;
-        }
-        let content_type = mime.content_type(name)?;
-        let mut headers = HeaderMap::new();
-        headers.insert(header::CONTENT_TYPE, header(&content_type)?);
-        let segment = segment.string().map_err(Error::from)?;
-        headers.insert(
-            header::CONTENT_DISPOSITION,
-            header(&format!("attachment; filename=\"{segment}--{name}\""))?,
-        );
-        return Ok((path, headers));
+) -> Result<(fs::File, fs::Metadata, HeaderMap), Failure> {
+    if !valid_segment(segment) {
+        return Err(Failure::http(400, "bad segment name"));
     }
-    Err(Failure::http(404, "artifact not found"))
+    let (name, file, metadata) = selectors::recording(&service.root.join(segment), kind)
+        .ok_or_else(|| Failure::http(404, "artifact not found"))?;
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, header(&mime.content_type(name)?)?);
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        header(&format!(r#"attachment; filename="{segment}--{name}""#))?,
+    );
+    Ok((file, metadata, headers))
+}
+
+pub(super) fn valid_segment(name: &str) -> bool {
+    name.rsplit_once("--").is_some_and(|(route, index)| {
+        !route.is_empty()
+            && !index.is_empty()
+            && route
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+            && index.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 #[cfg(test)]
@@ -87,16 +85,16 @@ mod tests {
         let types = root.path().join("mime.types");
         fs::write(&types, "video/h265 hevc\n").unwrap();
         let mime = DownloadMime::new(vec![types]);
-        let segment = Value::text("test--0");
+        let segment = "test--0";
         for camera in ["fcamera", "ecamera"] {
             assert!(matches!(
-                download(&svc, &mime, &segment, camera),
+                download(&svc, &mime, segment, camera),
                 Err(Failure::Http { status: 404, .. })
             ));
             let name = format!("{camera}.hevc");
             fs::write(dir.join(&name), b"sample").unwrap();
-            let (path, headers) = download(&svc, &mime, &segment, camera).unwrap();
-            assert_eq!(path, dir.join(&name));
+            let (_, metadata, headers) = download(&svc, &mime, segment, camera).unwrap();
+            assert_eq!(metadata.len(), 6);
             assert_eq!(headers[header::CONTENT_TYPE], "video/h265");
             assert_eq!(
                 headers[header::CONTENT_DISPOSITION],
@@ -106,12 +104,12 @@ mod tests {
         fs::write(dir.join("dcamera.hevc"), b"private").unwrap();
         for kind in ["dcamera", "ecamera.hevc", "../fcamera"] {
             assert!(matches!(
-                download(&svc, &mime, &segment, kind),
+                download(&svc, &mime, segment, kind),
                 Err(Failure::Http { status: 404, .. })
             ));
         }
         assert!(matches!(
-            download(&svc, &mime, &Value::text("../test--0"), "fcamera"),
+            download(&svc, &mime, "../test--0", "fcamera"),
             Err(Failure::Http { status: 400, .. })
         ));
     }

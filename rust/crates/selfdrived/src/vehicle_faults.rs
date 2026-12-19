@@ -1,5 +1,6 @@
 //! Port of selfdrived/vehicle_faults.py: escalate current controller errors.
 //! Historical counters alone are not faults.
+use openpilot_cereal::{car_capnp::car_state, log_capnp::onroad_event::EventName};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const CAN_CONFIRM_S: f64 = 0.5;
@@ -42,6 +43,27 @@ pub struct VehicleFaultMonitor {
     scc_recovery_since: Option<f64>,
     scc_good_since: Option<f64>,
     scc_fault: bool,
+    fca: ConfirmedFault,
+    lead_unavailable: ConfirmedFault,
+    lead_frozen: ConfirmedFault,
+}
+
+/// Each qualified cause needs two seconds of its own healthy samples.
+#[derive(Debug, Default)]
+struct ConfirmedFault {
+    active: bool,
+    good_since: Option<f64>,
+}
+
+impl ConfirmedFault {
+    fn update(&mut self, time: f64, confirmed: bool, hold: bool) {
+        self.active |= confirmed;
+        if confirmed || hold {
+            self.good_since = None;
+        } else if self.active && time - *self.good_since.get_or_insert(time) >= RECOVERY_S {
+            *self = Self::default();
+        }
+    }
 }
 
 impl VehicleFaultMonitor {
@@ -139,20 +161,69 @@ impl VehicleFaultMonitor {
         self.scc_samples.clear();
     }
 
-    pub fn update_scc(&mut self, fault: bool, time: f64, valid: bool) -> bool {
-        self.update_scc_with_evidence(fault, time, valid, false, false, false, false)
+    pub fn front_events(
+        &mut self,
+        cs: car_state::Reader<'_>,
+        time: f64,
+        casper_ev: bool,
+    ) -> [Option<EventName>; 4] {
+        let valid = cs.get_can_valid() && !cs.get_can_timeout() && time.is_finite();
+        let previous = self.scc_last_time;
+        let scc = self.update_scc_with_evidence(
+            cs.get_stock_scc_fault(),
+            time,
+            valid,
+            cs.get_stock_scc_no_lead_recovery(),
+            cs.get_stock_scc_no_lead_interruption(),
+        );
+        let mut events = [scc.then_some(EventName::StockSccFault), None, None, None];
+        if casper_ev {
+            if !valid || previous.is_some_and(|last| time - last > CAN_SAMPLE_GAP_S) {
+                self.fca.good_since = None;
+                self.lead_unavailable.good_since = None;
+                self.lead_frozen.good_since = None;
+            }
+            if valid && previous.is_none_or(|last| time > last) {
+                self.fca.update(
+                    time,
+                    cs.get_stock_fca_fault_confirmed(),
+                    cs.get_stock_fca_fault(),
+                );
+                self.lead_unavailable.update(
+                    time,
+                    cs.get_stock_scc_lead_unavailable(),
+                    cs.get_stock_scc_lead_invalid(),
+                );
+                self.lead_frozen.update(
+                    time,
+                    cs.get_stock_scc_lead_frozen(),
+                    cs.get_stock_scc_lead_invalid(),
+                );
+            }
+            events[1] = self.fca.active.then_some(EventName::StockFcaFault);
+            events[2] = self
+                .lead_unavailable
+                .active
+                .then_some(EventName::StockSccLeadUnavailable);
+            events[3] = self
+                .lead_frozen
+                .active
+                .then_some(EventName::StockSccLeadFrozen);
+        }
+        events
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_scc_with_evidence(
+    pub fn update_scc(&mut self, fault: bool, time: f64, valid: bool) -> bool {
+        self.update_scc_with_evidence(fault, time, valid, false, false)
+    }
+
+    fn update_scc_with_evidence(
         &mut self,
-        mut fault: bool,
+        fault: bool,
         time: f64,
         valid: bool,
         no_lead_recovery: bool,
         no_lead_interruption: bool,
-        confirmed: bool,
-        fca_fault: bool,
     ) -> bool {
         if !valid || !time.is_finite() {
             self.reset_scc_evidence();
@@ -161,12 +232,6 @@ impl VehicleFaultMonitor {
         let previous = self.scc_last_time;
         if previous.is_some_and(|last| time <= last) {
             return self.scc_fault;
-        }
-        // The camera monitor has already qualified persistent faults. A raw
-        // FCA indication can hold a confirmed fault, never start one by itself.
-        if confirmed || (self.scc_fault && fca_fault) {
-            self.scc_fault = true;
-            fault = true;
         }
         self.scc_last_time = Some(time);
         let mut dt = previous.map_or(0.0, |last| time - last);
@@ -326,8 +391,6 @@ mod tests {
                     true,
                     recovered,
                     false,
-                    false,
-                    false,
                 );
             }
             assert_eq!(m.scc_fault, case != "verified", "{case}");
@@ -352,18 +415,14 @@ mod tests {
                     true,
                     false,
                     true,
-                    false,
-                    false,
                 ));
             }
             // Duplicate delivery is not another fault or a recovery.
             assert!(!m.update_scc(false, 1.12, true));
             let confirmed = match case {
                 "recurrence" => {
-                    assert!(!m.update_scc_with_evidence(
-                        false, 1.13, true, true, false, false, false
-                    ));
-                    m.update_scc_with_evidence(true, 1.14, true, false, true, false, false)
+                    assert!(!m.update_scc_with_evidence(false, 1.13, true, true, false));
+                    m.update_scc_with_evidence(true, 1.14, true, false, true)
                 }
                 "nonfinite" => m.update_scc(false, f64::NAN, true),
                 "gap" => m.update_scc(false, 2., true),
@@ -390,8 +449,6 @@ mod tests {
                     true,
                     !fault,
                     fault,
-                    false,
-                    false,
                 );
                 assert_eq!(
                     latched,
@@ -407,15 +464,7 @@ mod tests {
         let mut m = VehicleFaultMonitor::default();
         for i in 0..=10 {
             assert_eq!(
-                m.update_scc_with_evidence(
-                    true,
-                    1. + f64::from(i) * 0.01,
-                    true,
-                    true,
-                    false,
-                    false,
-                    false,
-                ),
+                m.update_scc_with_evidence(true, 1. + f64::from(i) * 0.01, true, true, false,),
                 i == 10
             );
         }
@@ -426,37 +475,65 @@ mod tests {
                 true,
                 true,
                 false,
-                false,
-                false,
             ));
         }
-        assert!(!m.update_scc_with_evidence(false, 3.12, true, true, false, false, false));
+        assert!(!m.update_scc_with_evidence(false, 3.12, true, true, false));
     }
 
     #[test]
-    fn casper_fca_observation_does_not_start_or_release_a_confirmed_fault() {
+    fn casper_controller_and_fca_require_independent_confirmation_and_recovery() {
         let mut m = VehicleFaultMonitor::default();
-        assert!(!m.update_scc_with_evidence(false, 1.0, true, false, false, false, true));
-        // Duplicate timestamp cannot confirm a fault.
-        assert!(!m.update_scc_with_evidence(false, 1.0, true, false, false, true, false));
-        assert!(!m.update_scc_with_evidence(false, 1.01, false, false, false, true, false));
-        assert!(m.update_scc_with_evidence(false, 1.02, true, false, false, true, false));
-        for i in 1..=250 {
-            assert!(m.update_scc_with_evidence(
-                false,
-                1.02 + f64::from(i) * 0.01,
-                true,
-                false,
-                false,
-                false,
-                i % 60 == 0,
-            ));
+        let mut msg = capnp::message::Builder::new_default();
+        let mut cs = msg.init_root::<car_state::Builder<'_>>();
+        cs.set_can_valid(true);
+        cs.set_stock_fca_fault(true);
+        let empty = [None; 4];
+        assert_eq!(m.front_events(cs.reborrow_as_reader(), 1., true), empty);
+        cs.set_stock_fca_fault_confirmed(true);
+        assert_eq!(m.front_events(cs.reborrow_as_reader(), 1., true), empty);
+        assert_eq!(m.front_events(cs.reborrow_as_reader(), 1.01, false), empty);
+        cs.set_can_valid(false);
+        assert_eq!(m.front_events(cs.reborrow_as_reader(), 1.02, true), empty);
+        cs.set_can_valid(true);
+        for i in 1..=214 {
+            cs.set_stock_scc_fault(i <= 10);
+            cs.set_stock_fca_fault_confirmed(i == 1);
+            let events = m.front_events(cs.reborrow_as_reader(), 1.01 + f64::from(i) * 0.01, true);
+            assert_eq!(events[1], Some(EventName::StockFcaFault));
+            assert_eq!(
+                events[0],
+                (10..211).contains(&i).then_some(EventName::StockSccFault)
+            );
         }
-        assert!(m.update_scc(false, 3.6, false));
-        for i in 0..200 {
-            assert!(m.update_scc(false, 3.61 + f64::from(i) * 0.01, true));
+    }
+
+    #[test]
+    fn casper_short_raw_loss_only_holds_confirmed_lead_events() {
+        let mut m = VehicleFaultMonitor::default();
+        let mut msg = capnp::message::Builder::new_default();
+        let mut cs = msg.init_root::<car_state::Builder<'_>>();
+        cs.set_can_valid(true);
+        cs.set_stock_scc_lead_invalid(true);
+        assert_eq!(m.front_events(cs.reborrow_as_reader(), 1., true), [None; 4]);
+        for i in 1..=600 {
+            cs.set_stock_scc_lead_frozen(i == 1);
+            cs.set_stock_scc_lead_unavailable(i == 2);
+            cs.set_stock_scc_lead_invalid(i == 100);
+            cs.set_stock_fca_fault(true);
+            cs.set_can_valid(i != 250);
+            let time = 1. + f64::from(i) * 0.01 + if i >= 380 { 1. } else { 0. };
+            let events = m.front_events(cs.reborrow_as_reader(), time, true);
+            assert_eq!(events[0..2], [None; 2]);
+            if i < 580 {
+                assert_eq!(
+                    events[2],
+                    (i >= 2).then_some(EventName::StockSccLeadUnavailable)
+                );
+                assert_eq!(events[3], Some(EventName::StockSccLeadFrozen));
+            } else if i > 580 {
+                assert_eq!(events, [None; 4]);
+            }
         }
-        assert!(!m.update_scc(false, 5.62, true));
     }
 
     #[test]
@@ -464,10 +541,7 @@ mod tests {
         let mut m = VehicleFaultMonitor::default();
         assert!(!m.update_scc(false, 1.0, true));
         for i in 1..=10 {
-            assert_eq!(
-                m.update_scc(true, 1.0 + f64::from(i) * 0.01, true),
-                i == 10
-            );
+            assert_eq!(m.update_scc(true, 1.0 + f64::from(i) * 0.01, true), i == 10);
         }
     }
 }

@@ -27,6 +27,59 @@ pub struct PublishContext<'a> {
     pub started: f64,
 }
 
+fn engaged(car: car_state::Reader<'_>) -> bool {
+    car.get_carrot_cruise() > 0
+        && !car.get_gas_pressed()
+        && !car.get_brake_pressed()
+        && car.get_soft_hold_active() == 0
+}
+
+fn motion_speed(car: car_state::Reader<'_>) -> Option<f32> {
+    if car.get_gear_shifter() != Ok(car_state::GearShifter::Drive) {
+        return None;
+    }
+    let speed = car.get_v_ego();
+    if (-0.002..0.0).contains(&speed) && car.get_standstill() && car.get_v_ego_raw() == 0.0 {
+        return Some(0.0);
+    }
+    (speed.is_finite() && speed >= 0.0).then_some(speed)
+}
+
+fn valid_motion(
+    mode: i32,
+    state: &State,
+    car: car_state::Reader<'_>,
+    frame: FrameMeta,
+    calibrated: bool,
+    now: f64,
+) -> Option<(f32, f32)> {
+    if !matches!(mode, 1 | 2) || !calibrated {
+        return None;
+    }
+    if !state
+        .topic("liveCalibration")
+        .is_ok_and(|t| t.valid && t.alive)
+    {
+        return None;
+    }
+    for key in ["carState", "controlsState"] {
+        let fresh = state.topic(key).is_ok_and(|t| {
+            t.valid && t.alive && (0.0..FRESHNESS_LIMIT).contains(&(now - t.receive_time))
+        });
+        if !fresh {
+            return None;
+        }
+    }
+    let camera_age = now - (frame.timestamp_eof as f64) * 1e-9;
+    if !(0.0..FRESHNESS_LIMIT).contains(&camera_age)
+        || frame.main_sof.abs_diff(frame.extra_sof) > SOF_SKEW_LIMIT_NS
+    {
+        return None;
+    }
+    let curvature = bus::controls_curvature(state).filter(|v| v.is_finite())?;
+    Some((motion_speed(car)?, curvature))
+}
+
 #[must_use]
 pub fn eligible(
     mode: i32,
@@ -36,42 +89,7 @@ pub fn eligible(
     calibrated: bool,
     now: f64,
 ) -> bool {
-    if !matches!(mode, 1 | 2)
-        || car.get_carrot_cruise() <= 0
-        || !calibrated
-        || car.get_gas_pressed()
-        || car.get_brake_pressed()
-        || car.get_soft_hold_active() != 0
-    {
-        return false;
-    }
-    if !state
-        .topic("liveCalibration")
-        .is_ok_and(|t| t.valid && t.alive)
-    {
-        return false;
-    }
-    for key in ["carState", "controlsState"] {
-        let fresh = state.topic(key).is_ok_and(|t| {
-            t.valid
-                && t.alive
-                && (0.0..FRESHNESS_LIMIT).contains(&(now - t.receive_time))
-        });
-        if !fresh {
-            return false;
-        }
-    }
-    let camera_age = now - (frame.timestamp_eof as f64) * 1e-9;
-    if !(0.0..FRESHNESS_LIMIT).contains(&camera_age)
-        || frame.main_sof.abs_diff(frame.extra_sof) > SOF_SKEW_LIMIT_NS
-    {
-        return false;
-    }
-    let v_ego = car.get_v_ego();
-    if !v_ego.is_finite() || v_ego < 0.0 {
-        return false;
-    }
-    bus::controls_curvature(state).is_some_and(f32::is_finite)
+    engaged(car) && valid_motion(mode, state, car, frame, calibrated, now).is_some()
 }
 
 #[must_use]
@@ -83,13 +101,10 @@ pub fn request(
     calibrated: bool,
     now: f64,
 ) -> Option<[f32; MOTION_FLOATS]> {
-    if !eligible(mode, state, car, frame, calibrated, now) {
-        return None;
-    }
-    let curvature = bus::controls_curvature(state)?;
+    let (speed, curvature) = valid_motion(mode, state, car, frame, calibrated, now)?;
     Some(encode_motion(
-        mode as u8,
-        car.get_v_ego(),
+        if engaged(car) { mode as u8 } else { 0 },
+        speed,
         curvature,
         car.get_left_blinker(),
         car.get_right_blinker(),
@@ -104,14 +119,7 @@ pub fn publish(result: Option<[f32; 4]>, action: &mut Action, ctx: &PublishConte
     };
     let elapsed = now - ctx.started;
     if !(0.0..FRAME_BUDGET).contains(&elapsed)
-        || !eligible(
-            ctx.mode,
-            ctx.state,
-            ctx.car,
-            ctx.frame,
-            ctx.calibrated,
-            now,
-        )
+        || !eligible(ctx.mode, ctx.state, ctx.car, ctx.frame, ctx.calibrated, now)
     {
         return;
     }
@@ -151,6 +159,7 @@ mod tests {
         ev.set_valid(true);
         ev.set_log_mono_time(20_000_000_000);
         let mut cs = ev.init_car_state();
+        cs.set_gear_shifter(car_state::GearShifter::Drive);
         cs.set_carrot_cruise(carrot_cruise);
         cs.set_v_ego(v_ego);
         cs.set_gas_pressed(gas);
@@ -180,9 +189,11 @@ mod tests {
     }
 
     fn make_state(now: f64, cs_bytes: Vec<u8>, curvature: f32, calib_valid: bool) -> State {
-        let mut state =
-            State::new(&["carState", "controlsState", "liveCalibration"], Options::default())
-                .unwrap();
+        let mut state = State::new(
+            &["carState", "controlsState", "liveCalibration"],
+            Options::default(),
+        )
+        .unwrap();
         state
             .update(
                 now,
@@ -266,13 +277,39 @@ mod tests {
     }
 
     #[test]
-    fn all_eight_fault_gates_block_stale_or_invalid_commands() {
+    fn filtered_residue_only_at_standstill_in_drive_with_stationary_wheels() {
+        use car_state::GearShifter::{Drive, Park, Reverse};
+        for (gear, speed, raw, stopped, expected) in [
+            (Drive, -0.002, 0.0, true, Some(0.0)),
+            (Drive, -0.0021, 0.0, true, None),
+            (Drive, -0.001, 0.01, true, None),
+            (Drive, -0.001, 0.0, false, None),
+            (Reverse, -0.001, 0.0, true, None),
+            (Reverse, 0.0, 0.0, true, None),
+            (Park, 0.0, 0.0, true, None),
+            (Drive, f32::NAN, 0.0, true, None),
+            (Drive, 1.0, 1.0, false, Some(1.0)),
+        ] {
+            let mut msg = capnp::message::Builder::new_default();
+            let mut car = msg.init_root::<car_state::Builder>();
+            car.set_gear_shifter(gear);
+            car.set_v_ego(speed);
+            car.set_v_ego_raw(raw);
+            car.set_standstill(stopped);
+            assert_eq!(motion_speed(car.into_reader()), expected);
+        }
+    }
+
+    #[test]
+    fn invalid_commands_block_publish_and_only_fresh_passive_input_keeps_history() {
         for fault in [
             "skew",
             "calibration",
             "budget",
             "deadline",
+            "stale_state",
             "pedal",
+            "gas",
             "lost",
             "cruise_off",
             "bad_row",
@@ -284,7 +321,7 @@ mod tests {
             let car_msg = make_car_state(
                 if fault == "cruise_off" { 0 } else { 1 },
                 13.0,
-                false,
+                fault == "gas",
                 fault == "pedal",
                 if fault == "soft_hold" { 1 } else { 0 },
                 false,
@@ -292,7 +329,11 @@ mod tests {
             );
             let car_bytes = capnp::serialize::write_message_to_words(&car_msg);
             let state = make_state(
-                tick_now,
+                if fault == "stale_state" {
+                    tick_now - 0.16
+                } else {
+                    tick_now
+                },
                 car_bytes,
                 if fault == "nan_curv" { f32::NAN } else { 0.0 },
                 true,
@@ -331,6 +372,27 @@ mod tests {
                 calibrated: fault != "calibration",
                 started: if fault == "budget" { 19.949 } else { 19.965 },
             };
+            let sample = request(2, &state, car, frame, ctx.calibrated, publish_now);
+            match fault {
+                "gas" | "pedal" | "soft_hold" | "cruise_off" => {
+                    assert_eq!(
+                        sample,
+                        Some(encode_motion(
+                            0,
+                            13.0,
+                            0.0,
+                            false,
+                            false,
+                            31,
+                            frame.timestamp_eof,
+                        ))
+                    );
+                }
+                "skew" | "calibration" | "deadline" | "stale_state" | "nan_curv" => {
+                    assert!(sample.is_none())
+                }
+                _ => assert_eq!(sample.unwrap()[0], 2.0),
+            }
             let mut action = Action::default();
             publish(result, &mut action, &ctx, publish_now);
             assert_eq!(action.parallax_mode, 0, "fault={fault} must block publish");

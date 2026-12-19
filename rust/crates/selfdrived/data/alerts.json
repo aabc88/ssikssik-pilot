@@ -4180,7 +4180,7 @@
           "definition": {
             "kind": "static",
             "alert": {
-              "alert_text_1": "Front Safety System Fault: Check Vehicle",
+              "alert_text_1": "SCC Controller Fault",
               "alert_text_2": "",
               "alert_status": 0,
               "alert_size": 1,
@@ -4200,7 +4200,7 @@
             "kind": "static",
             "alert": {
               "alert_text_1": "TAKE CONTROL IMMEDIATELY",
-              "alert_text_2": "Front Safety System Fault",
+              "alert_text_2": "SCC Controller Fault",
               "alert_status": 2,
               "alert_size": 3,
               "priority": "highest",
@@ -4219,7 +4219,196 @@
             "kind": "static",
             "alert": {
               "alert_text_1": "openpilot Unavailable",
-              "alert_text_2": "Front Safety System Fault: Check Vehicle",
+              "alert_text_2": "SCC Controller Fault",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "event": 144,
+      "name": "stockSccLeadFrozen",
+      "definitions": [
+        {
+          "category": "permanent",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "SCC Lead Data Frozen",
+              "alert_text_2": "",
+              "alert_status": 0,
+              "alert_size": 1,
+              "priority": "lower",
+              "visual_alert": 0,
+              "audible_alert": 0,
+              "duration": 20,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "SCC Lead Data Frozen",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "openpilot Unavailable",
+              "alert_text_2": "SCC Lead Data Frozen",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "event": 145,
+      "name": "stockSccLeadUnavailable",
+      "definitions": [
+        {
+          "category": "permanent",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "SCC Lead Data Unavailable",
+              "alert_text_2": "",
+              "alert_status": 0,
+              "alert_size": 1,
+              "priority": "lower",
+              "visual_alert": 0,
+              "audible_alert": 0,
+              "duration": 20,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "SCC Lead Data Unavailable",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "openpilot Unavailable",
+              "alert_text_2": "SCC Lead Data Unavailable",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "event": 146,
+      "name": "stockFcaFault",
+      "definitions": [
+        {
+          "category": "permanent",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "Forward Collision-Avoidance Fault",
+              "alert_text_2": "",
+              "alert_status": 0,
+              "alert_size": 1,
+              "priority": "lower",
+              "visual_alert": 0,
+              "audible_alert": 0,
+              "duration": 20,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "Forward Collision-Avoidance Fault",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "openpilot Unavailable",
+              "alert_text_2": "Forward Collision-Avoidance Fault",
               "alert_status": 0,
               "alert_size": 2,
               "priority": "low",
@@ -8695,7 +8884,7 @@
           "definition": {
             "kind": "static",
             "alert": {
-              "alert_text_1": "Front Safety System Fault: Check Vehicle",
+              "alert_text_1": "SCC Controller Fault",
               "alert_text_2": "",
               "alert_status": 0,
               "alert_size": 1,
@@ -8715,7 +8904,7 @@
             "kind": "static",
             "alert": {
               "alert_text_1": "TAKE CONTROL IMMEDIATELY",
-              "alert_text_2": "Front Safety System Fault",
+              "alert_text_2": "SCC Controller Fault",
               "alert_status": 2,
               "alert_size": 3,
               "priority": "highest",
@@ -8733,7 +8922,196 @@
           "definition": {
             "kind": "static",
             "alert": {
-              "alert_text_1": "Front Safety System Fault: Check Vehicle",
+              "alert_text_1": "SCC Controller Fault",
+              "alert_text_2": "openpilot Unavailable",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "event": 144,
+      "name": "stockSccLeadFrozen",
+      "definitions": [
+        {
+          "category": "permanent",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "SCC Lead Data Frozen",
+              "alert_text_2": "",
+              "alert_status": 0,
+              "alert_size": 1,
+              "priority": "lower",
+              "visual_alert": 0,
+              "audible_alert": 0,
+              "duration": 20,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "SCC Lead Data Frozen",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "SCC Lead Data Frozen",
+              "alert_text_2": "openpilot Unavailable",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "event": 145,
+      "name": "stockSccLeadUnavailable",
+      "definitions": [
+        {
+          "category": "permanent",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "SCC Lead Data Unavailable",
+              "alert_text_2": "",
+              "alert_status": 0,
+              "alert_size": 1,
+              "priority": "lower",
+              "visual_alert": 0,
+              "audible_alert": 0,
+              "duration": 20,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "SCC Lead Data Unavailable",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "SCC Lead Data Unavailable",
+              "alert_text_2": "openpilot Unavailable",
+              "alert_status": 0,
+              "alert_size": 2,
+              "priority": "low",
+              "visual_alert": 0,
+              "audible_alert": 3,
+              "duration": 300,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "event": 146,
+      "name": "stockFcaFault",
+      "definitions": [
+        {
+          "category": "permanent",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "Forward Collision-Avoidance Fault",
+              "alert_text_2": "",
+              "alert_status": 0,
+              "alert_size": 1,
+              "priority": "lower",
+              "visual_alert": 0,
+              "audible_alert": 0,
+              "duration": 20,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "immediateDisable",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "TAKE CONTROL IMMEDIATELY",
+              "alert_text_2": "Forward Collision-Avoidance Fault",
+              "alert_status": 2,
+              "alert_size": 3,
+              "priority": "highest",
+              "visual_alert": 2,
+              "audible_alert": 5,
+              "duration": 400,
+              "creation_delay": 0.0,
+              "alert_type": "",
+              "event_type": null
+            }
+          }
+        },
+        {
+          "category": "noEntry",
+          "definition": {
+            "kind": "static",
+            "alert": {
+              "alert_text_1": "Forward Collision-Avoidance Fault",
               "alert_text_2": "openpilot Unavailable",
               "alert_status": 0,
               "alert_size": 2,

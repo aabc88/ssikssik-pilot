@@ -1,4 +1,4 @@
-//! Pure-Rust Parallax Personal v3.5 engine and wire contract.
+//! Pure-Rust Parallax Personal v3.9 engine and wire contract.
 #![forbid(unsafe_code)]
 
 pub mod bank;
@@ -18,12 +18,12 @@ pub use context::Context;
 pub use head::Head;
 pub use runner::{decode_plan, Forecast, HostPolicy, ParallaxRunner};
 
-pub const PARALLAX_SHA: &str =
-    "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9";
-pub const PARALLAX_NBYTES: u64 = 766_236_295;
+pub use openpilot_ssikssik::catalog::{
+    PARALLAX_NAME, PARALLAX_SHA, PARALLAX_SIZE as PARALLAX_NBYTES,
+};
 pub const PARALLAX_SPEC_SHA: &str =
     "50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900";
-pub const CAPABILITY: &str = "carrot_parallax_v1";
+pub const CAPABILITY: &str = "carrot_parallax_v39";
 pub const MOTION_FLOATS: usize = 10;
 pub const PREFIX_FLOATS: usize = 2066;
 pub const REPLY_FLOATS: usize = PREFIX_FLOATS + 4;
@@ -196,30 +196,31 @@ mod tests {
         }
     }
 
+    // test_parallax39_head.py, seed 43.
     const REFERENCE: [[f32; 6]; 3] = [
         [
-            -0.7909953,
-            0.22439587,
-            -0.12843037,
-            -0.66751266,
-            -0.80365074,
-            1.6636279,
+            -0.5984536,
+            -1.6651946,
+            -0.012183481,
+            -1.1337769,
+            0.12887761,
+            -1.9787949,
         ],
         [
-            -1.2783705,
-            -2.6268425,
-            -0.29212853,
-            -0.8383534,
-            -1.8284721,
-            -5.7663403,
+            -1.1521124,
+            -4.0373645,
+            -1.2740674,
+            -0.78369427,
+            -2.6041815,
+            -7.684612,
         ],
         [
-            -0.3802399,
-            1.0439699,
-            -0.066013634,
-            -0.10134535,
-            0.16345254,
-            0.9165411,
+            -0.34642574,
+            0.32068732,
+            0.13810991,
+            0.2620994,
+            0.32283616,
+            1.2882063,
         ],
     ];
 
@@ -338,20 +339,39 @@ mod tests {
                 occ[s] = from_grid(&fx.raw[s]).unwrap();
             }
             let mut cells = make_cells(&fx.early, &occ, &fx.delta).unwrap();
-            let actual = model
-                .predict(&HeadInputs {
-                    x: &fx.x,
-                    valid: &fx.valid,
-                    sig: &fx.sig,
-                    summary: &fx.summary,
-                    grid: &fx.grid,
-                    older: &fx.older,
-                    available: &fx.available,
-                    cells: &cells,
-                    history: &fx.history,
-                })
+            let (actual, plan) = model
+                .predict_with_plan(
+                    &HeadInputs {
+                        x: &fx.x,
+                        valid: &fx.valid,
+                        sig: &fx.sig,
+                        summary: &fx.summary,
+                        grid: &fx.grid,
+                        older: &fx.older,
+                        available: &fx.available,
+                        cells: &cells,
+                        history: &fx.history,
+                    },
+                    13.0,
+                )
                 .unwrap();
+            let last_plan = [
+                [
+                    6.0,
+                    80.84585,
+                    -6.5395274,
+                    13.851529,
+                    -0.43294734,
+                    -7.6038747,
+                ],
+                [6.0, 69.15927, -3.7476568, 11.877559, 0.3947926, -10.923967],
+                [6.0, 81.252655, 1.6929486, 15.608319, 0.21002181, -6.9508586],
+            ];
             for i in 0..6 {
+                assert!(
+                    (plan[7][i] - last_plan[case][i]).abs() < 2e-4,
+                    "case={case} plan={plan:?}"
+                );
                 let diff = (actual[i] - expected[i]).abs();
                 let tol = 2.0e-4 + 1.0e-4 * expected[i].abs();
                 assert!(
@@ -446,6 +466,53 @@ mod tests {
     }
 
     #[test]
+    fn passive_motion_warms_history_without_control_and_matches_python_v39() {
+        // NumPy ParallaxRunner.step_output, RandomState(19), right blinker, 20 Hz.
+        // Only frames 30..=34 and 210 request controls. The last frame uses long-term history.
+        let expected = [
+            (30, -0.06390573, 0.0019900014, 1.0),
+            (31, 2.0, -0.0028243791, 0.0),
+            (32, 2.0, 0.0000349288, 0.0),
+            (33, 2.0, 0.0036338591, 0.0),
+            (34, 2.0, 0.0013055372, 0.0),
+            (210, -0.95203173, 0.0007028804, 0.0),
+        ];
+        let mut rng = Mt19937::new(19);
+        let mut host = HostPolicy::new().unwrap();
+        let mut row = vec![0.0; FULL_OUTPUTS];
+        for i in 0..=210_u32 {
+            for x in &mut row {
+                *x = rng.next_unit() * 0.1;
+            }
+            let reference = expected.iter().find(|(id, ..)| *id == i);
+            let mode = if reference.is_some() { 2 } else { 0 };
+            let speed = [0.0, 3.0, 4.0, 5.0, 13.0][i.saturating_sub(30).min(4) as usize];
+            let ts = 20_000_000_000 + u64::from(i) * 50_000_000;
+            let sample = encode_motion(mode, speed, 0.001, false, true, i, ts);
+            let result = host.reply(&row, &sample, &[1.0, 0.0]);
+            let output = &result[PREFIX_FLOATS..];
+            if let Some(&(_, accel, curvature, stop)) = reference {
+                assert_eq!(output[0], 2.0, "frame {i}");
+                assert!((output[1] - accel).abs() < 2e-4, "frame {i}: {output:?}");
+                assert!(
+                    (output[2] - curvature).abs() < 2e-6,
+                    "frame {i}: {output:?}"
+                );
+                assert_eq!(output[3], stop);
+            } else {
+                assert_eq!(output, &[0.0; 4]);
+            }
+        }
+        let _ = host.reply(&row, &[0.0; MOTION_FLOATS], &[1.0, 0.0]);
+        assert!(host.runner.context.last_frame_id.is_none());
+        let fresh = encode_motion(2, 13.0, 0.001, false, true, 211, 30_550_000_000);
+        assert_eq!(
+            &host.reply(&row, &fresh, &[1.0, 0.0])[PREFIX_FLOATS..],
+            &[0.0; 4]
+        );
+    }
+
+    #[test]
     fn runner_and_host_policy_33_frames_modes_bridge_rhd_limbs_and_resets() {
         let mut rng = Mt19937::new(19);
         let mut rows: Vec<Vec<f32>> = Vec::with_capacity(34);
@@ -464,7 +531,7 @@ mod tests {
             for (i, row) in rows.iter().take(33).enumerate() {
                 let ts = 20_000_000_000_u64 + (i as u64) * 50_000_000;
                 let pred = reference
-                    .step_output(i as u64, ts, 13.0, 0.0, false, false, row, false)
+                    .step_output(i as u64, ts, 13.0, 0.0, false, false, row, false, false)
                     .unwrap();
                 let sample = if mode == 0 {
                     [0.0_f32; MOTION_FLOATS]
@@ -477,7 +544,11 @@ mod tests {
                     let pred = pred.expect("forecast ready at frame 30");
                     assert_eq!(reply[PREFIX_FLOATS], f32::from(mode));
                     assert!((reply[PREFIX_FLOATS + 1] - pred.acceleration as f32).abs() < 1e-6);
-                    let expected_curv = if mode == 2 { pred.curvature as f32 } else { 0.0 };
+                    let expected_curv = if mode == 2 {
+                        pred.curvature as f32
+                    } else {
+                        0.0
+                    };
                     assert!((reply[PREFIX_FLOATS + 2] - expected_curv).abs() < 1e-6);
                     assert_eq!(
                         reply[PREFIX_FLOATS + 3],
@@ -515,20 +586,32 @@ mod tests {
         let frame = u32::MAX - 1;
         let ts = (1_u64 << 58) + 1_234_567;
         let mut sample = encode_motion(2, 20.0, 0.001, true, false, frame, ts);
-        assert_eq!(host.reply(&zero_row, &sample, &[0.0, 1.0])[PREFIX_FLOATS], 0.0);
+        assert_eq!(
+            host.reply(&zero_row, &sample, &[0.0, 1.0])[PREFIX_FLOATS],
+            0.0
+        );
         assert!(host.runner.context.rhd);
         assert_eq!(host.runner.context.last_frame_id, Some(u64::from(frame)));
         assert_eq!(host.runner.context.timestamp_ns, Some(ts));
 
         // Invalid traffic convention resets context.
-        assert_eq!(&host.reply(&zero_row, &sample, &[1.0, 1.0])[PREFIX_FLOATS..], &[0.0; 4]);
+        assert_eq!(
+            &host.reply(&zero_row, &sample, &[1.0, 1.0])[PREFIX_FLOATS..],
+            &[0.0; 4]
+        );
         assert!(host.runner.context.last_frame_id.is_none());
 
         // Non-integer limb resets context.
-        assert_eq!(host.reply(&zero_row, &sample, &[1.0, 0.0])[PREFIX_FLOATS], 0.0);
+        assert_eq!(
+            host.reply(&zero_row, &sample, &[1.0, 0.0])[PREFIX_FLOATS],
+            0.0
+        );
         assert!(host.runner.context.last_frame_id.is_some());
         sample[9] = 0.5;
-        assert_eq!(&host.reply(&zero_row, &sample, &[1.0, 0.0])[PREFIX_FLOATS..], &[0.0; 4]);
+        assert_eq!(
+            &host.reply(&zero_row, &sample, &[1.0, 0.0])[PREFIX_FLOATS..],
+            &[0.0; 4]
+        );
         assert!(host.runner.context.last_frame_id.is_none());
     }
 }

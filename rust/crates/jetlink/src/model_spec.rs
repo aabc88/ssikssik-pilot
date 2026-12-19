@@ -51,7 +51,7 @@ impl ModelSpec {
     pub fn navigation(&self) -> bool {
         self.input_shapes.contains_key("nav_map") || self.input_shapes.contains_key("navigation")
     }
-    /// The pinned Big + Parallax Personal v3.5 camera graph.
+    /// The pinned Big + Parallax Personal v3.9 camera graph.
     pub fn is_parallax(&self) -> bool {
         self.sha256 == crate::parallax::PARALLAX_SHA
     }
@@ -353,7 +353,10 @@ mod navigation_tests {
         assert!(spec.stateful());
         assert!(!spec.navigation());
         assert_eq!(spec.output_count().unwrap(), crate::parallax::FULL_OUTPUTS);
-        assert_eq!(spec.local_output_count().unwrap(), crate::parallax::REPLY_FLOATS);
+        assert_eq!(
+            spec.local_output_count().unwrap(),
+            crate::parallax::REPLY_FLOATS
+        );
         assert_eq!(spec.wire_packed_count(Version::V3).unwrap(), 12);
         assert_eq!(spec.wire_packed_count(Version::V2).unwrap(), 22);
         assert_eq!(spec.local_packed_count(Version::V3).unwrap(), 22);

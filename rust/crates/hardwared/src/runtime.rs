@@ -135,7 +135,7 @@ fn hardware(
     std::thread::scope(|scope| {
         let writer = scope.spawn(move || -> Result<(), Error> {
             for (key, value) in pending {
-                persist_queued(&async_params, key, &value)?;
+                persist_param(&async_params, key, &value)?;
             }
             Ok(())
         });
@@ -147,9 +147,9 @@ fn hardware(
         result.and(flushed)
     })
 }
-fn persist_queued(params: &Params, key: &str, value: &[u8]) -> Result<(), Error> {
-    // Compare the persisted value in the writer, so external changes and failed
-    // writes are retried while unchanged 2 Hz samples avoid fsync and rename.
+fn persist_param(params: &Params, key: &str, value: &[u8]) -> Result<(), Error> {
+    // Compare the persisted value on hardware samples, so external changes and failed
+    // writes are retried while unchanged samples avoid fsync and rename.
     if key == "NetworkMetered" && params.get(key)?.as_deref() == Some(value) {
         return Ok(());
     }
@@ -245,7 +245,9 @@ fn hardware_loop(
             continue;
         }
         let mut device_state = host::hardware_json(thermal.get_msg()?)?;
-        if let Ok(value) = receiver.try_recv() {
+        let network_sample = receiver.try_recv().ok();
+        let check_metered = policy.count == 0 || network_sample.is_some();
+        if let Some(value) = network_sample {
             last_network = value;
         }
         for (key, value) in last_network
@@ -483,16 +485,10 @@ fn hardware_loop(
                 }
             }
         }
-        queue(
-            writes,
-            "NetworkMetered",
-            if device_state["networkMetered"].as_bool().unwrap_or(false) {
-                "1"
-            } else {
-                "0"
-            }
-            .into(),
-        )?;
+        if check_metered {
+            let metered = device_state["networkMetered"].as_bool().unwrap_or(false);
+            persist_param(params, "NetworkMetered", if metered { b"1" } else { b"0" })?;
+        }
         let now = crate::monotonic();
         if let Some(off) = policy.off_ts.filter(|t| *t != 0.) {
             uptime_offroad += now - last_uptime.max(off);
@@ -564,7 +560,7 @@ fn emit_stats(stats: &mut StatLog, state: &Value, network: &Value) -> Result<(),
 
 #[cfg(test)]
 mod persistence_tests {
-    use super::{persist_queued, Params};
+    use super::{persist_param, Params};
     use std::{
         fs::{self, File},
         os::unix::fs::MetadataExt,
@@ -574,11 +570,11 @@ mod persistence_tests {
         let root = tempfile::tempdir().unwrap();
         let params = Params(openpilot_params::Params::open(root.path(), "d").unwrap());
         let path = root.path().join("d/NetworkMetered");
-        persist_queued(&params, "NetworkMetered", b"0").unwrap();
+        persist_param(&params, "NetworkMetered", b"0").unwrap();
         let original = File::open(&path).unwrap();
         let inode = original.metadata().unwrap().ino();
         for _ in 0..100 {
-            persist_queued(&params, "NetworkMetered", b"0").unwrap();
+            persist_param(&params, "NetworkMetered", b"0").unwrap();
             assert_eq!(
                 fs::metadata(&path).unwrap().ino(),
                 inode,
@@ -586,12 +582,12 @@ mod persistence_tests {
             );
         }
         params.put("NetworkMetered", b"1").unwrap();
-        persist_queued(&params, "NetworkMetered", b"0").unwrap();
+        persist_param(&params, "NetworkMetered", b"0").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"0");
         fs::remove_file(&path).unwrap();
-        persist_queued(&params, "NetworkMetered", b"0").unwrap();
+        persist_param(&params, "NetworkMetered", b"0").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"0");
-        persist_queued(&params, "NetworkMetered", b"1").unwrap();
+        persist_param(&params, "NetworkMetered", b"1").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"1");
     }
     #[test]
@@ -602,13 +598,13 @@ mod persistence_tests {
         fs::create_dir(&path).unwrap();
         // The source-compatible Params boundary discards I/O write errors. No
         // cached value may turn that failed attempt into a permanent skip.
-        persist_queued(&params, "NetworkMetered", b"1").unwrap();
+        persist_param(&params, "NetworkMetered", b"1").unwrap();
         fs::remove_dir(&path).unwrap();
-        persist_queued(&params, "NetworkMetered", b"1").unwrap();
+        persist_param(&params, "NetworkMetered", b"1").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"1");
         params.put("IsMetric", b"1").unwrap();
         let original = File::open(root.path().join("d/IsMetric")).unwrap();
-        persist_queued(&params, "IsMetric", b"1").unwrap();
+        persist_param(&params, "IsMetric", b"1").unwrap();
         assert_ne!(
             original.metadata().unwrap().ino(),
             fs::metadata(root.path().join("d/IsMetric")).unwrap().ino()
@@ -634,11 +630,7 @@ mod bench_ignition_tests {
         let marker = dir.path().join("openpilot_bench_ignition");
 
         // Missing marker never enables ignition, even with explicit opt-in.
-        assert!(!bench_ignition_active(
-            true,
-            Some(OsStr::new("1")),
-            &marker
-        ));
+        assert!(!bench_ignition_active(true, Some(OsStr::new("1")), &marker));
 
         fs::write(&marker, b"1").unwrap();
 

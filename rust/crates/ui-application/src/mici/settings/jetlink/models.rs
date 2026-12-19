@@ -17,7 +17,7 @@ use std::{
 pub const FAIRY: &str = "be6030a8b0c6a5a0d8b77675c6f1bd652ccfc32c818fbb914b2bc4a8799345b7";
 pub const SPRINGBOCK: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
 pub const PARALLAX_SHA: &str = openpilot_jetlink::parallax::PARALLAX_SHA;
-pub const PARALLAX_NAME: &str = "Springbok + Parallax Personal v3.5";
+pub const PARALLAX_NAME: &str = openpilot_jetlink::parallax::PARALLAX_NAME;
 pub const PARALLAX_BYTES: u64 = openpilot_jetlink::parallax::PARALLAX_NBYTES;
 pub const ETCW: &str = "613f7910e59f3053c98a8656da8fe65b0a82d203f744e9926f2033b31c662d4a";
 pub const BEHAVIOR_SOURCE: &str =
@@ -350,14 +350,11 @@ pub fn parse_catalog(data: &[u8]) -> Result<Vec<ModelEntry>, &'static str> {
     if rows.is_empty() || rows.len() > MAX_CATALOG_ROWS {
         return Err("invalid Jetlink catalog");
     }
-    let mut prefixes: HashSet<String> = builtin_models()
-        .map(|row| row.0[..16].to_owned())
-        .collect();
+    let mut prefixes: HashSet<String> =
+        builtin_models().map(|row| row.0[..16].to_owned()).collect();
     prefixes.insert(BEHAVIOR_SOURCE[..16].to_owned());
     prefixes.insert(PARALLAX_SHA[..16].to_owned());
-    let mut names: HashSet<String> = builtin_models()
-        .map(|row| row.1.to_lowercase())
-        .collect();
+    let mut names: HashSet<String> = builtin_models().map(|row| row.1.to_lowercase()).collect();
     names.insert(PARALLAX_NAME.to_lowercase());
     let mut seen: HashSet<String> = HashSet::new();
     let mut extra: Vec<ModelEntry> = Vec::new();

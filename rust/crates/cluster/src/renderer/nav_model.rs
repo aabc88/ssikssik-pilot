@@ -2,15 +2,14 @@
 //! driving view on the left, the N16 navigation model's black-and-white route
 //! map in the right information panel.
 //!
-//! carrot loads mapsd's PNG preview; this reads mapsd's raw 256x256 map
-//! (`openpilot_mapsd::output`), the same image, without the PNG encode and
-//! decode. As carrot: checked at most twice a second, uploaded only when it
-//! changed, shown while under 2 s old, a waiting line otherwise.
+//! Use the raw route map when available. The area preview and image-only
+//! bridges use the shared PNG. Check for changes at most twice per second.
 use super::tokens::{NAVI_LIVE_PANEL_W, NAVI_LIVE_PANEL_X};
 use super::{geometry::Anchor, ClusterUiRenderer, Point, Rect, Result};
+use openpilot_mapsd::preview;
 use openpilot_startup_ui::{
     draw::PixelBuffer,
-    renderer::{DynamicTexture, TextureFilter},
+    renderer::{DecodedImage, DynamicTexture, TextureFilter},
 };
 use std::{
     path::Path,
@@ -21,13 +20,13 @@ use std::{
 const DESIGN_HEIGHT: f64 = 480.0;
 const SIZE: i32 = 256;
 const CHECK_EVERY: Duration = Duration::from_millis(500);
-const MAX_AGE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(super) struct NavModelMap {
     texture: Option<DynamicTexture>,
     checked: Option<Instant>,
-    modified: Option<SystemTime>,
+    modified: Option<(SystemTime, bool)>,
+    message: Option<&'static str>,
     fresh: bool,
     rgba: Vec<u8>,
 }
@@ -47,10 +46,25 @@ pub(super) fn expand_gray(gray: &[u8], rgba: &mut Vec<u8>) {
     }
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
-        .ok()
+fn waiting_message(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "position" => "NAV MAP: waiting for GPS",
+        "route" => "NAV MAP: waiting for route",
+        "tiles" => "NAV MAP: waiting for map tiles",
+        "instruction" => "NAV MAP: waiting for guidance",
+        "route_position" => "NAV MAP: off route",
+        "route_match" => "NAV MAP: matching route",
+        "route_recalculating" => "NAV MAP: recalculating route",
+        "slow" => "NAV MAP: loading map",
+        "no_roads" => "NAV MAP: no roads nearby",
+        "idle" => "NAV MAP: waiting for route / GPS / tiles",
+        _ => return None,
+    })
+}
+
+fn fresh_stamp(path: &Path) -> Option<SystemTime> {
+    let stamp = std::fs::metadata(path).ok()?.modified().ok()?;
+    (stamp.elapsed().ok()?.as_secs_f64() < preview::PREVIEW_MAX_AGE).then_some(stamp)
 }
 
 impl ClusterUiRenderer {
@@ -64,20 +78,38 @@ impl ClusterUiRenderer {
             return Ok(());
         }
         self.nav_model.checked = Some(now);
-        let path = Path::new(openpilot_mapsd::output::PATH);
-        let stamp = modified(path);
-        self.nav_model.fresh = stamp
-            .and_then(|stamp| SystemTime::now().duration_since(stamp).ok())
-            .is_some_and(|age| age < MAX_AGE);
+        let raw = Path::new(openpilot_mapsd::output::PATH);
+        let png = Path::new(preview::PREVIEW_PATH);
+        let status = Path::new(preview::STATUS_PATH);
+        let reason = fresh_stamp(status).and_then(|_| preview::reason(status));
+        self.nav_model.message = reason.as_deref().and_then(waiting_message);
+        let raw_stamp = fresh_stamp(raw);
+        let use_png = reason.as_deref() == Some("area") || raw_stamp.is_none();
+        let stamp = if use_png { fresh_stamp(png) } else { raw_stamp }.map(|time| (time, use_png));
+        self.nav_model.fresh = stamp.is_some() && self.nav_model.message.is_none();
         if !self.nav_model.fresh || stamp == self.nav_model.modified {
             return Ok(());
         }
-        let Some(map) = openpilot_mapsd::output::read(path) else {
-            self.nav_model.fresh = false;
-            return Ok(());
+        let rgba = if use_png {
+            let Some(decoded) = DecodedImage::load(png)
+                .ok()
+                .filter(|image| image.width == SIZE && image.height == SIZE)
+            else {
+                self.nav_model.fresh = false;
+                return Ok(());
+            };
+            decoded.rgba
+        } else {
+            let Some(map) =
+                openpilot_mapsd::output::read(raw).filter(|map| map.valid && !map.is_blank())
+            else {
+                self.nav_model.fresh = false;
+                return Ok(());
+            };
+            let mut rgba = std::mem::take(&mut self.nav_model.rgba);
+            expand_gray(&map.image, &mut rgba);
+            rgba
         };
-        let mut rgba = std::mem::take(&mut self.nav_model.rgba);
-        expand_gray(&map.image, &mut rgba);
         let pixels = PixelBuffer {
             dimensions: (SIZE, SIZE),
             rgba: &rgba,
@@ -145,7 +177,9 @@ impl ClusterUiRenderer {
             )
         } else {
             self.draw_text(
-                "NAV MAP: waiting for route / GPS / tiles",
+                self.nav_model
+                    .message
+                    .unwrap_or("NAV MAP: waiting for route / GPS / tiles"),
                 center_x,
                 DESIGN_HEIGHT / 2.,
                 24.,
@@ -158,6 +192,29 @@ impl ClusterUiRenderer {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn map_status_explains_blank_previews_but_allows_image_only_bridges() {
+        for reason in [
+            "position",
+            "route",
+            "tiles",
+            "instruction",
+            "route_position",
+            "route_match",
+            "route_recalculating",
+            "slow",
+        ] {
+            assert!(super::waiting_message(reason).is_some());
+        }
+        assert_eq!(
+            super::waiting_message("position"),
+            Some("NAV MAP: waiting for GPS")
+        );
+        for reason in ["ready", "area", "waiting", ""] {
+            assert_eq!(super::waiting_message(reason), None);
+        }
+    }
+
     #[test]
     fn gray_expands_to_opaque_rgba_in_reused_storage() {
         let mut rgba = vec![9; 100];

@@ -293,28 +293,32 @@ mod tests {
 
     #[test]
     fn stock_scc_fault_disables_and_prevents_reentry_on_both_devices() {
-        for mici in [false, true] {
-            let mut events = Events::new(Catalog::load(mici).unwrap());
-            events.add(EventName::StockSccFault, false);
-            for category in [
-                EventType::Permanent,
-                EventType::ImmediateDisable,
-                EventType::NoEntry,
-            ] {
-                assert!(events.contains(category));
+        for cause in [
+            EventName::StockSccFault,
+            EventName::StockSccLeadFrozen,
+            EventName::StockSccLeadUnavailable,
+            EventName::StockFcaFault,
+        ] {
+            for mici in [false, true] {
+                let mut events = Events::new(Catalog::load(mici).unwrap());
+                events.add(cause, false);
+                for category in [
+                    EventType::Permanent,
+                    EventType::ImmediateDisable,
+                    EventType::NoEntry,
+                ] {
+                    assert!(events.contains(category));
+                }
+                let mut machine = StateMachine {
+                    state: State::Enabled,
+                    ..Default::default()
+                };
+                let mut types: Vec<_> = events.categories(cause).map(|c| c.category).collect();
+                let flags = machine.update(&types);
+                assert!(!flags.enabled && !flags.active);
+                types.push(EventType::Enable);
+                assert!(!machine.update(&types).enabled);
             }
-            let mut machine = StateMachine {
-                state: State::Enabled,
-                ..Default::default()
-            };
-            let mut types: Vec<_> = events
-                .categories(EventName::StockSccFault)
-                .map(|c| c.category)
-                .collect();
-            let flags = machine.update(&types);
-            assert!(!flags.enabled && !flags.active);
-            types.push(EventType::Enable);
-            assert!(!machine.update(&types).enabled);
         }
     }
 
@@ -414,7 +418,10 @@ mod tests {
                     };
                     static_count += 1;
                     let text2 = alert.wire_text_2().unwrap_or_else(|_| {
-                        panic!("mici={mici} {}/{:?}: null alert_text_2", entry.name, cat.category)
+                        panic!(
+                            "mici={mici} {}/{:?}: null alert_text_2",
+                            entry.name, cat.category
+                        )
                     });
                     match alert.alert_size {
                         AlertSize::None => {
@@ -502,11 +509,14 @@ mod tests {
         };
 
         let mici_can = static_alert(true, EventName::PandaCanFault, EventType::NoEntry);
-        assert_eq!(mici_can.alert_text_1, "CAN Controller Fault: Check Connections");
+        assert_eq!(
+            mici_can.alert_text_1,
+            "CAN Controller Fault: Check Connections"
+        );
         assert_eq!(mici_can.wire_text_2().unwrap(), "openpilot Unavailable");
 
         let mici_scc = static_alert(true, EventName::StockSccFault, EventType::NoEntry);
-        assert_eq!(mici_scc.alert_text_1, "Front Safety System Fault: Check Vehicle");
+        assert_eq!(mici_scc.alert_text_1, "SCC Controller Fault");
         assert_eq!(mici_scc.wire_text_2().unwrap(), "openpilot Unavailable");
 
         let tici_steer = static_alert(false, EventName::SteerSaturated, EventType::Warning);

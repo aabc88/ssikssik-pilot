@@ -12,7 +12,7 @@ use std::{
 
 pub const STATS_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/context/stats.npz");
-pub const STATS_SHA256: &str = "1d70c01377a22657d298de797e896dfe4a0bb83884e36ab5c2b2ba2fc4d7da9c";
+pub const STATS_SHA256: &str = "3b064a8db6e4f3130898155fdf47e7bbff0eda4968f5f50141498613b0cf8d0e";
 
 const SLOTS_S: [f64; 3] = [3.0, 8.0, 20.0];
 const SLOTS_M: [f64; 3] = [15.0, 40.0, 80.0];
@@ -132,24 +132,15 @@ fn project(stats: &Stats, summary: &[f32; 512]) -> [f32; 64] {
     out
 }
 
-fn bisect_right_deque(values: &VecDeque<f64>, target: f64) -> usize {
-    let mut lo = 0;
-    let mut hi = values.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if values[mid] <= target {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
+struct HistoryRow {
+    time: f64,
+    station: f64,
+    eligible: bool,
+    memory: [f32; 64],
 }
 
 pub struct History {
-    times: VecDeque<f64>,
-    stations: VecDeque<f64>,
-    memory: VecDeque<[f32; 64]>,
+    rows: VecDeque<HistoryRow>,
     distance: f64,
     pub tick: i64,
     now: f64,
@@ -166,9 +157,7 @@ impl History {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            times: VecDeque::new(),
-            stations: VecDeque::new(),
-            memory: VecDeque::new(),
+            rows: VecDeque::new(),
             distance: 0.0,
             tick: -1,
             now: 0.0,
@@ -181,17 +170,17 @@ impl History {
         self.now = self.tick as f64 / RATE;
         self.station = self.distance;
         if self.tick % 4 == 0 {
-            self.times.push_back(self.now);
-            self.stations.push_back(self.station);
-            self.memory.push_back(project(stats, summary));
+            self.rows.push_back(HistoryRow {
+                time: self.now,
+                station: self.station,
+                eligible: self.tick + 1 >= 136,
+                memory: project(stats, summary),
+            });
         }
-        while let (Some(&first_t), Some(&first_s)) = (self.times.front(), self.stations.front()) {
-            if self.now - first_t > 20.215
-                && (self.now - first_t > TTL || self.station - first_s > 88.0)
-            {
-                self.times.pop_front();
-                self.stations.pop_front();
-                self.memory.pop_front();
+        while let Some(row) = self.rows.front() {
+            let age = self.now - row.time;
+            if age > 20.215 && (age > TTL || self.station - row.station > 88.0) {
+                self.rows.pop_front();
             } else {
                 break;
             }
@@ -202,23 +191,25 @@ impl History {
     fn context(&self) -> ([[f32; 72]; 6], [bool; 6]) {
         let mut older = [[0.0_f32; 72]; 6];
         let mut valid = [false; 6];
-        if let Some(&last_t) = self.times.back() {
-            if self.now - last_t <= 0.215 {
+        if let Some(last) = self.rows.back() {
+            if self.now - last.time <= 0.215 {
                 for i in 0..6 {
                     let pos = if i < 3 {
-                        bisect_right_deque(&self.times, self.now - SLOTS_S[i])
+                        self.rows
+                            .partition_point(|row| row.time <= self.now - SLOTS_S[i])
                     } else {
-                        bisect_right_deque(&self.stations, self.station - SLOTS_M[i - 3])
+                        self.rows
+                            .partition_point(|row| row.station <= self.station - SLOTS_M[i - 3])
                     };
                     if pos == 0 {
                         continue;
                     }
-                    let j = pos - 1;
-                    if self.times[j] * RATE + 1.0 < 136.0 {
+                    let row = &self.rows[pos - 1];
+                    if !row.eligible {
                         continue;
                     }
-                    let age = self.now - self.times[j];
-                    let distance = self.station - self.stations[j];
+                    let age = self.now - row.time;
+                    let distance = self.station - row.station;
                     let expired = if i < 3 {
                         age > SLOTS_S[i] + 0.215
                     } else {
@@ -228,7 +219,7 @@ impl History {
                         continue;
                     }
                     valid[i] = true;
-                    older[i][..64].copy_from_slice(&self.memory[j]);
+                    older[i][..64].copy_from_slice(&row.memory);
                     older[i][64 + i] = 1.0;
                     older[i][70] = (age.ln_1p() / 3.0) as f32;
                     older[i][71] = (distance.ln_1p() / 5.0) as f32;
@@ -640,8 +631,7 @@ impl Context {
                 self.reset();
                 return Err("Invalid lane, path or signal data".to_owned());
             };
-            if !lines.iter().all(|v| v.is_finite())
-                || !poly.iter().flatten().all(|v| v.is_finite())
+            if !lines.iter().all(|v| v.is_finite()) || !poly.iter().flatten().all(|v| v.is_finite())
             {
                 self.reset();
                 return Err("Invalid lane, path or signal data".to_owned());

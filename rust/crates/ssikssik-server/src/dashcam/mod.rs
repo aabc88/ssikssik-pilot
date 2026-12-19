@@ -2,6 +2,7 @@
 pub(crate) mod automatic;
 mod cache;
 pub mod catalog;
+mod downloads;
 mod file_routes;
 mod http;
 mod media;

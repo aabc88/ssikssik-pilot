@@ -30,6 +30,7 @@ pub(super) struct Sampler {
     cache: HashMap<Identity, ProportionalMemory>,
     active: Option<Scan>,
     pub next_step: u64,
+    cooldown_until: u64,
 }
 impl Sampler {
     pub fn new(root: PathBuf) -> Self {
@@ -39,6 +40,7 @@ impl Sampler {
             cache: HashMap::new(),
             active: None,
             next_step: 0,
+            cooldown_until: 0,
         }
     }
     pub fn update(&mut self, processes: &[Process]) {
@@ -62,6 +64,7 @@ impl Sampler {
         for identity in eligible {
             if !self.due.iter().any(|(existing, _)| *existing == identity) {
                 self.due.push((identity, 0));
+                self.next_step = self.next_step.min(self.cooldown_until);
             }
         }
     }
@@ -86,15 +89,22 @@ impl Sampler {
             return;
         }
         let cpu_start = clock.thread_cpu_ns();
-        if self.read_step(now, clock).is_err() {
+        let mut idle_until = 0;
+        if self.read_step(now, clock, &mut idle_until).is_err() {
             self.active = None;
         }
         let used = clock.thread_cpu_ns().saturating_sub(cpu_start);
-        self.next_step = clock
+        self.cooldown_until = clock
             .monotonic_ns()
             .saturating_add(MIN_PAUSE_NS.max(used.saturating_mul(19)));
+        self.next_step = self.cooldown_until.max(idle_until);
     }
-    fn read_step(&mut self, now: u64, clock: &impl SamplingClock) -> io::Result<()> {
+    fn read_step(
+        &mut self,
+        now: u64,
+        clock: &impl SamplingClock,
+        idle_until: &mut u64,
+    ) -> io::Result<()> {
         if self.active.is_none() {
             let Some(index) = self
                 .due
@@ -103,9 +113,11 @@ impl Sampler {
                 .min_by_key(|(_, (_, due))| *due)
                 .map(|(index, _)| index)
             else {
+                *idle_until = u64::MAX;
                 return Ok(());
             };
             if self.due[index].1 > now {
+                *idle_until = self.due[index].1;
                 return Ok(());
             }
             let identity = self.due[index].0;
@@ -203,6 +215,38 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_sampling_sleeps_until_due_but_new_identity_obeys_cpu_cooldown() {
+        struct Clock(u64);
+        impl SamplingClock for Clock {
+            fn monotonic_ns(&self) -> u64 {
+                self.0
+            }
+            fn thread_cpu_ns(&self) -> u64 {
+                0
+            }
+        }
+        let mut sampler = Sampler::new(PathBuf::new());
+        sampler.step(&Clock(1));
+        assert_eq!(sampler.next_step, u64::MAX);
+        let mut process = Process {
+            stat: ProcessStat::parse(&format!("42 (test) S {}", "0 ".repeat(49))).unwrap(),
+            resident_bytes: super::super::SMAPS_MIN_BYTES + 1,
+            exe: String::new(),
+            cmdline: Vec::new(),
+            proportional: ProportionalMemory::default(),
+        };
+        sampler.update(std::slice::from_ref(&process));
+        assert_eq!(sampler.next_step, 1 + MIN_PAUSE_NS);
+        sampler.due[0].1 = REFRESH_NS;
+        sampler.step(&Clock(1 + MIN_PAUSE_NS));
+        sampler.update(std::slice::from_ref(&process));
+        assert_eq!(sampler.next_step, REFRESH_NS);
+        process.stat.start_ticks += 1;
+        sampler.update(&[process]);
+        assert_eq!(sampler.next_step, 1 + 2 * MIN_PAUSE_NS);
+    }
 
     #[test]
     fn private_dirty_is_summed_with_the_pss_fields_of_one_scan() {

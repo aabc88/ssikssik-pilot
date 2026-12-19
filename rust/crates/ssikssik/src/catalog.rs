@@ -17,12 +17,11 @@ pub const MAX_ROWS: usize = 512;
 pub const MAX_SIZE: u64 = 4 << 30;
 
 pub const FAIRY_SHA: &str = "be6030a8b0c6a5a0d8b77675c6f1bd652ccfc32c818fbb914b2bc4a8799345b7";
-pub const SPRINGBOCK_SHA: &str =
-    "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
-pub const PARALLAX_SHA: &str =
-    "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9";
-pub const PARALLAX_NAME: &str = "Springbok + Parallax Personal v3.5";
+pub const SPRINGBOCK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
+pub const PARALLAX_SHA: &str = "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9";
+pub const PARALLAX_NAME: &str = "Springbok + Parallax Personal v3.9";
 pub const PARALLAX_SIZE: u64 = 766_236_295;
+// V3 still runs the same camera graph. The policy and its weights live on the comma.
 pub const PARALLAX_URL: &str =
     "https://upload.shind0.synology.me/models/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx";
 pub const ETCW_SHA: &str = "613f7910e59f3053c98a8656da8fe65b0a82d203f744e9926f2033b31c662d4a";
@@ -304,7 +303,11 @@ pub fn read_additions(storage: &Path) -> Vec<ModelEntry> {
         return Vec::new();
     };
     let mut bytes = Vec::new();
-    if file.take((LIMIT + 1) as u64).read_to_end(&mut bytes).is_err() {
+    if file
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
         return Vec::new();
     }
     parse(&bytes).unwrap_or_default()
@@ -442,9 +445,7 @@ mod tests {
             Some(extra[0].clone())
         );
         assert_eq!(
-            model_with_additions(Some(dir.path()), "n16")
-                .unwrap()
-                .name,
+            model_with_additions(Some(dir.path()), "n16").unwrap().name,
             "N16 Nav"
         );
         let all = all_models(Some(dir.path()));
@@ -593,9 +594,11 @@ mod tests {
         params
             .put(
                 ACTIVE,
-                serde_json::to_vec(&json!({"sha256": dynamic_sha, "displayName": "Dynamic Test Model"}))
-                    .unwrap()
-                    .as_slice(),
+                serde_json::to_vec(
+                    &json!({"sha256": dynamic_sha, "displayName": "Dynamic Test Model"}),
+                )
+                .unwrap()
+                .as_slice(),
             )
             .unwrap();
         let resolved = selected_with_additions(&params, Some(&storage))

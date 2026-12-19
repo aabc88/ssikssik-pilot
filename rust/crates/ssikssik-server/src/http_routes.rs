@@ -1,5 +1,5 @@
 use crate::{
-    http::{Application, Body, RequestBody},
+    http::{Application, Body, RequestBody, RoutedBody},
     http_response::{error_response, json_response, text},
     Value,
 };
@@ -7,6 +7,21 @@ use hyper::{header, Request, Response, StatusCode};
 use std::{convert::Infallible, sync::Arc};
 
 pub(crate) async fn dispatch(
+    request: Request<RequestBody>,
+    app: Arc<Application>,
+    sound: crate::web_sound_http::Sessions,
+) -> Result<Response<RoutedBody>, Infallible> {
+    if crate::dashcam::metadata_matches(request.uri().path()) {
+        return Ok(
+            crate::dashcam::metadata_handle(request, Arc::clone(&app.dashcam_metadata)).await,
+        );
+    }
+    Ok(dispatch_buffered(request, app, sound)
+        .await?
+        .map(http_body_util::Either::Left))
+}
+
+async fn dispatch_buffered(
     request: Request<RequestBody>,
     app: Arc<Application>,
     sound: crate::web_sound_http::Sessions,
@@ -125,11 +140,6 @@ pub(crate) async fn dispatch(
     }
     if crate::dashcam::matches(request.uri().path()) {
         return Ok(crate::dashcam::handle(request, Arc::clone(&app.dashcam)).await);
-    }
-    if crate::dashcam::metadata_matches(request.uri().path()) {
-        return Ok(
-            crate::dashcam::metadata_handle(request, Arc::clone(&app.dashcam_metadata)).await,
-        );
     }
     if crate::dashcam::media_matches(request.uri().path()) {
         return Ok(crate::dashcam::media_handle(request, Arc::clone(&app.dashcam_media)).await);

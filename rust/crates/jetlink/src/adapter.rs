@@ -12,7 +12,7 @@ pub struct Adapter {
     previous_features: Vec<f32>,
     /// A navigation graph (N16): `navigation` follows the 12 scalars.
     navigation: bool,
-    /// Pinned Parallax Personal v3.5 graph: 10 motion floats follow the 12 scalars
+    /// Pinned Parallax Personal v3.9 graph: 10 motion floats follow the 12 scalars
     /// and 4 forecast floats follow the 2,066 driving outputs.
     parallax: bool,
 }
@@ -263,19 +263,37 @@ mod n16_tests {
 
     #[test]
     fn parallax_adapter_packs_22_floats_and_parses_2070_outputs() {
-        let spec = crate::model_spec::ModelSpec::parse(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
+        let spec =
+            crate::model_spec::ModelSpec::parse(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
         let mut adapter = Adapter::for_spec(&spec).unwrap();
         let warped = vec![0u8; contract::WARPED_BYTES];
         let nav = [0.0_f32; crate::model_spec::NAVIGATION_FLOATS];
-        let motion = crate::parallax::encode_motion(2, 13.0, 0.001, true, false, 42, 20_000_000_000);
+        let motion =
+            crate::parallax::encode_motion(2, 13.0, 0.001, true, false, 42, 20_000_000_000);
 
         // 12 floats without Parallax motion must be rejected.
         assert!(adapter
-            .prepare_session(&warped, [0.; 8], [1., 0.], [0.2, 0.3], &nav, Some(motion), 12)
+            .prepare_session(
+                &warped,
+                [0.; 8],
+                [1., 0.],
+                [0.2, 0.3],
+                &nav,
+                Some(motion),
+                12
+            )
             .is_err());
 
         let packed = adapter
-            .prepare_session(&warped, [0.; 8], [1., 0.], [0.2, 0.3], &nav, Some(motion), 22)
+            .prepare_session(
+                &warped,
+                [0.; 8],
+                [1., 0.],
+                [0.2, 0.3],
+                &nav,
+                Some(motion),
+                22,
+            )
             .unwrap();
         assert_eq!(packed.len(), 22);
         assert_eq!(&packed[12..22], &motion);

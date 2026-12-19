@@ -1,9 +1,10 @@
 use crate::{
-    http::{decode_request, Application, Body},
+    http::{decode_request, Application, RoutedBody},
     http_response::{error_response, text},
     http_routes::dispatch,
     Error,
 };
+use http_body_util::Either;
 use hyper::{body::Incoming, header, Request, Response, StatusCode};
 use std::{convert::Infallible, sync::Arc};
 
@@ -11,7 +12,7 @@ pub(crate) async fn route(
     mut request: Request<Incoming>,
     app: Arc<Application>,
     sound: crate::web_sound_http::Sessions,
-) -> Result<Response<Body>, Infallible> {
+) -> Result<Response<RoutedBody>, Infallible> {
     let context = crate::request_body::DecodeContext::default();
     request.extensions_mut().insert(context.clone());
     let head = request.method() == hyper::Method::HEAD;
@@ -37,7 +38,7 @@ pub(crate) async fn route(
                         .transpose()
                     {
                         Ok(_) => dispatch(request, app, sound).await?,
-                        Err(error) => error_response(error.to_string(), head),
+                        Err(error) => error_response(error.to_string(), head).map(Either::Left),
                     }
                 } else {
                     let expectation = String::from_utf8_lossy(expectation.as_bytes());
@@ -46,6 +47,7 @@ pub(crate) async fn route(
                         &format!("Unknown Expect: {expectation}"),
                         head,
                     )
+                    .map(Either::Left)
                 }
             } else {
                 dispatch(request, app, sound).await?
@@ -55,6 +57,7 @@ pub(crate) async fn route(
             let error = Error::Request(failure);
             crate::http_response::parser_response(&error, head)
                 .unwrap_or_else(|| error_response(error.to_string(), head))
+                .map(Either::Left)
         }
     };
     if context.requires_close() {
