@@ -76,3 +76,14 @@ def test_usb_health(tmp_path, monkeypatch):
 def test_host_readings(data, expected):
   health = host_health(NS(host_sample=(100., data)))
   assert health == ({"received": 100., **expected} if expected else None)
+
+
+@pytest.mark.parametrize("health, expected", [
+  ({"active": True}, ("jetSON", "active")),
+  ({"active": False, "severity": "ok", "state": "ready"}, ("jetSON 준비됨", "ready")),
+  ({"active": False, "severity": "error"}, ("jetSON 연결 오류", "error")),
+  (None, None),
+])
+def test_jetlink_badge(monkeypatch, health, expected):
+  monkeypatch.setattr(jetlink_adapter, "diagnostics", lambda: health)
+  assert jetlink_adapter.badge() == expected

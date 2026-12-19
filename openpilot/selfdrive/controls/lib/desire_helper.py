@@ -30,7 +30,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 from openpilot.selfdrive.controls.lib.desire_lib.side_state import SIDE_REAR_FAR_MIN_DIST, SideState
 from openpilot.selfdrive.controls.lib.desire_lib.lane_estimator import (
   ATC_PRE_LANE_MAX_DIST_M, freeway_prep_distance,
-  HybridLaneEstimator, LanePositionEstimate, atc_lane_change_unneeded, ev4_late_atc_move, stock_fork_matches,
+  HybridLaneEstimator, LanePositionEstimate, atc_lane_change_unneeded, atc_prep_plan, ev4_late_atc_move, stock_fork_matches,
 )
 from openpilot.selfdrive.controls.lib.desire_lib.bus_lane import (
   KST,
@@ -2233,19 +2233,33 @@ class DesireHelper:
     # blinkers
     driver_input_valid = not self.kick_supported or indicator_valid and carstate.canValid
     highway_distance, city_distance = self._pre_lane_distances()
-    pre_lane_enabled = (highway_distance if self._controlled_access_road(carstate) else city_distance) > 0
+    freeway = self._controlled_access_road(carstate)
+    prep_limit = highway_distance if freeway else city_distance
+    pre_lane_enabled = prep_limit > 0
     position = self.lane_position
     # Native CAN receipts use the system boot clock, including suspend time.
     opening_ns = getattr(carstate, 'vehicleNaviForkLaneOpeningMonoTime', 0) if self.ev4_lane_checks else 0
-    stock_now_ns = (time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
-                    if self.ev4_lane_checks and (opening_ns or getattr(carstate, 'vehicleNaviForkLaneHold', False)) else 0)
-    lane_satisfied = (atc_valid and prev_lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange) and
-                      atc_lane_change_unneeded(carstate, carrotMan, sensor_lane=position.current_lane,
-                                               sensor_count=position.total_lanes,
-                                               stock_now_ns=stock_now_ns,
-                                               confidence_percent=position.confidence * 100 if position.source == 'sensor' else 0))
-    if self.ev4_lane_checks and atc_valid and prev_lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
-      lane_satisfied |= ev4_late_atc_move(carstate, carrotMan, repeat=self.next_lane_change)
+    stock_preparing = (pre_lane_enabled and freeway and atc_valid and getattr(carrotMan, 'vehicleNaviAtcActive', False) and
+                       carrotMan.atcType in ('fork left prepare', 'fork right prepare'))
+    stock_fork = self.ev4_lane_checks and (opening_ns or getattr(carstate, 'vehicleNaviForkLaneHold', False) or stock_preparing)
+    stock_now_ns = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)) if stock_fork else 0
+    lane_satisfied = False
+    keep_pending_prep = False
+    if atc_valid and prev_lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
+      lane_satisfied = atc_lane_change_unneeded(carstate, carrotMan, sensor_lane=position.current_lane,
+                                                sensor_count=position.total_lanes, stock_now_ns=stock_now_ns,
+                                                confidence_percent=position.confidence * 100 if position.source == 'sensor' else 0)
+      if self.ev4_lane_checks:
+        lane_satisfied |= ev4_late_atc_move(carstate, carrotMan, repeat=self.next_lane_change)
+      if pre_lane_enabled and not lane_satisfied:
+        plan = atc_prep_plan(carstate, carrotMan, freeway=freeway, max_distance=prep_limit,
+                             stock_now_ns=stock_now_ns, delay=self.laneChangeDelay)
+        lane_satisfied = plan is not None and plan.wait
+        # A timing hold must not turn a pending request into a new first attempt.
+        # Keep its crossing and cancellation history, but block admission below.
+        keep_pending_prep = (plan is not None and plan.wait and plan.changes > 0 and self.atc_pre_lane_move and
+                             self.prev_desire_enabled and self.atc_type == carrotMan.atcType and
+                             not (self.next_lane_change and self.atc_repeat_crossed))
     stock_city_side = (city_signal_direction(carstate, carrotMan, city_distance > 0, city_distance)
                        if self.city_lane_signal_enabled else BLINKER_NONE)
     driver_st, driver_changed, driver_enabled = self._update_driver_blinker(
@@ -2371,7 +2385,7 @@ class DesireHelper:
       pre_lane_direction = city_direction
     # Keep the city turn handoff. A cancelled request must still reach the
     # blinker state machine so a brief recommendation cannot clear its veto.
-    if lane_satisfied and self.atc_active != 2 and carrotMan.atcType not in ('turn left', 'turn right'):
+    if lane_satisfied and not keep_pending_prep and self.atc_active != 2 and carrotMan.atcType not in ('turn left', 'turn right'):
       pre_lane_direction = BLINKER_NONE
     earlier_exit = self._earlier_exit(carstate, carrotMan)
     if earlier_exit or not atc_valid or trailer_maneuver_blocked or driver_enabled:

@@ -60,6 +60,8 @@ pub struct DesireHelper {
     #[serde(skip)]
     atc_repeat_crossed: bool,
     #[serde(skip)]
+    atc_pre_lane_move: bool,
+    #[serde(skip)]
     atc_dashed_count: u32,
     #[serde(skip)]
     atc_dashed_time: f64,
@@ -231,6 +233,7 @@ impl Default for DesireHelper {
             auto_lane_change_enable: false,
             next_lane_change: false,
             atc_repeat_crossed: false,
+            atc_pre_lane_move: false,
             atc_dashed_count: 0,
             atc_dashed_time: 0.0,
             keep_pulse_timer: 0.0,
@@ -1172,11 +1175,12 @@ impl DesireHelper {
             (0.0, 0.0)
         };
         let atc_controlled = input.ev4.as_ref().is_some_and(|r| r.controlled);
-        let mut pre_lane_enabled = if atc_controlled {
-            highway_distance > 0.0
+        let prep_limit = if atc_controlled {
+            highway_distance
         } else {
-            city_distance > 0.0
+            city_distance
         };
+        let mut pre_lane_enabled = prep_limit > 0.0;
         let city_signal_enabled = self
             .indicator_config
             .city_signal
@@ -1205,6 +1209,28 @@ impl DesireHelper {
             .ev4
             .hold_route_lane(input, previous_state, self.ev4_enabled, sensor_pos)
             || ev4_late;
+        let prep_hold = if pre_lane_enabled
+            && !lane_satisfied
+            && input.indicator.navigation_valid
+            && matches!(previous_state, State::Off | State::PreLaneChange)
+        {
+            crate::ev4::route::atc_prep_plan(
+                input,
+                self.ev4_enabled,
+                prep_limit,
+                self.config.delay_tenths * 0.1,
+            )
+            .filter(|plan| plan.wait)
+        } else {
+            None
+        };
+        // A changing distance budget must not rearm an unconfirmed crossing.
+        let keep_pending_prep = prep_hold.as_ref().is_some_and(|plan| plan.changes > 0)
+            && self.atc_pre_lane_move
+            && self.prev_desire_enabled
+            && self.atc_type == input.navigation.atc_type
+            && !(self.next_lane_change && self.atc_repeat_crossed);
+        let lane_satisfied = lane_satisfied || prep_hold.is_some();
         let allow_tbt_lane = !(lane_satisfied
             || city_side != 0
             || self.ev4.city.pending()
@@ -1437,7 +1463,7 @@ impl DesireHelper {
             || self.desire_disable_count > 0
             || (input.navigation.command == "LANECHANGE"
                 && input.navigation.command_index != self.carrot_cmd_index_last);
-        let ev4 = if self.ev4_enabled {
+        let mut ev4 = if self.ev4_enabled {
             let busy = driver_enabled || stalk_press != 0 || cmd_busy;
             self.ev4.update(
                 input,
@@ -1462,6 +1488,10 @@ impl DesireHelper {
                 previously_crossed,
             )
         };
+        if self.ev4_enabled && prep_hold.is_some() {
+            self.ev4
+                .delay_preparation(&mut ev4, keep_pending_prep || self.atc_active == 2);
+        }
         self.ev4.update_city_dashed(input, self.ev4_enabled);
         self.update_centerline_return_guard(
             input,
@@ -1492,6 +1522,7 @@ impl DesireHelper {
             non_ev4_freeway_pre_dir
         };
         if lane_satisfied
+            && !keep_pending_prep
             && self.atc_active != 2
             && !matches!(input.navigation.atc_type.as_str(), "turn left" | "turn right")
         {
@@ -1574,6 +1605,7 @@ impl DesireHelper {
             && atc == city_direction;
         let non_ev4_pre_lane_move = non_ev4_freeway_pre_move || city_pre_lane_move;
         let atc_pre_lane_move = freeway_pre || non_ev4_freeway_pre_move || city_pre_lane_move;
+        self.atc_pre_lane_move = atc_pre_lane_move;
         let atc_requested = atc_enabled
             && self.tesla.app_direction == 0
             && matches!(
@@ -1606,6 +1638,7 @@ impl DesireHelper {
                 self.ev4
                     .hold_route_lane(input, previous_state, true, self.ev4.lane_position())
                     || ev4_late
+                    || prep_hold.is_some()
             } else {
                 lane_satisfied
             };
@@ -4943,6 +4976,113 @@ mod domain3_parity_tests {
         assert_eq!(helper.auto_turn_signal, 2);
         assert!(helper.auto_turn_signal_lane_change);
         assert_eq!(helper.ev4.city_pre_lane_start, 1);
+    }
+
+    #[test]
+    fn timing_hold_cannot_bypass_countersteer_cooldown() {
+        let mut helper = DesireHelper::new(false, None);
+        let cfg = || Config {
+            delay_tenths: 10.0,
+            ev4: Settings {
+                pre_lane: true,
+                ..Settings::default()
+            },
+            ..Config::default()
+        };
+        let mut now = 10.0;
+        let mut step = |speed, distance, against| {
+            now += DT;
+            let mut i = open_road_input(now);
+            i.car.v_ego = speed;
+            i.car.steering_pressed = against;
+            i.car.steering_torque = if against { 1.0 } else { 0.0 };
+            i.navigation.atc_type = "fork right prepare".into();
+            i.navigation.x_turn_info = 4;
+            i.navigation.x_dist_to_turn = distance;
+            let r = i.ev4.as_mut().unwrap();
+            r.controlled = true;
+            r.lane = 2;
+            r.count = 4;
+            r.guidance = Guidance {
+                external: true,
+                suggested: 0b1100,
+                lanes: 4,
+                ..Default::default()
+            };
+            helper.update(&i, cfg, |_| None).unwrap();
+            helper.lane_change_state
+        };
+        for _ in 0..100 {
+            assert_eq!(step(25., 650., false), State::Off);
+        }
+        for _ in 0..8 {
+            assert_eq!(step(25., 620., false), State::PreLaneChange);
+        }
+        assert_eq!(step(25., 620., true), State::Off);
+        for _ in 0..10 {
+            assert_eq!(step(23., 620., false), State::Off);
+        }
+        for _ in 0..180 {
+            assert_eq!(step(23., 600., false), State::Off);
+        }
+        assert!((0..45).any(|_| step(23., 600., false) == State::Starting));
+    }
+
+    #[test]
+    fn timing_hold_does_not_rearm_an_unconfirmed_lane_crossing() {
+        for (ev4, city) in [(false, false), (true, false), (true, true)] {
+            let mut helper = DesireHelper::new(false, None).with_ev4(ev4);
+            let cfg = || Config {
+                ev4: Settings {
+                    pre_lane: true,
+                    ..Settings::default()
+                },
+                ..Config::default()
+            };
+            let mut now = 10.0;
+            let mut step = |lane, distance, probability| {
+                now += DT;
+                let mut i = open_road_input(now);
+                i.car.v_ego = if city { 15.0 } else { 20.0 };
+                i.lane_change_prob = probability;
+                i.navigation.atc_type = if city {
+                    "turn right prepare"
+                } else {
+                    "fork right prepare"
+                }
+                .into();
+                i.navigation.x_turn_info = if city { 2 } else { 4 };
+                i.navigation.x_dist_to_turn = distance;
+                let r = i.ev4.as_mut().unwrap();
+                r.controlled = !city;
+                r.lane = lane;
+                r.count = 4;
+                r.guidance = Guidance {
+                    external: true,
+                    suggested: 0b1100,
+                    lanes: 4,
+                    ..Default::default()
+                };
+                helper.update(&i, cfg, |_| None).unwrap();
+                helper.lane_change_state
+            };
+            let first = if city { 460.0 } else { 1050.0 };
+            for _ in 0..30 {
+                assert_eq!(step(1, first + 1.0, 0.5), State::Off);
+            }
+            assert!((0..35).any(|_| step(1, first, 0.5) == State::Starting));
+            // An updated stock index alone is not a physical crossing.
+            for _ in 0..55 {
+                step(2, first, 0.0);
+            }
+            let second = if city { 310.0 } else { 550.0 };
+            for _ in 0..100 {
+                assert!(!matches!(
+                    step(2, second, 0.5),
+                    State::Starting | State::Finishing
+                ));
+            }
+        }
     }
 
     #[test]

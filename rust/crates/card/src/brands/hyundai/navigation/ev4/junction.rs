@@ -556,6 +556,7 @@ struct Ev4ForkLane {
     lanes: Option<(u8, u8, u8)>,
     lane_since: u64,
     confirmed: Option<(u64, i8, u8)>,
+    prep_confirmed: Option<(u64, i8, u8)>,
     opening_since: u64,
 }
 
@@ -575,6 +576,7 @@ impl Ev4ForkLane {
         self.receipts.clear();
         self.lanes = None;
         self.confirmed = None;
+        self.prep_confirmed = None;
     }
 
     fn receive(&mut self, address: u32, stamp: u64, pt: &Parser, base: u8) {
@@ -728,6 +730,7 @@ impl Ev4ForkLane {
         reset_time: u64,
     ) {
         out.set_vehicle_navi_fork_lane(0);
+        out.set_vehicle_navi_fork_prep_lane(0);
         out.set_vehicle_navi_fork_lane_hold(false);
         let previous_opening = self.opening_since;
         self.opening_since = 0;
@@ -847,6 +850,7 @@ impl Ev4ForkLane {
         }
 
         let previous_fork = self.confirmed.take();
+        let previous_prep = self.prep_confirmed.take();
         if self.lanes != Some((lane, count, base)) {
             self.lanes = Some((lane, count, base));
             self.lane_since = now;
@@ -861,7 +865,7 @@ impl Ev4ForkLane {
         {
             return;
         }
-        if !matches!(turn, 3 | 4) || !(remaining >= 30. && remaining <= 700.) {
+        if !matches!(turn, 3 | 4) || !(30. ..=2500.).contains(&remaining) {
             return;
         }
         let ahead: Vec<ForkPair> = self
@@ -887,7 +891,14 @@ impl Ev4ForkLane {
         let stable = now
             .checked_sub(self.lane_since)
             .is_some_and(|dt| dt >= FORK_LANE_STABLE_NS);
-        if !stable && previous_fork != Some(key) {
+        // A distant forecast must not confirm an exit opening during camera debounce.
+        let near = remaining <= 700. && (stable || previous_fork == Some(key));
+        let earlier = ahead.iter().any(|f| f.other.target < other.target - 50.);
+        let prep = count == base
+            && !earlier
+            && (stable || previous_prep == Some(key))
+            && (other.target - self.distance - remaining).abs() <= 100.;
+        if !near && !prep {
             return;
         }
         let delta = p.angle - other.angle;
@@ -905,9 +916,15 @@ impl Ev4ForkLane {
                 && p.lanes < base
                 && (p.lanes + other.lanes == base || p.lanes + other.lanes == base + 1)
             {
-                out.set_vehicle_navi_fork_lane(lane.min(p.lanes));
-                out.set_vehicle_navi_fork_lane_hold(lane <= p.lanes);
-                self.confirmed = Some(key);
+                if prep {
+                    out.set_vehicle_navi_fork_prep_lane(lane.min(p.lanes));
+                    self.prep_confirmed = Some(key);
+                }
+                if near {
+                    out.set_vehicle_navi_fork_lane(lane.min(p.lanes));
+                    out.set_vehicle_navi_fork_lane_hold(lane <= p.lanes);
+                    self.confirmed = Some(key);
+                }
             }
             return;
         }
@@ -931,7 +948,17 @@ impl Ev4ForkLane {
         if taper.lane != base + 1 && !(taper.lane == base && base == taper.mainline + 1) {
             return;
         }
-        let earlier = ahead.iter().any(|f| f.other.target < other.target - 50.);
+        if prep
+            && taper.lane == base + 1
+            && taper.mainline == base
+            && (taper.end - other.target).abs() <= 15.
+        {
+            out.set_vehicle_navi_fork_prep_lane(base);
+            self.prep_confirmed = Some(key);
+        }
+        if !near {
+            return;
+        }
         out.set_vehicle_navi_fork_lane(base + 1);
         let opening = stable && count == base + 1 && !earlier && self.distance >= taper.start;
         out.set_vehicle_navi_fork_lane_hold(lane > base || (lane == base && !opening));
@@ -1767,66 +1794,241 @@ mod tests {
         )
     }
 
-    #[test]
-    fn ev4_fork_lane_waits_for_taper_and_stable_camera_and_tracks_short_opening() {
-        struct Approach {
-            inputs: Inputs,
-            fork_lane: Ev4ForkLane,
-            now: u64,
-        }
-        impl Approach {
-            fn step(
-                &mut self,
-                frames: Vec<Frame>,
-                ms: u64,
-                traveled: f64,
-                lane: u8,
-                count: u8,
-                base: u8,
-            ) -> (u8, bool, u64) {
-                self.now += ms * 1_000_000;
-                let mut all = frames;
-                all.push(signed_packet(
-                    0x363,
-                    (8u64 << 13) | (u64::from(base) << 50),
-                    16,
-                    false,
-                ));
-                all.push(signed_packet(0x364, 1, 16, false));
-                self.inputs
-                    .update(&[Packet {
-                        mono_time: self.now,
-                        frames: all,
-                    }])
-                    .unwrap();
-                let mut msg = Builder::new_default();
-                let mut ret = msg.init_root::<car_state::Builder>();
-                ret.set_v_ego(25.);
-                ret.set_vehicle_navi_mainline(true);
-                ret.set_vehicle_navi_turn_source(1);
-                ret.set_vehicle_navi_stock_tbt_mono_time(self.now);
-                ret.set_vehicle_navi_curve_route_state(1);
-                ret.set_vehicle_navi_turn_info(4);
-                ret.set_vehicle_navi_turn_distance((700. - traveled) as f32);
-                ret.set_vehicle_navi_current_lane(lane);
-                ret.set_vehicle_navi_lane_count(count);
-                ret.set_vehicle_navi_mapped_lane_count(base);
-                self.fork_lane
-                    .update(&self.inputs.pt, traveled, ret.reborrow(), true, 0);
-                let r = ret.into_reader();
-                (
-                    r.get_vehicle_navi_fork_lane(),
-                    r.get_vehicle_navi_fork_lane_hold(),
-                    r.get_vehicle_navi_fork_lane_opening_mono_time(),
-                )
+    struct Approach {
+        inputs: Inputs,
+        fork_lane: Ev4ForkLane,
+        now: u64,
+        turn: i8,
+        target: f64,
+        reset_time: u64,
+        prep: u8,
+    }
+    impl Approach {
+        fn new(turn: i8, target: f64) -> Self {
+            Self {
+                inputs: ev4_inputs(),
+                fork_lane: Ev4ForkLane::default(),
+                now: 1_000_000_000,
+                turn,
+                target,
+                reset_time: 0,
+                prep: 0,
             }
         }
 
-        let mut a = Approach {
-            inputs: ev4_inputs(),
-            fork_lane: Ev4ForkLane::default(),
-            now: 1_000_000_000,
-        };
+        fn right(target: u64, taper: Option<Frame>) -> Self {
+            let mut a = Self::new(4, target as f64);
+            let mut frames = vec![fork_segment(target, 1), fork_leg(target, 0xa9, 15, 1)];
+            frames.extend(taper);
+            a.step(frames, 100, 0., 2, 2, 2);
+            assert_eq!(
+                a.step(vec![fork_leg(target, 0x49, 0, 2)], 400, 0., 2, 2, 2),
+                (0, false, 0)
+            );
+            a
+        }
+
+        fn step(
+            &mut self,
+            frames: Vec<Frame>,
+            ms: u64,
+            traveled: f64,
+            lane: u8,
+            count: u8,
+            base: u8,
+        ) -> (u8, bool, u64) {
+            self.now += ms * 1_000_000;
+            let mut all = frames;
+            all.push(signed_packet(
+                0x363,
+                (8u64 << 13) | (u64::from(base) << 50),
+                16,
+                false,
+            ));
+            all.push(signed_packet(0x364, 1, 16, false));
+            self.inputs
+                .update(&[Packet {
+                    mono_time: self.now,
+                    frames: all,
+                }])
+                .unwrap();
+            let mut msg = Builder::new_default();
+            let mut ret = msg.init_root::<car_state::Builder>();
+            ret.set_v_ego(25.);
+            ret.set_vehicle_navi_mainline(true);
+            ret.set_vehicle_navi_turn_source(1);
+            ret.set_vehicle_navi_stock_tbt_mono_time(self.now);
+            ret.set_vehicle_navi_curve_route_state(1);
+            ret.set_vehicle_navi_turn_info(self.turn);
+            ret.set_vehicle_navi_turn_distance((self.target - traveled) as f32);
+            ret.set_vehicle_navi_current_lane(lane);
+            ret.set_vehicle_navi_lane_count(count);
+            ret.set_vehicle_navi_mapped_lane_count(base);
+            self.fork_lane.update(
+                &self.inputs.pt,
+                traveled,
+                ret.reborrow(),
+                true,
+                self.reset_time,
+            );
+            let r = ret.into_reader();
+            self.prep = r.get_vehicle_navi_fork_prep_lane();
+            (
+                r.get_vehicle_navi_fork_lane(),
+                r.get_vehicle_navi_fork_lane_hold(),
+                r.get_vehicle_navi_fork_lane_opening_mono_time(),
+            )
+        }
+    }
+
+    #[test]
+    fn right_preparation_requires_matching_profile_and_stable_mainline() {
+        let mut a = Approach::right(1800, None);
+        assert_eq!(a.prep, 0);
+        assert_eq!(
+            a.step(vec![fork_taper(1600, 6, 100)], 10, 0., 2, 2, 2),
+            (0, false, 0)
+        );
+        assert_eq!(a.prep, 2);
+        for ms in [10, 249, 1] {
+            assert_eq!(a.step(vec![], ms, 0., 1, 2, 2), (0, false, 0));
+            assert_eq!(a.prep, 2);
+        }
+        for (count, ms) in [(3, 10), (3, 250), (2, 10), (2, 249)] {
+            assert_eq!(a.step(vec![], ms, 0., 1, count, 2), (0, false, 0));
+            assert_eq!(a.prep, 0);
+        }
+        a.step(vec![], 1, 0., 1, 2, 2);
+        assert_eq!(a.prep, 2);
+        for ms in [10, 250] {
+            a.step(vec![], ms, 0., 1, 3, 3);
+            assert_eq!(a.prep, 0);
+        }
+    }
+
+    #[test]
+    fn left_preparation_stops_in_either_through_lane_during_debounce() {
+        let mut a = Approach::new(3, 1900.);
+        a.step(
+            vec![fork_segment(1900, 2), fork_leg(1900, 0xa9, -7, 2)],
+            100,
+            0.,
+            4,
+            4,
+            4,
+        );
+        assert_eq!(
+            a.step(vec![fork_leg(1900, 0x49, 2, 2)], 400, 0., 4, 4, 4),
+            (0, false, 0)
+        );
+        assert_eq!(a.prep, 2);
+        for lane in [3, 2, 1] {
+            for ms in [10, 249, 1] {
+                assert_eq!(a.step(vec![], ms, 0., lane, 4, 4), (0, false, 0));
+                assert_eq!(a.prep, lane.min(2));
+            }
+        }
+        assert_eq!(a.step(vec![], 10, 1200., 1, 4, 4), (1, true, 0));
+    }
+
+    #[test]
+    fn distant_preparation_cannot_confirm_an_opening_at_700m() {
+        let mut a = Approach::right(701, Some(fork_taper(501, 6, 100)));
+        assert_eq!(a.prep, 2);
+        for ms in [10, 249] {
+            assert_eq!(a.step(vec![], ms, 1., 2, 3, 2), (0, false, 0));
+            assert_eq!(a.prep, 0);
+        }
+        assert_eq!(a.step(vec![], 1, 1., 2, 3, 2), (3, true, 0));
+        assert_eq!(a.prep, 0);
+    }
+
+    #[test]
+    fn preparation_alignment_is_stricter_than_near_fork_hold() {
+        for (start, turn_error, expected) in [
+            (1615, 100., 2),
+            (1585, -100., 2),
+            (1616, 0., 0),
+            (1600, -101., 0),
+        ] {
+            let mut a = Approach::right(1800, Some(fork_taper(start, 6, 100)));
+            a.target += turn_error;
+            assert_eq!(a.step(vec![], 10, 0., 2, 2, 2), (0, false, 0));
+            assert_eq!(a.prep, expected);
+            assert_eq!(a.step(vec![], 10, 1200., 2, 2, 2), (3, true, 0));
+            assert_eq!(a.prep, expected);
+        }
+    }
+
+    #[test]
+    fn preparation_rejects_a_taper_received_on_another_mainline() {
+        let mut a = Approach::new(4, 1800.);
+        a.step(vec![fork_taper(1600, 8, 100)], 100, 0., 2, 2, 2);
+        a.step(
+            vec![fork_segment(1800, 1), fork_leg(1800, 0xa9, 15, 1)],
+            10,
+            0.,
+            2,
+            3,
+            3,
+        );
+        assert_eq!(
+            a.step(vec![fork_leg(1800, 0x49, 0, 2)], 400, 0., 2, 3, 3),
+            (0, false, 0)
+        );
+        assert_eq!(a.prep, 0);
+        assert_eq!(a.step(vec![], 10, 1100., 2, 3, 3), (4, false, 0));
+        assert_eq!(a.prep, 0);
+    }
+
+    #[test]
+    fn distant_preparation_expires_on_route_reset() {
+        let mut a = Approach::right(2500, Some(fork_taper(2300, 6, 100)));
+        assert_eq!(a.prep, 2);
+        a.target = 2501.;
+        a.step(vec![], 10, 0., 2, 2, 2);
+        assert_eq!(a.prep, 0);
+        a.target = 2500.;
+        a.step(vec![], 10, 0., 2, 2, 2);
+        assert_eq!(a.prep, 2);
+        a.reset_time = a.now + 1;
+        a.step(vec![], 10, 0., 2, 2, 2);
+        assert_eq!(a.prep, 0);
+        assert_eq!(a.step(vec![], 300, 1800., 2, 2, 2), (0, false, 0));
+        assert_eq!(a.prep, 0);
+    }
+
+    #[test]
+    fn preparation_waits_until_earlier_exit_is_behind() {
+        let mut a = Approach::new(4, 1800.);
+        a.step(vec![fork_leg(600, 0xa9, 0, 2)], 100, 0., 2, 2, 2);
+        a.step(vec![fork_leg(600, 0x49, 11, 1)], 350, 0., 2, 2, 2);
+        a.step(
+            vec![
+                fork_segment(1800, 1),
+                fork_leg(1800, 0xa9, 15, 1),
+                fork_taper(1600, 6, 100),
+            ],
+            10,
+            0.,
+            2,
+            2,
+            2,
+        );
+        assert_eq!(
+            a.step(vec![fork_leg(1800, 0x49, 0, 2)], 400, 0., 2, 2, 2),
+            (0, false, 0)
+        );
+        assert_eq!(a.prep, 0);
+        a.step(vec![], 10, 639., 2, 2, 2);
+        assert_eq!(a.prep, 0);
+        a.step(vec![], 10, 641., 2, 2, 2);
+        assert_eq!(a.prep, 2);
+    }
+
+    #[test]
+    fn ev4_fork_lane_waits_for_taper_and_stable_camera_and_tracks_short_opening() {
+        let mut a = Approach::new(4, 700.);
 
         // Short taper 648..700 (length=26 -> 2*26=52m <= 100m)
         a.step(

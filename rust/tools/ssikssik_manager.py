@@ -58,7 +58,8 @@ def python_plan(case):
             "sys": sys, "platform": SimpleNamespace(system=lambda: "Darwin" if device == "darwin" else "Linux"),
             "time": SimpleNamespace(monotonic=lambda: frame["now"] / 1000),
             "os": SimpleNamespace(path=SimpleNamespace(exists=lambda path: {
-              "/dev/ttyHS0": frame["tty"], "/persist/comma/use-quectel-gps": frame["quectel"]}[path])),
+              "/dev/ttyHS0": frame["tty"], "/persist/comma/use-quectel-gps": frame["quectel"]}[path],
+              isfile=lambda path: path == "/usr/lib/systemd/system/modem.service" and case.get("os_modem", False))),
             "bt2_status": lambda: "waiting" if frame["waiting"] else None, "comma_connect_enabled": lambda: case["connect"],
             "car": SimpleNamespace(CarParams=object), "Params": object, "jetlink_adapter": jet, "runtime_binaries": dict,
             "PythonProcess": Process, "NativeProcess": Native,
@@ -94,7 +95,7 @@ def cases():
                        "brand": "hyundai" if i % 6 else "other", "flags": (0, 8200, 8201, 8192)[i % 4],
                        "tty": bool(i & 1), "quectel": bool(i & 2), "jetlink": i % 3 != 0,
                        "waiting": device == "mici" and variant == 0 and i < 69, "running": i in (4, 5, 8), "params": params})
-      yield {"device": device, "webcam": variant == 1, "external": variant == 2, "connect": variant == 3,
+      yield {"device": device, "os_modem": variant == 1, "webcam": variant == 1, "external": variant == 2, "connect": variant == 3,
              "bodyteleop": variant % 2 == 0, "frames": frames}
 
 

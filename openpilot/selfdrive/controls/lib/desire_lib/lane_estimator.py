@@ -16,10 +16,14 @@ import math
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+from openpilot.common.atc_params import atc_activation_distance
+
 
 ATC_PRE_LANE_MAX_DIST_M = 2000.0
 ATC_PRE_LANE_EXTRA_LANE_DIST_M = 500.0
 ATC_PRE_LANE_MAX_SCALED_DIST_M = 3500.0
+ATC_PRE_LANE_MOVE_S = 10.0
+_PREP_TYPES = {1: 'turn left prepare', 2: 'turn right prepare', 3: 'fork left prepare', 4: 'fork right prepare'}
 
 
 def freeway_prep_distance(lanes_needed: int, base_distance: float = ATC_PRE_LANE_MAX_DIST_M) -> float:
@@ -42,23 +46,28 @@ class LanePositionEstimate:
   label: str = ""             # e.g. "2/4"
 
 
-def stock_fork_matches(cs, nav, now_ns: int) -> bool:
-  """Match the EV4 prediction to the currently active native fork, including its release frame."""
+def _stock_fork_source_matches(cs, nav, now_ns: int, max_distance: float) -> bool:
   if not now_ns or not getattr(nav, 'vehicleNaviAtcActive', False) or getattr(nav, 'externalRouteActive', False):
     return False
   stamp = cs.vehicleNaviStockTbtMonoTime
   turn, distance = cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDistance
   if not (cs.canValid and cs.vehicleNaviMainline and cs.vehicleNaviTurnSource == 1 and not cs.vehicleNaviTurnDistanceUnconfirmed and
           stamp > 0 and 0 <= now_ns - stamp <= 550_000_000 and turn in (3, 4) and turn == nav.xTurnInfo and
-          30 <= distance <= 700 and nav.xDistToTurn > 0 and abs(nav.xDistToTurn - distance) <= 30):
+          30 <= distance <= max_distance and nav.xDistToTurn > 0 and abs(nav.xDistToTurn - distance) <= 30):
     return False
   name = 'left' if turn == 3 else 'right'
   if nav.atcType not in ('fork ' + name, 'fork ' + name + ' prepare', 'atc ' + name):
     return False
   lane, count, base = cs.vehicleNaviCurrentLane, cs.vehicleNaviLaneCount, cs.vehicleNaviMappedLaneCount
-  if not (2 <= base <= 5 and count in (base, base + 1) and 1 <= lane <= count):
+  return 2 <= base <= 5 and count in (base, base + 1) and 1 <= lane <= count
+
+
+def stock_fork_matches(cs, nav, now_ns: int) -> bool:
+  """Match the EV4 prediction to the currently active native fork, including its release frame."""
+  if not _stock_fork_source_matches(cs, nav, now_ns, 700):
     return False
-  if turn == 3:
+  lane, base = cs.vehicleNaviCurrentLane, cs.vehicleNaviMappedLaneCount
+  if cs.vehicleNaviTurnInfo == 3:
     return lane == cs.vehicleNaviForkLane < base
   # A target outside the current mainline is a forecast, not an open lane.
   return cs.vehicleNaviForkLane == base + 1 and lane >= base
@@ -92,18 +101,16 @@ def ev4_late_atc_move(cs, nav, *, repeat: bool) -> bool:
   return not matched
 
 
-def atc_lane_change_unneeded(cs, nav, *, sensor_lane=0, sensor_count=0, confidence_percent=0, stock_now_ns=0) -> bool:
-  """Veto only. Never choose a new direction or grant permission to cross a line."""
-  if getattr(nav, 'vehicleNaviAtcActive', False):
-    return bool(getattr(cs, 'vehicleNaviForkLaneHold', False) and stock_fork_matches(cs, nav, stock_now_ns))
+def _external_lane_target(cs, nav, *, sensor_lane=0, sensor_count=0, confidence_percent=0) -> tuple[int, int | None] | None:
+  """Current lane and nearest recommendation in the requested direction. Never reverse direction."""
   mask = getattr(nav, "atcRecommendedLaneMask", 0)
   if not mask or not getattr(nav, "externalRouteActive", False):
-    return False
+    return None
   count = getattr(nav, "atcLaneCount", 0)
   if not (2 <= count < 15 and 0 < mask < (1 << count) and cs.canValid and
           getattr(cs, "vehicleNaviMappedLaneCount", 0) in (0, count) and
           nav.xTurnInfo in (1, 2, 3, 4) and nav.xDistToTurn > 0):
-    return False
+    return None
   lane, total = getattr(cs, "vehicleNaviCurrentLane", 0), getattr(cs, "vehicleNaviLaneCount", 0)
   # A matching diverge outside the numbered mainline is a separate exit,
   # not another preparation move. Leave its normal entry checks in charge.
@@ -111,16 +118,77 @@ def atc_lane_change_unneeded(cs, nav, *, sensor_lane=0, sensor_count=0, confiden
       nav.atcType == ('fork left' if nav.xTurnInfo == 3 else 'fork right') and
       getattr(cs, 'vehicleNaviJunctionType', 0) == 1 and cs.vehicleNaviJunctionSide == nav.xTurnInfo - 2 and
       cs.vehicleNaviJunctionDistance > 0 and abs(cs.vehicleNaviJunctionDistance - nav.xDistToTurn) <= 15):
-    return False
+    return None
   if not (lane or total) and 65 <= confidence_percent <= 100:
     lane, total = sensor_lane, sensor_count
   if total != count or not 1 <= lane <= count:
-    return False
-  here = 1 << (lane - 1)
-  # Stop at the first recommended lane. If all recommendations are behind
-  # us laterally, do not move even farther away or request a reversal.
-  toward = here - 1 if nav.xTurnInfo in (1, 3) else (1 << count) - 2 * here
-  return bool(mask & here) or not (mask & toward)
+    return None
+  step = -1 if nav.xTurnInfo in (1, 3) else 1
+  candidates = range(lane, 0 if step < 0 else count + 1, step)
+  return lane, next((n for n in candidates if mask & (1 << (n - 1))), None)
+
+
+def atc_lane_change_unneeded(cs, nav, *, sensor_lane=0, sensor_count=0, confidence_percent=0, stock_now_ns=0) -> bool:
+  """Veto only. Never choose a new direction or grant permission to cross a line."""
+  if getattr(nav, 'vehicleNaviAtcActive', False):
+    return bool(getattr(cs, 'vehicleNaviForkLaneHold', False) and stock_fork_matches(cs, nav, stock_now_ns))
+  match = _external_lane_target(cs, nav, sensor_lane=sensor_lane, sensor_count=sensor_count, confidence_percent=confidence_percent)
+  return match is not None and match[1] in (None, match[0])
+
+
+@dataclass(frozen=True)
+class LanePreparation:
+  target: int | None  # None when changes is an upper bound until a native forecast arrives
+  changes: int
+  start_distance: float
+  wait: bool
+
+
+def atc_prep_plan(cs, nav, *, freeway: bool, max_distance: float, stock_now_ns=0, delay=0.) -> LanePreparation | None:
+  """Delay preparation only. A valid plan never authorizes a change."""
+  turn = getattr(nav, 'xTurnInfo', 0)
+  if turn not in _PREP_TYPES or nav.atcType != _PREP_TYPES[turn]:
+    return None
+  if not (math.isfinite(max_distance) and max_distance > 0 and math.isfinite(cs.vEgo) and cs.vEgo > 0 and math.isfinite(delay)):
+    return None
+  if getattr(nav, 'vehicleNaviAtcActive', False):
+    target = getattr(cs, 'vehicleNaviForkPrepLane', 0) or None
+    # The distance setting applies to the live ATC cue. Its CAN sample can lag
+    # by the same 30 m allowed when matching that cue.
+    if not (freeway and _stock_fork_source_matches(cs, nav, stock_now_ns, 2500 if target else max_distance + 30) and
+            cs.vehicleNaviCurveRouteState == 1 and cs.vehicleNaviLaneCount == cs.vehicleNaviMappedLaneCount):
+      return None
+    lane, base = cs.vehicleNaviCurrentLane, cs.vehicleNaviMappedLaneCount
+    if target is None:
+      # The fork pair and taper often arrive just inside the configured window.
+      # Allow time for every possible move to the edge, without choosing that edge
+      # as a target. Hand back to the existing close-range logic by 700 m.
+      if not 700 < nav.xDistToTurn <= max_distance or cs.vehicleNaviTurnDistance <= 700:
+        return None
+      changes = lane - 1 if turn == 3 else base - lane
+      if not changes:
+        return None
+    elif (turn == 3 and 1 <= target <= lane and target < base) or (turn == 4 and target == base):
+      changes = abs(target - lane)
+    else:
+      return None
+  else:
+    # Sensor-only positions can veto, but cannot establish how many moves to schedule.
+    match = _external_lane_target(cs, nav)
+    if match is None or match[1] is None:
+      return None
+    lane, target = match
+    changes = abs(target - lane)
+
+  if changes == 0:
+    return LanePreparation(target, 0, 0., True)
+  # Leave room for the active fork/turn. Budget one maneuver plus the configured
+  # delay per crossing, with extra space to find another freeway gap.
+  reserve = 350. if freeway else atc_activation_distance(getattr(nav, 'nRoadLimitSpeed', 0))
+  move = max(200. if freeway else 100., cs.vEgo * (ATC_PRE_LANE_MOVE_S + max(0., delay)))
+  extra = max(move, ATC_PRE_LANE_EXTRA_LANE_DIST_M) if freeway else move
+  start = min(max_distance, max(700. if target is None else 0., reserve + move + (changes - 1) * extra))
+  return LanePreparation(target, changes, start, nav.xDistToTurn > start)
 
 
 class HybridLaneEstimator:

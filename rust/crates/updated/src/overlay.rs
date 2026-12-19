@@ -28,13 +28,14 @@ fn remove_staging_dir(
         Err(error) => Err(error),
     }
 }
-fn agnos_manifest_for_device(device_type: &str) -> &'static str {
+fn agnos_manifest_for_device(device_type: &str) -> Result<&'static str, Error> {
     let normalized = device_type.trim().to_ascii_lowercase();
     let board = normalized.strip_prefix("comma ").unwrap_or(&normalized);
     match board {
-        "mici" => "agnos.json",
-        "tici" | "c3" => "agnos-tici.json",
-        _ => "agnos-carrot.json",
+        "mici" | "c4" => Ok("agnos.json"),
+        "tizi" | "c3x" => Ok("agnos-carrot.json"),
+        "tici" | "c3" => Ok("agnos-tici.json"),
+        _ => Err(Error::Contract("unknown AGNOS device model")),
     }
 }
 impl Updater<'_> {
@@ -291,19 +292,13 @@ impl Updater<'_> {
             )?
             .trim()
             .to_owned();
-        let manifest = if manifest.is_empty() {
-            let device = self.context.hardware.get_device_type()?;
-            agnos_manifest_for_device(&device).to_owned()
-        } else {
-            manifest
-        };
-        if !matches!(
-            manifest.as_str(),
-            "agnos.json" | "agnos-carrot.json" | "agnos-tici.json"
-        ) {
+        let device = self.context.hardware.get_device_type()?;
+        let expected = agnos_manifest_for_device(&device)?;
+        // Older launch scripts omit AGNOS_MANIFEST. Never trust a different board's image.
+        if !manifest.is_empty() && manifest != expected {
             return Err(Error::Contract("unknown AGNOS manifest"));
         }
-        Ok(merged.join("openpilot/system/hardware/tici").join(manifest))
+        Ok(merged.join("openpilot/system/hardware/tici").join(expected))
     }
     pub fn handle_agnos_update(&mut self) -> Result<(), Error> {
         let merged = self.context.paths.merged();
@@ -364,7 +359,8 @@ mod tests {
             ("tici", "agnos-tici.json"),
             ("c3", "agnos-tici.json"),
             ("tizi", "agnos-carrot.json"),
-            ("pc", "agnos-carrot.json"),
+            ("C3X", "agnos-carrot.json"),
+            ("comma C4", "agnos.json"),
         ] {
             let temp = tempfile::tempdir().unwrap();
             let (paths, params, mut logger) = test_env(temp.path());
@@ -406,7 +402,7 @@ mod tests {
 
     #[test]
     fn agnos_manifest_from_launch_env_is_used_and_validated() {
-        // Explicit valid AGNOS_MANIFEST from launch_env.sh wins over fallback.
+        // Explicit AGNOS_MANIFEST must agree with the detected board.
         let temp = tempfile::tempdir().unwrap();
         let (paths, params, mut logger) = test_env(temp.path());
         fs::create_dir_all(paths.merged()).unwrap();
@@ -415,7 +411,7 @@ mod tests {
         let mut agnos = FakeAgnos::default();
         let mut commands = FakeCommands::new(|argv, _| {
             if argv.iter().any(|arg| arg.contains("AGNOS_VERSION")) {
-                Ok("19.8-carrot-bt1".into())
+                Ok("20.8-carrot-bt1".into())
             } else if argv.iter().any(|arg| arg.contains("AGNOS_MANIFEST")) {
                 Ok("agnos-carrot.json\n".into())
             } else {
@@ -445,39 +441,55 @@ mod tests {
                 1
             )]
         );
+    }
 
-        // Unknown / traversal AGNOS_MANIFEST is rejected and clears Offroad_NeosUpdate.
-        let temp = tempfile::tempdir().unwrap();
-        let (paths, params, mut logger) = test_env(temp.path());
-        fs::create_dir_all(paths.merged()).unwrap();
-        let hardware = FakeHardware::new("tizi", Some("19.0"));
-        let mut agnos = FakeAgnos::default();
-        let mut commands = FakeCommands::new(|argv, _| {
-            if argv.iter().any(|arg| arg.contains("AGNOS_VERSION")) {
-                Ok("20.8".into())
-            } else if argv.iter().any(|arg| arg.contains("AGNOS_MANIFEST")) {
-                Ok("../evil.json".into())
-            } else {
-                panic!("unexpected command: {argv:?}")
-            }
-        });
-        let mut updater = Updater::new(
-            params,
-            Context {
-                paths: &paths,
-                commands: &mut commands,
-                hardware: &hardware,
-                agnos: &mut agnos,
-                clock: &clock,
-                logger: &mut logger,
-                is_agnos: true,
-            },
-        );
-        let error = updater.handle_agnos_update().unwrap_err();
-        assert!(matches!(error, Error::Contract("unknown AGNOS manifest")));
-        assert!(updater.params.get("Offroad_NeosUpdate").unwrap().is_none());
-        drop(updater);
-        assert!(agnos.calls.is_empty());
+    #[test]
+    fn invalid_agnos_targets_are_rejected_before_slot_selection() {
+        for (device, manifest, expected_error) in [
+            ("tizi", "../evil.json", "unknown AGNOS manifest"),
+            ("C3X", "agnos.json", "unknown AGNOS manifest"),
+            ("mici", "agnos-carrot.json", "unknown AGNOS manifest"),
+            ("tici", "agnos.json", "unknown AGNOS manifest"),
+            ("pc", "", "unknown AGNOS device model"),
+            ("", "agnos.json", "unknown AGNOS device model"),
+            ("other", "agnos-carrot.json", "unknown AGNOS device model"),
+        ] {
+            let clock = FakeClock::default();
+            let temp = tempfile::tempdir().unwrap();
+            let (paths, params, mut logger) = test_env(temp.path());
+            fs::create_dir_all(paths.merged()).unwrap();
+            let hardware = FakeHardware::new(device, Some("19.0"));
+            let mut agnos = FakeAgnos {
+                on_slot: Some(Box::new(|| panic!("must not select a flash slot"))),
+                ..FakeAgnos::default()
+            };
+            let mut commands = FakeCommands::new(move |argv, _| {
+                if argv.iter().any(|arg| arg.contains("AGNOS_VERSION")) {
+                    Ok("20.8".into())
+                } else if argv.iter().any(|arg| arg.contains("AGNOS_MANIFEST")) {
+                    Ok(manifest.into())
+                } else {
+                    panic!("unexpected command: {argv:?}")
+                }
+            });
+            let mut updater = Updater::new(
+                params,
+                Context {
+                    paths: &paths,
+                    commands: &mut commands,
+                    hardware: &hardware,
+                    agnos: &mut agnos,
+                    clock: &clock,
+                    logger: &mut logger,
+                    is_agnos: true,
+                },
+            );
+            let error = updater.handle_agnos_update().unwrap_err();
+            assert!(matches!(error, Error::Contract(message) if message == expected_error));
+            assert!(updater.params.get("Offroad_NeosUpdate").unwrap().is_none());
+            drop(updater);
+            assert!(agnos.calls.is_empty());
+        }
     }
 
     #[test]

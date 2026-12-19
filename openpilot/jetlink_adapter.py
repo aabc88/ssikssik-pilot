@@ -237,7 +237,7 @@ def badge():
   if not health:
     return None
   if health["active"]:
-    return "jetSON 사용 중", "active"
+    return "jetSON", "active"
   if health["severity"] == "error":
     return "jetSON 연결 오류", "error"
   if health["state"] == "ready":

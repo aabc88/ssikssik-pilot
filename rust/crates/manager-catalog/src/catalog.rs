@@ -6,6 +6,7 @@ pub struct ImportConfig {
     pub tici: bool,
     pub mici: bool,
     pub original_tici: bool,
+    pub os_modem: bool,
     pub connect: bool,
     pub bt2_waiting: bool,
     pub webcam: bool,
@@ -24,6 +25,7 @@ impl ImportConfig {
         Self {
             mici: tici && model == "comma mici",
             original_tici: model == "comma tici",
+            os_modem: std::path::Path::new("/usr/lib/systemd/system/modem.service").is_file(),
             connect: std::env::var_os("COMMA_CONNECT_ENABLED").is_some_and(|v| v == "1"),
             // Only the real manager samples migration state. Inspection stays inert.
             bt2_waiting: false,
@@ -593,7 +595,7 @@ pub fn catalog(config: ImportConfig) -> Vec<Descriptor> {
                 module: "openpilot.system.hardware.tici.modem",
             },
             Always,
-            config.tici && !config.original_tici,
+            config.tici && !config.original_tici && !config.os_modem,
             false,
         ),
         Descriptor::new(
@@ -776,6 +778,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn modem_is_only_started_on_supported_devices_without_an_os_service() {
+        for (tici, original_tici, enabled) in [
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            for os_modem in [false, true] {
+                let entries = catalog(ImportConfig {
+                    tici,
+                    original_tici,
+                    os_modem,
+                    pc: !tici,
+                    mici: false,
+                    connect: false,
+                    bt2_waiting: false,
+                    webcam: false,
+                    carrot_web_external: false,
+                    darwin: false,
+                    bodyteleop_available: false,
+                });
+                let modem = entries.iter().find(|entry| entry.name == "modem").unwrap();
+                assert_eq!(modem.enabled, enabled && !os_modem);
+            }
+        }
+    }
+
+    #[test]
     fn ssikssik_man_candidate_keeps_source_registration() {
         let descriptor = catalog(ImportConfig {
             pc: true,
@@ -786,6 +815,7 @@ mod tests {
             bodyteleop_available: false,
             mici: false,
             original_tici: false,
+            os_modem: false,
             connect: false,
             bt2_waiting: false,
         })
@@ -847,6 +877,7 @@ mod tests {
             bodyteleop_available: false,
             mici: false,
             original_tici: false,
+            os_modem: false,
             connect: false,
             bt2_waiting: false,
         })

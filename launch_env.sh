@@ -15,12 +15,20 @@ export VECLIB_MAXIMUM_THREADS=1
 # headroom for this until ui is moved to the CPU.
 export QCOM_PRIORITY=12
 
-# Keep the ssikssik image for other boards. agnos.json pairs the official C4 firmware with the ssikssik bt2 boot and system images.
+# C4 keeps the ssikssik bt2 boot and system images with official firmware.
 agnos_for_board() {
-  case "$1" in
-    mici|"comma mici") AGNOS_VERSION=20.8; AGNOS_MANIFEST=agnos.json ;;
-    tici|c3|"comma tici"|"comma c3") AGNOS_VERSION=19.8-carrot-bt1; AGNOS_MANIFEST=agnos-tici.json ;;
-    *) AGNOS_VERSION=19.8-carrot-bt1; AGNOS_MANIFEST=agnos-carrot.json ;;
+  case "${1#comma }" in
+    mici|c4) AGNOS_VERSION=20.8; AGNOS_MANIFEST=agnos.json ;;
+    tizi|c3x) AGNOS_VERSION=20.8-carrot-bt1; AGNOS_MANIFEST=agnos-carrot.json ;;
+    tici|c3) AGNOS_VERSION=19.8-carrot-bt1; AGNOS_MANIFEST=agnos-tici.json ;;
+    *)
+      # Older updaters use the version comparison before selecting an image.
+      AGNOS_MANIFEST=""
+      AGNOS_VERSION=""
+      if [[ -r /VERSION ]]; then
+        AGNOS_VERSION="$(< /VERSION)"
+      fi
+      ;;
   esac
   export AGNOS_VERSION AGNOS_MANIFEST
 }

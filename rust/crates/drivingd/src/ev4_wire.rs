@@ -154,6 +154,7 @@ pub(super) fn road(
             mapped: c.get_vehicle_navi_mapped_lane_count(),
             hold: c.get_vehicle_navi_fork_lane_hold(),
             fork_lane: c.get_vehicle_navi_fork_lane(),
+            fork_prep_lane: c.get_vehicle_navi_fork_prep_lane(),
             turn: c.get_vehicle_navi_turn_info(),
             distance: c.get_vehicle_navi_turn_distance(),
             stamp: c.get_vehicle_navi_stock_tbt_mono_time(),
@@ -239,4 +240,60 @@ pub(super) fn road(
         controlled_access_or_motorway: c.get_vehicle_navi_controlled_access_road()
             || c.get_navi_motorway(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use capnp::message::Builder;
+
+    #[test]
+    fn mainline_preparation_target_is_independent_of_the_exit_lane() -> Result<(), Error> {
+        let mut model = Builder::new_default();
+        model.init_root::<model_data_v2::Builder>();
+        let mut radar = Builder::new_default();
+        radar.init_root::<radar_state::Builder>();
+        let mut nav = Builder::new_default();
+        let mut n = nav.init_root::<carrot_man::Builder>();
+        n.set_vehicle_navi_atc_active(true);
+        n.set_n_road_limit_speed(100);
+        n.set_atc_type("fork right prepare");
+
+        let mut car = Builder::new_default();
+        let mut c = car.init_root::<car_state::Builder>();
+        c.set_vehicle_navi_mainline(true);
+        c.set_vehicle_navi_curve_route_state(1);
+        c.set_vehicle_navi_turn_source(1);
+        c.set_vehicle_navi_turn_info(4);
+        c.set_vehicle_navi_turn_distance(950.);
+        c.set_vehicle_navi_stock_tbt_mono_time(10_000_000_000);
+        c.set_vehicle_navi_current_lane(2);
+        c.set_vehicle_navi_lane_count(3);
+        c.set_vehicle_navi_mapped_lane_count(3);
+        c.set_vehicle_navi_fork_lane(4);
+
+        // A missing or withdrawn forecast must not fall back to the exit lane.
+        for prep in [None, Some(3), Some(0)] {
+            if let Some(lane) = prep {
+                car.get_root::<car_state::Builder>()?
+                    .set_vehicle_navi_fork_prep_lane(lane);
+            }
+            let wire = capnp::serialize::write_message_to_words(&car);
+            let read = capnp::serialize::read_message(&wire[..], Default::default())?;
+            let r = road(
+                true,
+                read.get_root()?,
+                model.get_root_as_reader()?,
+                nav.get_root_as_reader()?,
+                radar.get_root_as_reader()?,
+            )?;
+            assert!(r.stock && r.guidance.confirmed);
+            assert_eq!((r.lane, r.count, r.guidance.mapped), (2, 3, 3));
+            assert_eq!(r.guidance.fork_lane, 4);
+            assert_eq!(r.guidance.fork_prep_lane, prep.unwrap_or_default());
+            assert_eq!(r.guidance.stamp, 10_000_000_000);
+            assert_eq!((r.curve_route_state, r.road_limit_speed), (1, 100));
+        }
+        Ok(())
+    }
 }

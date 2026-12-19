@@ -5,7 +5,7 @@ import pytest
 from openpilot.cereal import car, log
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, ShortExitDashes
 from openpilot.selfdrive.controls.lib.desire_lib.fork_cancel import ForkCancel
-from openpilot.selfdrive.controls.lib.desire_lib.lane_estimator import atc_lane_change_unneeded
+from openpilot.selfdrive.controls.lib.desire_lib.lane_estimator import atc_lane_change_unneeded, atc_prep_plan
 
 LCS = log.LaneChangeState
 
@@ -1212,6 +1212,159 @@ def _recommended(d, lane=3, *, turn=4, mask=0b1100, count=4):
   d.h.ev4_lane_checks = True
 
 
+@pytest.mark.parametrize('turn,phase,lane,mask,target,changes,start', [
+  (4, 'fork right prepare', 2, 0b1100, 3, 1, 600),
+  (4, 'fork right prepare', 1, 0b1100, 3, 2, 1100),
+  (4, 'fork right prepare', 1, 0b1000, 4, 3, 1600),
+  (3, 'fork left prepare', 4, 0b0011, 2, 2, 1100),
+  (3, 'fork left prepare', 3, 0b1010, 2, 1, 600),
+  (2, 'turn right prepare', 2, 0b1100, 3, 1, 410),
+  (1, 'turn left prepare', 4, 0b0011, 2, 2, 500),
+])
+def test_atc_times_nearest_recommendation(drive, turn, phase, lane, mask, target, changes, start):
+  d = drive
+  _recommended(d, lane, turn=turn, mask=mask)
+  d.h.atcPreLaneChange = True
+  d.cs.vEgo = 25.
+  d.nav.atcType, d.nav.xDistToTurn = phase, start + 1
+  plan = atc_prep_plan(d.cs, d.nav, freeway=turn >= 3, max_distance=2000 if turn >= 3 else 500)
+  assert (plan.target, plan.changes, plan.start_distance, plan.wait) == (target, changes, start, True)
+  assert d.step(40) == LCS.off
+  assert not d.h.atc_pre_lane_move and not d.h.auto_turn_signal_lane_change
+  d.nav.xDistToTurn = start
+  assert d.step(40) == LCS.laneChangeStarting
+  assert d.h.atc_lane_change
+
+
+@pytest.mark.parametrize('freeway,speed,delay,limit,start', [
+  (True, 25., 2., 2000, 650), (True, 30., 2., 2000, 710), (True, 10., 0., 2000, 550),
+  (True, 25., 0., 400, 400), (False, 15., 1., 500, 325), (False, 9., 0., 500, 260),
+])
+def test_prep_uses_speed_delay_and_road_limit(drive, freeway, speed, delay, limit, start):
+  d = drive
+  _recommended(d, 2, turn=4 if freeway else 2)
+  d.cs.vEgo = speed
+  d.nav.atcType = 'fork right prepare' if freeway else 'turn right prepare'
+  plan = atc_prep_plan(d.cs, d.nav, freeway=freeway, max_distance=limit, delay=delay)
+  assert plan.start_distance == start
+  assert atc_prep_plan(d.cs, d.nav, freeway=freeway, max_distance=0) is None
+
+
+@pytest.mark.parametrize('limit,start', [(30, 260), (50, 300), (80, 390), (100, 450)])
+def test_city_move_budget_precedes_active_guidance(drive, limit, start):
+  d = drive
+  _recommended(d, 2, turn=2)
+  d.cs.vEgo = 10.
+  d.nav.atcType, d.nav.nRoadLimitSpeed = 'turn right prepare', limit
+  assert atc_prep_plan(d.cs, d.nav, freeway=False, max_distance=500).start_distance == start
+
+
+def test_timing_threshold_recrossing_cannot_bypass_countersteer_cooldown(drive):
+  d = drive
+  _recommended(d, 2)
+  d.h.atcPreLaneChange, d.h.ev4_lane_checks = True, False
+  d.h.laneChangeDelay = 1.
+  d.cs.vEgo = 25.
+  d.nav.atcType, d.nav.xDistToTurn = 'fork right prepare', 620
+  assert d.step(8) == LCS.preLaneChange
+  d.cs.steeringPressed, d.cs.steeringTorque = True, 1.
+  assert d.step() == LCS.off
+  d.cs.steeringPressed, d.cs.steeringTorque = False, 0.
+  d.cs.vEgo = 23.
+  d.step(10)
+  d.nav.xDistToTurn = 600
+  assert all(d.step() == LCS.off for _ in range(180))
+  assert d.step(45) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('city,ev4', [(True, True), (False, False), (False, True)])
+def test_prep_wait_cannot_turn_unconfirmed_crossing_into_a_new_attempt(drive, city, ev4):
+  d = drive
+  _recommended(d, 1, turn=2 if city else 4)
+  d.h.atcPreLaneChange, d.h.ev4_lane_checks = True, ev4
+  d.cs.vEgo = 15. if city else 20.
+  d.nav.atcType = 'turn right prepare' if city else 'fork right prepare'
+  d.nav.xDistToTurn = 435 if city else 1000
+  assert d.step(40) == LCS.laneChangeStarting
+  # No physical crossing in the model. A lane index update alone must not rearm ATC.
+  d.cs.vehicleNaviCurrentLane = 2
+  d.step(50, probability=0.)
+  assert not d.h.atc_repeat_crossed and d.h.auto_turn_signal == log.LaneChangeDirection.none
+  d.nav.xDistToTurn = 310 if city else 550
+  assert all(d.step() not in (LCS.laneChangeStarting, LCS.laneChangeFinishing) for _ in range(100))
+
+
+def test_freeway_replans_only_after_finishing_and_stops_at_first_recommended_lane(drive):
+  d = drive
+  _recommended(d, 1)
+  d.h.atcPreLaneChange = True
+  d.nav.atcType, d.nav.xDistToTurn = 'fork right prepare', 1000
+  assert d.step(35) == LCS.laneChangeStarting
+  for lane in (2, 3):
+    d.md.laneLines[2].y[0] = .3
+    d.step()
+    d.md.laneLines[2].y[0] = 2.1
+    d.cs.vehicleNaviCurrentLane = lane
+    assert d.step() == LCS.laneChangeStarting
+    d.md.laneLines[2].y[0] = 1.8
+    assert d.step(12, probability=0.) == LCS.laneChangeFinishing
+    assert d.step(110, probability=0.) == LCS.off
+    assert not d.h.atc_pre_lane_move
+    if lane == 2:
+      d.nav.xDistToTurn = 551
+      assert d.step(30) == LCS.off
+      d.nav.xDistToTurn = 550
+      assert d.step(35) == LCS.laneChangeStarting
+  d.nav.xDistToTurn = 400
+  assert d.step(60) == LCS.off
+
+
+@pytest.mark.parametrize('case', ['expired', 'conflict', 'no_lane', 'wrong_direction', 'cancelled', 'active', 'no_speed'])
+def test_no_preparation_timing_with_uncertain_position_or_unrelated_cue(drive, case):
+  d = drive
+  _recommended(d, 2)
+  d.nav.atcType, d.nav.xDistToTurn = 'fork right prepare', 900
+  if case == 'expired':
+    d.nav.atcRecommendedLaneMask = 0
+  elif case == 'conflict':
+    d.cs.vehicleNaviMappedLaneCount = 3
+  elif case == 'no_lane':
+    d.cs.vehicleNaviCurrentLane = d.cs.vehicleNaviLaneCount = 0
+  elif case == 'wrong_direction':
+    d.nav.xTurnInfo = 3
+  elif case == 'cancelled':
+    d.nav.atcType = 'fork right canceled'
+  elif case == 'active':
+    d.nav.atcType = 'fork right'
+  else:
+    d.cs.vEgo = float('nan')
+  assert atc_prep_plan(d.cs, d.nav, freeway=True, max_distance=2000) is None
+
+
+@pytest.mark.parametrize('block', ['cancel', 'solid', 'blindspot', 'disabled', 'delay'])
+def test_timed_preparation_keeps_existing_blocks(drive, block):
+  d = drive
+  _recommended(d, 2)
+  d.h.atcPreLaneChange = block != 'disabled'
+  d.nav.atcType, d.nav.xDistToTurn = 'fork right prepare', 900
+  if block == 'cancel':
+    d.h.atc_active = 2
+  elif block == 'solid':
+    d.cs.rightLaneLine = 11
+  elif block == 'blindspot':
+    d.cs.rightBlindspotOem = True
+  elif block == 'delay':
+    d.h.laneChangeDelay = 2.
+  d.step(25)
+  d.nav.xDistToTurn = 590 if block == 'delay' else 550
+  assert all(d.step() in (LCS.off, LCS.preLaneChange) for _ in range(25))
+  if block == 'delay':
+    assert d.h.atc_pre_lane_move
+    assert d.step(30) == LCS.laneChangeStarting
+  if block == 'cancel':
+    assert d.h.atc_active == 2
+
+
 @pytest.mark.parametrize('turn,phase,lane,mask', [
   (4, 'fork right prepare', 3, 0b1100), (3, 'fork left prepare', 2, 0b0011),
   (2, 'turn right prepare', 3, 0b1100), (1, 'turn left prepare', 2, 0b0011),
@@ -1358,6 +1511,89 @@ def stock_fork(drive, monkeypatch):
   d.cs.leftLaneLine = d.cs.rightLaneLine = 15
   d.stock_tbt_age = .1
   return d
+
+
+def test_stock_forecast_arriving_inside_the_configured_window(stock_fork):
+  d = stock_fork
+  d.h.atcPreLaneChange = True
+  d.cs.vehicleNaviForkLane, d.cs.vehicleNaviForkLaneHold = 0, False
+  d.cs.vehicleNaviCurveRouteState, d.cs.vehicleNaviCurrentLane = 1, 1
+  d.nav.atcType, d.nav.xDistToTurn = 'fork right prepare', 2000
+  d.cs.vehicleNaviTurnDistance = 2030
+  assert d.step(30) == LCS.off
+  plan = atc_prep_plan(d.cs, d.nav, freeway=True, max_distance=2000, stock_now_ns=int(d.now * 1e9))
+  assert plan.target is None and plan.changes == 1 and plan.wait
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = 1918
+  d.cs.vehicleNaviForkPrepLane = 2
+  assert d.step(30) == LCS.off
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = 600
+  assert d.step(30) == LCS.off
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = 550
+  assert d.step(30) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('turn,lane,bound', [(4, 3, 700), (4, 2, 1050), (3, 4, 1550)])
+def test_native_guidance_waits_for_late_forecast_without_losing_move_budget(stock_fork, turn, lane, bound):
+  d = stock_fork
+  d.h.atcPreLaneChange = True
+  d.cs.vehicleNaviForkLane, d.cs.vehicleNaviForkLaneHold = 0, False
+  d.cs.vehicleNaviCurveRouteState = 1
+  d.cs.vehicleNaviCurrentLane = lane
+  d.cs.vehicleNaviMappedLaneCount = d.cs.vehicleNaviLaneCount = 4
+  d.cs.vehicleNaviTurnInfo = d.nav.xTurnInfo = turn
+  d.nav.atcType = 'fork right prepare' if turn == 4 else 'fork left prepare'
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = 1999
+  assert d.step(60) == LCS.off
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = bound + 1
+  assert d.step(25) == LCS.off
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = bound
+  assert d.step(40) == LCS.laneChangeStarting
+
+
+@pytest.mark.parametrize('turn,lane,target,threshold', [(4, 3, 4, 550), (4, 2, 4, 1050), (4, 1, 4, 1550), (3, 4, 2, 1050), (3, 2, 2, 0)])
+def test_native_preparation_times_mainline_only(stock_fork, turn, lane, target, threshold):
+  d = stock_fork
+  d.h.atcPreLaneChange = True
+  d.cs.vehicleNaviForkLane, d.cs.vehicleNaviForkLaneHold = 0, False
+  d.cs.vehicleNaviCurveRouteState = 1
+  d.cs.vehicleNaviCurrentLane = lane
+  d.cs.vehicleNaviMappedLaneCount = d.cs.vehicleNaviLaneCount = 4
+  d.cs.vehicleNaviForkPrepLane = target
+  d.cs.vehicleNaviTurnInfo = d.nav.xTurnInfo = turn
+  d.nav.atcType = 'fork right prepare' if turn == 4 else 'fork left prepare'
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = max(1200, threshold + 1)
+  assert d.step(40) == LCS.off
+  plan = atc_prep_plan(d.cs, d.nav, freeway=True, max_distance=2000, stock_now_ns=int(d.now * 1e9))
+  assert (plan.target, plan.changes, plan.start_distance, plan.wait) == (target, abs(target - lane), threshold, True)
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = max(400, threshold)
+  assert d.step(40) == (LCS.laneChangeStarting if threshold else LCS.off)
+
+
+@pytest.mark.parametrize('fault', ['age', 'external', 'extra_lane', 'distance', 'direction', 'route', 'exit', 'projected'])
+def test_native_timing_rejects_unmatched_or_future_lane(stock_fork, fault):
+  d = stock_fork
+  d.cs.vehicleNaviCurveRouteState = 1
+  d.nav.atcType = 'fork right prepare'
+  d.cs.vehicleNaviCurrentLane, d.cs.vehicleNaviForkPrepLane = 1, 2
+  d.cs.vehicleNaviTurnDistance = d.nav.xDistToTurn = 1200
+  d.cs.vehicleNaviStockTbtMonoTime = now = int(d.now * 1e9)
+  if fault == 'age':
+    now += 550_000_001
+  elif fault == 'external':
+    d.nav.externalRouteActive = True
+  elif fault == 'extra_lane':
+    d.cs.vehicleNaviLaneCount = 3
+  elif fault == 'distance':
+    d.nav.xDistToTurn += 31
+  elif fault == 'direction':
+    d.cs.vehicleNaviTurnInfo = 3
+  elif fault == 'route':
+    d.cs.vehicleNaviCurveRouteState = 0
+  elif fault == 'exit':
+    d.cs.vehicleNaviForkPrepLane = 3
+  else:
+    d.cs.vehicleNaviStockTbtMonoTime = 0
+  assert atc_prep_plan(d.cs, d.nav, freeway=True, max_distance=2000, stock_now_ns=now) is None
 
 
 def _left_after_right_cancel(d, *, gap=1, distance=341, cancel=True):

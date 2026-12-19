@@ -10,7 +10,13 @@ ATC can use Mapbox routes and turn instructions together with Waze speed limits 
 
 ATC compares the current lane with ssikssik navigation (7714) recommendations that match the direction and distance of the current turn or fork. If lanes 3 and 4 are both recommended, ATC stops preparing once it reaches lane 3. It also holds automatic moves farther away from all recommended lanes. At the edge of the mainline, a separate exit that matches the direction and distance remains subject to the usual exit checks.
 
-ATC prefers the stock camera lane number. When unavailable, a sensor estimate meeting the lane display threshold can also hold an extra move. If lane counts disagree or the recommendation expires or disappears, normal ATC rules apply. Recommendations alone cannot start a change or interrupt one in progress. The lane position display setting is independent.
+With **lane preparation** enabled, ATC counts the moves to the nearest recommended lane in the guidance direction. After each change, it recalculates when to prepare for the next one using the remaining moves, current speed and configured lane change delay. On local roads it also reserves distance for turn guidance based on the speed limit.
+
+For example, at 90 km/h on a freeway with zero delay and a 2,000 m limit, ATC starts checking conditions at 1,600 m for three moves, 1,100 m for two and 600 m for one. Preparation stays within the configured maximum. Markings, traffic and other existing checks determine when a change can start.
+
+ATC prefers the stock camera lane number. When unavailable, a sensor estimate meeting the lane display threshold can also hold an extra move. If lane counts disagree or the ssikssik recommendation expires or disappears, normal ATC rules apply. Recommendations alone cannot start a change or interrupt one in progress. The lane position display setting is independent.
+
+With EV4 native navigation, ATC can estimate a mainline preparation target up to 2,500 m before a fork. The count excludes a future right exit lane. While waiting for the forecast, ATC reserves enough distance to reach the mainline edge in the guidance direction if native guidance is current and map and camera lane counts agree. If the forecast remains unavailable, normal checks resume by 700 m.
 
 On the EV4, with native navigation active 30–700 m before a mainline fork, ATC estimates the target lane from the selected route, branch geometry, map and camera lane data. If the two left lanes continue through the fork and the car is in lane 2, ATC can hold a further automatic move to lane 1. For right exits, it waits at the mainline edge until any earlier exit has passed, the selected exit lane has begun and the camera consistently sees the extra lane. Normal lane markings, traffic and driver checks still apply.
 

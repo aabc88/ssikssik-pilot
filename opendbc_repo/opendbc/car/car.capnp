@@ -359,6 +359,7 @@ struct CarState {
   stockAmbientLevel @170 :UInt16;
   stockAmbientDark @171 :Bool;
   stockNaviSamples @172 :List(StockNaviSample); # new samples this cycle, never a maneuver request
+  vehicleNaviForkPrepLane @173 :UInt8; # EV4 nearest mainline lane for preparation timing only, 0 unknown
 
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;

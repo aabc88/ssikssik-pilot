@@ -12,6 +12,7 @@ pub struct Guidance {
     pub mapped: u8,
     pub hold: bool,
     pub fork_lane: u8,
+    pub fork_prep_lane: u8,
     pub turn: i8,
     pub distance: f32,
     pub stamp: u64,
@@ -20,6 +21,16 @@ pub struct Guidance {
 }
 
 impl Policy {
+    // A pending request retains its identity, but clear-lane time does not
+    // accumulate during the hold. Passing requests have a separate owner.
+    pub(crate) fn delay_preparation(&mut self, request: &mut super::Request, keep_pending: bool) {
+        self.dashed_frames = [0; 2];
+        if !keep_pending && !request.passing {
+            self.prepare_direction = 0;
+            request.side = 0;
+        }
+    }
+
     pub(crate) fn hold_route_lane(
         &self,
         i: &Input,
@@ -83,7 +94,7 @@ pub(crate) fn ev4_late_atc_move(r: &Road, i: &Input, repeat: bool) -> bool {
 }
 
 impl Guidance {
-    pub(crate) fn stock_fork_matches(&self, r: &Road, i: &Input) -> bool {
+    fn stock_fork_source_matches(&self, r: &Road, i: &Input, max_distance: f64) -> bool {
         let n = &i.navigation;
         let turn = n.x_turn_info;
         let d = n.x_dist_to_turn;
@@ -95,7 +106,7 @@ impl Guidance {
             || self.stamp == 0
             || !(0.0..=0.55).contains(&(super::can_now(i) - self.stamp as f64 * 1e-9))
             || turn != i32::from(self.turn)
-            || !(30.0..=700.0).contains(&self.distance)
+            || !(30.0..=max_distance).contains(&f64::from(self.distance))
             || !d.is_finite()
             || d <= 0.0
             || (d - f64::from(self.distance)).abs() > 30.0
@@ -105,27 +116,43 @@ impl Guidance {
         {
             return false;
         }
-        match (turn, kind) {
-            (3, "fork left" | "fork left prepare" | "atc left") => {
+        matches!(
+            (turn, kind),
+            (3, "fork left" | "fork left prepare" | "atc left")
+                | (4, "fork right" | "fork right prepare" | "atc right")
+        )
+    }
+
+    pub(crate) fn stock_fork_matches(&self, r: &Road, i: &Input) -> bool {
+        self.stock_fork_source_matches(r, i, 700.0)
+            && if self.turn == 3 {
                 r.lane == self.fork_lane && r.lane < self.mapped
-            }
-            (4, "fork right" | "fork right prepare" | "atc right") => {
+            } else {
                 self.fork_lane == self.mapped + 1 && r.lane >= self.mapped
             }
-            _ => false,
-        }
     }
 
     fn satisfied(&self, r: &Road, i: &Input, sensor: (u8, u8, u8)) -> bool {
+        if r.stock {
+            return self.hold && self.stock_fork_matches(r, i);
+        }
+        self.external_target(r, i, sensor)
+            .is_some_and(|(lane, target)| target.is_none_or(|target| target == lane))
+    }
+
+    // None inside a valid match means every recommendation is behind us.
+    fn external_target(
+        &self,
+        r: &Road,
+        i: &Input,
+        sensor: (u8, u8, u8),
+    ) -> Option<(u8, Option<u8>)> {
         let n = &i.navigation;
         let turn = n.x_turn_info;
         let d = n.x_dist_to_turn;
         let kind = n.atc_type.as_str();
-        if !d.is_finite() || d <= 0.0 {
-            return false;
-        }
-        if r.stock {
-            return self.hold && self.stock_fork_matches(r, i);
+        if !i.car.can_valid || !d.is_finite() || d <= 0.0 {
+            return None;
         }
         let count = self.lanes;
         let mask = self.suggested;
@@ -136,7 +163,7 @@ impl Guidance {
             || !(self.mapped == 0 || self.mapped == count)
             || !(1..=4).contains(&turn)
         {
-            return false;
+            return None;
         }
         let exit = matches!((turn, kind), (3, "fork left") | (4, "fork right"));
         if exit
@@ -147,7 +174,7 @@ impl Guidance {
             && r.junction_distance > 0.0
             && (r.junction_distance - d).abs() <= 15.0
         {
-            return false;
+            return None;
         }
         let (lane, total) = if r.lane == 0 && r.count == 0 && (65..=100).contains(&sensor.2) {
             (sensor.0, sensor.1)
@@ -155,21 +182,256 @@ impl Guidance {
             (r.lane, r.count)
         };
         if total != count || !(1..=count).contains(&lane) {
-            return false;
+            return None;
         }
-        let here = 1u16 << (lane - 1);
-        let toward = if matches!(turn, 1 | 3) {
-            here - 1
+        let recommended = |n: &u8| mask & (1u16 << (*n - 1)) != 0;
+        let target = if matches!(turn, 1 | 3) {
+            (1..=lane).rev().find(recommended)
         } else {
-            (1u16 << count) - 2 * here
+            (lane..=count).find(recommended)
         };
-        mask & here != 0 || mask & toward == 0
+        Some((lane, target))
     }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct LanePreparation {
+    pub target: Option<u8>,
+    pub changes: u8,
+    pub start_distance: f64,
+    pub wait: bool,
+}
+
+fn activation_distance(limit_kph: i32) -> f64 {
+    let limit = f64::from(limit_kph.clamp(30, 100));
+    if limit <= 50.0 {
+        160.0 + 2.0 * (limit - 30.0)
+    } else {
+        200.0 + 3.0 * (limit - 50.0)
+    }
+}
+
+/// Timing can only delay an existing preparation request, never select a direction.
+pub(crate) fn atc_prep_plan(
+    i: &Input,
+    ev4_enabled: bool,
+    max_distance: f64,
+    delay: f64,
+) -> Option<LanePreparation> {
+    let r = i.ev4.as_ref()?;
+    let g = &r.guidance;
+    let n = &i.navigation;
+    let turn = n.x_turn_info;
+    let d = n.x_dist_to_turn;
+    let speed = i.car.v_ego;
+    if !matches!(
+        (turn, n.atc_type.as_str()),
+        (1, "turn left prepare")
+            | (2, "turn right prepare")
+            | (3, "fork left prepare")
+            | (4, "fork right prepare")
+    ) || !max_distance.is_finite()
+        || max_distance <= 0.0
+        || !speed.is_finite()
+        || speed <= 0.0
+        || !delay.is_finite()
+    {
+        return None;
+    }
+    let (target, changes) = if r.stock {
+        let target = g.fork_prep_lane;
+        let bound = if target == 0 {
+            max_distance + 30.0
+        } else {
+            2500.0
+        };
+        if !ev4_enabled
+            || !r.controlled
+            || !g.stock_fork_source_matches(r, i, bound)
+            || r.curve_route_state != 1
+            || r.count != g.mapped
+        {
+            return None;
+        }
+        if target == 0 {
+            // Before a prediction arrives, budget up to the mainline edge without
+            // targeting it. Leave the final 700 m to the existing fork logic.
+            if d <= 700.0 || d > max_distance || g.distance <= 700.0 {
+                return None;
+            }
+            let moves = if turn == 3 {
+                r.lane - 1
+            } else {
+                r.count - r.lane
+            };
+            if moves == 0 {
+                return None;
+            }
+            (None, moves)
+        } else if (turn == 3 && target <= r.lane && target < r.count)
+            || (turn == 4 && target == r.count)
+        {
+            (Some(target), target.abs_diff(r.lane))
+        } else {
+            return None;
+        }
+    } else {
+        // Camera-only lane estimates can veto, but cannot schedule changes.
+        let (lane, target) = g.external_target(r, i, (0, 0, 0))?;
+        (target, target?.abs_diff(lane))
+    };
+    let start_distance = if changes == 0 {
+        0.0
+    } else {
+        let reserve = if r.controlled {
+            350.0
+        } else {
+            activation_distance(r.road_limit_speed)
+        };
+        let first = (speed * (10.0 + delay.max(0.0))).max(if r.controlled { 200.0 } else { 100.0 });
+        let extra = if r.controlled {
+            first.max(500.0)
+        } else {
+            first
+        };
+        let budget = reserve + first + f64::from(changes - 1) * extra;
+        budget
+            .max(if target.is_none() { 700.0 } else { 0.0 })
+            .min(max_distance)
+    };
+    Some(LanePreparation {
+        target,
+        changes,
+        start_distance,
+        wait: d > start_distance,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn prep_input(stock: bool) -> Input {
+        let mut i = Input::default();
+        i.navigation.atc_type = "fork right prepare".into();
+        i.navigation.x_turn_info = 4;
+        i.navigation.x_dist_to_turn = 2000.0;
+        i.indicator.boot = 50.0;
+        i.ev4 = Some(Road {
+            controlled: true,
+            stock,
+            lane: 2,
+            count: 4,
+            curve_route_state: 1,
+            guidance: Guidance {
+                external: !stock,
+                suggested: 0b1100,
+                lanes: 4,
+                mapped: 4,
+                confirmed: true,
+                turn: 4,
+                stamp: 49_900_000_000,
+                distance: 2030.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        i
+    }
+
+    #[test]
+    fn preparation_uses_first_recommendation_speed_delay_and_limit() {
+        let mut i = prep_input(false);
+        i.car.v_ego = 25.0;
+        let plan = atc_prep_plan(&i, false, 2000.0, 2.0).unwrap();
+        assert_eq!(
+            plan,
+            LanePreparation {
+                target: Some(3),
+                changes: 1,
+                start_distance: 650.0,
+                wait: true
+            }
+        );
+        i.navigation.x_dist_to_turn = 400.0;
+        let capped = atc_prep_plan(&i, false, 400.0, 2.0).unwrap();
+        assert_eq!((capped.start_distance, capped.wait), (400.0, false));
+        i.navigation.atc_type = "turn right prepare".into();
+        i.navigation.x_turn_info = 2;
+        i.car.v_ego = 10.0;
+        for (limit, start) in [(30, 260.), (50, 300.), (80, 390.), (100, 450.)] {
+            let r = i.ev4.as_mut().unwrap();
+            r.controlled = false;
+            r.road_limit_speed = limit;
+            assert_eq!(
+                atc_prep_plan(&i, true, 500., 0.).unwrap().start_distance,
+                start
+            );
+        }
+        i.ev4.as_mut().unwrap().guidance.suggested = 1;
+        assert!(atc_prep_plan(&i, false, 500., 0.).is_none());
+        i.ev4.as_mut().unwrap().guidance.suggested = 4;
+        i.ev4.as_mut().unwrap().lane = 0;
+        assert!(atc_prep_plan(&i, false, 500., 0.).is_none());
+    }
+
+    #[test]
+    fn native_preparation_budgets_a_late_forecast_without_targeting_an_exit() {
+        let mut i = prep_input(true);
+        let plan = |i: &Input| atc_prep_plan(i, true, 2000., 0.);
+        for (turn, lane, target, start) in [
+            (4, 3, 0, 700.),
+            (4, 2, 0, 1050.),
+            (3, 4, 0, 1550.),
+            (4, 3, 4, 550.),
+            (4, 1, 4, 1550.),
+            (3, 4, 2, 1050.),
+            (3, 2, 2, 0.),
+        ] {
+            i.navigation.atc_type = if turn == 3 {
+                "fork left prepare"
+            } else {
+                "fork right prepare"
+            }
+            .into();
+            i.navigation.x_turn_info = turn;
+            let r = i.ev4.as_mut().unwrap();
+            r.guidance.turn = turn as i8;
+            r.lane = lane;
+            r.guidance.fork_prep_lane = target;
+            let p = plan(&i).unwrap();
+            assert_eq!(p.target, (target > 0).then_some(target));
+            assert_eq!(p.start_distance, start);
+            assert!(p.wait);
+        }
+        i.navigation.x_dist_to_turn = 700.;
+        let g = &mut i.ev4.as_mut().unwrap().guidance;
+        g.distance = 705.;
+        g.fork_prep_lane = 0;
+        assert!(plan(&i).is_none());
+    }
+
+    #[test]
+    fn native_preparation_requires_a_matching_fresh_route_and_mainline_target() {
+        let mut i = prep_input(true);
+        i.ev4.as_mut().unwrap().guidance.fork_prep_lane = 4;
+        assert!(atc_prep_plan(&i, true, 2000., 0.).is_some());
+        assert!(atc_prep_plan(&i, false, 2000., 0.).is_none());
+        let faults: [fn(&mut Road); 7] = [
+            |r| r.guidance.stamp = 49_449_999_999,
+            |r| r.guidance.external = true,
+            |r| r.count = 5,
+            |r| r.guidance.distance = 2031.,
+            |r| r.guidance.turn = 3,
+            |r| r.curve_route_state = 0,
+            |r| r.guidance.fork_prep_lane = 5,
+        ];
+        for fault in faults {
+            let mut bad = i.clone();
+            fault(bad.ev4.as_mut().unwrap());
+            assert!(atc_prep_plan(&bad, true, 2000., 0.).is_none());
+        }
+    }
 
     #[test]
     fn ssikssik_lane_veto_requires_a_matching_fresh_fork() {

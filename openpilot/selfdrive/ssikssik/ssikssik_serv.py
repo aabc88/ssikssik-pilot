@@ -18,6 +18,7 @@ from openpilot.common.filter_simple import MyMovingAverage
 from openpilot.system.hardware import PC, TICI
 from openpilot.selfdrive.navd.helpers import Coordinate
 from openpilot.common.constants import CV
+from openpilot.common.atc_params import atc_activation_distance
 from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.ssikssik.deceleration_source import deceleration_candidates
 from openpilot.selfdrive.ssikssik.gps_sources import GPSSources
@@ -1727,7 +1728,7 @@ class SsikssikServ:
     turn_dist_for_speed = turn_end * turn_speed / 3.6 # 5
     fork_dist_for_speed = turn_end * fork_speed / 3.6 # 5
     stop_dist_for_speed = 5
-    start_fork_dist = np.interp(self.nRoadLimitSpeed, [30, 50, 100], [160, 200, 350])
+    start_fork_dist = atc_activation_distance(self.nRoadLimitSpeed)
     start_turn_dist = np.interp(self.nTBTNextRoadWidth, [5, 10], [43, 60])
     turn_info_mapping = {
         1: {"type": "turn left", "speed": turn_speed, "dist": turn_dist_for_speed, "start": start_fork_dist},

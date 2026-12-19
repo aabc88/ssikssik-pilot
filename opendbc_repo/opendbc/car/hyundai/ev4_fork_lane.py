@@ -55,6 +55,7 @@ class Ev4ForkLane:
     self.lanes = None
     self.lane_since = 0
     self.confirmed = None
+    self.prep_confirmed = None
     self.opening_since = 0
 
   def _clear(self):
@@ -65,6 +66,7 @@ class Ev4ForkLane:
     self.receipts.clear()
     self.lanes = None
     self.confirmed = None
+    self.prep_confirmed = None
 
   def _receive(self, address, stamp, v, base):
     if address == 0x099:
@@ -101,6 +103,7 @@ class Ev4ForkLane:
 
   def update(self, cp, distance, ret, *, live, reset_time):
     ret.vehicleNaviForkLane = 0
+    ret.vehicleNaviForkPrepLane = 0
     ret.vehicleNaviForkLaneHold = False
     previous_opening, self.opening_since = self.opening_since, 0
     ret.vehicleNaviForkLaneOpeningMonoTime = 0
@@ -156,6 +159,7 @@ class Ev4ForkLane:
       self._receive(address, stamp, cp.vl[address], base)
 
     previous_fork, self.confirmed = self.confirmed, None
+    previous_prep, self.prep_confirmed = self.prep_confirmed, None
     lane, count = getattr(ret, 'vehicleNaviCurrentLane', 0), getattr(ret, 'vehicleNaviLaneCount', 0)
     if self.lanes != (lane, count, base):
       self.lanes, self.lane_since = (lane, count, base), now
@@ -163,7 +167,7 @@ class Ev4ForkLane:
             base >= 2 and count in (base, base + 1)):
       return
     turn, remaining = ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance
-    if turn not in (3, 4) or not 30 <= remaining <= 700:
+    if turn not in (3, 4) or not 30 <= remaining <= 2500:
       return
     ahead = [f for f in self.forks if now - f.other.stamp <= MAX_AGE_NS and f.other.target > self.distance - 40]
     matches = [f for f in ahead if abs(f.other.target - self.distance - remaining) <= FORK_WINDOW_M]
@@ -174,7 +178,13 @@ class Ev4ForkLane:
     # Never release into a new exit lane during its 250 ms debounce.
     key = (other.stamp, turn, base)
     stable = now - self.lane_since >= STABLE_NS
-    if not stable and previous_fork != key:
+    near = remaining <= 700 and (stable or previous_fork == key)
+    earlier = any(f.other.target < other.target - 50 for f in ahead)
+    # Only plan moves within a known mainline. Keep this confirmation separate
+    # so a distant forecast cannot authorize an opening during camera debounce.
+    prep = (count == base and not earlier and (stable or previous_prep == key) and
+            abs(other.target - self.distance - remaining) <= 100)
+    if not (near or prep):
       return
     delta = p.angle - other.angle
     if not (1 <= p.lanes <= 5 and 1 <= other.lanes <= 5 and abs(p.angle) <= 60 and abs(other.angle) <= 60 and 5 <= abs(delta) <= 80):
@@ -182,9 +192,13 @@ class Ev4ForkLane:
     if turn == 3:
       # Only a simple left continuation. Stay in the nearest of the leftmost through lanes.
       if delta < 0 and p.angle <= 0 and p.lanes < base and p.lanes + other.lanes in (base, base + 1):
-        ret.vehicleNaviForkLane = min(lane, p.lanes)
-        ret.vehicleNaviForkLaneHold = lane <= p.lanes
-        self.confirmed = key
+        if prep:
+          ret.vehicleNaviForkPrepLane = min(lane, p.lanes)
+          self.prep_confirmed = key
+        if near:
+          ret.vehicleNaviForkLane = min(lane, p.lanes)
+          ret.vehicleNaviForkLaneHold = lane <= p.lanes
+          self.confirmed = key
       return
     if delta <= 0 or p.angle <= 0:
       return
@@ -195,7 +209,11 @@ class Ev4ForkLane:
     # A widening mainline can absorb the originally announced extra lane.
     if taper.lane != base + 1 and not (taper.lane == base == taper.mainline + 1):
       return
-    earlier = any(f.other.target < other.target - 50 for f in ahead)
+    if prep and taper.lane == base + 1 and taper.mainline == base and abs(taper.end - other.target) <= 15:
+      ret.vehicleNaviForkPrepLane = base
+      self.prep_confirmed = key
+    if not near:
+      return
     ret.vehicleNaviForkLane = base + 1
     # The camera can keep reporting the preceding exit's extra lane after its
     # split. Wait for the selected taper as well as a stable extra lane.

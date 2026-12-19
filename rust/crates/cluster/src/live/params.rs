@@ -51,13 +51,7 @@ impl Settings {
         let model = status::read_fresh(model_path, now);
         status::badge(&saved, &link, &model, now)
             .filter(|badge| badge.style == "active")
-            .map_or_else(String::new, |badge| {
-                if badge.text == "jetSON" {
-                    "jetSON 사용 중".into()
-                } else {
-                    badge.text
-                }
-            })
+            .map_or_else(String::new, |badge| badge.text)
     }
     pub fn float(&self, key: &str, scale: f64) -> Option<f64> {
         let bytes = self.persistent.get(key).ok().flatten().unwrap_or_default();
@@ -171,11 +165,11 @@ mod tests {
         // Disabled by default: badge is hidden even while link/model status files are fresh.
         assert_eq!(settings.read_jetlink_label(&link_path, &model_path, now), "");
 
-        // Enabled + active jetSON emits "jetSON 사용 중" matching origin/main jetlink_adapter.py:229.
+        // Keep the active host label in sync with jetlink_adapter.badge().
         params.put_bool("SsikssikJetlinkUSB", true).unwrap();
         assert_eq!(
             settings.read_jetlink_label(&link_path, &model_path, now),
-            "jetSON 사용 중"
+            "jetSON"
         );
 
         // Disabling SsikssikJetlinkUSB hides the badge immediately without waiting 3s for staleness.

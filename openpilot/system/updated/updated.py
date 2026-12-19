@@ -216,15 +216,22 @@ def handle_agnos_update() -> None:
   # prevent an openpilot getting swapped in with a mismatched or partially downloaded agnos
   set_consistent_flag(False)
 
+  board = HARDWARE.get_device_type().strip().lower().removeprefix("comma ")
+  if board in ("mici", "c4"):
+    expected = "agnos.json"
+  elif board in ("tizi", "c3x"):
+    expected = "agnos-carrot.json"
+  elif board in ("tici", "c3"):
+    expected = "agnos-tici.json"
+  else:
+    raise ValueError(f"unknown AGNOS device model: {board}")
+  # Earlier launchers did not export a manifest. Never accept a different board's image.
+  manifest = run(["bash", "-c", 'unset AGNOS_MANIFEST && source launch_env.sh && printf "%s" "${AGNOS_MANIFEST:-}"'], OVERLAY_MERGED).strip()
+  if manifest and manifest != expected:
+    raise ValueError(f"unexpected AGNOS manifest for {board}: {manifest}")
+  manifest_path = os.path.join(OVERLAY_MERGED, "openpilot/system/hardware/tici", expected)
   cloudlog.info(f"Beginning background installation for AGNOS {updated_version}")
   set_offroad_alert("Offroad_NeosUpdate", True)
-
-  manifest = run(["bash", "-c", 'unset AGNOS_MANIFEST && source launch_env.sh && printf "%s" "${AGNOS_MANIFEST:-}"'], OVERLAY_MERGED).strip()
-  if not manifest:  # Older ssikssik checkouts selected the manifest in the launcher.
-    manifest = "agnos-tici.json" if HARDWARE.get_device_type() in ("c3", "tici") else "agnos.json"
-  if manifest not in ("agnos.json", "agnos-carrot.json", "agnos-tici.json"):
-    raise ValueError(f"unknown AGNOS manifest: {manifest}")
-  manifest_path = os.path.join(OVERLAY_MERGED, "openpilot/system/hardware/tici", manifest)
   try:
     with acquire_update_lock():
       flash_agnos_update(manifest_path, get_target_slot_number(), cloudlog)

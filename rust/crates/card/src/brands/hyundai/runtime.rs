@@ -1050,10 +1050,18 @@ mod tests {
         settings.put_bool("OpenpilotEnabledToggle", true).unwrap();
         settings.put_bool("DisengageOnAccelerator", false).unwrap();
 
+        // Exercise the ALT2 refresh path with the required camera harness and CAN-FD topology.
+        settings.put("HyundaiCameraSCC", b"1").unwrap();
+        settings.put_bool("CanfdHDA2", true).unwrap();
+        let fingerprints = [
+            (0, vec![(0x35, 32), (0x10b, 16), (0x1aa, 16)]),
+            (1, vec![(0x110, 32)]),
+            (2, vec![(0xcb, 24)]),
+        ];
         let make_raw_cp = || {
             Hyundai::parameters(super::super::ParamsInput {
                 candidate: "KIA_EV4",
-                fingerprints: &[],
+                fingerprints: &fingerprints,
                 firmware: &[],
                 alpha_long: false,
                 is_release: false,
@@ -1069,7 +1077,7 @@ mod tests {
             params_bytes: &raw_bytes,
             dbc_root: &dbc_root,
             settings: Params::open(params_dir.path(), "d").unwrap(),
-            fingerprints: &[],
+            fingerprints: &fingerprints,
             now_ns: 9_000_000_000,
         })
         .unwrap();

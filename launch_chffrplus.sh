@@ -115,8 +115,8 @@ function ensure_python_package {
 function bootstrap_runtime_dependencies {
   # The ssikssik camera widgets import DMA-BUF frames through EGL. AGNOS 20.8
   # also ships a CPU-only raylib that imports successfully but has no EGL display.
-  if [[ -f /AGNOS ]] && grep -aq 'comma mici' /sys/firmware/devicetree/base/model; then
-    ensure_python_package "pyray; from raylib._backend import BACKEND_LINK_ARGS, COMMA; assert '-lEGL' in BACKEND_LINK_ARGS[COMMA]" \
+  if [[ -f /AGNOS && ( "$AGNOS_VERSION" == 20.8 || "$AGNOS_VERSION" == 20.8-carrot-bt1 ) ]]; then
+    ensure_python_package "importlib.metadata as md; assert md.version('comma-deps-raylib') == '6.0.0.1.post103'; import pyray; from raylib._backend import BACKEND_LINK_ARGS, COMMA; assert '-lEGL' in BACKEND_LINK_ARGS[COMMA]" \
       "comma-deps-raylib==6.0.0.1.post103" 1 || return 1
   fi
 
@@ -191,6 +191,10 @@ function agnos_init {
 
   # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
+    if [[ -z "$AGNOS_MANIFEST" ]]; then
+      show_agnos_update_failure "Unknown device model. Cannot select an AGNOS image."
+      return 1
+    fi
     AGNOS_PY="$DIR/openpilot/system/hardware/tici/agnos.py"
     MANIFEST="$DIR/openpilot/system/hardware/tici/$AGNOS_MANIFEST"
     echo "AGNOS_PY=${AGNOS_PY}"

@@ -11,6 +11,8 @@ use std::io::{self, BufRead};
 #[serde(deny_unknown_fields)]
 struct Scenario {
     device: String,
+    #[serde(default)]
+    os_modem: bool,
     webcam: bool,
     external: bool,
     connect: bool,
@@ -67,6 +69,7 @@ fn replay(input: Scenario) -> Result<serde_json::Value, Error> {
         tici: !pc,
         mici: input.device == "mici",
         original_tici: input.device == "tici",
+        os_modem: input.os_modem,
         webcam: input.webcam,
         carrot_web_external: input.external,
         connect: input.connect,

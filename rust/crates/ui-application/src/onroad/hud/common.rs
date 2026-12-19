@@ -138,7 +138,7 @@ pub fn jetlink_temperature_badge(
 }
 
 /// Localize Jetlink HUD badge text for C3 (`big` UI), matching
-/// `openpilot/jetlink_adapter.py:badge()` (`jetSON 사용 중`, `jetSON 연결 오류`,
+/// `openpilot/jetlink_adapter.py:badge()` (`jetSON`, `jetSON 연결 오류`,
 /// `jetSON 준비됨`, `jetSON 연결 중`, `jetSON 재연결 중`).
 pub fn localize_big_jetlink_badge<'a>(text: &'a str, style: &str) -> Cow<'a, str> {
     if !text.is_ascii() {
@@ -163,6 +163,7 @@ pub fn localize_big_jetlink_badge<'a>(text: &'a str, style: &str) -> Cow<'a, str
         return Cow::Owned(format!("{prefix} 연결 중"));
     }
     match style {
+        "active" | "running" if text == "jetSON" => Cow::Borrowed(text),
         "active" | "running" => Cow::Owned(format!("{text} 사용 중")),
         "error" | "unavailable" => Cow::Owned(format!("{text} 연결 오류")),
         "ready" => Cow::Owned(format!("{text} 준비됨")),
@@ -546,7 +547,9 @@ mod tests {
 
     #[test]
     fn big_jetlink_badge_localizes_status_labels_to_korean() {
-        assert_eq!(localize_big_jetlink_badge("jetSON", "active"), "jetSON 사용 중");
+        assert_eq!(localize_big_jetlink_badge("jetSON", "active"), "jetSON");
+        assert_eq!(localize_big_jetlink_badge("jetSON", "running"), "jetSON");
+        assert_eq!(localize_big_jetlink_badge("MAC", "active"), "MAC 사용 중");
         assert_eq!(
             localize_big_jetlink_badge("jetSON ERROR", "error"),
             "jetSON 연결 오류"
@@ -594,7 +597,7 @@ mod tests {
             color(255, 0, 0, 210)
         );
         assert_eq!(
-            runtime_badge_tint("jetSON 사용 중", "active", true),
+            runtime_badge_tint("jetSON", "active", true),
             color(0, 255, 0, 210)
         );
         assert_eq!(

@@ -49,11 +49,105 @@ class Approach:
     self.receiver.update(self.cp, traveled, ret, live=live, reset_time=reset)
     with structs.CarState.from_bytes(ret.to_bytes()) as state:
       self.opening = state.vehicleNaviForkLaneOpeningMonoTime
+      self.prep = state.vehicleNaviForkPrepLane
       return state.vehicleNaviForkLane, state.vehicleNaviForkLaneHold
 
-  def right(self, *zone):
-    self.step(segment(), leg(700, 0xA9, 15, 1), *zone)
-    return self.step(leg(700, 0x49, 0, 2), ms=400)
+  def right(self, *zone, remaining=700, **position):
+    self.step(segment(remaining), leg(remaining, 0xA9, 15, 1), *zone, remaining=remaining, **position)
+    return self.step(leg(remaining, 0x49, 0, 2), ms=400, remaining=remaining, **position)
+
+
+def test_right_preparation_targets_the_mainline_only_after_matching_profile():
+  a = Approach()
+  assert a.right(remaining=1800, lane=1) == (0, False)
+  assert not a.prep
+  assert a.step(taper(1600), remaining=1800, lane=1) == (0, False)
+  assert a.prep == 2 and not a.opening
+  for ms in (10, 249, 1):
+    assert a.step(remaining=1800, lane=2, ms=ms) == (0, False)
+    assert a.prep == 2 and not a.opening
+
+
+def test_left_preparation_stops_at_either_through_lane_during_camera_debounce():
+  a = Approach()
+  approach = dict(remaining=1900, turn=3, count=4, base=4)
+  a.step(segment(1900, count=2), leg(1900, 0xA9, -7, 2), lane=4, **approach)
+  assert a.step(leg(1900, 0x49, 2, 2), ms=400, lane=4, **approach) == (0, False)
+  assert a.prep == 2
+  for lane in (3, 2, 1):
+    for ms in (10, 249, 1):
+      assert a.step(lane=lane, ms=ms, **approach) == (0, False)
+      assert a.prep == min(lane, 2) and not a.opening
+
+
+def test_distant_preparation_cannot_confirm_an_opening_at_700m():
+  a = Approach()
+  assert a.right(taper(501), remaining=701) == (0, False)
+  assert a.prep == 2
+  for ms in (10, 249):
+    assert a.step(traveled=1, remaining=700, count=3, ms=ms) == (0, False)
+    assert not a.prep and not a.opening
+  assert a.step(traveled=1, remaining=700, count=3, ms=1) == (3, True)
+  assert not a.prep and not a.opening
+
+
+def test_preparation_needs_stable_agreement_after_extra_lane_disappears():
+  a = Approach()
+  a.right(taper(1600), remaining=1800)
+  assert a.prep == 2
+  for count, ms in ((3, 10), (3, 250), (2, 10), (2, 249)):
+    assert a.step(remaining=1800, count=count, ms=ms) == (0, False)
+    assert not a.prep
+  a.step(remaining=1800, ms=1)
+  assert a.prep == 2
+  a.step(remaining=1800, base=3, count=3)
+  a.step(remaining=1800, base=3, count=3, ms=250)
+  assert not a.prep  # The announced extra lane has become part of the mainline.
+
+
+def test_preparation_rejects_profile_received_on_another_mainline():
+  a = Approach()
+  a.step(taper(1600, raw=8), remaining=1800, count=2, base=2)
+  assert a.right(remaining=1800, count=3, base=3) == (0, False)
+  assert not a.prep
+  assert a.step(traveled=1100, count=3, base=3, remaining=700) == (4, False)
+  assert not a.prep
+
+
+def test_distant_preparation_expires_on_route_reset():
+  a = Approach()
+  assert a.right(taper(2300), remaining=2500) == (0, False)
+  assert a.prep == 2
+  a.step(remaining=2501)
+  assert not a.prep
+  a.step(remaining=2500)
+  assert a.prep == 2
+  a.step(remaining=2500, reset=a.now + 1)
+  assert not a.prep
+  assert a.step(traveled=1800, remaining=700, ms=300) == (0, False)
+  assert not a.prep
+
+
+@pytest.mark.parametrize('end_error,turn_error,expected', [(15, 100, 2), (-15, -100, 2), (16, 0, 0), (0, -101, 0)])
+def test_preparation_alignment_is_stricter_than_near_fork_hold(end_error, turn_error, expected):
+  a = Approach()
+  assert a.right(taper(1600 + end_error), remaining=1800) == (0, False)
+  assert a.step(remaining=1800 + turn_error) == (0, False)
+  assert a.prep == expected
+  assert a.step(traveled=1200, remaining=600 + turn_error) == (3, True)
+  assert a.prep == expected
+
+
+def test_preparation_waits_until_earlier_exit_is_behind():
+  a = Approach()
+  a.step(leg(600, 0xA9, 0, 2), remaining=1800)
+  a.step(leg(600, 0x49, 11, 1), remaining=1800, ms=350)
+  assert a.right(taper(1600), remaining=1800) == (0, False)
+  assert not a.prep
+  a.step(traveled=639, remaining=1161)
+  assert not a.prep
+  a.step(traveled=641, remaining=1159)
+  assert a.prep == 2
 
 
 def test_right_waits_for_both_taper_and_stable_camera():
@@ -167,12 +261,16 @@ def test_short_exit_does_not_use_camera_expansion_at_earlier_exit():
 def test_missing_or_conflicting_input(fault):
   a = Approach()
   assert a.right(taper()) == (3, True)
+  assert a.prep == 2
   assert a.step(**fault) == (0, False)
+  assert not a.prep
 
 
 @pytest.mark.parametrize('zone', [taper(length=70), taper(raw=7), taper(raw=1023), taper(kind=2), taper(bad=True)])
 def test_no_inference_from_bad_zone(zone):
-  assert Approach().right(zone) == (0, False)
+  a = Approach()
+  assert a.right(zone) == (0, False)
+  assert not a.prep
 
 
 @pytest.mark.parametrize('reset', [
@@ -183,8 +281,11 @@ def test_no_inference_from_bad_zone(zone):
 def test_do_not_recover_old_fork_after_reset(reset):
   a = Approach()
   assert a.right(taper()) == (3, True)
+  assert a.prep == 2
   assert a.step(*reset) == (0, False)
+  assert not a.prep
   assert a.step(ms=300) == (0, False)
+  assert not a.prep
 
 
 @pytest.mark.parametrize('primary', [leg(700, 0xA9, 15, 1, route=0), leg(700, 0xA9, 15, 1, path=9),
@@ -193,3 +294,4 @@ def test_needs_matching_selected_leg(primary):
   a = Approach()
   a.step(segment(), primary, taper())
   assert a.step(leg(700, 0x49, 0, 2), ms=350) == (0, False)
+  assert not a.prep
