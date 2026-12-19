@@ -197,9 +197,9 @@ def n16_map_active(params):
   if not params.get_bool(USB_KEY):
     return False
   from jetlink.openpilot.status import runtime
-  from jetlink.spec import N16_SHAS
+  from jetlink.spec import NAV_SHAS
   running = runtime()
-  return running.active and running.sha256 in N16_SHAS
+  return running.active and running.sha256 in NAV_SHAS
 
 
 def diagnostics():

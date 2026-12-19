@@ -12,6 +12,11 @@ pub const KR_V5_SHA: &str = "479ab23e959685058272f45bc2b87ff3b2314f92f712ef87a5a
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
 
 pub const T6W5_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
+/// Light Speed 2 navigation exports from Jetlink carrot .94 (`ls2nav_*_noo2.onnx`).
+pub const LS2_A0_SHA: &str = "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7";
+pub const LS2_L10B_SHA: &str = "5f6ce9e2e401edb76171957b3f5d424a3590dc481b49653a327532c8f418f117";
+pub const LS2_BYTES: u64 = 793_583_033;
+pub const LS2_SHAS: [&str; 2] = [LS2_A0_SHA, LS2_L10B_SHA];
 
 // Match DrivingModels.selected_model. These ONNX exports are prepared
 // on the comma, not by the public model resolver on the Jetson.
@@ -20,7 +25,11 @@ pub fn server_fetch(sha: &str) -> bool {
     const BEHAVIOR: &str = "8850f52401a6a70d0e4666dc0f2040d25fb1c331c87971bd7d659569406b9061";
     !matches!(
         sha,
-        ETCW | BEHAVIOR | T6W5_SHA | openpilot_ssikssik::catalog::PARALLAX_SHA
+        ETCW | BEHAVIOR
+            | T6W5_SHA
+            | LS2_A0_SHA
+            | LS2_L10B_SHA
+            | openpilot_ssikssik::catalog::PARALLAX_SHA
     ) && openpilot_ssikssik::MODELS.iter().any(|item| item.0 == sha)
 }
 
@@ -122,6 +131,8 @@ pub fn navigation_pick(sha: &str) -> Result<Option<AppPick>, Error> {
         KR_V8_SHA => "n16-kr-v8",
         T6W5_SHA => "n16-kr-t6w5",
         N16_SHA => "n16",
+        LS2_A0_SHA => "ls2nav-v2-a0",
+        LS2_L10B_SHA => "ls2nav-l10b",
         _ => return Ok(None),
     }
     .to_owned();
@@ -131,8 +142,25 @@ pub fn navigation_pick(sha: &str) -> Result<Option<AppPick>, Error> {
         "n16-kr-v5" => ("N16 KR v5", "https://lunabox.myqnapcloud.com/share.cgi?ssid=ec8b9abb6b5d427b9989c723c326d71e&fid=ec8b9abb6b5d427b9989c723c326d71e&open=normal&ep="),
         "n16-kr-v8" => ("N16 KR v8", "https://lunabox.myqnapcloud.com/share.cgi?ssid=457bbc977e3342c3bb6688927c638312&fid=457bbc977e3342c3bb6688927c638312&open=normal&ep="),
         "n16-kr-t6w5" => ("N16 KR T6w5 (v9)", "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep="),
+        "ls2nav-v2-a0" => ("LS2 Nav v2 A0", "https://lunabox.myqnapcloud.com/share.cgi?ssid=4548806a63b5447f9674e6365772b5b2&fid=4548806a63b5447f9674e6365772b5b2&open=normal&ep="),
+        "ls2nav-l10b" => ("LS2 Nav L10B", "https://lunabox.myqnapcloud.com/share.cgi?ssid=bee3c7ad1c6a4db595ee257c8c4dadcb&fid=bee3c7ad1c6a4db595ee257c8c4dadcb&open=normal&ep="),
         _ => return Err(Error::Contract("unknown Orin model preference")),
     };
+    if LS2_SHAS.contains(&sha) {
+        // Both exports share one graph contract (read from their ONNX): no
+        // map/navigation state queues, 18,469 outputs with 2 pad floats and
+        // then the 17 T6w5-style auxiliary values.
+        let mut spec = ModelSpec::parse(include_bytes!("../data/ls2nav.json"))?;
+        spec.sha256 = sha.into();
+        spec.validate()?;
+        return Ok(Some(AppPick {
+            model: key,
+            name: name.into(),
+            url: url.into(),
+            at: 1.,
+            spec,
+        }));
+    }
     let mut spec = ModelSpec::parse(include_bytes!("../data/n16.json"))?;
     spec.sha256 = sha.into();
     if sha == T6W5_SHA {
@@ -243,5 +271,55 @@ mod tests {
         assert!(!server_fetch(openpilot_ssikssik::catalog::ETCW_SHA));
         assert!(!server_fetch(openpilot_ssikssik::catalog::BEHAVIOR_SHA));
         assert!(!server_fetch(T6W5_SHA));
+    }
+
+    #[test]
+    fn ls2_navigation_exports_resolve_with_their_own_graph_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path();
+        let mut urls = std::collections::BTreeSet::new();
+        for (key, sha, share) in [
+            (
+                "ls2nav-v2-a0",
+                LS2_A0_SHA,
+                "4548806a63b5447f9674e6365772b5b2",
+            ),
+            (
+                "ls2nav-l10b",
+                LS2_L10B_SHA,
+                "bee3c7ad1c6a4db595ee257c8c4dadcb",
+            ),
+        ] {
+            save(cache, key).unwrap();
+            let pick = resolve(cache).unwrap().expect("LS2 pick");
+            assert_eq!(pick.spec.sha256, sha);
+            assert_eq!(pick.spec.nbytes, LS2_BYTES);
+            assert_eq!(
+                openpilot_ssikssik::model(key),
+                Some((sha, pick.name.as_str(), LS2_BYTES))
+            );
+            assert!(pick.url.starts_with("https://lunabox.myqnapcloud.com/"));
+            assert!(pick.url.contains(&format!("ssid={share}&fid={share}")));
+            assert!(urls.insert(pick.url.clone()));
+            // ONNX metadata of both exports: the N16 inputs without its
+            // map/navigation state queues, 2 pad floats, then noo_aux.
+            assert!(pick.spec.stateful() && pick.spec.navigation());
+            assert!(!pick.spec.input_shapes.contains_key("state_map_features_q"));
+            assert_eq!(pick.spec.output_count().unwrap(), 18_469);
+            assert_eq!(pick.spec.range("hidden_state").unwrap(), [2066, 18_450]);
+            assert_eq!(pick.spec.range("pad").unwrap(), [18_450, 18_452]);
+            assert_eq!(
+                pick.spec.range("noo_aux").unwrap(),
+                [18_452, 18_452 + openpilot_modeld::prediction::NOO_AUX_LEN]
+            );
+            assert_eq!(pick.spec.packed_count(Version::V3).unwrap(), 59);
+            // Not proven on the older carrot v2 codec: refused before any frame.
+            assert!(!supports_v2(&pick.spec));
+            assert!(pick.spec.packed_count(Version::V2).is_err());
+            // Only on a private share: the comma downloads and uploads it.
+            assert!(!server_fetch(sha));
+            assert_eq!(navigation_pick(sha).unwrap().unwrap().spec, pick.spec);
+        }
+        assert_eq!(urls.len(), 2);
     }
 }

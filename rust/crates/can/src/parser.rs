@@ -5,6 +5,21 @@ use std::{
     sync::Arc,
 };
 
+/// A single accepted frame. Signal order matches the DBC and the slice is
+/// borrowed only until the parser processes the next frame.
+#[derive(Clone, Copy)]
+pub struct Decoded<'a> {
+    pub message: &'a crate::dbc::Message,
+    pub values: &'a [f64],
+}
+
+impl Decoded<'_> {
+    pub fn signal(&self, name: &str) -> Option<f64> {
+        let index = self.message.signals.iter().position(|s| s.name == name)?;
+        self.values.get(index).copied()
+    }
+}
+
 pub struct Parser {
     pub dbc: Arc<Dbc>,
     pub bus: u8,
@@ -171,6 +186,16 @@ impl Parser {
     }
 
     pub fn update(&mut self, packets: &[Packet]) -> Result<BTreeSet<u32>, Error> {
+        self.update_observed(packets, |_, _, _| {})
+    }
+
+    /// Observe frames on this bus in receive order, including repeated IDs.
+    /// None means unregistered. Rejected frames are never offered for re-parsing.
+    pub fn update_observed(
+        &mut self,
+        packets: &[Packet],
+        mut observe: impl FnMut(u64, &crate::Frame, Option<Decoded<'_>>),
+    ) -> Result<BTreeSet<u32>, Error> {
         self.successful_order.clear();
         for state in self.states.values_mut() {
             for values in &mut state.all_values {
@@ -188,12 +213,13 @@ impl Parser {
                     self.seen_addresses.insert(frame.address);
                 }
                 bus_empty = false;
-                let Some(state) = self.states.get_mut(&frame.address) else {
-                    continue;
-                };
                 if frame.data.len() > 64 {
                     continue;
                 }
+                let Some(state) = self.states.get_mut(&frame.address) else {
+                    observe(packet.mono_time, frame, None);
+                    continue;
+                };
                 let message = self
                     .dbc
                     .messages
@@ -204,6 +230,14 @@ impl Parser {
                     (packet.mono_time, &frame.data),
                     &mut self.diagnostics,
                 )? {
+                    observe(
+                        packet.mono_time,
+                        frame,
+                        Some(Decoded {
+                            message,
+                            values: &state.values,
+                        }),
+                    );
                     if updated.insert(frame.address) {
                         self.successful_order.push(frame.address);
                     }
@@ -234,6 +268,46 @@ BO_ 416 SCC_CONTROL: 8 ADRV
  SG_ COUNTER : 0|8@1+ (1,0) [0|255] \"\" XXX
  SG_ ACC_ObjDist : 8|8@1+ (1,0) [0|255] \"m\" XXX
 ";
+
+    #[test]
+    fn observer_distinguishes_missing_and_rejected_frames_in_order() -> Result<(), Error> {
+        let dbc = Arc::new(Dbc::parse("corner_test", CORNER_DBC)?);
+        let mut parser = Parser::new(dbc, 1, 0);
+        parser.add_address(0x235, None, false, 0)?;
+        parser.set_enforce_size(true);
+        let frame = |bus, address, size, value| {
+            let mut data = vec![0; size];
+            data[3] = value;
+            Frame { bus, address, data }
+        };
+        let packets = [Packet {
+            mono_time: 42,
+            frames: vec![
+                frame(0, 0x235, 32, 2),
+                frame(1, 0x235, 32, 17),
+                frame(1, 0x236, 8, 1),
+                frame(1, 0x235, 8, 40),
+                frame(1, 0x236, 65, 1),
+                frame(1, 0x235, 32, 86),
+            ],
+        }];
+        let mut seen = Vec::new();
+        parser.update_observed(&packets, |ts, f, decoded| {
+            seen.push((ts, f.address, decoded.map(|d| d.values[0])));
+        })?;
+        assert_eq!(
+            seen,
+            [
+                (42, 0x235, Some(17.)),
+                (42, 0x236, None),
+                (42, 0x235, Some(86.))
+            ]
+        );
+        assert_eq!(parser.successful_addresses(), &[0x235]);
+        assert_eq!(parser.states[&0x235].all_values[0], [17., 86.]);
+        assert!(!parser.states.contains_key(&0x236));
+        Ok(())
+    }
 
     #[test]
     fn parser_enforce_size_filters_wrong_length_frames() -> Result<(), Error> {

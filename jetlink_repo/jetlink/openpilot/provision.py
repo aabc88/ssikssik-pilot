@@ -188,8 +188,8 @@ class ProvisioningRun:
       return False
     sha256, nbytes = link.identity(parts, entry)
 
-    from jetlink.spec import N16_SHAS
-    if sha256 in N16_SHAS and not P.supports_n16(hello):
+    from jetlink.spec import NAV_SHAS
+    if sha256 in NAV_SHAS and not P.supports_n16(hello):
       parts.spec.clear_ready(sha256)
       parts.progress.report('failed', 1., 'N16 server needed', code='n16_upgrade')
       return True  # wait for a new host or choice instead of keeping an older Jetson awake
@@ -256,8 +256,8 @@ class ProvisioningRun:
       return
     if self.needs_download():
       if link.local_selection(self.parts):
-        from jetlink.spec import N16_SHAS
-        if self.parts.models.selected_model()['oid'] in N16_SHAS and not P.supports_n16(gadget.read_record(gadget.SERVER) or {}):
+        from jetlink.spec import NAV_SHAS
+        if self.parts.models.selected_model()['oid'] in NAV_SHAS and not P.supports_n16(gadget.read_record(gadget.SERVER) or {}):
           self.parts.progress.report('waiting', 0., 'waiting for N16 server', code='waiting_for_host')
           return  # do not prefetch 815 MB for a missing or incompatible host
       if server_fetches() and (self.parts.models.selected_model() or {}).get("server_fetch", True):

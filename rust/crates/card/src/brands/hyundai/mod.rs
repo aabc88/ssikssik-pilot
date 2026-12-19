@@ -64,6 +64,7 @@ mod state_navigation;
 pub mod steering_handover;
 pub mod steering_touch;
 pub mod stock_adopt;
+mod stock_can;
 pub mod stopping;
 pub mod wire;
 pub use crate::core::{ApplyInput, ApplyOutput};

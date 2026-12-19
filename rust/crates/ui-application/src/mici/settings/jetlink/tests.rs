@@ -6,10 +6,10 @@ use super::{
     assets::JetlinkAssets,
     models::{
         additions_from, base_sha, builtin_models, choose_model_with, effective_sha, group_detail,
-        is_n16, is_printable, lookup_with, model_detail, model_groups_with, parse_catalog,
-        selected_sha_with, ADDITIONS_GROUP, BEHAVIOR_SOURCE, FAIRY, N16_BYTES, N16_KR5_SHA,
-        N16_KR8_SHA, N16_SHA, N16_SHAS, N16_T6W5_BYTES, N16_T6W5_SHA, PARALLAX_BYTES,
-        PARALLAX_NAME, PARALLAX_SHA, SPRINGBOCK,
+        is_n16, is_printable, lookup_with, model_detail, model_groups_with, needs_n16_server,
+        parse_catalog, selected_sha_with, ADDITIONS_GROUP, BEHAVIOR_SOURCE, FAIRY, LS2_A0_SHA,
+        LS2_BYTES, LS2_L10B_SHA, N16_BYTES, N16_KR5_SHA, N16_KR8_SHA, N16_SHA, N16_SHAS,
+        N16_T6W5_BYTES, N16_T6W5_SHA, PARALLAX_BYTES, PARALLAX_NAME, PARALLAX_SHA, SPRINGBOCK,
     },
     park::{self, editable_with, PARK_FILE, TTL_NS},
     wifi::{
@@ -1080,6 +1080,7 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
         [
             "Nov - Dec",
             "N16",
+            "LS2 Nav",
             "Sep - Oct",
             "BMRLNAP",
             "Jul - Aug",
@@ -1088,7 +1089,7 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
         ]
     );
     let total_models: usize = groups.iter().map(|group| group.models.len()).sum();
-    assert_eq!(total_models, 41);
+    assert_eq!(total_models, 43);
 
     for sha in N16_SHAS {
         assert!(is_n16(sha));
@@ -1121,6 +1122,16 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
         model_detail(N16_T6W5_SHA, N16_T6W5_BYTES, FAIRY, "N16"),
         "817 MB · N16 server"
     );
+    // LS2 also takes the route map, so it needs the same Jetson server.
+    assert_eq!(group_detail(&groups[2], FAIRY), "2 models");
+    assert_eq!(group_detail(&groups[2], LS2_L10B_SHA), "LS2 Nav L10B");
+    for sha in [LS2_A0_SHA, LS2_L10B_SHA] {
+        assert!(!is_n16(sha) && needs_n16_server(sha));
+        assert_eq!(
+            model_detail(sha, LS2_BYTES, FAIRY, "LS2 Nav"),
+            "793 MB · N16 server"
+        );
+    }
     assert_eq!(
         model_detail(
             "1563b85f6bd00d9e2edf50bdb69646f0d95d5ac0f218d5abe3fe54a13427d71b",

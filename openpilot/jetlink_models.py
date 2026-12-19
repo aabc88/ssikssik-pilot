@@ -2,8 +2,8 @@
 from jetlink.openpilot.models import Models
 from jetlink.registry.index import NetworkError, Pointer, RegistryError, VerifyError
 from jetlink.registry.lfs import lfs_download
-from jetlink.spec import (N16_BYTES, N16_KR5_SHA, N16_KR8_SHA, N16_SHA, N16_SHAS, N16_T6W5_BYTES, N16_T6W5_SHA,
-                          PARALLAX_BYTES, PARALLAX_SHA)
+from jetlink.spec import (LS2_A0_SHA, LS2_BYTES, LS2_L10B_SHA, LS2_SHAS, N16_BYTES, N16_KR5_SHA, N16_KR8_SHA, N16_SHA,
+                          N16_SHAS, N16_T6W5_BYTES, N16_T6W5_SHA, PARALLAX_BYTES, PARALLAX_SHA)
 from openpilot.jetlink_catalog import additions
 from openpilot.common import model_policy
 from openpilot.jetlink_adapter import MODEL_KEY, NEXT_MODEL_KEY, USB_KEY, park
@@ -22,7 +22,7 @@ BEHAVIOR = "8850f52401a6a70d0e4666dc0f2040d25fb1c331c87971bd7d659569406b9061"
 
 
 def _kr_export(share: str) -> str:
-  # Model links published in Jetlink carrot .71 and .87. The cache verifies the full SHA-256.
+  # Model links published in Jetlink carrot .71, .87 and .94. The cache verifies the full SHA-256.
   return f"https://lunabox.myqnapcloud.com/share.cgi?ssid={share}&fid={share}&open=normal&ep="
 
 
@@ -45,6 +45,10 @@ MODEL_GROUPS: dict[str, dict[str, tuple[str, int, str | None]]] = {
     N16_KR5_SHA: ("N16 KR v5", N16_BYTES, _kr_export("ec8b9abb6b5d427b9989c723c326d71e")),
     N16_KR8_SHA: ("N16 KR v8", N16_BYTES, _kr_export("457bbc977e3342c3bb6688927c638312")),
     N16_T6W5_SHA: ("N16 KR T6w5 (v9)", N16_T6W5_BYTES, _kr_export("a23dac96ecbe45f5b3a3d7dbb420dd3f")),
+  },
+  "LS2 Nav": {
+    LS2_A0_SHA: ("LS2 Nav v2 A0", LS2_BYTES, _kr_export("4548806a63b5447f9674e6365772b5b2")),
+    LS2_L10B_SHA: ("LS2 Nav L10B", LS2_BYTES, _kr_export("bee3c7ad1c6a4db595ee257c8c4dadcb")),
   },
   "Sep - Oct": {
     "6274eb4a3f3eb7ad1ab341d222bbba2ba709b06645dbbd15ac4971d6cb22ab21": ("Light Speed v1.1", 792305602, "f22b8b34-0983-4185-a453-a87b73798d61/16384"),
@@ -87,6 +91,8 @@ MODEL_GROUPS: dict[str, dict[str, tuple[str, int, str | None]]] = {
   },
 }
 MODELS = {sha: entry for group in MODEL_GROUPS.values() for sha, entry in group.items()}
+# Exports only on a private share: the comma downloads and uploads them over USB.
+COMMA_UPLOADS = frozenset((BEHAVIOR, ETCW, N16_T6W5_SHA, *LS2_SHAS))
 
 
 def _bind_behavior(source, dest, should_stop):
@@ -190,7 +196,7 @@ class DrivingModels(Models):
     sha = selected_sha(self.op)
     name, size, _ = lookup(sha)
     # The comma supplies new exports by USB even if the Jetson has internet but lacks their catalog.
-    return {"oid": sha, "name": name, "size": size, "ref": None, "server_fetch": sha in MODELS and sha not in (BEHAVIOR, ETCW, N16_T6W5_SHA)}
+    return {"oid": sha, "name": name, "size": size, "ref": None, "server_fetch": sha in MODELS and sha not in COMMA_UPLOADS}
 
   def adopt(self):
     pass

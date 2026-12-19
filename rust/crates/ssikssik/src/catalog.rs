@@ -118,6 +118,12 @@ pub fn builtin_export(sha: &str) -> Option<&'static str> {
         "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a" => Some(
             "https://lunabox.myqnapcloud.com/share.cgi?ssid=a23dac96ecbe45f5b3a3d7dbb420dd3f&fid=a23dac96ecbe45f5b3a3d7dbb420dd3f&open=normal&ep=",
         ),
+        "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7" => Some(
+            "https://lunabox.myqnapcloud.com/share.cgi?ssid=4548806a63b5447f9674e6365772b5b2&fid=4548806a63b5447f9674e6365772b5b2&open=normal&ep=",
+        ),
+        "5f6ce9e2e401edb76171957b3f5d424a3590dc481b49653a327532c8f418f117" => Some(
+            "https://lunabox.myqnapcloud.com/share.cgi?ssid=bee3c7ad1c6a4db595ee257c8c4dadcb&fid=bee3c7ad1c6a4db595ee257c8c4dadcb&open=normal&ep=",
+        ),
         "6274eb4a3f3eb7ad1ab341d222bbba2ba709b06645dbbd15ac4971d6cb22ab21" => {
             Some("f22b8b34-0983-4185-a453-a87b73798d61/16384")
         }
