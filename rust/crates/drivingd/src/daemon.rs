@@ -291,9 +291,8 @@ pub fn run(
         let sources = Inputs::read(&subscribers.state)?;
         if loop_start >= next_wide_fov_poll {
             next_wide_fov_poll = loop_start + 0.25;
-            calibration.set_wide_fov_selection(
-                parameters::integer(&params, "ModelWideFov").unwrap_or(0),
-            );
+            calibration
+                .set_wide_fov_selection(parameters::integer(&params, "ModelWideFov").unwrap_or(0));
         }
         sources.update_calibration(
             &subscribers.state,
@@ -397,8 +396,10 @@ pub fn run(
             noo_aux_filter
                 .set_map_lanes(lanes.map_or(0, |l| l.count), lanes.map_or(0, |l| l.current));
         }
+        let noo_v8 = external.navigation_model() && external.parallax_selected();
         let navigation = navigation_input.update(
             usb_navigation.is_some() || external.navigation_model(),
+            noo_v8,
             v_ego,
             Some(&subscribers.state),
             || match noo_vector {
@@ -468,9 +469,9 @@ pub fn run(
             None
         };
         if px_selected && matches!(px_mode, 1..=3) {
-            if let Some(mic) = px_mic.get_or_insert_with(
-                openpilot_driving_modeld::parallax_audio::Microphone::open,
-            ) {
+            if let Some(mic) = px_mic
+                .get_or_insert_with(openpilot_driving_modeld::parallax_audio::Microphone::open)
+            {
                 mic.update(parallax_motion.as_mut().map(|m| m.as_mut_slice()));
             }
         } else {
@@ -494,6 +495,22 @@ pub fn run(
                     navigation,
                 ),
                 parallax_motion,
+                noo_map: nav_source
+                    .filter(|_| noo_v8)
+                    .and_then(|input| input.noo_map()),
+                noo_motion: if px_selected {
+                    parallax::valid_motion(
+                        1,
+                        &subscribers.state,
+                        sources.car,
+                        px_frame,
+                        px_calibrated,
+                        inference_started,
+                    )
+                    .map(|(v, k)| (px_frame.frame_id, px_frame.timestamp_eof, v, k))
+                } else {
+                    None
+                },
             },
             |warped| {
                 runtime
@@ -731,8 +748,7 @@ pub fn run(
             }
             jetlink::persist(&params, &mut external_stored, &external.status)?;
             jetlink::publication(&mut messages, &external.status, fresh)?;
-            navigation_input
-                .observe_camera(messages.model.get_root_as_reader::<event::Reader>()?);
+            navigation_input.observe_camera(messages.model.get_root_as_reader::<event::Reader>()?);
             publishers.send(
                 "modelV2",
                 &capnp::serialize::write_message_to_words(&messages.model),
@@ -938,7 +954,10 @@ mod navigation_gating_tests {
         // Ordinary navigation modes (0, 1, 2) pass through unchanged on all backends.
         for mode in [0, 1, 2] {
             assert_eq!(select_usb_navigation(mode, non_zero), non_zero);
-            assert_eq!(select_jetlink_navigation(mode, T6W5_SHA, non_zero), non_zero);
+            assert_eq!(
+                select_jetlink_navigation(mode, T6W5_SHA, non_zero),
+                non_zero
+            );
             assert_eq!(
                 select_jetlink_navigation(mode, "n16-other-sha", non_zero),
                 non_zero
@@ -978,8 +997,7 @@ mod navigation_gating_tests {
 
         // Immediately (within 0.05 s < 0.5 s hold window), a neutral aux frame must see clean state.
         let neutral = [-10.0_f32; NOO_AUX_LEN];
-        let (_, _, reset_out) =
-            step_noo_aux(&mut filter, Some(&neutral), 10.0, t + 0.05).unwrap();
+        let (_, _, reset_out) = step_noo_aux(&mut filter, Some(&neutral), 10.0, t + 0.05).unwrap();
         assert_eq!(reset_out.light, noo_aux::NONE);
         assert_eq!(reset_out.stop_m, None);
         assert_eq!(reset_out.line_block, [false, false]);

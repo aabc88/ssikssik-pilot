@@ -173,6 +173,12 @@ fn effective_catalog_entry<'a>(
                 }
             }
             let previous = value.get("jetson")?.as_str()?;
+            // Older eGPU boot records may still carry the policy alias.
+            let previous = if previous == "springbock-noo-v8" {
+                "springbock"
+            } else {
+                previous
+            };
             let entry = catalog.get(previous)?;
             (entry["retired"] != true && entry["egpu_only"] != true).then(|| previous.to_owned())
         });
@@ -180,8 +186,22 @@ fn effective_catalog_entry<'a>(
     catalog.get(key)
 }
 
-fn signed_parallax_in(catalog_dir: &Path) -> Option<Value> {
-    let release = read_json_object(&catalog_dir.join("parallax-release.json"))?;
+fn signed_parallax_in(catalog_dir: &Path, noo: bool) -> Option<Value> {
+    let file = if noo {
+        "noo-release.json"
+    } else {
+        "parallax-release.json"
+    };
+    let release = read_json_object(&catalog_dir.join(file))?;
+    if noo
+        && release
+            != serde_json::from_slice::<Value>(include_bytes!(
+                "../../../../openpilot/selfdrive/modeld/model_catalog/noo-release.json"
+            ))
+            .ok()?
+    {
+        return None;
+    }
     let spec = read_json_object(&catalog_dir.join("parallax.json"))?;
     let sig = release.get("signature").and_then(Value::as_str)?;
     if sig.is_empty() || release.get("delivery").is_some() {
@@ -194,21 +214,49 @@ fn signed_parallax_in(catalog_dir: &Path) -> Option<Value> {
 fn parallax_profile_in(catalog_dir: &Path, storage: Option<&Path>, boot_id: &str) -> Option<Value> {
     let boot = read_json_object(&storage?.join("boot-selection.json"))?;
     if boot.get("boot").and_then(Value::as_str) != Some(boot_id)
-        || boot.get("selected").and_then(Value::as_str) != Some("springbock")
+        || !matches!(
+            boot.get("selected").and_then(Value::as_str),
+            Some("springbock" | "springbock-noo-v8")
+        )
     {
         return None;
     }
     let profile = boot.get("parallax")?;
+    if boot["selected"] == "springbock-noo-v8" {
+        return signed_parallax_in(catalog_dir, true).filter(|pin| pin == profile);
+    }
     if !profile.as_object().is_some_and(|obj| !obj.is_empty()) {
         return None;
     }
     let local = read_json_object(&catalog_dir.join("parallax-local.json"));
-    if local.as_ref() == Some(profile) || signed_parallax_in(catalog_dir).as_ref() == Some(profile)
+    if local.as_ref() == Some(profile)
+        || signed_parallax_in(catalog_dir, false).as_ref() == Some(profile)
     {
         Some(profile.clone())
     } else {
         None
     }
+}
+
+fn noo_boot(storage: Option<&Path>, id: &str) -> bool {
+    storage
+        .and_then(|dir| read_json_object(&dir.join("boot-selection.json")))
+        .is_some_and(|boot| boot["boot"] == id && boot["selected"] == "springbock-noo-v8")
+}
+
+pub(crate) fn noo_requested() -> Result<bool, crate::Error> {
+    if !Path::new("/TICI").is_file() {
+        return Ok(false);
+    }
+    let storage = openpilot_ssikssik::internal_model_store();
+    let id = boot_id();
+    if !noo_boot(storage.as_deref(), &id) {
+        return Ok(false);
+    }
+    let pin = repository_root()
+        .and_then(|repo| parallax_profile_in(&repo.join(CATALOG_DIR), storage.as_deref(), &id));
+    pin.map(|_| true)
+        .ok_or(crate::Error::Contract("NOO v8 release pin"))
 }
 
 enum SelectedRelease {
@@ -232,6 +280,9 @@ fn resolve_spec_and_release(
                 return None;
             }
             return Some((spec, SelectedRelease::Inline(profile)));
+        }
+        if noo_boot(storage, boot_id) {
+            return None;
         }
         let catalog = read_json_object(&catalog_dir.join("catalog.json"))?;
         let map = catalog.as_object()?;
@@ -261,6 +312,13 @@ pub fn find_selected_bytes_in(
     tici: bool,
 ) -> Option<Vec<u8>> {
     let (spec, release) = resolve_spec_and_release(repo, storage, boot_id, tici)?;
+    if tici && noo_boot(storage, boot_id) {
+        // A same-graph local override cannot provide the signed map engines.
+        return match release {
+            SelectedRelease::Inline(profile) => serde_json::to_vec(&profile).ok(),
+            SelectedRelease::Path(_) => None,
+        };
+    }
     let default_dir = repo.join(JETLINK_DIR);
     let usb_path = default_dir.join("usb_host_sha256_release.json");
     let local_path = default_dir.join("local_host_release.json");
@@ -520,6 +578,48 @@ mod tests {
         )
         .unwrap();
         assert!(find_selected_bytes_in(dir.path(), None, "boot-1", false).is_none());
+    }
+
+    #[test]
+    fn egpu_only_legacy_boot_record_cannot_request_the_noo_release() {
+        let repo = repo_root();
+        let catalog = repo.join(CATALOG_DIR);
+        let storage = tempfile::tempdir().unwrap();
+        let pin = signed_parallax_in(&catalog, true).unwrap();
+        let previous = json!({"boot":"test","selected":"cinque-v3","jetson":"springbock-noo-v8","parallax":pin});
+        fs::write(
+            storage.path().join("boot-selection.json"),
+            previous.to_string(),
+        )
+        .unwrap();
+        let selected = find_selected_bytes_in(&repo, Some(storage.path()), "test", true).unwrap();
+        assert_eq!(
+            selected,
+            fs::read(catalog.join("springbock-release.json")).unwrap()
+        );
+    }
+
+    #[test]
+    fn noo_v8_pin_is_required_even_with_the_same_graph_sha() {
+        let repo = repo_root();
+        let catalog = repo.join(CATALOG_DIR);
+        let storage = tempfile::tempdir().unwrap();
+        let pin = signed_parallax_in(&catalog, true).unwrap();
+        for profile in [
+            pin.clone(),
+            signed_parallax_in(&catalog, false).unwrap(),
+            Value::Null,
+        ] {
+            fs::write(
+                storage.path().join("boot-selection.json"),
+                json!({"boot":"test","selected":"springbock-noo-v8","parallax":profile})
+                    .to_string(),
+            )
+            .unwrap();
+            let resolved = find_selected_bytes_in(&repo, Some(storage.path()), "test", true)
+                .map(|b| serde_json::from_slice::<Value>(&b).unwrap());
+            assert_eq!(resolved, (profile == pin).then(|| pin.clone()));
+        }
     }
 
     #[test]

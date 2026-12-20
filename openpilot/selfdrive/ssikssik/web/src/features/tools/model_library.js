@@ -1,3 +1,4 @@
+const V8_ID = "springbock-noo-v8";
 "use strict";
 const EN = {
   title: "Driving models", internal: "Internal model",
@@ -10,7 +11,8 @@ const EN = {
   change: "Change model", close: "Close", pending_apply: "Apply after restart",
   current: "This boot", next: "eGPU models · next boot", saved: "Saved. Reboot comma and Jetson to apply.",
   host_running: "Jetlink host running", app_pick: "Sent to Jetlink host",
-  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and the internal K-model Nav support navigation inputs.",
+  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and internal K-model Nav accept navigation inputs. NOO v8 needs a signed JetLink V2 host. V3 keeps the Orin selection. eGPU runs standard Springbok.",
+  v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson model for signed JetLink V2 hosts only. V3 keeps its Orin model. eGPU runs standard Springbok. Steering and speed changes are unverified on the road. Change only while parked.",
   orin_label: "Jetson models", orin_default: "Existing connection",
   orin_usb_off: "Stop in Park or turn off the ignition, then enable Jetlink USB in Setting → Device → Jetson.",
   orin_locked: "Stop in Park or turn off the ignition to select a Jetson model.",
@@ -103,8 +105,9 @@ export function renderLibrary(library, force = false, host = null) {
   }
   const choices = library.orin_models || ORIN_CHOICES;
   const orinChoice = choices.find(([id]) => id === library.orin_model);
+  const chosen = selected?.id === V8_ID ? `${t("v8_warning")} · ${selected.name}` : selected?.name || library.selected;
   root.querySelector("strong").textContent = library.orin_enabled && orinChoice?.[1]
-    ? `Jetson · ${orinChoice[1]}` : selected?.name || library.selected;
+    ? `Jetson · ${orinChoice[1]}` : chosen;
   const card = document.getElementById("egpuModelCard");
   const internalName = library.internal || "Cheddar";
   const hostReady = host?.state === "ready" && host.severity !== "error" && !String(host.reason || "").includes("[adb-handoff:");
@@ -183,21 +186,29 @@ export function renderLibrary(library, force = false, host = null) {
   select.setAttribute("aria-label", egpuTitle);
   for (const model of library.models) {
     const option = text("option", `${model.name} · ${t(model.noo ? "noo" : "no_noo")}`);
+    if (model.id === V8_ID) option.textContent = `${t("v8_warning")} · ${model.name} · ${t("no_noo")}`;
     option.value = model.id;
     select.append(option);
   }
   select.value = library.selected;
-  select.addEventListener("change", () => save("select", select.value));
+  select.addEventListener("change", () => {
+    if (select.value === V8_ID && library.selected !== V8_ID && !window.confirm(`${t("v8_warning")}\n${t("v8_confirm")}`)) {
+      select.value = library.selected;
+      return;
+    }
+    return save("select", select.value);
+  });
   const egpuPending = library.selected !== library.effective;
-  const egpuCard = modelCard(t("egpu"), select, selected?.name || library.selected, {
-    badge: selected ? t(selected.noo ? "noo" : "no_noo") : "",
+  const egpuCard = modelCard(t("egpu"), select, chosen, {
+    badge: selected ? t(selected.id !== V8_ID && selected.noo ? "noo" : "no_noo") : "",
     pending: egpuPending,
   });
   if (egpuPending) {
-    const support = t((effective?.noo ?? library.effective_noo) ? "noo" : "no_noo");
+    const support = t(library.effective !== V8_ID && (effective?.noo ?? library.effective_noo) ? "noo" : "no_noo");
     note(egpuCard, `${t("boot")}: ${effectiveName} · ${support}`);
     note(egpuCard, t("saved"), "pending");
   }
+  if (library.selected === V8_ID || library.effective === V8_ID) note(egpuCard, t("v8_confirm"));
   editor.append(egpuCard);
 
   const internal = library.internal_selection;

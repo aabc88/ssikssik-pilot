@@ -20,6 +20,7 @@ use std::{
 struct Model {
     client: ProxyClient,
     adapter: Adapter,
+    noo: Option<crate::noo_v8::Navigation>,
     // Moves with the session between frame and RPC threads. Never refilled
     // while the worker can still read the previous pair.
     warped: Vec<u8>,
@@ -110,8 +111,12 @@ pub struct FrameInput {
     pub desire: [f32; 8],
     pub traffic: [f32; 2],
     pub action: [f32; 2],
-    /// N16 `navigation` (zeros without a route); ignored by other graphs.
+    /// N16 or NOO v8 navigation command (zeros without a route).
     pub navigation: [f32; crate::model_spec::NAVIGATION_FLOATS],
+    /// Independent camera ID, EOF, speed and curvature for the signed NOO v8 policy.
+    pub noo_motion: Option<(u32, u64, f32, f32)>,
+    /// Route ID, monotonic expiry and 256x256 luma map from the command snapshot.
+    pub noo_map: Option<(u64, u64, Vec<u8>)>,
     /// Parallax motion sample. Passive history carries mode zero and a timestamp. Invalid inputs clear the sample.
     pub parallax_motion: Option<[f32; crate::parallax::MOTION_FLOATS]>,
 }
@@ -231,9 +236,9 @@ pub struct Runtime {
     probe_passed: bool,
     /// Shadow frames in a row answered within WARM_FRAME.
     shadow_streak: u32,
-    /// The connected graph takes N16 navigation inputs.
+    /// The connected graph takes N16 or NOO v8 navigation inputs.
     navigation_model: bool,
-    /// The connected graph is the pinned Parallax V4.0.4 export.
+    /// The connected graph is the pinned Parallax V4.0.7 export.
     parallax_model: bool,
     speed: SpeedGate,
     /// Stage times of the peer frame collected since the last `begin`.
@@ -422,7 +427,17 @@ impl Runtime {
         match result {
             Ok(Complete::Connected(model)) => {
                 let sha = &model.client.session.spec.sha256;
-                if !self.peer.accepts(sha) && !self.follow_promotion(sha) {
+                // Only a negotiated NOO session may use the Parallax export
+                // for Springbok when CarrotCruiseMode is off.
+                let active = if model.client.session.noo_v8 && !self.peer.accepts(sha) {
+                    openpilot_ssikssik::catalog::SPRINGBOCK_SHA
+                } else {
+                    sha.as_str()
+                };
+                if !self.peer.accepts(active)
+                    && !self.follow_promotion(active)
+                    && !(active != sha && self.follow_promotion(sha))
+                {
                     self.detail = "Jetlink model differs from active selection".into();
                     self.retry_at = Instant::now() + Duration::from_secs(5);
                     return None;
@@ -430,7 +445,8 @@ impl Runtime {
                 self.status.generation = crate::rpc::encode_generation(model.client.generation);
                 self.identity = Some(model.client.identity.clone());
                 self.selected_sha = model.client.session.spec.sha256.clone();
-                self.navigation_model = model.client.session.spec.navigation();
+                self.navigation_model =
+                    model.client.session.spec.navigation() || model.client.session.noo_v8;
                 self.parallax_model = model.client.session.spec.is_parallax();
                 self.speed.clear();
                 match model.client.cancel_handle() {
@@ -503,11 +519,11 @@ impl Runtime {
         }
         self.path.exists()
     }
-    /// Whether frames should carry N16 navigation inputs.
+    /// Whether frames should carry N16 or NOO v8 navigation inputs.
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
     }
-    /// Whether the pinned or connected Jetlink model is Parallax V4.0.4.
+    /// Whether the pinned or connected Jetlink model is Parallax V4.0.7.
     pub fn parallax_selected(&self) -> bool {
         self.parallax_model
             || self.selected_sha == crate::parallax::PARALLAX_SHA
@@ -529,6 +545,8 @@ impl Runtime {
             traffic,
             action,
             navigation,
+            noo_motion,
+            noo_map,
             parallax_motion,
         } = input;
         self.started = Instant::now();
@@ -606,6 +624,9 @@ impl Runtime {
         };
         if self.status.decision.reset_required {
             model.adapter.reset();
+            if let Some(noo) = &mut model.noo {
+                noo.reset();
+            }
         }
         // A camera gap (`prepare_only`) is not a reason to restart the peer
         // model. carrot's model.py runs the full recurrent graph for each
@@ -614,15 +635,30 @@ impl Runtime {
         // took longer than a frame period, and the published path shook.
         let _ = prepare_only;
         let prepared = warp(&mut model.warped).and_then(|()| {
-            model.adapter.prepare_session(
+            let mut packed = model.adapter.prepare_session(
                 &model.warped,
                 desire,
                 traffic,
                 action,
                 &navigation,
                 parallax_motion,
-                model.client.session.packed_count(),
-            )
+                if model.noo.is_some() {
+                    crate::noo_v8::SPEED
+                } else {
+                    model.client.session.packed_count()
+                },
+            )?;
+            if let Some(noo) = &mut model.noo {
+                noo.pack(
+                    &mut packed,
+                    noo_motion,
+                    &navigation,
+                    noo_map
+                        .filter(|(_, expiry, _)| crate::now_ns() < *expiry)
+                        .map(|(id, _, img)| (id, img)),
+                )?;
+            }
+            Ok(packed)
         });
         match prepared {
             Ok(packed) => {
@@ -718,6 +754,11 @@ fn execute(work: Work) -> Result<Complete, Error> {
             let client = ProxyClient::connect(&path)?;
             let adapter = Adapter::for_spec(&client.session.spec)?;
             Ok(Complete::Connected(Box::new(Model {
+                noo: client
+                    .session
+                    .noo_v8
+                    .then(crate::noo_v8::Navigation::new)
+                    .transpose()?,
                 client,
                 adapter,
                 warped: vec![0; contract::WARPED_BYTES],
@@ -742,7 +783,11 @@ fn execute(work: Work) -> Result<Complete, Error> {
                 model.adapter.reset_next(),
             )?;
             let replied = Instant::now();
-            let output = Box::new(model.adapter.parse(&values, deadline)?);
+            let mut output = Box::new(model.adapter.parse(&values, deadline)?);
+            if let Some(noo) = &mut model.noo {
+                output.noo_corrections = noo.predict(&values)?;
+                deadline.remaining()?;
+            }
             Ok(Complete::Inferred {
                 model,
                 output,
@@ -871,6 +916,7 @@ mod tests {
                 protocol: 3,
                 shared_input: false,
                 parallax: None,
+                noo_v8: None,
             };
             let mut reply = vec![b'J'];
             reply.extend(serde_json::to_vec(&hello).unwrap());
@@ -880,6 +926,7 @@ mod tests {
         hello.join().unwrap();
         let adapter = Adapter::for_spec(&client.session.spec).unwrap();
         Box::new(Model {
+            noo: None,
             client,
             adapter,
             warped: vec![0; contract::WARPED_BYTES],
@@ -1071,6 +1118,8 @@ mod tests {
             traffic: [1.0, 0.0],
             action: [0.0; 2],
             navigation: [0.0; crate::model_spec::NAVIGATION_FLOATS],
+            noo_motion: None,
+            noo_map: None,
             parallax_motion: None,
         }
     }

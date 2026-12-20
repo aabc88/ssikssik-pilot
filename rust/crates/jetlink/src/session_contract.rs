@@ -7,6 +7,7 @@ pub struct SessionContract {
     pub version: Version,
     raw: Value,
     packed: usize,
+    pub(crate) noo_v8: bool,
 }
 impl SessionContract {
     pub fn native_default() -> &'static Self {
@@ -32,7 +33,16 @@ impl SessionContract {
             version,
             raw,
             packed,
+            noo_v8: false,
         })
+    }
+    pub(crate) fn with_noo_v8(mut self) -> Result<Self, Error> {
+        if self.version != Version::V2 || !self.spec.is_parallax() {
+            return Err(Error::Contract("NOO v8 requires the signed v2 host graph"));
+        }
+        self.noo_v8 = true;
+        self.packed = crate::noo_v8::PACKED;
+        Ok(self)
     }
     pub fn raw(&self) -> &Value {
         &self.raw
@@ -41,7 +51,10 @@ impl SessionContract {
         self.packed
     }
     pub fn wire_packed_count(&self) -> Result<usize, Error> {
-        if self.version == Version::V2 && self.raw == contract::contract()? {
+        if self.noo_v8 {
+            // The optional image follows the scalar block as bytes.
+            Ok(crate::noo_v8::PIXELS)
+        } else if self.version == Version::V2 && self.raw == contract::contract()? {
             Ok(contract::PACKED_FLOATS)
         } else {
             self.spec.wire_packed_count(self.version)

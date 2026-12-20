@@ -13,6 +13,7 @@ pub mod jetson_pick;
 pub mod lifecycle;
 pub mod mobile;
 pub mod model_spec;
+mod noo_v8;
 pub mod owner;
 pub mod parallax;
 pub mod park;

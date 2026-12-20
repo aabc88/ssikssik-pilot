@@ -5,6 +5,32 @@ use super::{
     ModelRenderer,
 };
 use crate::Error;
+use openpilot_cereal::log_capnp::model_data_v2;
+
+// The vision estimate is display-only. Radar still owns the tracked target.
+fn vision_distance(model: model_data_v2::Reader<'_>) -> Result<f64, Error> {
+    let (prob, xs) = if let Some(leads) = super::common::v4_scene(model)
+        .and_then(|scene| scene.get_leads().ok())
+        .filter(|leads| !leads.is_empty())
+    {
+        let lead = leads.get(0);
+        (lead.get_prob(), lead.get_x().ok())
+    } else {
+        let leads = model.get_leads_v3()?;
+        if leads.is_empty() {
+            return Ok(0.);
+        }
+        let lead = leads.get(0);
+        (lead.get_prob(), Some(lead.get_x()?))
+    };
+    Ok(match xs {
+        Some(x) if prob.is_finite() && prob > 0.5 && !x.is_empty() && x.get(0).is_finite() => {
+            f64::from(x.get(0)) - 1.52
+        }
+        _ => 0.,
+    })
+}
+
 impl ModelRenderer {
     pub(super) fn update_path_end(&mut self, input: &Input<'_>) -> Result<(), Error> {
         let line = &self.common.path.raw;
@@ -33,16 +59,7 @@ impl ModelRenderer {
         let idx = index(line, distance);
         let mut y = f64::from(line[idx].0[1]);
         let mut z = f64::from(line[idx].0[2]);
-        let vision = input.model.get_leads_v3()?;
-        c.vision_distance = if !vision.is_empty() && vision.get(0).get_prob() > 0.5 {
-            let xs = vision.get(0).get_x()?;
-            if xs.is_empty() {
-                return Err(Error::Contract("vision lead position missing"));
-            }
-            f64::from(xs.get(0)) - 1.52
-        } else {
-            0.
-        };
+        c.vision_distance = vision_distance(input.model)?;
         c.lead_status = false;
         c.track_id = -1;
         c.radar_distance = 0.;
@@ -124,5 +141,32 @@ impl ModelRenderer {
             c.lead_two_status = 0;
         }
         Ok(())
+    }
+}
+
+#[test]
+fn vision_prefers_v4_scene_only_for_a_matching_head_and_nonempty_leads() {
+    for (head, prob, x, expected) in [
+        ("", Some(0.9), Some(20.), 40. - 1.52),
+        ("V4.0.7", None, None, 40. - 1.52),
+        ("V4.0.7", Some(0.9), Some(20.), 20. - 1.52),
+        ("V4.0.7", Some(0.5), Some(20.), 0.),
+        ("V4.0.7", Some(0.9), None, 0.),
+        ("V4.0.7", Some(0.9), Some(f32::NAN), 0.),
+    ] {
+        let mut msg = capnp::message::Builder::new_default();
+        let mut model = msg.init_root::<model_data_v2::Builder>();
+        model.set_parallax_head(head);
+        let mut camera = model.reborrow().init_leads_v3(1).get(0);
+        camera.set_prob(0.9);
+        camera.set_x(&[40.][..]).unwrap();
+        if let Some(prob) = prob {
+            let mut lead = model.reborrow().init_parallax_scene().init_leads(1).get(0);
+            lead.set_prob(prob);
+            if let Some(x) = x {
+                lead.set_x(&[x][..]).unwrap();
+            }
+        }
+        assert_eq!(vision_distance(model.into_reader()).unwrap(), expected);
     }
 }

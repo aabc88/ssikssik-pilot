@@ -29,7 +29,7 @@ pub struct PublishContext<'a> {
 
 fn engaged(mode: i32, car: car_state::Reader<'_>) -> bool {
     let selected = if mode == 3 {
-        car.get_parallax_auto_state() == 1
+        matches!(car.get_parallax_auto_state(), 1 | 3 | 4 | 5)
     } else {
         car.get_carrot_cruise() > 0
     };
@@ -50,7 +50,15 @@ fn motion_speed(car: car_state::Reader<'_>) -> Option<f32> {
     (speed.is_finite() && speed >= 0.0).then_some(speed)
 }
 
-fn valid_motion(
+fn wire_mode(mode: i32, car: car_state::Reader<'_>) -> u8 {
+    if mode == 3 && matches!(car.get_parallax_auto_state(), 4 | 5) {
+        1
+    } else {
+        mode.min(2) as u8
+    }
+}
+
+pub fn valid_motion(
     mode: i32,
     state: &State,
     car: car_state::Reader<'_>,
@@ -108,7 +116,11 @@ pub fn request(
 ) -> Option<[f32; MOTION_FLOATS]> {
     let (speed, curvature) = valid_motion(mode, state, car, frame, calibrated, now)?;
     Some(encode_motion(
-        if engaged(mode, car) { mode.min(2) as u8 } else { 0 },
+        if engaged(mode, car) {
+            wire_mode(mode, car)
+        } else {
+            0
+        },
         speed,
         curvature,
         car.get_left_blinker(),
@@ -128,20 +140,65 @@ pub fn publish(result: Option<[f32; 4]>, action: &mut Action, ctx: &PublishConte
     {
         return;
     }
-    if actual != ctx.mode.min(2) as f32
+    if actual != f32::from(wire_mode(ctx.mode, ctx.car))
         || !(-3.5..=2.0).contains(&accel)
         || !curvature.is_finite()
         || (stop != 0.0 && stop != 1.0)
-        || (ctx.mode == 1 && curvature != 0.0)
+        || (actual == 1.0 && curvature != 0.0)
     {
         return;
     }
     action.parallax_acceleration = f64::from(accel);
-    action.parallax_should_stop = stop != 0.0;
-    if matches!(ctx.mode, 2 | 3) {
+    action.parallax_section = if ctx.mode == 3 {
+        ctx.car.get_parallax_auto_state()
+    } else {
+        0
+    };
+    action.parallax_should_stop = stop != 0.0 && !(ctx.mode == 3 && actual == 1.0);
+    if actual == 2.0 {
         action.parallax_curvature = f64::from(curvature);
     }
     action.parallax_mode = ctx.mode as u8;
+}
+
+/// Publish display-only fields independently from the stock plan, lines, and leads.
+pub fn publish_scene(
+    model: openpilot_cereal::log_capnp::model_data_v2::Builder<'_>,
+    values: &[f32; openpilot_jetlink::parallax::SCENE_SIZE],
+) -> capnp::Result<()> {
+    if !values.iter().all(|v| v.is_finite())
+        || !values[..5].windows(2).all(|w| w[0] < w[1])
+        || !values[45..49]
+            .iter()
+            .chain(&values[69..72])
+            .all(|p| (0.0..=1.0).contains(p))
+        || values[25..45]
+            .iter()
+            .chain(&values[59..69])
+            .any(|&v| v < 0.)
+    {
+        return Ok(());
+    }
+    let mut scene = model.init_parallax_scene();
+    scene.set_x(&values[..5])?;
+    scene.set_lane_lines_y(&values[5..25])?;
+    scene.set_lane_line_stds(&values[25..45])?;
+    scene.set_lane_line_probs(&values[45..49])?;
+    scene.set_road_edges_y(&values[49..59])?;
+    scene.set_road_edge_stds(&values[59..69])?;
+    let mut leads = scene.init_leads(3);
+    for i in 0..3 {
+        let mut lead = leads.reborrow().get(i as u32);
+        lead.set_prob(values[69 + i]);
+        lead.set_t(&[0., 2., 4., 6., 8., 10.][..])?;
+        let column =
+            |j: usize| -> [f32; 6] { std::array::from_fn(|t| values[72 + 24 * i + 4 * t + j]) };
+        lead.set_x(&column(0)[..])?;
+        lead.set_y(&column(1)[..])?;
+        lead.set_v(&column(2)[..])?;
+        lead.set_a(&column(3)[..])?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -149,6 +206,37 @@ mod tests {
     use super::*;
     use openpilot_cereal::log_capnp::event;
     use openpilot_messaging::state::Options;
+
+    #[test]
+    fn scene_geometry_is_validated_and_leads_are_transposed() {
+        use openpilot_cereal::log_capnp::model_data_v2;
+        let mut values = [0.; 144];
+        values[..5].copy_from_slice(&[0., 6.75, 18.75, 36.75, 60.75]);
+        values[71] = 0.76;
+        values[142] = 18.5;
+        let mut msg = capnp::message::Builder::new_default();
+        let mut model = msg.init_root::<model_data_v2::Builder>();
+        for (i, invalid) in [
+            (1, 0.),
+            (45, -0.1),
+            (69, 1.1),
+            (34, -1.),
+            (60, -1.),
+            (133, f32::NAN),
+        ] {
+            let mut bad = values;
+            bad[i] = invalid;
+            publish_scene(model.reborrow(), &bad).unwrap();
+            assert!(!model.has_parallax_scene());
+        }
+        publish_scene(model.reborrow(), &values).unwrap();
+        let scene = model.into_reader().get_parallax_scene().unwrap();
+        assert_eq!(scene.get_x().unwrap().get(4), 60.75);
+        let lead = scene.get_leads().unwrap().get(2);
+        assert_eq!(lead.get_prob(), 0.76);
+        assert_eq!(lead.get_t().unwrap().get(5), 10.);
+        assert_eq!(lead.get_v().unwrap().get(5), 18.5);
+    }
 
     fn make_car_state(
         carrot_cruise: i16,
@@ -242,9 +330,17 @@ mod tests {
         selected.set_v_ego(13.);
         selected.set_parallax_auto_state(1);
         let selected = selected.into_reader();
-        assert_eq!(request(3, &state, selected, frame, true, now).unwrap()[0], 2.);
+        assert_eq!(
+            request(3, &state, selected, frame, true, now).unwrap()[0],
+            2.
+        );
         let ctx3 = PublishContext {
-            mode: 3, state: &state, car: selected, frame, calibrated: true, started: 19.965,
+            mode: 3,
+            state: &state,
+            car: selected,
+            frame,
+            calibrated: true,
+            started: 19.965,
         };
         let mut auto = Action::default();
         publish(Some([3., -0.4, 0.003, 0.]), &mut auto, &ctx3, now);
@@ -252,6 +348,35 @@ mod tests {
         publish(Some([2., -0.4, 0.003, 0.]), &mut auto, &ctx3, now);
         assert_eq!(auto.parallax_mode, 3);
         assert_eq!(auto.parallax_curvature, f64::from(0.003f32));
+        assert_eq!(auto.parallax_section, 1);
+        for (section, wire) in [(2, 0.), (3, 2.), (4, 1.), (5, 1.), (6, 0.)] {
+            let mut msg = capnp::message::Builder::new_default();
+            let mut selected = msg.init_root::<car_state::Builder>();
+            selected.set_gear_shifter(car_state::GearShifter::Drive);
+            selected.set_v_ego(13.);
+            selected.set_parallax_auto_state(section);
+            let selected = selected.into_reader();
+            let context = PublishContext {
+                car: selected,
+                ..ctx3
+            };
+            assert_eq!(
+                request(3, &state, selected, frame, true, now).unwrap()[0],
+                wire
+            );
+            let mut auto = Action::default();
+            publish(Some([2., -0.4, 0.003, 1.]), &mut auto, &context, now);
+            assert_eq!(auto.parallax_mode, if section == 3 { 3 } else { 0 });
+            if wire == 1. {
+                publish(Some([1., -0.4, 0.003, 1.]), &mut auto, &context, now);
+                assert_eq!(auto.parallax_mode, 0);
+                publish(Some([1., -0.4, 0., 1.]), &mut auto, &context, now);
+                assert_eq!(auto.parallax_mode, 3);
+                assert_eq!(auto.parallax_curvature, 0.);
+                assert!(!auto.parallax_should_stop);
+            }
+            assert_eq!(auto.parallax_section, if wire > 0. { section } else { 0 });
+        }
         let req2 = request(2, &state, car, frame, true, now).unwrap();
         assert_eq!(req2[0], 2.0);
         assert_eq!(req2[1], 13.0);

@@ -57,11 +57,18 @@ fn fresh_topic(topic: &Topic, started_frame: i64) -> bool {
     topic.valid && topic.alive && topic.receive_frame >= started_frame
 }
 
+fn section_uses_control(section: u8) -> bool {
+    matches!(section, 1 | 3..=5)
+}
+
 fn section_label(state: u8, active: bool, korean: bool) -> Option<(&'static str, [u8; 3])> {
     match state {
         2 => Some((if korean { "PX 꺼짐" } else { "PX OFF" }, [255, 165, 0])),
         1 if active => Some((if korean { "PX 작동" } else { "PX AUTO" }, [0, 255, 0])),
-        1 | 6 => Some((if korean { "PX 레디" } else { "PX READY" }, [100, 220, 255])),
+        3 if active => Some((if korean { "PX 통과" } else { "PX CROSS" }, [0, 255, 0])),
+        4 if active => Some((if korean { "커브 감속" } else { "PX CURVE" }, [0, 255, 0])),
+        5 if active => Some((if korean { "앞차 감속" } else { "PX LEAD" }, [0, 255, 0])),
+        1 | 3..=6 => Some((if korean { "PX 레디" } else { "PX READY" }, [100, 220, 255])),
         _ => None,
     }
 }
@@ -69,10 +76,27 @@ fn section_label(state: u8, active: bool, korean: bool) -> Option<(&'static str,
 #[test]
 fn section_label_needs_actual_actuator_use() {
     assert!(section_label(0, true, true).is_none());
+    assert!(section_uses_control(1));
+    assert!(!section_uses_control(2));
+    assert!(!section_uses_control(6));
     assert_eq!(section_label(1, false, true).unwrap().0, "PX 레디");
     assert_eq!(section_label(6, true, false).unwrap().0, "PX READY");
     assert_eq!(section_label(1, true, false).unwrap().0, "PX AUTO");
     assert_eq!(section_label(2, true, true).unwrap().0, "PX 꺼짐");
+    for (section, ko, en) in [
+        (3, "PX 통과", "PX CROSS"),
+        (4, "커브 감속", "PX CURVE"),
+        (5, "앞차 감속", "PX LEAD"),
+    ] {
+        assert!(section_uses_control(section));
+        assert_eq!(section_label(section, true, true), Some((ko, [0, 255, 0])));
+        assert_eq!(section_label(section, true, false), Some((en, [0, 255, 0])));
+        assert_eq!(
+            section_label(section, false, false),
+            section_label(6, false, false)
+        );
+    }
+    assert!(section_label(7, true, false).is_none());
 }
 
 pub struct Hud {
@@ -401,7 +425,7 @@ impl Hud {
         }
         let section = messages::car_state(sm)?.get_parallax_auto_state();
         if section == 0 { return Ok(()); }
-        let active = section == 1
+        let active = section_uses_control(section)
             && fresh_topic(sm.topic("carControl").map_err(crate::Error::from)?, ui.started_frame)
             && messages::car_control(sm)?.get_actuators().map_err(crate::Error::from)?.get_parallax_active();
         let Some((value, [r, g, b])) = section_label(section, active, crate::mici::korean(&self.context)) else {

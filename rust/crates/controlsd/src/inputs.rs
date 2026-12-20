@@ -26,7 +26,7 @@ pub struct CarState {
     pub gas: bool,
     pub soft_hold: bool,
     pub carrot_cruise: bool,
-    pub parallax_section: bool,
+    pub parallax_section: u8,
     pub cruise_enabled: bool,
     pub cruise_standstill: bool,
     pub cruise: f64,
@@ -123,6 +123,7 @@ pub struct LongPlan {
     pub cruise_target: f64,
     /// `trafficState` (0 off, 1 red, 2 green) and `desiredDistance` (m).
     pub traffic_state: i32,
+    pub signal_observation_color: u8,
     pub desired_distance: f64,
 }
 #[derive(Clone, Copy, Default)]

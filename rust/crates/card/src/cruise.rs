@@ -255,6 +255,7 @@ impl CruiseCarrot {
         if mode == 3 && self.s._lfa_button_mode != 2 {
             self.parallax = Default::default();
         }
+        self.parallax.curves = mode == 3 && matches!(self.int("TurnSpeedControlMode")?, 1 | 2);
         self.s.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")?;
         self.s.auto_road_speed_limit_offset = self.int("AutoRoadSpeedLimitOffset")?;
         self.s.auto_road_speed_on_engage = self.params.get_bool("AutoRoadSpeedOnEngage")?;

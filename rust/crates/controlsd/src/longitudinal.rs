@@ -20,6 +20,7 @@ pub struct Longitudinal {
     pub pid: Pid,
     pub last: f64,
     pub correction: f64,
+    pub parallax_trim: f64,
     pub stopping_accel: f64,
     pub reads: u8,
     pub smooth_lead: bool,
@@ -81,6 +82,7 @@ impl Longitudinal {
             pid: Pid::new(gains, [-1e308, 1e308]),
             last: 0.,
             correction: 0.,
+            parallax_trim: 0.,
             stopping_accel: 0.,
             reads: 0,
             smooth_lead: false,
@@ -103,6 +105,7 @@ impl Longitudinal {
         self.pid.reset();
         self.response.reset();
         self.correction = 0.;
+        self.parallax_trim = 0.;
     }
     fn transition(&mut self, config: &Config, active: bool, input: &Inputs, stop: bool) {
         let cs = &input.car;
@@ -227,7 +230,11 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = if parallax.is_some() || should_stop || !a_target.is_finite() || !v_target.is_finite() {
+                let relief = if parallax.is_some_and(|a| !a.decel_only())
+                    || should_stop
+                    || !a_target.is_finite()
+                    || !v_target.is_finite()
+                {
                     0.
                 } else {
                     eligible_relief(config.openpilot_long, input, limits[1])
@@ -264,7 +271,16 @@ impl Longitudinal {
                 output
             }
         };
-        let accel = limit_accel(output, limits, &mut self.last);
+        self.parallax_trim = if active
+            && self.state == State::Pid
+            && !should_stop
+            && (0. ..=0.2).contains(&input.plan_age)
+        {
+            parallax.map_or(0., |a| a.brake_trim(self.parallax_trim, output))
+        } else {
+            0.
+        };
+        let accel = limit_accel(output - self.parallax_trim, limits, &mut self.last);
         if cap.is_finite() && accel.is_finite() && a_target.is_finite() && plan.jerk.is_finite() {
             let jerk = if held || accel.max(a_target) > cap {
                 plan.jerk.min(0.)
@@ -839,6 +855,98 @@ mod ev4_tests {
         }
     }
 
+    struct RejectParams;
+    impl Parameters for RejectParams {
+        fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
+            panic!("unexpected integer read")
+        }
+        fn float(&mut self, key: &'static str) -> Result<f64, Error> {
+            assert_eq!(key, "StoppingAccel");
+            Ok(-50.)
+        }
+        fn boolean(&mut self, _: &'static str) -> Result<bool, Error> {
+            panic!("unexpected boolean read")
+        }
+        fn string(&mut self, _: &'static str) -> Result<Option<String>, Error> {
+            panic!("unexpected string read")
+        }
+        fn put_integer(&mut self, _: &'static str, _: i32) -> Result<(), Error> {
+            panic!("unexpected put_integer")
+        }
+        fn put_boolean(&mut self, _: &'static str, _: bool) -> Result<(), Error> {
+            panic!("unexpected put_boolean")
+        }
+    }
+
+    #[test]
+    fn parallax_trims_only_pid_output_and_preserves_coasting() {
+        use openpilot_cereal::car_capnp::car_params;
+        let mut message = capnp::message::Builder::new_default();
+        let mut cp = message.init_root::<car_params::Builder<'_>>();
+        cp.set_brand("hyundai");
+        cp.set_openpilot_longitudinal_control(true);
+        let config = Config::decode(&capnp::serialize::write_message_to_words(&message)).unwrap();
+        let mut params = RejectParams;
+        for section in [4, 5] {
+            let mut baseline = Longitudinal::new(&config, &mut params).unwrap();
+            let mut assisted = Longitudinal::new(&config, &mut params).unwrap();
+            let mut input = Inputs::default();
+            input.car.can_valid = true;
+            input.car.speed = 21.;
+            input.car.cruise = 72.;
+            input.longitudinal.cruise_target = 72.;
+            input.longitudinal.cruise_source = true;
+            input.longitudinal.coast_target = 20.;
+            input.longitudinal.coast_percent = 10;
+            input.stop_object_inputs = true;
+            input.model_checks = true;
+            input.plan_age = 0.01;
+            input.longitudinal.speed = 21.;
+            input.longitudinal.acceleration = -0.5;
+            input.longitudinal.jerk = -0.1;
+            let action = crate::carrot_cruise::ParallaxAction {
+                mode: 3,
+                section,
+                acceleration: -2.,
+                ..Default::default()
+            };
+            let limits = [-3.5, 2.];
+            for tick in 1..=100 {
+                let stock = baseline
+                    .update(&config, &mut params, true, &input, limits)
+                    .unwrap();
+                let result = assisted
+                    .update_with_parallax(&config, &mut params, true, &input, limits, Some(action))
+                    .unwrap();
+                let trim = (0.005 * f64::from(tick)).min(0.35);
+                assert!((stock[0] - trim - result[0]).abs() < 1e-10);
+                assert_eq!(stock[1..], result[1..]);
+                assert_eq!(baseline.pid.i, assisted.pid.i);
+                assert_eq!(baseline.correction, assisted.correction);
+                assert!(assisted.correction > 0.);
+            }
+            input.longitudinal.coast_percent = 0;
+            for (a, age, stop, candidate) in [
+                (-0.5, 0.01, false, None),
+                (-2.5, 0.01, false, Some(action)),
+                (-0.5, 0.21, false, Some(action)),
+                (-0.5, 0.01, true, Some(action)),
+            ] {
+                input.plan_age = age;
+                input.longitudinal.stop = stop;
+                input.longitudinal.acceleration = a;
+                let stock = baseline
+                    .update(&config, &mut params, true, &input, limits)
+                    .unwrap();
+                let result = assisted
+                    .update_with_parallax(&config, &mut params, true, &input, limits, candidate)
+                    .unwrap();
+                assert_eq!(stock, result);
+                assert_eq!(assisted.parallax_trim, 0.);
+            }
+        }
+    }
+
     #[test]
     fn parallax_respects_planner_and_pid_bounds_and_disables_smooth_lead() {
         use openpilot_cereal::car_capnp::car_params;
@@ -848,28 +956,6 @@ mod ev4_tests {
         cp.set_car_fingerprint("KIA_EV4");
         cp.set_openpilot_longitudinal_control(true);
         let config = Config::decode(&capnp::serialize::write_message_to_words(&message)).unwrap();
-        struct RejectParams;
-        impl Parameters for RejectParams {
-            fn integer(&mut self, _: &'static str) -> Result<i32, Error> {
-                panic!("unexpected integer read")
-            }
-            fn float(&mut self, key: &'static str) -> Result<f64, Error> {
-                assert_eq!(key, "StoppingAccel");
-                Ok(-50.)
-            }
-            fn boolean(&mut self, _: &'static str) -> Result<bool, Error> {
-                panic!("unexpected boolean read")
-            }
-            fn string(&mut self, _: &'static str) -> Result<Option<String>, Error> {
-                panic!("unexpected string read")
-            }
-            fn put_integer(&mut self, _: &'static str, _: i32) -> Result<(), Error> {
-                panic!("unexpected put_integer")
-            }
-            fn put_boolean(&mut self, _: &'static str, _: bool) -> Result<(), Error> {
-                panic!("unexpected put_boolean")
-            }
-        }
         let mut params = RejectParams;
         for (px_accel, expected) in [(-0.7, -0.7), (1.5, 0.2)] {
             let mut control = Longitudinal::new(&config, &mut params).unwrap();
@@ -880,6 +966,7 @@ mod ev4_tests {
             s.longitudinal.acceleration = 0.2;
             s.longitudinal.stop = false;
             let action = crate::carrot_cruise::ParallaxAction {
+                section: 0,
                 mode: 1,
                 acceleration: px_accel,
                 curvature: 0.,
@@ -913,6 +1000,7 @@ mod ev4_tests {
         assert_eq!(control.state, State::Pid);
 
         let action = crate::carrot_cruise::ParallaxAction {
+            section: 0,
             mode: 1,
             acceleration: -1.0,
             curvature: 0.,
@@ -925,13 +1013,21 @@ mod ev4_tests {
         assert_eq!(target, -1.0);
 
         let stop_action = crate::carrot_cruise::ParallaxAction {
+            section: 0,
             mode: 1,
             acceleration: -1.0,
             curvature: 0.,
             should_stop: true,
         };
         let _ = control
-            .update_with_parallax(&config, &mut params, true, &s, [-3.5, 2.], Some(stop_action))
+            .update_with_parallax(
+                &config,
+                &mut params,
+                true,
+                &s,
+                [-3.5, 2.],
+                Some(stop_action),
+            )
             .unwrap();
         assert_eq!(control.state, State::Stopping);
     }

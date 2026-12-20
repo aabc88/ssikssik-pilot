@@ -295,7 +295,9 @@ Jetson and eGPU choices are independent of the internal selection. A Jetson choi
 
 The 33 additional entries marked (SPT) are experimental sunnypilot builds for Chestnut. They are stored separately from similarly named models and leave JetLink unchanged. The selected download takes about 0.8–1.8 GB. The Rust worker checks the file and compares GPU results against the embedded test vectors before use. Failed checks block the model. Device speed and driving performance remain unverified.
 
-`NOO supported` identifies models accepting route images and navigation inputs. Currently
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.0.7 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
+
+`NOO supported` identifies models accepting route images and navigation inputs. On eGPU,
 only N16 Nav supports these inputs. This label does not establish current
 route validity or driving performance. The retired MD v3 selection stays disabled. Mountain Dew V3 (eGPU) uses a separately pinned PKL. Flip Flop uses
 the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.

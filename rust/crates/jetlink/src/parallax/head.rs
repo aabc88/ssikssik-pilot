@@ -1,11 +1,11 @@
-//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.0.4).
+//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.0.7).
 use super::npz::{load_npz, NpyArray, NpyData};
 use std::{collections::HashMap, sync::OnceLock};
 
 const GEOMETRY_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
 const GEOMETRY_SHA: &str = "45b9986ce9d3df0a8e7a30869aa7e43d773edf1fc9d20ad4bc8162df7f0adbf2";
-pub const WEIGHTS_SHA256: &str = "3d158844411ed763a7afa8aba3df868b3f2edcb22576ed11f4a4563ee90d832b";
+pub const WEIGHTS_SHA256: &str = "2797200a7c5ad0098fd480f54f78a9f96a28e37c0d89d76142c90d3b7cb0cd40";
 pub const WEIGHTS_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v4.npz");
 pub const EXPECTED_SCALE: [f32; 6] = [1.0, 5.0, 1.0, 2.0, 2.0, 10.0];
@@ -14,7 +14,137 @@ const MOTION_DIM: usize = 96;
 const FEATURES: usize = MOTION_DIM + 16;
 const BRANCH_DIM: usize = 128;
 const QUERY_DIM: usize = 64;
-pub type Plan = [[f32; 6]; 8];
+pub type Plan = [[f32; 6]; 10];
+pub type DistancePlan = [[f32; 4]; 10];
+pub(super) struct Extras {
+    pub scene: [f32; super::SCENE_SIZE],
+    pub distance_plan: DistancePlan,
+    pub blinker: [[f32; 2]; 6],
+    pub reverse: [f32; 6],
+}
+
+fn sigmoid(x: f32) -> f32 {
+    1. / (1. + (-x).exp())
+}
+
+struct AuxHead {
+    norm: LayerNorm,
+    hidden: Linear,
+    output: Linear,
+}
+
+impl AuxHead {
+    fn load(
+        map: &HashMap<String, NpyArray>,
+        name: &str,
+        hidden: usize,
+        output: usize,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            norm: take_norm(map, &format!("{name}_head.0"), FEATURES)?,
+            hidden: take_linear(map, &format!("{name}_head.1"), hidden, FEATURES, true)?,
+            output: take_linear(map, &format!("{name}_head.3"), output, hidden, true)?,
+        })
+    }
+
+    fn forward(&self, features: &[f32; FEATURES]) -> Vec<f32> {
+        let mut norm = [0.; FEATURES];
+        self.norm.apply_vec(features, &mut norm);
+        let mut hidden = vec![0.; self.hidden.out_dim];
+        self.hidden.apply_vec(&norm, &mut hidden);
+        hidden.iter_mut().for_each(|v| *v = silu(*v));
+        let mut out = vec![0.; self.output.out_dim];
+        self.output.apply_vec(&hidden, &mut out);
+        out
+    }
+}
+
+pub(super) const COUNT: usize = 16;
+pub(super) const STRIDE: u64 = 8;
+const POSITIONS: usize = 32 * (1 + COUNT);
+
+pub(super) struct PastFrame {
+    tokens: Vec<[f32; 128]>,
+    spatial: Vec<[f32; 32]>,
+}
+
+/// Cache the two linear maps from the training store's half-precision PCA tokens.
+/// Each frame is projected once, regardless of how often it is recalled.
+struct PastTable {
+    mean: [f32; 512],
+    proj: Vec<f32>,
+    q: Vec<f32>,
+    c: [f32; 512],
+    qs: Vec<[f32; 32]>,
+    cs: [f32; 32],
+}
+
+fn dot(x: &[f32], y: &[f32]) -> f32 {
+    x.iter().zip(y).map(|(a, b)| a * b).sum()
+}
+
+impl PastTable {
+    fn load(map: &HashMap<String, NpyArray>, spatial: &Linear) -> Result<Self, String> {
+        let mean = take_fixed::<512>(map, "ctx.past_mean")?;
+        let proj = take_f32(map, "ctx.past_proj", &[512, 128])?;
+        let grid_mean = take_fixed::<512>(map, "ctx.grid_mean")?;
+        let grid_std = take_fixed::<512>(map, "ctx.grid_std")?;
+        if grid_std.iter().any(|&s| s <= 0.)
+            || take_fixed::<1>(map, "ctx.past_count")? != [COUNT as f32]
+            || take_fixed::<1>(map, "ctx.past_stride")? != [(STRIDE / 4) as f32]
+        {
+            return Err("Unexpected Parallax memory layout".to_owned());
+        }
+        let c = std::array::from_fn(|i| (mean[i] - grid_mean[i]) / grid_std[i]);
+        let mut cs = [0.; 32];
+        spatial.apply_vec(&c, &mut cs);
+        let mut q = vec![0.; 128 * 512];
+        let mut qs = vec![[0.; 32]; 128];
+        for (k, row) in q.chunks_exact_mut(512).enumerate() {
+            for i in 0..512 {
+                row[i] = proj[i * 128 + k] / grid_std[i];
+            }
+            spatial.apply_vec(row, &mut qs[k]);
+        }
+        Ok(Self {
+            mean,
+            proj,
+            q,
+            c,
+            qs,
+            cs,
+        })
+    }
+
+    fn frame(&self, grid: &[[f32; 512]; 32]) -> Result<PastFrame, String> {
+        use super::f16::{f16_to_f32, f32_to_f16};
+        let mut tokens = vec![[0.; 128]; 32];
+        let mut spatial = vec![self.cs; 32];
+        for ((row, token), out) in grid.iter().zip(&mut tokens).zip(&mut spatial) {
+            for ((&v, &mean), basis) in row.iter().zip(&self.mean).zip(self.proj.chunks_exact(128))
+            {
+                let x = v - mean;
+                for (dst, &a) in token.iter_mut().zip(basis) {
+                    *dst += x * a;
+                }
+            }
+            for (t, basis) in token.iter_mut().zip(&self.qs) {
+                *t = f16_to_f32(f32_to_f16(*t));
+                if !t.is_finite() {
+                    return Err("Invalid Parallax visual memory".to_owned());
+                }
+                for (dst, &a) in out.iter_mut().zip(basis) {
+                    *dst += *t * a;
+                }
+            }
+        }
+        Ok(PastFrame { tokens, spatial })
+    }
+}
+
+pub(super) fn past_frame(grid: &[[f32; 512]; 32]) -> Result<PastFrame, String> {
+    weights()?.past.frame(grid)
+}
 
 pub struct Linear {
     pub out_dim: usize,
@@ -132,9 +262,16 @@ pub struct Weights {
     pub plan_norm: LayerNorm,
     pub plan_hidden: Linear,
     pub plan_out: Linear,
-    pub plan_horizons: [f32; 8],
-    pub plan_mean: [f32; 40],
-    pub plan_std: [f32; 40],
+    pub plan_horizons: [f32; 10],
+    pub plan_mean: [f32; 80],
+    pub plan_std: [f32; 80],
+    past: PastTable,
+    lane: AuxHead,
+    lead: AuxHead,
+    blink: AuxHead,
+    reverse: AuxHead,
+    lane_mean: [f32; 60],
+    lane_std: [f32; 60],
     pub occ: OccWeights,
 }
 
@@ -228,16 +365,24 @@ pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
         }
     }
 
+    let spatial_1 = take_linear(&map, "spatial.1", 32, 512, false)?;
     Ok(Weights {
         scale,
         motion: take_recent(&map, "motion", 40, MOTION_DIM, 3)?,
-        signal: take_recent(&map, "signal", 5, 16, 2)?,
+        signal: take_recent(&map, "signal", 85, 16, 2)?,
         summary_1: take_linear(&map, "summary.1", MOTION_DIM, 64, false)?,
         request_0: take_norm(&map, "request.0", FEATURES)?,
         request_1: take_linear(&map, "request.1", 32, FEATURES, true)?,
         content: take_linear(&map, "content", 4096, 32, false)?,
-        position: take_linear(&map, "position", 256, 32, true)?,
-        spatial_1: take_linear(&map, "spatial.1", 32, 512, false)?,
+        position: take_linear(&map, "position", POSITIONS * 8, 32, true)?,
+        past: PastTable::load(&map, &spatial_1)?,
+        spatial_1,
+        lane: AuxHead::load(&map, "lane", 256, 64)?,
+        lead: AuxHead::load(&map, "lead", 256, 75)?,
+        blink: AuxHead::load(&map, "blink", 128, 12)?,
+        reverse: AuxHead::load(&map, "reverse", 64, 6)?,
+        lane_mean: take_fixed(&map, "lane_mean")?,
+        lane_std: take_fixed(&map, "lane_std")?,
         gridout: take_linear(&map, "gridout", MOTION_DIM, 256, false)?,
         memoryk: take_linear(&map, "memoryk", 32, 72, true)?,
         memoryv: take_linear(&map, "memoryv", 24, 72, true)?,
@@ -257,10 +402,10 @@ pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
         mix_1: take_linear(&map, "mix.1", MOTION_DIM, 144, false)?,
         plan_norm: take_norm(&map, "plan_head.0", FEATURES)?,
         plan_hidden: take_linear(&map, "plan_head.1", 256, FEATURES, true)?,
-        plan_out: take_linear(&map, "plan_head.3", 40, 256, true)?,
-        plan_horizons: take_fixed::<8>(&map, "plan_horizons")?,
-        plan_mean: take_fixed::<40>(&map, "plan_mean")?,
-        plan_std: take_fixed::<40>(&map, "plan_std")?,
+        plan_out: take_linear(&map, "plan_head.3", 80, 256, true)?,
+        plan_horizons: take_fixed::<10>(&map, "plan_horizons")?,
+        plan_mean: take_fixed::<80>(&map, "plan_mean")?,
+        plan_std: take_fixed::<80>(&map, "plan_std")?,
         occ: OccWeights {
             mean: take_fixed::<4>(&geometry, "occ.mean")?,
             std: take_fixed::<4>(&geometry, "occ.std")?,
@@ -450,7 +595,14 @@ impl Head {
         inputs: &HeadInputs<'_>,
         speed: f32,
     ) -> Result<([f32; 6], Plan), String> {
-        self.predict_sensors(inputs, speed, &std::array::from_fn(|_| Vec::new()), &[])
+        self.predict_sensors(
+            inputs,
+            speed,
+            &std::array::from_fn(|_| Vec::new()),
+            &[],
+            None,
+        )
+        .map(|(prediction, plan, _)| (prediction, plan))
     }
 
     pub(super) fn predict_sensors(
@@ -459,7 +611,8 @@ impl Head {
         speed: f32,
         edges: &[Vec<[f32; 36]>; 8],
         audio: &[f32],
-    ) -> Result<([f32; 6], Plan), String> {
+        context: Option<&super::context::ContextOutput>,
+    ) -> Result<([f32; 6], Plan, Extras), String> {
         if !inputs.valid[0] || !inputs.history[0] {
             return Err("Current motion and visual slots are required".to_owned());
         }
@@ -496,9 +649,14 @@ impl Head {
             motion[i] = motion_recent[i] + 0.18 * summary_proj[i];
         }
 
-        let mut sig_flat = [0.0_f32; 4 * 5];
+        let mut sig_flat = [0.0_f32; 4 * 85];
+        let lamp = context.map_or_else(
+            || super::context::Lamps::default().columns(),
+            |ctx| ctx.lamp,
+        );
         for (t, row) in inputs.sig.iter().enumerate() {
-            sig_flat[t * 5..(t + 1) * 5].copy_from_slice(row);
+            sig_flat[t * 85..t * 85 + 5].copy_from_slice(row);
+            sig_flat[t * 85 + 5..(t + 1) * 85].copy_from_slice(&lamp);
         }
         let signal_vec = Self::recent(&self.w.signal, &sig_flat, inputs.valid);
         let mut signal = [0.0_f32; 16];
@@ -517,15 +675,16 @@ impl Head {
 
         let mut content = [0.0_f32; 4096];
         self.w.content.apply_vec(&ask, &mut content);
-        let mut pos_scores = [0.0_f32; 256];
+        let mut pos_scores = [0.0_f32; 8 * POSITIONS];
+        let mut recalled = [0.; 256];
         self.w.position.apply_vec(&ask, &mut pos_scores);
 
         let inv_sqrt_512 = 1.0_f32 / (512.0_f32).sqrt();
         let mut attended_grid = [0.0_f32; 8 * 512];
         for head in 0..8 {
             let c_row = &content[head * 512..(head + 1) * 512];
-            let p_row = &pos_scores[head * 32..(head + 1) * 32];
-            let mut scores = [0.0_f32; 32];
+            let p_row = &pos_scores[head * POSITIONS..(head + 1) * POSITIONS];
+            let mut scores = [f32::NEG_INFINITY; POSITIONS];
             for g in 0..32 {
                 let mut dot = 0.0_f32;
                 for (&cv, &gv) in c_row.iter().zip(&inputs.grid[g]) {
@@ -533,7 +692,32 @@ impl Head {
                 }
                 scores[g] = dot * inv_sqrt_512 + p_row[g];
             }
+            if let Some(ctx) = context {
+                let table = &self.w.past;
+                let offset = dot(c_row, &table.c);
+                let query: [f32; 128] =
+                    std::array::from_fn(|i| dot(c_row, &table.q[i * 512..(i + 1) * 512]));
+                for (slot, frame) in ctx.past.iter().enumerate() {
+                    let Some(frame) = frame else { continue };
+                    for (g, token) in frame.tokens.iter().enumerate() {
+                        let i = (1 + slot) * 32 + g;
+                        scores[i] = (dot(&query, token) + offset) * inv_sqrt_512 + p_row[i];
+                    }
+                }
+            }
             softmax_in_place(&mut scores);
+            if let Some(ctx) = context {
+                let out = &mut recalled[head * 32..(head + 1) * 32];
+                for (slot, frame) in ctx.past.iter().enumerate() {
+                    let Some(frame) = frame else { continue };
+                    for (g, values) in frame.spatial.iter().enumerate() {
+                        let weight = scores[(1 + slot) * 32 + g];
+                        for (dst, &v) in out.iter_mut().zip(values) {
+                            *dst += weight * v;
+                        }
+                    }
+                }
+            }
             let dst = &mut attended_grid[head * 512..(head + 1) * 512];
             for g in 0..32 {
                 let a = scores[g];
@@ -546,6 +730,9 @@ impl Head {
         self.w
             .spatial_1
             .apply_rows(8, &attended_grid, &mut spatial_out);
+        for (v, r) in spatial_out.iter_mut().zip(recalled) {
+            *v += r;
+        }
         let mut image = [0.0_f32; MOTION_DIM];
         self.w.gridout.apply_vec(&spatial_out, &mut image);
 
@@ -658,9 +845,9 @@ impl Head {
         self.w.plan_norm.apply_vec(&features, &mut normalized);
         let mut hidden = [0.0; 256];
         self.w.plan_hidden.apply_vec(&normalized, &mut hidden);
-        let mut path = [0.0; 40];
+        let mut path = [0.0; 80];
         self.w.plan_out.apply_vec(&hidden.map(silu), &mut path);
-        let mut plan = [[0.0; 6]; 8];
+        let mut plan = [[0.0; 6]; 10];
         for (i, row) in plan.iter_mut().enumerate() {
             row[0] = self.w.plan_horizons[i];
             for (j, dst) in row[1..].iter_mut().enumerate() {
@@ -673,6 +860,61 @@ impl Head {
         if !plan.iter().flatten().all(|v| v.is_finite()) {
             return Err("Nonfinite Parallax plan".to_owned());
         }
-        Ok((scaled, plan))
+        let distance_plan = std::array::from_fn(|i| {
+            let k = 50 + i * 3;
+            let decode = |j: usize| path[j] * self.w.plan_std[j] + self.w.plan_mean[j];
+            [
+                [5., 10., 20., 30., 45., 60., 80., 100., 150., 200.][i],
+                decode(k),
+                decode(k + 1),
+                decode(k + 2).max(0.).exp_m1(),
+            ]
+        });
+        let blink = self.w.blink.forward(&features);
+        let rev = self.w.reverse.forward(&features);
+        let blinker = std::array::from_fn(|i| [sigmoid(blink[i * 2]), sigmoid(blink[i * 2 + 1])]);
+        let reverse = std::array::from_fn(|i| sigmoid(rev[i]));
+        // UI only. Keep the order and units of parallax_wire.SCENE_FIELDS.
+        let lane = self.w.lane.forward(&features);
+        let lead = self.w.lead.forward(&features);
+        let mut scene = [0.; super::SCENE_SIZE];
+        scene[..5].copy_from_slice(&[0., 6.75, 18.75, 36.75, 60.75]);
+        for i in 0..60 {
+            let y = lane[i] * self.w.lane_std[i] + self.w.lane_mean[i];
+            scene[if i < 40 { 5 + i } else { 9 + i }] = if (20..40).contains(&i) || i >= 50 {
+                y.exp()
+            } else {
+                y
+            };
+        }
+        for i in 0..4 {
+            scene[45 + i] = sigmoid(lane[60 + i]);
+        }
+        for i in 0..3 {
+            scene[69 + i] = sigmoid(lead[25 * i]);
+            for j in 0..24 {
+                scene[72 + i * 24 + j] = lead[i * 25 + 1 + j] * [50., 5., 10., 3.][j % 4]
+                    + if j % 4 == 2 { speed } else { 0. };
+            }
+        }
+        if !scene
+            .iter()
+            .chain(distance_plan.iter().flatten())
+            .chain(blinker.iter().flatten())
+            .chain(&reverse)
+            .all(|v| v.is_finite())
+        {
+            return Err("Nonfinite Parallax auxiliary prediction".to_owned());
+        }
+        Ok((
+            scaled,
+            plan,
+            Extras {
+                scene,
+                distance_plan,
+                blinker,
+                reverse,
+            },
+        ))
     }
 }

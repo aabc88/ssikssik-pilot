@@ -16,7 +16,7 @@ from openpilot.selfdrive.car.voice_indicator import set_lane_change_blinkers
 from openpilot.selfdrive.selfdrived.vehicle_faults import inhibit_faulted_controls
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.interfaces import CarInterfaceBase
-from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate
+from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only, uses_steering
 from openpilot.selfdrive.controls.lib.drive_helpers import CameraOffsetCorrector, ClampSteerCorrector, EntryLeadCorrector, LaneCenterCorrector, clip_curvature, laneless_curvature_smooth_tau, read_lat_accel_limits
 from openpilot.selfdrive.controls.lib.early_route_turn import EarlyRouteTurn
 from openpilot.selfdrive.controls.lib.latcontrol import MIN_LATERAL_CONTROL_SPEED
@@ -39,6 +39,7 @@ def control_fixture(*, clock=None, entry_lead=0):
         'LaneChangeDirection': log.LaneChangeDirection, 'ACTUATOR_FIELDS': tuple(car.CarControl.Actuators.schema.fields),
         'carrot_cruise_candidate': carrot_cruise_candidate,
         'clip_curvature': clip_curvature, 'read_lat_accel_limits': read_lat_accel_limits,
+        'decel_only': decel_only, 'uses_steering': uses_steering,
         'laneless_curvature_smooth_tau': laneless_curvature_smooth_tau,
         'get_ssikssik_man': lambda sm: None, 'curve_speed_kph': curve_speed_kph,
         'resolve_vehicle_model_steer_ratio': resolve_vehicle_model_steer_ratio,

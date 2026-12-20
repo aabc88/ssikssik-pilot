@@ -577,6 +577,8 @@ Open **Tools ? Nav Map / ?? ??** in ssikssik Web to view the map, search/select 
 The map is generated onroad with usable position and guidance. With vNAVI Route Driving enabled, an off-route stock instruction or a failed stock road match can show nearby roads and your position without a route line. This preview requires position and road data and is never sent to the driving model. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Flip Flop, Light speed, Light speed 2 and Springbok do not support NOO. The internal driving model and driver monitoring model remain separate. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
 
 K-model Nav uses route maps on comma and accepts turn instructions when `NavModelCommand` is enabled. The external JetLink choice stays unchanged. If K-model Nav is missing or fails the startup file check, comma uses CD210 for that boot after verifying it.
+
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.0.7 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 # Lead brake lamp observation (trial)
 
 **Lead Brake Lamp Observation** (`LeadBrakeLights`) in Traffic Light settings

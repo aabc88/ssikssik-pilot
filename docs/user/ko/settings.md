@@ -593,6 +593,8 @@ ssikssik Web의 **도구 → Nav Map / 내비 지도**에서 지도를 보고 �
 지도는 onroad에서 위치와 안내가 유효할 때 생성됩니다. 순정 내비가 경로 이탈이나 미등록 도로를 알리거나 도로 매칭이 안 되면, vNAVI 경로주행을 켠 상태에서 현재 위치와 주변 도로만 표시합니다. 웹에 ‘주변 지도 표시 중’이 뜨는 동안에는 경로선이 없으며 이 화면은 주행 모델에 전달되지 않습니다. 위치와 주변 도로 데이터가 필요합니다. USB 화면은 `ClusterHudScreenMode=7`로 주행 화면 오른쪽에 같은 이미지를 표시합니다. N16 Nav는 eGPU와 Jetson 모두에서 내비 경로 입력을 사용합니다. Flip Flop, Light speed, Light speed 2, Springbok은 NOO를 지원하지 않으며 콤마 내부 주행 모델과 운전자 감시 모델은 별도로 유지됩니다. Mapbox 검색·경로·타일은 네트워크와 사용 가능한 계정/키가 필요하며, 저장 가능한 검색 결과를 요청하므로 Permanent Geocoding 권한이 필요합니다. [설계·검증 범위](../../nav_model_integration_20261012.md)를 참고하세요.
 
 K-model Nav는 콤마 내부에서 경로 지도를 사용합니다. `NavModelCommand`를 켜면 회전 안내도 입력받습니다. 외부 JetLink 모델 선택은 그대로 유지됩니다. K-model Nav가 없거나 부팅 전 파일 검사에 실패하면 검증을 통과한 CD210을 이번 부팅에만 사용합니다.
+
+**Springbok NOO v8**은 서명된 서버와 모델이 있는 JetLink V2용 실험 기능입니다. L4T 36.4.7과 TensorRT 10.3이 필요합니다. JetLink V3에서는 기존 Orin 선택을 유지하며 Parallax V4.0.7은 콤마에서 실행합니다. eGPU에서는 기본 Springbok으로 작동합니다. 실제 도로에서 검증되지 않았습니다.
 # 앞차 브레이크등 관찰 (시험)
 
 신호감지 설정의 **앞차 브레이크등 관찰**(`LeadBrakeLights`)은 기본 OFF입니다.

@@ -15,6 +15,7 @@ pub(crate) fn action(mut target: model_data_v2::action::Builder<'_>, value: Acti
     target.set_parallax_acceleration(float(value.parallax_acceleration));
     target.set_parallax_curvature(float(value.parallax_curvature));
     target.set_parallax_should_stop(value.parallax_should_stop);
+    target.set_parallax_section(value.parallax_section);
 }
 
 pub(crate) fn xyzt(
@@ -57,6 +58,7 @@ mod tests {
                 parallax_acceleration: -0.75,
                 parallax_curvature: 0.0025,
                 parallax_should_stop: true,
+                parallax_section: 3,
             },
         );
         let reader = msg
@@ -70,5 +72,6 @@ mod tests {
         assert!((reader.get_parallax_acceleration() - (-0.75)).abs() < 1e-6);
         assert!((reader.get_parallax_curvature() - 0.0025).abs() < 1e-6);
         assert!(reader.get_parallax_should_stop());
+        assert_eq!(reader.get_parallax_section(), 3);
     }
 }

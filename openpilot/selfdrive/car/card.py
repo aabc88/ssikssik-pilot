@@ -415,7 +415,7 @@ class Car:
     CS.latEnabled = self.v_cruise_helper._lat_enabled
     CS.carrotCruise = 1 if self.v_cruise_helper.ssikssik_cruise_active else 0
     CS.paddleStopActive = bool(self.v_cruise_helper._paddle_decel_active or self.v_cruise_helper._paddle_resume_kph > 0)
-    CS.parallaxAutoState = (self.v_cruise_helper.parallax_auto.state(CS, self.sm, time.monotonic())
+    CS.parallaxAutoState = (self.v_cruise_helper.parallax_auto.state(CS, self.sm, time.monotonic(), self.v_cruise_helper.parallax_curves)
                             if self.v_cruise_helper._carrot_cruise_mode == 3 else 0)
 
     self.CI.CS.softHoldActive = CS.softHoldActive

@@ -1,4 +1,4 @@
-"""Tests for Jetson Parallax V4.0.4 on ssikssik JetLink V3."""
+"""Tests for Jetson Parallax V4.0.7 on ssikssik JetLink V3."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -171,12 +171,12 @@ def test_driving_models_fetches_parallax_by_usb():
   selected = dm.selected_model()
   assert selected == {
     "oid": PARALLAX_SHA,
-    "name": "Springbok + Parallax V4.0.4",
+    "name": "Springbok + Parallax V4.0.7",
     "size": PARALLAX_BYTES,
     "ref": None,
     "server_fetch": False,
   }
-  assert dm.name_for(PARALLAX_SHA) == "Springbok + Parallax V4.0.4"
+  assert dm.name_for(PARALLAX_SHA) == "Springbok + Parallax V4.0.7"
   release = json.loads((REPO / "openpilot/selfdrive/modeld/model_catalog/parallax-release.json").read_text())
   assert release["model"] == {"sha256": PARALLAX_SHA, "size": PARALLAX_BYTES, "url": models.PARALLAX_URL}
   assert models.PARALLAX_URL.endswith("/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx")
@@ -423,7 +423,7 @@ def test_parallax_residue_boundary_uses_serialized_car_speed_precision():
 
 
 @pytest.mark.parametrize("speed,weight", [(0., 1.), (3., 1.), (4., .5), (5., 0.), (13., 0.)])
-def test_v404_low_speed_curvature_transition(speed, weight):
+def test_v407_low_speed_curvature_transition(speed, weight):
   runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
   row = np.zeros(PARALLAX_OUTPUTS, np.float32)
   for i in range(31):
@@ -468,10 +468,13 @@ def test_model_state_parallax_reset_held_and_fault_isolation(monkeypatch):
     out = run_frame(i, mk_req(i))
   assert "_parallax" in out and out["_parallax"][0] == 2.0
 
+  assert out["_parallax_scene"].shape == (144,)
+  assert np.isfinite(out["_parallax_scene"]).all()
+
   # Held frame MUST NOT reuse stale '_parallax' (even without caller popping previous frame's key).
   held_out = run_frame(31, mk_req(31), hold=True)
   assert state.held
-  assert "_parallax" not in held_out
+  assert "_parallax" not in held_out and "_parallax_scene" not in held_out
   assert state._parallax_req is None
 
   # Single held frame bridges smoothly via max_bridge=1 on frame 32.
@@ -558,7 +561,7 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   lib = feature.jetson_library()
   shas = [row[0] for row in lib["orin_models"]]
   assert shas[shas.index(models.SPRINGBOCK) + 1] == PARALLAX_SHA
-  assert [PARALLAX_SHA, "Springbok + Parallax V4.0.4", PARALLAX_SHA] in lib["orin_models"]
+  assert [PARALLAX_SHA, "Springbok + Parallax V4.0.7", PARALLAX_SHA] in lib["orin_models"]
   assert lib["orin_model"] == PARALLAX_SHA and lib["orin_next_model"] is None
 
   # 3. Active == SPRINGBOCK, requested is None, Mode 1 (toggled mid-drive) -> next_model is PARALLAX_SHA.
@@ -579,12 +582,26 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   # 5. Remote catalog compatibility: baseline without Parallax passes; matching Parallax row is ignored without duplication.
   base = [{"sha": sha, "size": row[1]} for sha, row in models.MODELS.items()]
   assert catalog.parse(json.dumps(base).encode()) == {}
-  with_px = base + [{"sha": PARALLAX_SHA, "size": PARALLAX_BYTES, "name": "Springbok + Parallax V4.0.4", "jetlink": "standard-v1"}]
+  with_px = base + [{"sha": PARALLAX_SHA, "size": PARALLAX_BYTES, "name": "Springbok + Parallax V4.0.7", "jetlink": "standard-v1"}]
   assert catalog.parse(json.dumps(with_px).encode()) == {}
   for bad_row in (
     {"sha": PARALLAX_SHA, "size": PARALLAX_BYTES - 1},
     {"sha": PARALLAX_SHA[:16] + "0" * 48, "size": 123, "name": "Collide", "jetlink": "standard-v1"},
-    {"sha": "f" * 64, "size": 123, "name": "Springbok + Parallax V4.0.4", "jetlink": "standard-v1"},
+    {"sha": "f" * 64, "size": 123, "name": "Springbok + Parallax V4.0.7", "jetlink": "standard-v1"},
   ):
     with pytest.raises(ValueError):
       catalog.parse(json.dumps(base + [bad_row]).encode())
+
+@pytest.mark.parametrize("section", [4, 5])
+def test_v3_decel_only_section(monkeypatch, section):
+  sm = make_sm()
+  sm["carState"].parallaxAutoState = section
+  now = 20.06
+  sm.tick(now)
+  meta = NS(frame_id=42, timestamp_eof=20_000_000_000, timestamp_sof=20_000_000_000)
+  assert policy.sample(3, sm, meta, meta, True, now, [1., 0.])[0] == 1
+  monkeypatch.setattr(policy, "time", NS(monotonic=lambda: now))
+  action = NS(parallaxCurvature=0.)
+  policy.publish({"_parallax": (1, -.2, 0., 1)}, action, 3, sm, meta, meta, True, now)
+  assert action.parallaxSection == section and action.parallaxMode == 3
+  assert not action.parallaxShouldStop and action.parallaxCurvature == 0.

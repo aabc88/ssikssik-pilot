@@ -98,9 +98,9 @@ pub struct Client<T: Transport> {
     ncm_active: bool,
     /// Injectable base directory for `server-version.json` (defaults to AGNOS model root or cache).
     server_version_dir: Option<std::path::PathBuf>,
-    /// V2 peer negotiated `carrot_parallax_v404` and runs Parallax server-side (8487->2070).
+    /// V2 peer negotiated `carrot_parallax_v407_grid8` and runs Parallax server-side (8487->2214).
     parallax_v2: bool,
-    /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2070).
+    /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2214).
     parallax_host: Option<crate::parallax::HostPolicy>,
     pub status: std::sync::Arc<std::sync::Mutex<Value>>,
     pub hello_complete: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -152,11 +152,11 @@ impl<T: Transport> Client<T> {
     fn hello_payload(
         &mut self,
         nonce: &str,
+        capability: &str,
     ) -> Result<(Vec<u8>, Option<crate::app_pick::AppPick>), Error> {
         let mut hello = json!({"client":{"name":"jetlinkd-rs","nonce":nonce}});
         if self.transport.version() == wire::Version::V2 {
-            hello["client"][crate::parallax::CAPABILITY] =
-                json!(crate::parallax::PARALLAX_SPEC_SHA);
+            hello["client"][capability] = json!(crate::parallax::PARALLAX_SPEC_SHA);
         }
         if self.transport.gadget() && self.transport.version() == wire::Version::V3 {
             hello["client"]["ssikssik_n16"] = json!(1);
@@ -267,7 +267,11 @@ impl<T: Transport> Client<T> {
                 .or_else(|| self.app.is_none().then_some(contract::SHA256))
             {
                 value["sha256"] = json!(sha256);
-                value["model"] = json!(crate::status::model_name(sha256));
+                value["model"] = if self.session.as_ref().is_some_and(|s| s.noo_v8) {
+                    json!("Springbok NOO v8 / Parallax V4.0.7")
+                } else {
+                    json!(crate::status::model_name(sha256))
+                };
             }
             value["preparation"] = json!({"stage":stage});
             if let Some(peer) = peer {
@@ -444,7 +448,10 @@ impl<T: Transport> Client<T> {
             return false;
         };
         match crate::jetson_pick::requested_entry(&app.cache) {
-            Ok(Some(entry)) => entry.sha != session.spec.sha256,
+            Ok(Some(entry)) => {
+                entry.sha != session.spec.sha256
+                    && !(session.noo_v8 && entry.sha == openpilot_ssikssik::catalog::SPRINGBOCK_SHA)
+            }
             Ok(None) | Err(_) => false,
         }
     }
@@ -533,7 +540,16 @@ impl<T: Transport> Client<T> {
         self.require_setup()?;
         let deadline = Deadline::after(Duration::from_secs(2))?;
         let nonce = self.client_nonce.clone().unwrap_or_default();
-        let payload = self.hello_payload(&nonce)?.0;
+        let payload = self
+            .hello_payload(
+                &nonce,
+                if self.session_contract().noo_v8 {
+                    crate::noo_v8::CAPABILITY
+                } else {
+                    crate::parallax::CAPABILITY
+                },
+            )?
+            .0;
         let sequence = self.send(1, &payload, deadline)?;
         let hello: Value =
             serde_json::from_slice(&self.expect_setup(2, sequence, deadline)?.payload)?;
@@ -787,6 +803,27 @@ impl<T: Transport> Client<T> {
         self.connect_legacy()
     }
     fn connect_app(&mut self) -> Result<Identity, Error> {
+        let noo =
+            self.transport.version() == wire::Version::V2 && crate::host_release::noo_requested()?;
+        self.connect_app_policy(noo)
+    }
+    fn connect_app_policy(&mut self, noo_boot: bool) -> Result<Identity, Error> {
+        // The boot choice only applies to the signed Jetson v2 Springbok
+        // graph. Other Orin picks and the local v3 Parallax policy are separate.
+        let noo = if noo_boot && self.transport.version() == wire::Version::V2 {
+            let cache = &self.app.as_ref().ok_or(Error::Closed)?.cache;
+            crate::jetson_pick::requested_entry(cache)?.is_some_and(|entry| {
+                openpilot_ssikssik::catalog::base_sha(&entry.sha)
+                    == openpilot_ssikssik::catalog::SPRINGBOCK_SHA
+            })
+        } else {
+            false
+        };
+        let capability = if noo {
+            crate::noo_v8::CAPABILITY
+        } else {
+            crate::parallax::CAPABILITY
+        };
         if self.dead {
             return Err(Error::Closed);
         }
@@ -797,7 +834,7 @@ impl<T: Transport> Client<T> {
         File::open("/dev/urandom")?.read_exact(&mut nonce)?;
         let nonce: String = nonce.iter().map(|v| format!("{v:02x}")).collect();
         self.client_nonce = Some(nonce.clone());
-        let (payload, pick) = self.hello_payload(&nonce)?;
+        let (payload, pick) = self.hello_payload(&nonce, capability)?;
         self.hello_attempted
             .store(true, std::sync::atomic::Ordering::Release);
         let seq = self.send(1, &payload, deadline)?;
@@ -826,6 +863,15 @@ impl<T: Transport> Client<T> {
         }
         // A peer capability by itself never requests or authorizes sharing.
         let wifi_eligible = self.wifi_eligible(&hello);
+        if hello["carrot_host"] == "jetson"
+            && hello["carrot_boot_update_v1"] == true
+            && !noo
+            && (noo_boot || crate::host_release::noo_requested()?)
+        {
+            return Err(Error::Contract(
+                "NOO v8 release requires a v2 Springbok selection",
+            ));
+        }
         self.boot_update(&hello)?;
         self.start_hud(&hello);
         let aux_offered = hello[crate::aux::CAPABILITY] == true;
@@ -853,10 +899,12 @@ impl<T: Transport> Client<T> {
         let n16_v3 = self.transport.version() == wire::Version::V3 && supports_n16(&hello);
         let parallax_v2 = self.transport.version() == wire::Version::V2
             && hello["stateful_v2"] == true
-            && hello[crate::parallax::CAPABILITY].as_str()
-                == Some(crate::parallax::PARALLAX_SPEC_SHA);
+            && hello[capability].as_str() == Some(crate::parallax::PARALLAX_SPEC_SHA);
         let orin_peer =
             path == "usb" && hello["backend"] == "trt" && crate::physical::legacy_usb_peer(&hello);
+        if noo && (!orin_peer || !parallax_v2) {
+            return Err(Error::Contract("NOO v8 requires the signed Jetson v2 host"));
+        }
         self.orin_peer = orin_peer;
         let park_token = if orin_peer { crate::park::pending() } else { 0 };
         let orin_id = if orin_peer {
@@ -864,7 +912,18 @@ impl<T: Transport> Client<T> {
                 .app
                 .as_ref()
                 .ok_or(Error::Contract("missing Orin selection"))?;
-            crate::jetson_pick::requested_entry(&app.cache)?
+            let entry = crate::jetson_pick::requested_entry(&app.cache)?;
+            if noo {
+                if !entry.is_some_and(|entry| {
+                    openpilot_ssikssik::catalog::base_sha(&entry.sha)
+                        == openpilot_ssikssik::catalog::SPRINGBOCK_SHA
+                }) {
+                    return Err(Error::Contract("NOO v8 selection changed during HELLO"));
+                }
+                Some(openpilot_ssikssik::catalog::parallax_entry())
+            } else {
+                entry
+            }
         } else {
             None
         };
@@ -941,7 +1000,7 @@ impl<T: Transport> Client<T> {
             && self.transport.version() == wire::Version::V2
             && !parallax_v2
         {
-            return Err(Error::Contract("Jetson Parallax V4.0.4 unavailable"));
+            return Err(Error::Contract("Jetson Parallax V4.0.7 unavailable"));
         }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
@@ -1035,6 +1094,7 @@ impl<T: Transport> Client<T> {
             state["spec"].clone(),
             self.transport.version(),
         )?;
+        let session = if noo { session.with_noo_v8()? } else { session };
         if self.transport.version() == wire::Version::V2
             && crate::jetson_pick::supports_v2(&session.spec)
             && session.spec.navigation()
@@ -1047,7 +1107,7 @@ impl<T: Transport> Client<T> {
         if session.spec.is_parallax() {
             if self.transport.version() == wire::Version::V2 {
                 if !parallax_v2 {
-                    return Err(Error::Contract("Jetson Parallax V4.0.4 unavailable"));
+                    return Err(Error::Contract("Jetson Parallax V4.0.7 unavailable"));
                 }
                 self.parallax_v2 = true;
                 self.parallax_host = None;
@@ -1128,19 +1188,33 @@ impl<T: Transport> Client<T> {
                 .take(200)
                 .collect(),
         );
-        let packed = vec![0.; session.packed_count()];
+        let mut packed = vec![0.; session.packed_count()];
+        let prime = session.noo_v8
+            && openpilot_params::Params::for_runtime()
+                .is_ok_and(|p| openpilot_ssikssik::catalog::parallax_requested(&p));
         self.session = Some(session);
         self.ready = true;
         let warped = vec![0; contract::WARPED_BYTES];
         self.report("loading", "warmup", None, Some(&state));
-        for frame in 0..10 {
-            self.infer_inner(
+        for frame in 0..(if prime { 37 } else { 10 }) {
+            if prime {
+                crate::noo_v8::warmup_input(&mut packed, frame);
+            }
+            let reply = self.infer_inner(
                 frame,
                 &warped,
                 &packed,
                 Deadline::after(Duration::from_secs(3))?,
-                true,
+                !prime || frame == 0 || frame == 36,
             )?;
+            if prime
+                && frame == 36
+                && reply[crate::parallax::PREFIX_FLOATS..]
+                    .iter()
+                    .any(|&x| x != 0.)
+            {
+                return Err(Error::Contract("NOO v8 warmup did not reset"));
+            }
         }
         // Held until the device is parked; see idle_inner.
         self.app_request_pending = follows_app;
@@ -1321,6 +1395,12 @@ impl<T: Transport> Client<T> {
             | map_flags;
         let map_sent = map_flags & (NAV_MAP_FLAG | route_map::SEND) != 0;
         let image = map.as_deref().filter(|_| map_sent).unwrap_or_default();
+        let compact = self
+            .session_contract()
+            .noo_v8
+            .then(|| crate::noo_v8::compact_map(packed))
+            .transpose()?;
+        let image = compact.as_deref().unwrap_or(image);
         let wire_packed_len = self.session_contract().wire_packed_count()?;
         let wire_packed = &packed[..wire_packed_len];
         // The v2 codec expects compact map pixels before the navigation vector.
@@ -3446,10 +3526,10 @@ mod tests {
         assert_eq!(client.session_contract().wire_packed_count().unwrap(), 12);
         assert_eq!(
             client.session_contract().local_output_count().unwrap(),
-            2070
+            2214
         );
 
-        // V3 HELLO must NOT advertise carrot_parallax_v404.
+        // V3 HELLO must NOT advertise carrot_parallax_v407_grid8.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V3,
@@ -3504,7 +3584,10 @@ mod tests {
                 &raw_row[..crate::parallax::PREFIX_FLOATS]
             );
             if i < 30 {
-                assert_eq!(&out[crate::parallax::PREFIX_FLOATS..], &[0.0; 4]);
+                assert_eq!(
+                    &out[crate::parallax::PREFIX_FLOATS..crate::parallax::ACTION_END],
+                    &[0.0; 4]
+                );
             } else {
                 assert_eq!(out[crate::parallax::PREFIX_FLOATS], 2.0);
                 assert!(out[crate::parallax::PREFIX_FLOATS + 1].is_finite());
@@ -3596,13 +3679,13 @@ mod tests {
     }
 
     #[test]
-    fn v2_carrot_parallax_negotiates_capability_sends_8487_and_decodes_2070() {
+    fn v2_carrot_parallax_negotiates_capability_sends_8487_and_decodes_2214() {
         let root = tempfile::tempdir().unwrap();
         let cache = root.path().join("cache");
         crate::jetson_pick::save(&cache, crate::parallax::PARALLAX_SHA).unwrap();
         let spec_val: Value = serde_json::from_slice(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
 
-        // Older hosts share the graph SHA but cannot serve the V4.0.4 policy.
+        // Older hosts share the graph SHA but cannot serve the V4.0.7 policy.
         let mut bad_replies = VecDeque::new();
         bad_replies.push_back(json_reply(
             2,
@@ -3615,6 +3698,7 @@ mod tests {
                 "stateful_v2": true,
                 "carrot_parallax_v1": crate::parallax::PARALLAX_SPEC_SHA,
                 "carrot_parallax_v39": crate::parallax::PARALLAX_SPEC_SHA,
+                "carrot_parallax_v404": crate::parallax::PARALLAX_SPEC_SHA,
                 "loaded": crate::parallax::PARALLAX_SHA,
             }),
         ));
@@ -3632,10 +3716,10 @@ mod tests {
         }
         assert!(matches!(
             bad_client.connect(),
-            Err(Error::Contract("Jetson Parallax V4.0.4 unavailable"))
+            Err(Error::Contract("Jetson Parallax V4.0.7 unavailable"))
         ));
 
-        // V2 server WITH carrot_parallax_v404 connects, sends 8487 floats, and decodes 2070 directly.
+        // V2 server WITH carrot_parallax_v407_grid8 connects, sends 8487 floats, and decodes 2214 directly.
         let mut replies = VecDeque::new();
         replies.push_back(json_reply(
             2,
@@ -3683,10 +3767,10 @@ mod tests {
         assert_eq!(client.session_contract().wire_packed_count().unwrap(), 8487);
         assert_eq!(
             client.session_contract().local_output_count().unwrap(),
-            2070
+            2214
         );
 
-        // V2 HELLO advertised carrot_parallax_v404 == PARALLAX_SPEC_SHA.
+        // V2 HELLO advertised carrot_parallax_v407_grid8 == PARALLAX_SPEC_SHA.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -3696,13 +3780,14 @@ mod tests {
             serde_json::from_slice(&client.transport.sent[0][32..32 + h_hello.length as usize])
                 .unwrap();
         assert_eq!(
-            hello_json["client"]["carrot_parallax_v404"],
+            hello_json["client"]["carrot_parallax_v407_grid8"],
             crate::parallax::PARALLAX_SPEC_SHA
         );
 
-        // Real V2 frame sends all 8487 floats (33948 B) and receives 2,070 floats directly.
+        // Real V2 frame sends all 8487 floats (33948 B) and receives 2,214 floats directly.
         let mut expected = vec![0.05_f32; crate::parallax::REPLY_FLOATS];
-        expected[crate::parallax::PREFIX_FLOATS..].copy_from_slice(&[2.0, -0.35, 0.004, 0.0]);
+        expected[crate::parallax::PREFIX_FLOATS..crate::parallax::ACTION_END]
+            .copy_from_slice(&[2.0, -0.35, 0.004, 0.0]);
         let seq = client.sequence + 1;
         client
             .transport
@@ -3737,6 +3822,125 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h_inf.length as usize, 8 + contract::WARPED_BYTES + 8487 * 4);
+    }
+
+    #[test]
+    fn noo_release_is_not_sent_to_a_v3_boot_gate() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        let hello = json!({"protocol":3,"carrot_host":"jetson","carrot_boot_update_v1":true});
+        let mut client = Client::app(
+            AppWire {
+                version: wire::Version::V3,
+                replies: VecDeque::from([json_reply(2, 1, hello)]),
+                sent: vec![],
+                closed: false,
+            },
+            cache,
+        );
+        assert!(matches!(
+            client.connect_app_policy(true),
+            Err(Error::Contract(
+                "NOO v8 release requires a v2 Springbok selection"
+            ))
+        ));
+        assert_eq!(client.transport.sent.len(), 1);
+    }
+
+    #[test]
+    fn noo_requires_a_distinct_v2_capability_and_compacts_map_pixels() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        crate::jetson_pick::save(&cache, openpilot_ssikssik::catalog::SPRINGBOCK_SHA).unwrap();
+        let spec: Value = serde_json::from_slice(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
+        assert!(
+            crate::session_contract::SessionContract::parse(spec.clone(), wire::Version::V3)
+                .unwrap()
+                .with_noo_v8()
+                .is_err()
+        );
+        for capability in [crate::parallax::CAPABILITY, crate::noo_v8::CAPABILITY] {
+            let mut hello = json!({"protocol":2,"backend":"trt","device":"NVIDIA Orin",
+                "carrot_host":"jetson","stateful_v2":true,"loaded":crate::parallax::PARALLAX_SHA});
+            hello[capability] = json!(crate::parallax::PARALLAX_SPEC_SHA);
+            let mut replies = VecDeque::from([
+                json_reply(2, 1, hello),
+                json_reply(
+                    4,
+                    2,
+                    json!({
+                        "state":"ready","sha256":crate::parallax::PARALLAX_SHA,"spec":spec
+                    }),
+                ),
+            ]);
+            let output = vec![0.; crate::parallax::REPLY_FLOATS];
+            for frame in 0..10 {
+                replies.push_back(reply(3 + frame, frame, 0, &output));
+            }
+            let mut client = Client::app(
+                AppWire {
+                    version: wire::Version::V2,
+                    replies,
+                    sent: vec![],
+                    closed: false,
+                },
+                cache.clone(),
+            );
+            client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
+            let result = client.connect_app_policy(true);
+            // USB frames include transport padding after the declared payload.
+            let size_of = |frame: &[u8]| {
+                32 + Header::decode_version(frame[..32].try_into().unwrap(), wire::Version::V2)
+                    .unwrap()
+                    .length as usize
+            };
+            let hello = &client.transport.sent[0];
+            let sent: Value = serde_json::from_slice(&hello[32..size_of(hello)]).unwrap();
+            assert_eq!(
+                sent["client"][crate::noo_v8::CAPABILITY],
+                crate::parallax::PARALLAX_SPEC_SHA
+            );
+            assert!(sent["client"].get(crate::parallax::CAPABILITY).is_none());
+            if capability == crate::parallax::CAPABILITY {
+                assert!(matches!(
+                    result,
+                    Err(Error::Contract("NOO v8 requires the signed Jetson v2 host"))
+                ));
+                continue;
+            }
+            result.unwrap();
+            assert!(client.session_contract().noo_v8);
+            assert_eq!(
+                client.session_contract().wire_packed_count().unwrap(),
+                crate::noo_v8::PIXELS
+            );
+            assert_eq!(
+                client.status.lock().unwrap()["model"],
+                "Springbok NOO v8 / Parallax V4.0.7"
+            );
+            assert!(!client.orin_model_changed());
+            let size = 32 + 8 + contract::WARPED_BYTES + crate::noo_v8::PIXELS * 4;
+            assert_eq!(size_of(client.transport.sent.last().unwrap()), size);
+            let mut packed = vec![0.; client.session_contract().packed_count()];
+            packed[crate::noo_v8::SPEED + 4] = 77.;
+            packed[crate::noo_v8::PIXELS] = 0x12abu16 as f32;
+            client
+                .transport
+                .replies
+                .push_back(reply(client.sequence + 1, 100, 0, &output));
+            client
+                .infer_inner(
+                    100,
+                    &vec![0; contract::WARPED_BYTES],
+                    &packed,
+                    Deadline::after(Duration::from_secs(2)).unwrap(),
+                    true,
+                )
+                .unwrap();
+            let request = client.transport.sent.last().unwrap();
+            assert_eq!(size_of(request), size + 65536);
+            assert_eq!(&request[size..size + 2], &[0xab, 0x12]);
+        }
     }
 
     #[test]
@@ -3815,13 +4019,13 @@ mod tests {
             .unwrap();
         assert_eq!(out.len(), crate::parallax::REPLY_FLOATS);
         assert_eq!(
-            &out[crate::parallax::PREFIX_FLOATS..],
+            &out[crate::parallax::PREFIX_FLOATS..crate::parallax::ACTION_END],
             &[2.0, -0.25, 0.003, 0.0]
         );
         proxy.close();
         server.stop(Duration::from_secs(2)).unwrap();
 
-        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v404`.
+        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v407_grid8`.
         let (mut server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
         let handle = std::thread::spawn(move || {
             let dl = Deadline::after(Duration::from_secs(2)).unwrap();
@@ -3835,6 +4039,7 @@ mod tests {
                 protocol: 3,
                 shared_input: false,
                 parallax: None,
+                noo_v8: None,
             };
             let mut reply = vec![b'J'];
             reply.extend(serde_json::to_vec(&bad_hello).unwrap());

@@ -267,9 +267,7 @@ impl Server {
         })
     }
     pub fn has_client(&self) -> bool {
-        self.connection
-            .lock()
-            .is_ok_and(|slot| slot.is_some())
+        self.connection.lock().is_ok_and(|slot| slot.is_some())
     }
     /// A kernel-stuck USB worker is detached after the bound; it never blocks modeld shutdown.
     pub fn stop(&mut self, timeout: Duration) -> Result<(), Error> {
@@ -375,10 +373,12 @@ fn serve(
                 protocol: backend.session_contract().version as u16,
                 identity: identity.clone(),
                 shared_input: true,
-                parallax: backend
+                parallax: (backend.session_contract().spec.is_parallax()
+                    && !backend.session_contract().noo_v8)
+                    .then(|| crate::parallax::PARALLAX_SPEC_SHA.to_owned()),
+                noo_v8: backend
                     .session_contract()
-                    .spec
-                    .is_parallax()
+                    .noo_v8
                     .then(|| crate::parallax::PARALLAX_SPEC_SHA.to_owned()),
             };
             let mut reply = vec![b'J'];

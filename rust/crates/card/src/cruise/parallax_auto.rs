@@ -2,6 +2,8 @@
 use super::{car_state, event, Button, State};
 use openpilot_cereal::log_capnp::{LaneChangeDirection, LaneChangeState};
 
+mod assistance;
+
 const SECTION: u8 = 1;
 const OFF: u8 = 2;
 const READY: u8 = 6;
@@ -9,12 +11,14 @@ const READY: u8 = 6;
 #[derive(Default)]
 pub(super) struct Selector {
     armed: bool,
+    pub(super) curves: bool,
     section: Section,
 }
 
 #[derive(Default)]
 struct Section {
     last: Option<f64>,
+    assistance: assistance::Assistance,
     since: f64,
     nearest: Option<f64>,
     exit: Option<Exit>,
@@ -185,6 +189,7 @@ impl Section {
         sm: &State,
         now: f64,
         blocked: bool,
+        curves: bool,
     ) -> Option<u8> {
         if self.last.is_some_and(|t| !(0.0..0.15).contains(&(now - t))) {
             *self = Self::default();
@@ -194,7 +199,8 @@ impl Section {
             || !cs.get_can_valid()
             || cs.get_gear_shifter().ok()? != car_state::GearShifter::Drive
             || !cs.get_v_ego().is_finite()
-            || cs.get_v_ego() < 0.
+            || (cs.get_v_ego() < 0.
+                && !(cs.get_standstill() && cs.get_v_ego() >= -0.002 && cs.get_v_ego_raw() == 0.))
             || cs.get_gas_pressed()
             || cs.get_brake_pressed()
             || cs.get_brake_hold_active()
@@ -229,8 +235,26 @@ impl Section {
             } else {
                 None
             }
-        })?;
-        Some(self.select(source, now))
+        });
+        // Navigation takes priority. Still watch a real red stop while the
+        // signal section is selected so that a later departure can qualify.
+        let extra = if matches!(source, None | Some(0)) {
+            self.assistance
+                .update(cs, sm, now, plan, cc.get_lat_active(), curves)
+        } else {
+            None
+        };
+        if extra.is_none() {
+            self.assistance = assistance::Assistance::default();
+        }
+        if let Some(source) = source {
+            return Some(self.select(source, now));
+        }
+        self.nearest = None;
+        self.exit = None;
+        self.source = None;
+        self.active = false;
+        Some(extra.unwrap_or(READY))
     }
 }
 
@@ -250,7 +274,7 @@ impl Selector {
             return OFF;
         }
         self.section
-            .update(cs, sm, now, blocked)
+            .update(cs, sm, now, blocked, self.curves)
             .unwrap_or_else(|| {
                 self.section = Section::default();
                 READY

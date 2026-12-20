@@ -1,34 +1,45 @@
-# Parallax V4.0.4 for ssikssik Cruise
+# Parallax V4.0.7 for ssikssik Cruise
 
-## ssikssik JetLink V3
+The [Korean guide](../../../../docs/carrot_parallax_guide.ko.md) covers setup, automatic sections and the onroad indicators. The two JetLink protocols run the same Parallax head in different places.
 
-Choose Springbok and enable CarrotCruiseMode 1, 2 or 3 while parked. The V3 client requests the full 22,040-float camera output with WANT_HIDDEN. The comma runs the bundled V4.0.4 head, normalization and history locally. This keeps the v3.5 camera ONNX URL, SHA-256 and engine layout. An already prepared Parallax engine can be reused. An ordinary Springbok engine has a different hash and lacks the additional features.
+| Connection | Jetson | comma |
+|---|---|---|
+| ssikssik JetLink V3 | Runs the existing Parallax camera engine and returns 22,040 floats for `WANT_HIDDEN` | Runs V4.0.7 locally, including history, sensor inputs, control candidates and scene geometry |
+| Signed JetLink V2 | Runs the camera engine and V4.0.7 policy and returns 2,214 floats | Prepares inputs, checks freshness and publishes the action and scene |
+| Signed JetLink V2 with Springbok NOO v8 | Also runs the signed turn and curb engines | Supplies navigation inputs and computes the steering corrections |
 
-A valid passive sample updates history with no control output. A missing request resets history. The effective model is shown as **Springbok + Parallax V4.0.4**. See the [Korean guide](../../../../docs/carrot_parallax_guide.ko.md) and the offline tests in `openpilot/selfdrive/ssikssik/tests/test_ssikssik_jetlink_parallax.py`.
+## Model selection
 
-## Upstream Jetlink V2
+While parked, choose Springbok on Jetson and select `CarrotCruiseMode` 1, 2 or 3. The effective name is **Springbok + Parallax V4.0.7**. Mode 0 stops policy requests. Restart both devices after changing the boot profile and wait for the selected model to become ready.
 
-The Jetson uses [V4.0.4](https://github.com/commaai/openpilot/tree/b43d63c7445146d9334602700d62ec3a21ff8323/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its V4.0.4 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
+V3 reuses the pinned Parallax camera ONNX and its compatible engine. Updating the local head alone requires no Jetson server replacement or engine rebuild. Ordinary Springbok uses a different graph without the necessary intermediate features. Springbok NOO v8 requires its own signed V2 release and is unavailable over V3.
 
-While Drive is selected and the inputs are fresh, valid mode 1/2/3 sessions can keep history during disengagement, manual pedals or stationary hold. These history frames cannot emit a control candidate. Missing or stale inputs reset the stream. Filtering residue down to -0.002 m/s counts as zero only at standstill in Drive with exactly zero raw wheel speed. Speed and pedal gates remain in the controller.
+V2 verifies the selected release at boot. The pins in [parallax.json](../model_catalog/parallax.json) describe the camera graph. A matching camera hash alone cannot identify the policy. Both peers must negotiate the appropriate capability.
 
-## Inputs and heads
+- Standard Parallax uses `carrot_parallax_v407_grid8`.
+- Springbok NOO v8 uses `carrot_springbock_noo_v8_px407_grid8` and requires the matching signed server bundle.
 
-The comma extracts two calibrated 80×80 wide-camera luma strips during warp preparation. A single lookup combines 2×2 downsampling and luma conversion. The Jetson encodes the strips from the source frame and ten frames earlier. A missing side token can use the most recent preceding token within four frames. This never reuses a driving command. By default, the comma sends masked log-mel features from the last 1.6 seconds over USB while building Parallax inputs. No raw samples or driver-camera frames are forwarded by this path. Missing, stale or fully masked audio contributes zero. Set CARROT_PARALLAX_AUDIO=0 before modeld starts to disable this input.
+## Inputs and outputs
 
-The V4.0.4 head uses camera features, motion history, turn signals, wide-camera side tokens and optional audio features. It ignores Big's plan and lane lines. The v3 archive is still needed for shared geometry statistics. Only V4.0.4 runs for Parallax. Both peers must negotiate the V4.0.4 capability. The compact reply carries no distance plan, blinker or reverse requests.
+The head reads the previous real camera frame, vehicle motion, blinker history, side strips and optional audio. It ignores Big's plan and lane columns. Sixteen historical grids are sampled every eight frames relative to the source frame. A missing grid is masked. The PCA projection in `heads/parallax_v4.npz` is column-major. Shared occupancy statistics come from `heads/parallax_v2.npz`.
 
-### Signed release
+The comma extracts two calibrated 80×80 wide-camera luma strips and up to 1.6 seconds of masked log-mel features. V3 processes them locally. V2 sends the features and side strips with the motion sample over USB. This path sends no raw audio or driver-camera frames. Missing or fully masked audio contributes zero. Set `CARROT_PARALLAX_AUDIO=0` before modeld starts to disable the microphone input.
 
-Select Springbock and set ssikssik Cruise Mode to 1, 2 or 3 before rebooting both devices. The comma freezes the matching Parallax release for this boot. On a compatible Jetson the existing boot updater verifies and stages the signed server and ONNX. Leave the vehicle parked and disengaged until the model is ready. Mode 0 stops policy requests immediately and restores ordinary Springbock on the next joint boot. Other model choices and the eGPU graph are unchanged.
+The standard V2 request adds 8,475 motion and sensor floats to the 12 controls. NOO v8 extends that request with speed, route, commands and optional packed map pixels. The compact reply contains 2,066 stock floats, four action fields (mode, acceleration, curvature and stop) and 144 display values for lane lines, road edges and leads. The display fields are published separately in `modelV2.parallaxScene`. Planners retain the stock geometry. The head's time and distance plans, blinker and reverse predictions stay local to the policy.
 
-For production, omit the local experiment flag from the host build, sign the immutable release with sign_release.py, and publish only the verified artifacts. The local override below takes precedence on explicitly provisioned development units.
+## Eligibility and offline checks
 
-### Offline build
+A valid passive sample advances history without emitting a control candidate. Missing or stale input resets the stream. The first forecast needs 31 observations. A single skipped frame can be bridged without replaying its command. Results outside the 50 ms inference budget are discarded.
 
-Use the reviewed Springbock ONNX from the Jetson catalog. The exporter checks the complete source digest, checkpoint, projection and intermediate tensor shapes. It appends four padding values after the 18,452 public outputs, then 3,072 projected features and 512 summary values. The recurrent outputs stay unchanged. The resulting model must match the entire parallax.json pin.
+In mode 3, the selected section is echoed in the action. Controls reject stale or mismatched sections. Turns, signal stops and eligible crossings can request steering. Curves and stationary leads allow only a bounded reduction of the normal longitudinal controller output. They cannot request steering or a stop.
 
-From a clean committed checkout with ONNX 1.23.2, run the following in a development environment.
+Use the [V3 integration tests](../../ssikssik/tests/test_ssikssik_jetlink_parallax.py), [head fixtures](../tests/test_parallax_v4.py) and [mode 3 tests](../../car/tests/test_parallax_auto.py). Offline checks do not establish device timing or road performance.
+
+## Offline camera build
+
+The exporter checks the Springbok source digest, checkpoint, projection and intermediate tensor shapes. It appends four padding values after the 18,452 public outputs, then 3,072 projected features and 512 summary values. The recurrent outputs stay unchanged.
+
+From a clean checkout with ONNX 1.23.2, run the following on a development bench.
 
 ~~~sh
 python -m openpilot.selfdrive.modeld.parallax.vision.export spring.onnx parallax.onnx
@@ -36,12 +47,4 @@ python tools/jetlink/build_host_bundle.py host.tar.gz --local-experiment --model
 python tools/jetlink/prepare_local_experiment.py --model parallax.onnx --bundle host.tar.gz --output package
 ~~~
 
-Use the existing protected local experiment mechanism only on a test bench. The Jetson must already have the matching root-registered profile. The comma client recognizes an exact copy of model_catalog/parallax-local.json named parallax-jetson.json in the model selection directory at boot, only with Springbock selected. Remove this opt-in for the next boot to restore the stock signed profile. The local override never changes N16 Nav.
-
-### Test scope
-
-Use the modeld test_carrot_parallax suite and the Hyundai longitudinal controller tests. The model keeps the stock action and adds a control candidate on eligible frames. A short hole may advance input history on the next tick. No previous command is held. At least 31 consecutive observations are needed after reset. Results after the 50 ms inference budget are rejected, which cannot undo time spent computing them.
-
-For this graph only, the Jetson builder uses a 256 MiB workspace and optimization level 1. The earlier Orin Nano Super test covered the camera graph. The new sensor path still needs an end-to-end timing check on hardware.
-
-The Jetson runs the camera graph and the NumPy policy. Both peers must negotiate `carrot_parallax_v3102` on Jetlink v2. The 12 standard input floats are followed by 10 motion floats, including the exact camera frame and timestamp in 16-bit limbs. The Jetson checks all 22,040 outputs and updates its recurrent state before returning 2,066 standard floats and four action fields (mode, acceleration, curvature, stop). A zeroed motion packet clears history. A mode 0 packet with a valid timestamp updates history only. Mode 1 returns zero policy curvature. Raw prediction diagnostics see only the compact reply. No hidden outputs are reconstructed on the comma. Validate throughput including real camera processing, USB, both controllers and fallback transitions on a closed test bench before enabling experimental control. The synthetic tests do not establish real-world driving performance.
+The local experiment requires a matching root-registered test profile. Production V2 uses a verified signed release. The local experiment does not supply the signed NOO v8 engines.

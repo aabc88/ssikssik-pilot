@@ -35,7 +35,10 @@ impl Common {
             } else {
                 false
             };
-        Ok(Self {
+        Ok(Self::empty(longitudinal))
+    }
+    fn empty(longitudinal: bool) -> Self {
+        Self {
             model_frame: -1,
             params_frame: -1,
             longitudinal,
@@ -49,7 +52,7 @@ impl Common {
             acceleration: Vec::new(),
             projection: Projection::default(),
             transform_dirty: true,
-        })
+        }
     }
     pub fn header(&mut self, input: &Input<'_>, rect: Rect) -> Result<(), Error> {
         self.projection.clip = Rect {
@@ -74,6 +77,10 @@ impl Common {
     }
     pub fn raw(&mut self, model: model_data_v2::Reader<'_>) -> Result<(), Error> {
         self.path.raw = read_points(model.get_position()?)?;
+        // Missing lines must not inherit a previous frame's optional overlay.
+        for line in self.lanes.iter_mut().chain(&mut self.roads) {
+            line.raw.clear();
+        }
         for (index, line) in model.get_lane_lines()?.iter().enumerate() {
             self.lanes
                 .get_mut(index)
@@ -89,7 +96,46 @@ impl Common {
         self.probabilities = model.get_lane_line_probs()?.iter().collect();
         self.deviations = model.get_road_edge_stds()?.iter().collect();
         self.acceleration = model.get_acceleration()?.get_x()?.iter().collect();
+        if let Some(scene) = v4_scene(model) {
+            self.apply_scene(scene);
+        }
         Ok(())
+    }
+
+    // Keep camera sample distances and heights. Check all six curves before
+    // replacing any coordinates so malformed optional data cannot mix frames.
+    fn apply_scene(&mut self, scene: model_data_v2::parallax_scene::Reader<'_>) -> Option<()> {
+        let x = samples::<5>(scene.get_x().ok()?)?;
+        let lanes = samples::<20>(scene.get_lane_lines_y().ok()?)?;
+        let edges = samples::<10>(scene.get_road_edges_y().ok()?)?;
+        let probs = samples::<4>(scene.get_lane_line_probs().ok()?)?;
+        let stds = samples::<10>(scene.get_road_edge_stds().ok()?)?;
+        if !x.windows(2).all(|w| w[0] < w[1])
+            || self
+                .lanes
+                .iter()
+                .chain(&self.roads)
+                .any(|line| line.raw.is_empty())
+        {
+            return None;
+        }
+        let x = x.map(f64::from);
+        let curves = lanes.chunks_exact(5).chain(edges.chunks_exact(5));
+        for (line, y) in self.lanes.iter_mut().chain(&mut self.roads).zip(curves) {
+            for point in &mut line.raw {
+                let depth = f64::from(point.0[0]);
+                if (x[0]..=x[4]).contains(&depth) {
+                    let i = x[1..4].partition_point(|d| *d < depth);
+                    let fraction = (depth - x[i]) / (x[i + 1] - x[i]);
+                    let lateral =
+                        f64::from(y[i]) + fraction * (f64::from(y[i + 1]) - f64::from(y[i]));
+                    point.0[1] = lateral as f32;
+                }
+            }
+        }
+        self.probabilities = probs.to_vec();
+        self.deviations = vec![stds[0], stds[5]];
+        Some(())
     }
     pub fn probability(&self, index: usize) -> Result<f32, Error> {
         self.probabilities
@@ -112,4 +158,100 @@ pub fn read_points(line: x_y_z_t_data::Reader<'_>) -> Result<Vec<ModelPoint>, Er
     Ok((0..xs.len())
         .map(|i| ModelPoint([xs.get(i), ys.get(i), zs.get(i)]))
         .collect())
+}
+
+pub(super) fn v4_scene(
+    model: model_data_v2::Reader<'_>,
+) -> Option<model_data_v2::parallax_scene::Reader<'_>> {
+    (model.get_parallax_head().ok()?.to_str().ok()? == "V4.0.7")
+        .then(|| model.get_parallax_scene().ok())
+        .flatten()
+}
+
+fn samples<const N: usize>(list: capnp::primitive_list::Reader<'_, f32>) -> Option<[f32; N]> {
+    if list.len() as usize != N {
+        return None;
+    }
+    let mut values = [0.; N];
+    for (value, sample) in values.iter_mut().zip(list.iter()) {
+        if !sample.is_finite() {
+            return None;
+        }
+        *value = sample;
+    }
+    Some(values)
+}
+
+#[test]
+fn parallax_scene_preserves_camera_depth_height_and_outside_samples() {
+    fn camera_line(mut line: x_y_z_t_data::Builder<'_>) {
+        line.set_x(&[0., 1., 2., 9., 10.][..]).unwrap();
+        line.set_y(&[-5.; 5][..]).unwrap();
+        line.set_z(&[1.; 5][..]).unwrap();
+    }
+
+    let mut common = Common::empty(false);
+    for case in [
+        "valid",
+        "other_head",
+        "short",
+        "nan",
+        "unordered",
+        "no_edge",
+    ] {
+        let mut message = capnp::message::Builder::new_default();
+        let mut model = message.init_root::<model_data_v2::Builder>();
+        model.set_parallax_head(if case == "other_head" {
+            "V3.9"
+        } else {
+            "V4.0.7"
+        });
+        let mut lanes = model.reborrow().init_lane_lines(4);
+        for i in 0..4 {
+            camera_line(lanes.reborrow().get(i));
+        }
+        let mut roads = model
+            .reborrow()
+            .init_road_edges(if case == "no_edge" { 1 } else { 2 });
+        for i in 0..roads.len() {
+            camera_line(roads.reborrow().get(i));
+        }
+        model.set_lane_line_probs(&[0.2; 4][..]).unwrap();
+        model.set_road_edge_stds(&[0.3; 2][..]).unwrap();
+        let mut scene = model.reborrow().init_parallax_scene();
+        scene
+            .set_x(&[1., 3., if case == "unordered" { 3. } else { 5. }, 7., 9.][..])
+            .unwrap();
+        let samples: [f32; 30] = std::array::from_fn(|i| i as f32);
+        scene.set_lane_lines_y(&samples[..20]).unwrap();
+        scene.set_road_edges_y(&samples[20..]).unwrap();
+        scene.set_lane_line_probs(&[0.8; 4][..]).unwrap();
+        let mut stds = [0.; 10];
+        stds[5] = 0.75;
+        if case == "nan" {
+            stds[9] = f32::NAN;
+        }
+        scene
+            .set_road_edge_stds(&stds[..if case == "short" { 9 } else { 10 }])
+            .unwrap();
+
+        common.raw(model.into_reader()).unwrap();
+        if case == "valid" {
+            for (index, line) in common.lanes.iter().chain(&common.roads).enumerate() {
+                let start = (index * 5) as f32;
+                assert_eq!(line.raw[0].0, [0., -5., 1.]);
+                assert_eq!(line.raw[1].0, [1., start, 1.]);
+                assert_eq!(line.raw[2].0, [2., start + 0.5, 1.]);
+                assert_eq!(line.raw[3].0, [9., start + 4., 1.]);
+                assert_eq!(line.raw[4].0, [10., -5., 1.]);
+            }
+            assert_eq!(common.probabilities, [0.8; 4]);
+            assert_eq!(common.deviations, [0., 0.75]);
+        } else {
+            assert_eq!(common.lanes[0].raw[2].0, [2., -5., 1.], "{case}");
+            assert_eq!(common.probabilities, [0.2; 4]);
+            assert_eq!(common.deviations, [0.3; 2]);
+            assert_eq!(common.roads[1].raw.is_empty(), case == "no_edge");
+        }
+    }
 }

@@ -515,7 +515,7 @@ def test_lfa_long_release_keeps_parallax_selection(mode):
   assert not helper._lat_enabled and not helper._activate_cruise
 
 
-def test_lfa_auto_mode_arms_and_disarms_without_engagement_or_fixed_deceleration():
+def test_lfa_auto_mode_pauses_and_resumes_without_engagement_or_fixed_deceleration():
   from openpilot.selfdrive.car.parallax_auto import ParallaxAuto
   helper, CS, CC = make_remote_helper(None, enabled=True)
   helper.parallax_auto = ParallaxAuto()

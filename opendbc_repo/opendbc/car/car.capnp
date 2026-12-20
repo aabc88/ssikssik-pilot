@@ -360,7 +360,7 @@ struct CarState {
   stockAmbientDark @171 :Bool;
   stockNaviSamples @172 :List(StockNaviSample); # new samples this cycle, never a maneuver request
   vehicleNaviForkPrepLane @173 :UInt8; # EV4 nearest mainline lane for preparation timing only, 0 unknown
-  parallaxAutoState @174 :UInt8; # 0 other, 1 section request, 2 off, 6 ready
+  parallaxAutoState @174 :UInt8; # 0 idle, 1 section, 2 off, 3 crossing, 4 curve, 5 stopped lead, 6 ready
 
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;
