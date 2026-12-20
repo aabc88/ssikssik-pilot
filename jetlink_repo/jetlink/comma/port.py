@@ -259,7 +259,7 @@ class Port:
     role = power_role()
     data = data_role() if role in ATTACHED else None
     if configured:
-      self.unattached_since = None
+      self.jetson_since = self.unattached_since = None
     if (role, data) != self.roles:
       self.unattached_since = self.jetson_since = None
       if role is not None:
@@ -311,31 +311,51 @@ class Port:
                     gadget.read(CHARGER) or 'unknown')
 
   def _reset_recovery(self) -> None:
+    self.woke_for_jetson = False
+    self.on_wake()
+
+  def on_wake(self) -> None:
+    # Each real wake gets fresh evidence and a bounded recovery budget.
+    # Never release a live hold or rearm the automatic wake here.
     self.jetson_since = None
     self.next_probe = 0.0
     self.unattached_since = None
     self.retried_role = False
     self.retried_udc = False
 
+  def _reversed_jetson(self) -> bool:
+    return (self.roles == ('source', 'dfp') and self.settled and not self.held
+            and not gadget.host_attached() and not chestnut_attached(self.chestnut_ids)
+            and (power_role(), data_role()) == self.roles and _usb_present(JETSON_GADGET))
+
+  def take_jetson_wake(self) -> bool:
+    """Allow one wake per plug if the Jetson booted after we went dormant."""
+    if self.woke_for_jetson or not self._reversed_jetson():
+      return False
+    self.woke_for_jetson = True
+    return True
+
   def recover_jetson(self, parked) -> None:
-    """One late role retry and one device restart per cable, never a host reset."""
+    """One late role retry and one device restart per wake, never a host reset."""
     now = time.monotonic()
     if self.roles == ('source', 'dfp') and self.settled and not self.held and not self.retried_role:
-      if now < self.next_probe:
+      if now < self.next_probe and self.jetson_since is None:
         return
-      self.next_probe = now + RETRY_AFTER
-      if not _usb_present(JETSON_GADGET):
+      if not self._reversed_jetson():
         self.jetson_since = None
+        self.next_probe = now + RETRY_AFTER
         return
       if self.jetson_since is None:
         self.jetson_since = now
         return
-      if now - self.jetson_since < SWAP_AFTER or chestnut_attached(self.chestnut_ids):
+      if now - self.jetson_since < SWAP_AFTER or not parked():
         return
-      if parked() and not gadget.host_attached() and (power_role(), data_role()) == self.roles:
-        self.retried_role = True
-        gadget.log.warning("jetlink: Jetson booted as 0955:7020 after role negotiation, retrying once")
-        self._hold(now - self.roles_since)
+      if not self._reversed_jetson():
+        self.jetson_since = None
+        return
+      self.retried_role = True
+      gadget.log.warning("jetlink: Jetson booted as 0955:7020 after role negotiation, retrying once")
+      self._hold(now - self.roles_since)
       return
 
     # Only after a C-to-C role hold. Leave ordinary USB hosts, unbound

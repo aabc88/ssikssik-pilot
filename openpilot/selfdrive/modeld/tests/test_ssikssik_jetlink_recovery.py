@@ -1,6 +1,6 @@
 """C-to-C boot and camera timing regressions. No device or root access."""
 from threading import Event, Lock
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import pytest
 
@@ -29,6 +29,7 @@ def cable(monkeypatch, tmp_path):
     if not configured:
       controller.recover_jetson(lambda: parked)
 
+  step.controller = controller
   return step
 
 
@@ -37,6 +38,65 @@ def attach(name, vendor, product):
   device.mkdir()
   (device / 'idVendor').write_text(vendor)
   (device / 'idProduct').write_text(product)
+
+
+def test_reversed_jetson_wakes_once_and_retries_with_fresh_evidence(cable):
+  controller = cable.controller
+  cable(0)
+  cable(3)
+  cable(4, 'none', 'none')
+  cable(9, 'none', 'none')
+  cable(10)
+  assert not controller.take_jetson_wake()
+  attach('4-1', '0955', '7020')
+  port.run_script.return_value = False
+  cable(20)
+  cable(24)
+  assert port.run_script.call_args_list.count(call('hold')) == 2
+  assert controller.take_jetson_wake()
+  controller.on_wake()
+  assert not controller.take_jetson_wake()
+  cable(400)
+  cable(402)
+  assert port.run_script.call_args_list.count(call('hold')) == 2
+  cable(404)
+  cable(500)
+  assert port.run_script.call_args_list.count(call('hold')) == 3
+  assert not controller.take_jetson_wake()
+  cable(501, 'none', 'none')
+  cable(503, 'none', 'none')
+  cable(504)
+  cable(507)
+  assert controller.take_jetson_wake()
+
+
+def test_jetson_removed_during_park_check(cable):
+  port.run_script.return_value = False
+  cable(0)
+  cable(3)
+  attach('4-1', '0955', '7020')
+  cable(4)
+  cable(6)
+
+  def park_check():
+    (port.USB_DEVICES / '4-1' / 'idVendor').unlink()
+    return True
+
+  with patch.object(port.time, 'monotonic', return_value=10):
+    cable.controller.recover_jetson(park_check)
+  assert port.run_script.call_args_list.count(call('hold')) == 1
+
+
+def test_wake_excludes_chestnut_and_busy_port(cable, monkeypatch):
+  port.run_script.return_value = False
+  cable(0)
+  cable(3)
+  attach('4-1', '0955', '7020')
+  monkeypatch.setattr(gadget, 'host_attached', lambda: True)
+  assert not cable.controller.take_jetson_wake()
+  monkeypatch.setattr(gadget, 'host_attached', lambda: False)
+  attach('3-1', 'add1', '0001')
+  assert not cable.controller.take_jetson_wake()
 
 
 def test_late_jetson_after_first_hold_expires(cable):

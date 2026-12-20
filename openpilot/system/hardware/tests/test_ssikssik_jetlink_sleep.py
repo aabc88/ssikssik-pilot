@@ -28,6 +28,7 @@ class TestJetlinkSleep(unittest.TestCase):
     usb = self.usb = owner.Owner([], settings=settings, chestnut_ids=config.chestnut_ids)
     self.addCleanup(usb.cable.close)
     usb.port = Mock()
+    usb.port.take_jetson_wake.return_value = False
     usb.lender = Mock(lent=False, listening=True)
     usb.transport = self.transport = Mock(lendable=True)
     usb.configured, usb.built_ios = True, False
@@ -61,6 +62,22 @@ class TestJetlinkSleep(unittest.TestCase):
     self.assertFalse(gadget.dormant())
     usb.open_link.assert_called_once_with()
     usb.spawn_worker.assert_not_called()
+
+  def test_reversed_jetson_wakes_offroad_before_retry(self):
+    usb = self.usb
+    self.params.put_bool("IsOnroad", False)
+    self.clock.return_value += 301
+    usb.step()
+    self.assertTrue(usb.dormant)
+    self.attached.return_value = False
+    usb.step()
+    usb.port.take_jetson_wake.return_value = True
+    usb.step()
+    self.assertFalse(usb.dormant)
+    usb.port.on_wake.assert_called_once_with()
+    usb.port.recover_jetson.assert_not_called()
+    usb.step()
+    usb.port.recover_jetson.assert_called_once()
 
   def test_model_or_provisioning_keeps_usb_alive(self):
     usb = self.usb

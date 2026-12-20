@@ -432,6 +432,7 @@ class Owner:
     if not self.dormant:
       return
     gadget.log.warning("jetlink: presenting the gadget again")
+    self.port.on_wake()
     gadget.set_dormant(False)
     self.dormant = False
     self.idle_since = time.monotonic()
@@ -770,9 +771,14 @@ class Owner:
       return
     self.attached = gadget.host_attached()
     recovery = getattr(getattr(self.settings, 'keys', None), 'usb_recovery', None)
-    if (recovery is not None and not ios and not self.dormant and not self.attached
-        and not self.configured and not self.shutting_down and gadget.pending_shutdown() is None):
-      self.port.recover_jetson(lambda: recovery(self.settings.params))
+    if (recovery is not None and not ios and not self.attached and not self.configured
+        and not self.shutting_down and gadget.pending_shutdown() is None):
+      if not self.dormant:
+        self.port.recover_jetson(lambda: recovery(self.settings.params))
+      elif offroad and not self.lender.lent and recovery(self.settings.params) and self.port.take_jetson_wake():
+        # Present the gadget first. The next awake steps must verify the
+        # Jetson continuously and check park again before requesting a hold.
+        return self.hold(ios)
     self.watch_the_port()
     self.ensure_steered(offroad)
 
