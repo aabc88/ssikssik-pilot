@@ -47,7 +47,10 @@ fn bulk(app: &Application, names: &str) -> Result<Value, Error> {
         .map_or(&Value::Null, |catalog| &catalog.by_name);
     let mut values = Value::Object(Vec::new());
     let names: Vec<_> = names.split(',').filter(|name| !name.is_empty()).collect();
-    for &name in names.iter().filter(|name| **name != "DeviceType") {
+    for &name in names
+        .iter()
+        .filter(|name| **name != "DeviceType" && !crate::params::secret_param(name))
+    {
         let definition = definitions.get(name);
         let default = if definition.has("default") {
             definition.get("default").clone()
@@ -111,6 +114,20 @@ fn set_value(app: &Application, body: &Value) -> Result<(StatusCode, Value), Err
         .params
         .lock()
         .map_err(|_| Error::Source("Params lock poisoned".into()))?;
+    if name.starts_with("AutoOvertake") {
+        let vehicle = crate::settings_brand::Vehicle::read(&params);
+        let disabling = name == "AutoOvertakeEnabled"
+            && !crate::param_coercion::bool_value(body.get("value")).unwrap_or(true);
+        if !vehicle.fingerprint.is_empty() && !vehicle.oem_rear_bsm && !disabling {
+            return Ok((
+                StatusCode::FORBIDDEN,
+                Value::object([
+                    ("ok", Value::Bool(false)),
+                    ("error", Value::text("auto overtake requires OEM rear BSM")),
+                ]),
+            ));
+        }
+    }
     let catalog = app.catalog(&params).ok();
     let definition = catalog
         .as_ref()
@@ -280,5 +297,22 @@ mod tests {
                 "driver monitoring is controlled by the vehicle CANCEL gesture"
             ))
         );
+    }
+
+    #[test]
+    fn secret_params_are_excluded_from_bulk_and_backups() {
+        for name in [
+            "AccessToken",
+            "AssistNowToken",
+            "CarrotExceptionDiscordWebhookUrl",
+            "CarrotParamValueCfId",
+            "CarrotParamValueCfSecret",
+            "GithubSshKeys",
+            "MapboxSecretKey",
+        ] {
+            assert!(crate::params::secret_param(name), "{name}");
+            assert!(crate::params::backup_excluded(name), "{name}");
+        }
+        assert!(!crate::params::secret_param("MapboxPublicKey"));
     }
 }

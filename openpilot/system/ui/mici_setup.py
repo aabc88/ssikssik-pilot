@@ -38,6 +38,27 @@ USER_AGENT = f"AGNOSSetup-{HARDWARE.get_os_version()}"
 
 INSTALLER_DESTINATION_PATH = "/tmp/installer"
 INSTALLER_URL_PATH = "/tmp/installer_url"
+MAX_INSTALLER_BYTES = 256 * 1024 * 1024
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+  def redirect_request(self, req, fp, code, msg, headers, newurl):
+    if urlparse(newurl).scheme.lower() != "https":
+      raise RuntimeError("Refusing non-HTTPS redirect during installer download")
+    return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _normalize_https_url(url: str) -> str:
+  raw = url.strip()
+  if re.match("^([^/.]+)/([^/]+)$", raw):
+    raw = f"https://installer.comma.ai/{raw}"
+  if "://" in raw and not raw.lower().startswith("https://"):
+    raise ValueError("Only https:// URLs are allowed")
+  parsed = urlparse(raw, scheme="https")
+  normalized = urlparse(f"https://{raw}") if not parsed.netloc else parsed
+  if normalized.scheme.lower() != "https" or not normalized.netloc:
+    raise ValueError("Only https:// URLs are allowed")
+  return normalized.geturl()
 
 
 class NetworkConnectivityMonitor:
@@ -511,12 +532,11 @@ class Setup(Widget):
       gui_app.push_widget(keyboard)
 
   def _download(self, url: str):
-    # autocomplete incomplete URLs
-    if re.match("^([^/.]+)/([^/]+)$", url):
-      url = f"https://installer.comma.ai/{url}"
-
-    parsed = urlparse(url, scheme='https')
-    self.download_url = (urlparse(f"https://{url}") if not parsed.netloc else parsed).geturl()
+    try:
+      self.download_url = _normalize_https_url(url)
+    except ValueError as e:
+      self._download_failed_reason = str(e)
+      return
     self.download_progress = 0
     self.download_status = "connecting..."
     self.download_started_at = time.monotonic()
@@ -541,8 +561,11 @@ class Setup(Widget):
                  "X-openpilot-device-type": HARDWARE.get_device_type()}
       req = urllib.request.Request(self.download_url, headers=headers)
 
-      with urllib.request.urlopen(req, timeout=30) as response:
+      opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+      with opener.open(req, timeout=30) as response:
         total_size = int(response.headers.get('content-length', 0))
+        if total_size > MAX_INSTALLER_BYTES:
+          raise RuntimeError("Installer download exceeds maximum size")
         downloaded = 0
         block_size = 8192
         output = os.fdopen(fd, 'wb')
@@ -557,6 +580,8 @@ class Setup(Widget):
               break
 
             downloaded += len(buffer)
+            if downloaded > MAX_INSTALLER_BYTES:
+              raise RuntimeError("Installer download exceeds maximum size")
             f.write(buffer)
 
             self.download_progress, _ = format_download_detail(downloaded, total_size)

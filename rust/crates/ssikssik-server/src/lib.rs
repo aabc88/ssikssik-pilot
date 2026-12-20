@@ -19,6 +19,7 @@ pub mod heartbeat;
 mod history_http;
 pub mod http;
 mod http_background;
+mod http_origin;
 mod http_request;
 mod http_response;
 mod http_route;

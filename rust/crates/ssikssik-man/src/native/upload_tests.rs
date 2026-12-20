@@ -31,6 +31,7 @@ fn configured_webdav_failure_does_not_use_the_api_or_export_credentials() {
         http_port: 0,
         route_port: 0,
         kisa_port: 0,
+        command_bind: Ipv4Addr::LOCALHOST,
         command_port: 0,
         broadcast_port: 0,
         geos_library: None,

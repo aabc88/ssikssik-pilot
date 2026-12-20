@@ -13,7 +13,7 @@ import shutil
 import sqlite3
 import stat
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
@@ -72,6 +72,7 @@ class Config:
   concurrent_global: int = 16
   session_issue_limit: int = 30
   session_issue_window_seconds: int = 10 * 60
+  max_tracked_rate_ips: int = 10_000
   trusted_proxy_networks: tuple[str, ...] = ("127.0.0.0/8", "::1/128", "172.16.0.0/12")
 
   @classmethod
@@ -100,7 +101,7 @@ class UploadService:
     self._active_lock = asyncio.Lock()
     self._active_global = 0
     self._active_by_device: dict[str, int] = defaultdict(int)
-    self._session_issues: dict[str, deque[float]] = defaultdict(deque)
+    self._session_issues: OrderedDict[str, deque[float]] = OrderedDict()
     self._trusted_proxies = tuple(ipaddress.ip_network(value) for value in config.trusted_proxy_networks)
     self._init_db()
     self.clips = ClipService(self, SHARE_TTL)
@@ -277,12 +278,33 @@ class UploadService:
     free = shutil.disk_usage(self.config.storage_root).free
     return free - max(0, expected) >= self.config.min_free_bytes
 
+  def _prune_session_issues(self, now: float) -> None:
+    cutoff = now - self.config.session_issue_window_seconds
+    stale_keys: list[str] = []
+    for ip, bucket in self._session_issues.items():
+      while bucket and bucket[0] < cutoff:
+        bucket.popleft()
+      if not bucket:
+        stale_keys.append(ip)
+    for ip in stale_keys:
+      del self._session_issues[ip]
+    limit = max(1, int(self.config.max_tracked_rate_ips))
+    while len(self._session_issues) >= limit:
+      self._session_issues.popitem(last=False)
+
   def _check_session_rate(self, source_ip: str) -> None:
     now = time.monotonic()
     cutoff = now - self.config.session_issue_window_seconds
-    bucket = self._session_issues[source_ip]
-    while bucket and bucket[0] < cutoff:
-      bucket.popleft()
+    bucket = self._session_issues.get(source_ip)
+    if bucket is None:
+      if len(self._session_issues) >= max(1, int(self.config.max_tracked_rate_ips)):
+        self._prune_session_issues(now)
+      bucket = deque()
+      self._session_issues[source_ip] = bucket
+    else:
+      while bucket and bucket[0] < cutoff:
+        bucket.popleft()
+      self._session_issues.move_to_end(source_ip)
     if len(bucket) >= self.config.session_issue_limit:
       raise web.HTTPTooManyRequests(text="too many session requests")
     bucket.append(now)
@@ -839,6 +861,7 @@ a:hover,a:focus{{background:#305477}}</style>
 
   async def cleanup(self) -> dict[str, int]:
     self.clips.cleanup()
+    self._prune_session_issues(time.monotonic())
     # The DSM root already contains historical FTP uploads and source folders.
     # Never scan or delete that tree. Only discard expired session/quota state.
     now = int(datetime.now(UTC).timestamp())

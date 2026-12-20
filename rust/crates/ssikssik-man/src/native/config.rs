@@ -12,6 +12,7 @@ pub struct Config {
     pub http_port: u16,
     pub route_port: u16,
     pub kisa_port: u16,
+    pub command_bind: Ipv4Addr,
     pub command_port: u16,
     pub broadcast_port: u16,
     pub geos_library: Option<PathBuf>,
@@ -33,6 +34,10 @@ impl Config {
         let carrot_data = std::env::var_os("CARROT_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/data/carrot"));
+        let command_bind = std::env::var("CARROT_COMMAND_BIND")
+            .ok()
+            .and_then(|value| value.trim().parse::<Ipv4Addr>().ok())
+            .unwrap_or(Ipv4Addr::LOCALHOST);
         Ok(Self {
             params_root: std::env::var_os("PARAMS_ROOT").map(PathBuf::from),
             memory_root: PathBuf::from("/dev/shm/params"),
@@ -43,6 +48,7 @@ impl Config {
             http_port: 7713,
             route_port: 7709,
             kisa_port: 12345,
+            command_bind,
             command_port: 7710,
             broadcast_port: 7705,
             geos_library,

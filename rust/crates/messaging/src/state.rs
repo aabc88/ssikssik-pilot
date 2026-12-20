@@ -433,15 +433,29 @@ impl State {
     }
 }
 
+const MAX_EVENT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TRAVERSAL_WORDS: usize = MAX_EVENT_BYTES / 8;
+
 fn read_message(bytes: &[u8]) -> Result<message::Reader<OwnedSegments>, Error> {
+    if bytes.len() > MAX_EVENT_BYTES {
+        return Err(Error::Configuration("cereal event exceeds maximum size"));
+    }
+    let traversal_limit_in_words = (bytes.len() / 8)
+        .saturating_mul(2)
+        .min(MAX_TRAVERSAL_WORDS)
+        .max(1);
     let reader = serialize::read_message(
         Cursor::new(bytes),
         ReaderOptions {
-            traversal_limit_in_words: Some(bytes.len() / 8),
+            traversal_limit_in_words: Some(traversal_limit_in_words),
             nesting_limit: 64,
         },
     )?;
-    // Bound segment allocation by received bytes, then preserve unlimited repeated source reads.
+    // Validate the full pointer graph once against the finite limit, then
+    // preserve repeated reads on long-lived on-demand topics.
+    let _ = reader
+        .get_root::<capnp::any_pointer::Reader<'_>>()?
+        .target_size()?;
     let reader = message::Reader::new(
         reader.into_segments(),
         ReaderOptions {
@@ -500,6 +514,19 @@ mod tests {
         assert_eq!(topic.receive_time, 1.02);
         assert_eq!(state.pending.as_ptr(), storage);
         assert!(state.pending.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_oversized_event_and_allows_repeated_reads_of_valid_event() -> Result<(), Error> {
+        assert!(read_message(&vec![0u8; MAX_EVENT_BYTES + 1]).is_err());
+        let mut state = State::new(&["carState"], Options::default())?;
+        state.update(1.0, &[car(42)])?;
+        for _ in 0..100 {
+            let topic = state.topic("carState")?;
+            assert_eq!(topic.event()?.get_log_mono_time(), 42);
+            let _ = topic.data()?;
+        }
         Ok(())
     }
 }

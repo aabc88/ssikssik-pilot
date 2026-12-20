@@ -30,6 +30,13 @@ async fn dispatch_buffered(
     let path = percent_encoding::percent_decode_str(request.uri().path())
         .decode_utf8_lossy()
         .into_owned();
+    if crate::http_origin::requires_check(request.method(), &path, request.headers()) {
+        if let Err(reason) = crate::http_origin::check(request.headers()) {
+            let payload = Value::object([("ok", Value::Bool(false)), ("error", Value::text(reason))]);
+            return Ok(json_response(StatusCode::FORBIDDEN, payload, head, "")
+                .unwrap_or_else(|_| text(StatusCode::FORBIDDEN, reason, head)));
+        }
+    }
     if matches!(
         path.as_str(),
         "/api/obd/live" | "/api/obd/request" | "/api/obd/clear"

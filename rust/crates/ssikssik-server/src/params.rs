@@ -19,8 +19,27 @@ pub fn internal_session(name: &str) -> bool {
     )
 }
 
+pub fn secret_param(name: &str) -> bool {
+    matches!(
+        name,
+        "AccessToken"
+            | "AssistNowToken"
+            | "CarrotExceptionDiscordWebhookUrl"
+            | "CarrotDiscordWebhookUrl"
+            | "CarrotDiscordWebhookURL"
+            | "DiscordWebhookUrl"
+            | "DiscordWebhookURL"
+            | "CarrotParamValueCfId"
+            | "CarrotParamValueCfSecret"
+            | "GithubSshKeys"
+            | "MapboxSecretKey"
+    )
+}
+
 pub fn backup_excluded(name: &str) -> bool {
-    internal_session(name) || matches!(name, "DriverMonitoringEnabled" | "ModelVSignalDecel")
+    internal_session(name)
+        || secret_param(name)
+        || matches!(name, "DriverMonitoringEnabled" | "ModelVSignalDecel")
 }
 
 pub(crate) const LEGACY_USB: &str = "SsikJetlinkUSB";

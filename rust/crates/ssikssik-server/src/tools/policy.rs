@@ -92,6 +92,168 @@ pub(super) fn needs_repo_lock(action: &Value, body: &Value) -> Result<bool, Erro
     Ok(false)
 }
 
+use std::path::{Component, Path, PathBuf};
+
+const BASE_REPO: &str = "/data/openpilot";
+const ALLOWED_ROOTS: &[&str] = &[
+    "/data/openpilot",
+    "/data/media",
+    "/data/carrot",
+    "/tmp",
+    "/var/log",
+];
+const DENIED_PREFIXES: &[&str] = &[
+    "/data/params",
+    "/persist",
+    "/etc",
+    "/root",
+    "/proc",
+    "/sys",
+    "/dev",
+];
+const DENIED_NAMES: &[&str] = &[
+    ".ssh",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "private_upload.json",
+];
+
+fn normalize_path(raw: &str) -> PathBuf {
+    let input = Path::new(raw);
+    let base = if input.is_absolute() {
+        input.to_path_buf()
+    } else {
+        Path::new(BASE_REPO).join(input)
+    };
+    let mut normalized = PathBuf::new();
+    for component in base.components() {
+        match component {
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::RootDir => normalized.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    normalized
+}
+
+fn path_is_safe(candidate: &Path) -> bool {
+    if DENIED_PREFIXES
+        .iter()
+        .any(|prefix| candidate.starts_with(prefix))
+    {
+        return false;
+    }
+    if candidate.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|name| DENIED_NAMES.contains(&name))
+    }) {
+        return false;
+    }
+    ALLOWED_ROOTS
+        .iter()
+        .any(|root| candidate.starts_with(root))
+}
+
+fn check_read_path(raw: &str) -> bool {
+    if raw.is_empty() || raw.contains('\0') {
+        return false;
+    }
+    let normalized = normalize_path(raw);
+    if !path_is_safe(&normalized) {
+        return false;
+    }
+    if let Ok(resolved) = std::fs::canonicalize(&normalized) {
+        if !path_is_safe(&resolved) {
+            return false;
+        }
+    }
+    true
+}
+
+fn check_git_branch(args: &[String]) -> Option<String> {
+    let mut list_mode = false;
+    let mut expect_value = false;
+    for arg in args {
+        if expect_value {
+            expect_value = false;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "--contains" | "--no-contains" | "--merged" | "--no-merged" | "--points-at"
+        ) {
+            expect_value = true;
+            continue;
+        }
+        if matches!(arg.as_str(), "-l" | "--list") {
+            list_mode = true;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "-a" | "--all"
+                | "-r"
+                | "--remotes"
+                | "-v"
+                | "-vv"
+                | "--verbose"
+                | "--show-current"
+                | "--no-color"
+                | "--color"
+                | "--abbrev"
+                | "--no-abbrev"
+                | "--column"
+                | "--no-column"
+                | "-i"
+                | "--ignore-case"
+        ) || [
+            "--format=",
+            "--sort=",
+            "--contains=",
+            "--no-contains=",
+            "--merged=",
+            "--no-merged=",
+            "--points-at=",
+            "--color=",
+            "--abbrev=",
+        ]
+        .iter()
+        .any(|prefix| arg.starts_with(prefix))
+        {
+            continue;
+        }
+        if arg.starts_with('-') || !list_mode {
+            return Some(arg.clone());
+        }
+    }
+    None
+}
+
+fn check_git_remote(args: &[String]) -> Option<String> {
+    match args {
+        [] => None,
+        [flag] if matches!(flag.as_str(), "-v" | "--verbose") => None,
+        [sub, name] if sub == "get-url" && !name.starts_with('-') => None,
+        [sub, flag, name]
+            if sub == "get-url"
+                && matches!(flag.as_str(), "--push" | "--all")
+                && !name.starts_with('-') =>
+        {
+            None
+        }
+        [sub, name] if sub == "show" && !name.starts_with('-') => None,
+        [sub, flag, name] if sub == "show" && flag == "-n" && !name.starts_with('-') => None,
+        [first, ..] => Some(first.clone()),
+    }
+}
+
 pub(super) fn shell(argv: &[String]) -> Option<Value> {
     let failure = |error: String, code: &str, detail: &str| {
         Value::object([
@@ -110,6 +272,26 @@ pub(super) fn shell(argv: &[String]) -> Option<Value> {
             "CMD_NOT_ALLOWED",
             top,
         ));
+    }
+    if matches!(top.as_str(), "cat" | "ls") {
+        let mut after_sep = false;
+        for arg in &argv[1..] {
+            if !after_sep && arg == "--" {
+                after_sep = true;
+                continue;
+            }
+            if !after_sep && arg.starts_with('-') {
+                continue;
+            }
+            if !check_read_path(arg) {
+                return Some(failure(
+                    format!("path not allowed: {arg}"),
+                    "PATH_NOT_ALLOWED",
+                    arg,
+                ));
+            }
+        }
+        return None;
     }
     if top != "git" {
         return None;
@@ -139,5 +321,134 @@ pub(super) fn shell(argv: &[String]) -> Option<Value> {
             subcommand,
         ));
     }
+    let rest = &argv[2..];
+    let mut after_sep = false;
+    for arg in rest {
+        if !after_sep && arg == "--" {
+            after_sep = true;
+            continue;
+        }
+        if after_sep {
+            if (arg.starts_with('/') || arg.contains("..")) && !check_read_path(arg) {
+                return Some(failure(
+                    format!("path not allowed: {arg}"),
+                    "PATH_NOT_ALLOWED",
+                    arg,
+                ));
+            }
+            continue;
+        }
+        let blocked_flag = matches!(
+            arg.as_str(),
+            "--output"
+                | "-o"
+                | "--ext-diff"
+                | "--textconv"
+                | "--open-files-in-pager"
+                | "--exec"
+                | "--no-index"
+                | "--upload-pack"
+                | "--receive-pack"
+                | "--git-dir"
+                | "--work-tree"
+                | "--config-env"
+        ) || (arg.starts_with("-o") && !arg.starts_with("--"))
+            || [
+                "--output=",
+                "--open-files-in-pager=",
+                "--exec=",
+                "--upload-pack=",
+                "--receive-pack=",
+                "--git-dir=",
+                "--work-tree=",
+                "--config-env=",
+            ]
+            .iter()
+            .any(|prefix| arg.starts_with(prefix));
+        if blocked_flag {
+            return Some(failure(
+                format!("git option not allowed: {arg}"),
+                "GIT_OPTION_NOT_ALLOWED",
+                arg,
+            ));
+        }
+    }
+    match subcommand.as_str() {
+        "branch" => {
+            if let Some(arg) = check_git_branch(rest) {
+                return Some(failure(
+                    format!("git branch argument not allowed: {arg}"),
+                    "GIT_OPTION_NOT_ALLOWED",
+                    &arg,
+                ));
+            }
+        }
+        "remote" => {
+            if let Some(arg) = check_git_remote(rest) {
+                return Some(failure(
+                    format!("git remote argument not allowed: {arg}"),
+                    "GIT_OPTION_NOT_ALLOWED",
+                    &arg,
+                ));
+            }
+        }
+        _ => {}
+    }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn blocks_git_write_output_and_sensitive_path_bypasses() {
+        for bad in [
+            &["git", "diff", "--output=/tmp/pwn"][..],
+            &["git", "diff", "--output", "/tmp/pwn"],
+            &["git", "log", "--output=/tmp/pwn"],
+            &["git", "show", "-o/tmp/pwn"],
+            &["git", "diff", "--no-index", "/dev/null", "/etc/shadow"],
+            &["git", "diff", "--ext-diff"],
+            &["git", "branch", "-D", "main"],
+            &["git", "branch", "-M", "a", "b"],
+            &["git", "branch", "new-branch"],
+            &["git", "remote", "set-url", "origin", "https://evil.example"],
+            &["git", "remote", "add", "evil", "https://evil.example"],
+            &["git", "remote", "remove", "origin"],
+            &["git", "remote", "rename", "origin", "old"],
+            &["cat", "/etc/shadow"],
+            &["cat", "/root/.ssh/id_rsa"],
+            &["cat", "/proc/self/environ"],
+            &["cat", "/data/params/d/MapboxSecretKey"],
+            &["cat", "../../etc/shadow"],
+            &["ls", "/root/.ssh"],
+            &["git", "log", "--", "../../etc/shadow"],
+        ] {
+            assert!(shell(&argv(bad)).is_some(), "expected block: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn allows_legitimate_read_only_commands() {
+        for ok in [
+            &["git", "status"][..],
+            &["git", "log", "--oneline", "-n", "5"],
+            &["git", "diff", "HEAD~1", "--", "openpilot/common/version.h"],
+            &["git", "branch", "-a"],
+            &["git", "branch", "--show-current"],
+            &["git", "branch", "--list", "release/*"],
+            &["git", "remote", "-v"],
+            &["git", "remote", "get-url", "origin"],
+            &["cat", "README.md"],
+            &["ls", "-la", "/data/media"],
+            &["uptime"],
+        ] {
+            assert!(shell(&argv(ok)).is_none(), "expected allow: {ok:?}");
+        }
+    }
 }

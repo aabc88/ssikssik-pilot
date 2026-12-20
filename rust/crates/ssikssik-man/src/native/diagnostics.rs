@@ -8,7 +8,7 @@ use crate::Error;
 use openpilot_messaging::{runtime::SubMaster, state::Options};
 use openpilot_params::Params;
 use std::{
-    process::Command,
+    net::Ipv4Addr,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -61,17 +61,28 @@ pub fn start(config: Config, stop: Arc<AtomicBool>, network: Arc<AtomicBool>) ->
 #[path = "diagnostic_state.rs"]
 mod state;
 use state::{idle, Policy, State};
-fn setup_socket(context: &zmq::Context, config: &Config) -> Result<zmq::Socket, Error> {
-    let socket = context.socket(zmq::REP)?;
-    socket.bind(&format!(
+fn command_endpoint(bind: Ipv4Addr, port: u16) -> String {
+    format!(
         "tcp://{}:{}",
-        if config.bind.is_unspecified() {
+        if bind.is_unspecified() {
             "*".into()
         } else {
-            config.bind.to_string()
+            bind.to_string()
         },
-        config.command_port
-    ))?;
+        port
+    )
+}
+fn disabled_echo_response(command: &str) -> serde_json::Value {
+    serde_json::json!({
+        "echo_cmd": command,
+        "exitStatus": -1,
+        "result": "",
+        "error": "echo_cmd is disabled",
+    })
+}
+fn setup_socket(context: &zmq::Context, config: &Config) -> Result<zmq::Socket, Error> {
+    let socket = context.socket(zmq::REP)?;
+    socket.bind(&command_endpoint(config.command_bind, config.command_port))?;
     Ok(socket)
 }
 fn run(
@@ -151,23 +162,10 @@ fn run(
                         let command = command
                             .to_utf8()
                             .ok_or(Error::Contract("echo command type"))?;
-                        let result = Command::new("sh").args(["-c", &command]).output()?;
-                        let decode = |bytes: &[u8]| {
-                            charset_norm::codecs::decode(
-                                bytes,
-                                "euc-kr",
-                                charset_norm::codecs::Errors::Ignore,
-                            )
-                            .map_err(|_| Error::Contract("echo decoding"))
-                        };
-                        let (stdout, stderr) = match (
-                            std::str::from_utf8(&result.stdout),
-                            std::str::from_utf8(&result.stderr),
-                        ) {
-                            (Ok(out), Ok(err)) => (out.into(), err.into()),
-                            _ => (decode(&result.stdout)?, decode(&result.stderr)?),
-                        };
-                        socket.send(serde_json::json!({"echo_cmd":command,"exitStatus":result.status.code().unwrap_or(-1),"result":stdout,"error":stderr}).to_string().as_bytes(),0)?;
+                        socket.send(
+                            disabled_echo_response(&command).to_string().as_bytes(),
+                            0,
+                        )?;
                     } else if value.get("tmux_send").is_some() {
                         let captured = upload.capture();
                         let web = if captured {
@@ -198,4 +196,20 @@ fn run(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_socket_binds_loopback_by_default_and_disables_echo_cmd() {
+        assert_eq!(command_endpoint(Ipv4Addr::LOCALHOST, 7710), "tcp://127.0.0.1:7710");
+        assert_eq!(command_endpoint(Ipv4Addr::UNSPECIFIED, 7710), "tcp://*:7710");
+        let response = disabled_echo_response("id");
+        assert_eq!(response["echo_cmd"], "id");
+        assert_eq!(response["exitStatus"], -1);
+        assert_eq!(response["result"], "");
+        assert_eq!(response["error"], "echo_cmd is disabled");
+    }
 }

@@ -30,6 +30,8 @@ CHUNK_DOWNLOAD_TIMEOUT = 60
 CHUNK_DOWNLOAD_RETRIES = 3
 
 CAIBX_DOWNLOAD_TIMEOUT = 120
+MAX_CHUNK_BYTES = 128 * 1024 * 1024
+MAX_COMPRESSED_CHUNK_BYTES = 128 * 1024 * 1024
 
 Chunk = namedtuple('Chunk', ['sha', 'offset', 'length'])
 ChunkDict = dict[bytes, Chunk]
@@ -72,24 +74,44 @@ class RemoteChunkReader(ChunkReader):
     sha_hex = chunk.sha.hex()
     url = os.path.join(self.url, sha_hex[:4], sha_hex + ".cacnk")
 
+    if chunk.length <= 0 or chunk.length > MAX_CHUNK_BYTES:
+      raise ValueError(f"invalid chunk length: {chunk.length}")
+
     if os.path.isfile(url):
+      if os.path.getsize(url) > MAX_COMPRESSED_CHUNK_BYTES:
+        raise ValueError("compressed chunk exceeds maximum size")
       with open(url, 'rb') as f:
-        contents = f.read()
+        contents = f.read(MAX_COMPRESSED_CHUNK_BYTES + 1)
     else:
       for i in range(CHUNK_DOWNLOAD_RETRIES):
         try:
-          resp = self.session.get(url, timeout=CHUNK_DOWNLOAD_TIMEOUT)
+          with self.session.get(url, timeout=CHUNK_DOWNLOAD_TIMEOUT, stream=True) as resp:
+            resp.raise_for_status()
+            buf = bytearray()
+            for part in resp.iter_content(chunk_size=64 * 1024):
+              if not part:
+                continue
+              if len(buf) + len(part) > MAX_COMPRESSED_CHUNK_BYTES:
+                raise ValueError("compressed chunk exceeds maximum size")
+              buf.extend(part)
+            contents = bytes(buf)
           break
+        except ValueError:
+          raise
         except Exception:
           if i == CHUNK_DOWNLOAD_RETRIES - 1:
             raise
           time.sleep(CHUNK_DOWNLOAD_TIMEOUT)
 
-      resp.raise_for_status()
-      contents = resp.content
+    if len(contents) > MAX_COMPRESSED_CHUNK_BYTES:
+      raise ValueError("compressed chunk exceeds maximum size")
 
     decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
-    return decompressor.decompress(contents)
+    limit = chunk.length
+    data = decompressor.decompress(contents, max_length=limit + 1)
+    if len(data) > limit or not decompressor.eof:
+      raise ValueError("decompressed chunk exceeds expected length")
+    return data
 
 
 class DirectoryTarChunkReader(BinaryChunkReader):
@@ -142,7 +164,7 @@ def parse_caibx(caibx_path: str) -> list[Chunk]:
     sha = caibx.read(32)
     length = new_offset - offset
 
-    assert length <= max_size
+    assert 0 <= length <= max_size
 
     # Last chunk can be smaller
     if i < num_chunks - 1:

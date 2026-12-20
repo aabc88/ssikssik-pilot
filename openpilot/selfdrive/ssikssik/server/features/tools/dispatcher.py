@@ -365,15 +365,25 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
 
     if action == "git_sync":
       jobs.progress(job, message="delete local branches", current=1, total=2)
-      rc1 = await jobs.stream_exec(
-        job,
-        ["bash", "-lc", "git branch | grep -v '^\\*' | xargs -r git branch -D"],
-        cwd=repo_dir,
-        timeout=120,
-      )
-      if rc1 != 0:
-        jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc1))
-        return
+      rc_cur, current_out = await jobs.capture_exec(["git", "branch", "--show-current"], cwd=repo_dir, timeout=15)
+      current_branch = (current_out or "").strip() if rc_cur == 0 else ""
+      if not current_branch:
+        jobs.append(job, "detached HEAD: skipping local branch deletion\n")
+      else:
+        rc_refs, refs_out = await jobs.capture_exec(
+          ["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"],
+          cwd=repo_dir,
+          timeout=30,
+        )
+        if rc_refs != 0:
+          jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_refs))
+          return
+        stale_branches = [b.strip() for b in (refs_out or "").splitlines() if b.strip() and b.strip() != current_branch]
+        for branch_name in stale_branches:
+          rc1 = await jobs.stream_exec(job, ["git", "branch", "-D", "--", branch_name], cwd=repo_dir, timeout=120)
+          if rc1 != 0:
+            jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc1))
+            return
 
       jobs.progress(job, message="fetch --all --prune", current=2, total=2)
       rc2 = await _stream_git_steps(job, repo_dir, fetch_all_commands(repo_dir, ["git", "fetch", "--all", "--prune"]), timeout=180)
@@ -907,11 +917,24 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       return web.json_response(payload)
 
     if action == "git_sync":
-      rc1, out1 = run(["bash", "-lc", "git branch | grep -v '^\\*' | xargs -r git branch -D"], cwd=REPO_DIR)
-      if rc1 != 0:
-        return web.json_response({"ok": False, "rc": rc1, "out": out1})
+      rc_cur, current_out = run(["git", "branch", "--show-current"], cwd=REPO_DIR)
+      current_branch = (current_out or "").strip() if rc_cur == 0 else ""
+      out_parts: List[str] = []
+      if not current_branch:
+        out_parts.append("detached HEAD: skipping local branch deletion")
+      else:
+        rc_refs, refs_out = run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/"], cwd=REPO_DIR)
+        if rc_refs != 0:
+          return web.json_response({"ok": False, "rc": rc_refs, "out": refs_out})
+        for branch_name in [b.strip() for b in (refs_out or "").splitlines() if b.strip() and b.strip() != current_branch]:
+          rc1, out1 = run(["git", "branch", "-D", "--", branch_name], cwd=REPO_DIR)
+          if out1:
+            out_parts.append(out1)
+          if rc1 != 0:
+            return web.json_response({"ok": False, "rc": rc1, "out": "\n".join(out_parts)})
 
       rc2, out2 = await transfer_thread(_run_git_steps, REPO_DIR, fetch_all_commands(REPO_DIR, ["git", "fetch", "--all", "--prune"]))
+      out1 = "\n".join(out_parts)
       out = (out1 + "\n\n" + out2).strip()
       return web.json_response({"ok": rc2 == 0, "rc": rc2, "out": out, "summary_key": "git_result_sync_done", "empty_output": not out})
 
