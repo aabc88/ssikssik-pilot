@@ -17,6 +17,8 @@ from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.egpu_worker_progress import worker_snapshot
 from openpilot.selfdrive.modeld.egpu_output_recovery import MAX_HOLD_SECONDS
 
+FIRST_RUN_TIMEOUT = 20.0
+FIRST_WARP_TIMEOUT = 5.0
 INFERENCE_TIMEOUT = .15  # three 20 Hz periods; first-use initialization has its own budget
 
 _retiring_workers = []
@@ -78,7 +80,10 @@ class PrecompiledModelState:
   def _receive(self, timeout: float) -> bytes:
     with selectors.DefaultSelector() as selector:
       selector.register(self.process.stdout, selectors.EVENT_READ)
-      deadline, ready, value = time.monotonic() + timeout, False, b''
+      start = time.monotonic()
+      deadline, ready, value = start + timeout, False, b''
+      check_warp = start + FIRST_WARP_TIMEOUT if timeout == FIRST_RUN_TIMEOUT and self.first_run else None
+      stalled = None
       while not ready and time.monotonic() < deadline:
         if self.recovery_cancel is not None and self.recovery_cancel.is_set():
           raise InterruptedError('eGPU recovery cancelled')
@@ -90,9 +95,18 @@ class PrecompiledModelState:
           if len(value) > 128 * 1024:
             raise RuntimeError('oversized eGPU worker response')
           ready = value.endswith(b'\n')
+        elif check_warp is not None and time.monotonic() >= check_warp:
+          # Only shorten a confirmed first warp stall. Cold linking, missing
+          # progress and later frames retain their original deadlines.
+          check_warp = time.monotonic() + .25
+          progress = worker_snapshot(Path(self.file.name + '.progress'), self.process.pid)
+          if (progress.get('frame') == 1 and progress.get('stage') == 'warp' and
+              progress.get('stage_age_ms', 0) >= FIRST_WARP_TIMEOUT * 1000):
+            stalled = progress
+            break
       if not ready:
         error = TimeoutError('precompiled eGPU worker timed out')
-        error.worker_diagnostics = worker_snapshot(Path(self.file.name + '.progress'), self.process.pid)
+        error.worker_diagnostics = stalled or worker_snapshot(Path(self.file.name + '.progress'), self.process.pid)
         raise error
     if not value:
       raise RuntimeError(f'precompiled eGPU worker exited ({self.process.poll()})')
@@ -125,7 +139,7 @@ class PrecompiledModelState:
     self.views['big_tfm'][:] = transforms['big_img']
     try:
       self.process.stdin.write(b'r')
-      response = self._receive(20 if self.first_run else INFERENCE_TIMEOUT)
+      response = self._receive(FIRST_RUN_TIMEOUT if self.first_run else INFERENCE_TIMEOUT)
       if (response == b'0\n' and not self.first_run and not self.held_output and self.last_good_time is not None
           and 0 <= time.monotonic() - self.last_good_time <= MAX_HOLD_SECONDS):
         # Worker restored recurrent history. Preserve the matching pulse history

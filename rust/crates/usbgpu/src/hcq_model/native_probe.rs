@@ -1,6 +1,6 @@
 //! Structural dispatch only. No kernels run and all USB reads return zero.
 use super::*;
-struct Mock(u64, usize);
+struct Mock(u64, usize, Option<[u8; 16]>);
 impl Host for Mock {
     fn poll(&mut self) -> Result<(), Error> {
         Ok(())
@@ -47,12 +47,25 @@ impl Device for Mock {
     }
     fn write(&mut self, b: Allocation, offset: u64, data: &[u8]) -> Result<(), Error> {
         assert!(offset + data.len() as u64 <= b.bytes);
+        if let (1, Some(timeline)) = (b.key, &mut self.2) {
+            let start = offset as usize;
+            timeline[start..start + data.len()].copy_from_slice(data);
+        }
         Ok(())
     }
     fn read(&mut self, _: Allocation, _: &mut [u8]) -> Result<(), Error> {
         unreachable!()
     }
     fn synchronize(&mut self) -> Result<(), Error> {
+        if let Some(bytes) = self.2 {
+            let completed = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+            let submitted = u64::from_le_bytes(bytes[8..].try_into().unwrap());
+            if completed < submitted {
+                return Err(Error::Contract(
+                    "waiting for a previous worker's submission",
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -92,7 +105,7 @@ fn native_dispatch_without_python() {
             Some(b.manifest_sha256()),
         )
         .unwrap();
-        let mut model = Model::load(&a.descriptor, &path, Mock(0, 0)).unwrap();
+        let mut model = Model::load(&a.descriptor, &path, Mock(0, 0, None)).unwrap();
         model.run().unwrap();
         model.run().unwrap();
         assert!(model.device.1 > 0);
@@ -103,4 +116,32 @@ fn native_dispatch_without_python() {
             a.info.output_count * 4
         );
     }
+}
+
+#[test]
+fn first_warp_ignores_stale_vram_only_at_allocation() {
+    use sha2::{Digest, Sha256};
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), b"x").unwrap();
+    let descriptor = serde_json::json!({
+        "version":2, "model_sha256":format!("{:x}", Sha256::digest(b"x")), "model_bytes":1,
+        "kernel_count":1, "arguments":[], "argument_values":[], "parameters":[], "patches":[],
+        "dispatcher":[{"op":{"kind":"noop"}, "src":[]}],
+        "buffers":[{"kind":"placeholder","tag":"timeline","device":"AMD","elements":2,
+                    "bytes":16,"host":false,"cpu_access":true,"uncached":false}],
+        "bindings":[{"name":"new_img","shape":[1],"bytes":1,"dtype":"uint8","output":false}]
+    });
+    let mut stale = [0; 16];
+    stale[..8].copy_from_slice(&41u64.to_le_bytes());
+    stale[8..].copy_from_slice(&42u64.to_le_bytes());
+    let mut model = Model::load(
+        &serde_json::to_vec(&descriptor).unwrap(),
+        file.path(),
+        Mock(0, 0, Some(stale)),
+    )
+    .unwrap();
+    model.prepare_input("new_img", |_, _| Ok(())).unwrap();
+    assert_eq!(model.device.2, Some([0; 16]));
+    model.device.2 = Some(stale);
+    assert!(model.prepare_input("new_img", |_, _| Ok(())).is_err());
 }

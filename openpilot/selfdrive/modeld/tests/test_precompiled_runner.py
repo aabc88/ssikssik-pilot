@@ -331,3 +331,44 @@ def test_hold_protocol_keeps_old_timestamp_and_desire_without_parsing(monkeypatc
       assert model.views['desire'][1] == 1  # replay the rolled-back pulse once
   finally:
     model.process = None
+
+
+@pytest.mark.parametrize('stage,frame,delay,expected', [
+  ('warp', 1, 0., 5.), ('warp', 1, 3., 8.), ('warp', 2, 0., 20.), ('model_call', 1, 0., 20.), (None, 1, 0., 20.),
+])
+def test_first_frame_timeout_requires_confirmed_warp_stall(tmp_path, monkeypatch, stage, frame, delay, expected):
+  from openpilot.selfdrive.modeld.egpu_worker_progress import WorkerProgress
+  clock = [0.]
+  monkeypatch.setattr(runner.time, 'monotonic', lambda: clock[0])
+  model = object.__new__(runner.PrecompiledModelState)
+  model.file = SimpleNamespace(name=str(tmp_path / 'shared'))
+  model.process = SimpleNamespace(stdout=io.BytesIO(), pid=987654321)
+  model.recovery_cancel = None
+  model.first_run = True
+  def mark_stage():
+    progress = WorkerProgress(Path(model.file.name + '.progress'))
+    progress.frame = frame
+    progress.mark(stage)
+    progress.close()
+
+  class Selector:
+    def __enter__(self):
+      return self
+    def __exit__(self, *args):
+      pass
+    def register(self, *args):
+      pass
+    def select(self, timeout):
+      if stage and clock[0] <= delay < clock[0] + timeout:
+        mark_stage()
+      clock[0] += timeout
+      return []
+
+  monkeypatch.setattr(runner.selectors, 'DefaultSelector', Selector)
+  try:
+    with pytest.raises(TimeoutError, match='precompiled eGPU worker timed out') as exc:
+      model._receive(20)
+    assert exc.value.worker_diagnostics.get('stage') == stage
+    assert expected <= clock[0] < expected + .3
+  finally:
+    model.process = None

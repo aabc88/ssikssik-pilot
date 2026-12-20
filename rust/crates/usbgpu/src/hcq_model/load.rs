@@ -99,7 +99,18 @@ impl<D: Device> Model<D> {
                     bytes: request.bytes,
                 }
             } else {
-                Bound::Device(device.allocate(request)?)
+                // tinygrad creates the HCQ timeline with initial_value=bytes(16).
+                // USB runs without GMMU: reused VRAM can contain a submission
+                // from a dead worker. No queue can complete it at first warp.
+                let timeline = request.tag == Some("timeline");
+                if timeline && (request.bytes != 16 || request.elements != 2) {
+                    return Err(Error::Contract("invalid HCQ timeline layout"));
+                }
+                let allocation = device.allocate(request)?;
+                if timeline {
+                    device.write(allocation, 0, &[0; 16])?;
+                }
+                Bound::Device(allocation)
             };
             if let Some(blob) = initial {
                 storage::load_blob(&mut file, blob, |offset, data| {
