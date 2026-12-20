@@ -8,6 +8,7 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.params import Params
 from openpilot.common.tbt_signal import lane_request, bluetooth_lane_direction
+from openpilot.selfdrive.car.driver_crossing import split_driver_lamps
 from openpilot.selfdrive.carrot.carrot_man_input import curve_speed_kph
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader, RUNTIME, read_json
 from openpilot.selfdrive.carrot.bluetooth.physical import HOLD_PATH
@@ -182,6 +183,7 @@ class DesireHelper:
     # blinker/ATC state (원본 변수들 유지)
     self.blinker_ignore = False
     self.driver_blinker_state = BLINKER_NONE
+    self.crossing_lamp = BLINKER_NONE
     self.carrot_blinker_state = BLINKER_NONE
     self.carrot_lane_change_count = 0
     self.carrot_cmd_index_last = 0
@@ -439,7 +441,7 @@ class DesireHelper:
 
   def _update_driver_blinker(self, carstate, *, valid=True, allow_tbt_lane=True):
     self.tbt_lane_input = False
-    lamps = carstate.leftBlinker * 1 + carstate.rightBlinker * 2
+    lamps, self.crossing_lamp = split_driver_lamps(carstate)
     st = self.boundary_indicator.filter_lamp(lamps)
     if self.tesla_auto_signals or self.kick_supported and self.boundary_indicator.blocked:
       driver_lamps = lamps if self.kick_supported else st
@@ -2003,19 +2005,22 @@ class DesireHelper:
     self._update_centerline_return_guard(carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
                                          carrotMan, driver_enabled, stalk_press, remote)
     pre_lane_direction = self._atc_pre_lane_direction(carstate, carrotMan, lateral_active, pre_lane_enabled, highway_distance)
+    # A steering-only flash still occupies the lamps for pre-positioning and
+    # opposing ATC requests. It must never confirm a maneuver as a driver input.
+    lamp_busy_for_atc = driver_enabled or bool(self.crossing_lamp)
     city_direction = self._city_pre_lane_direction(
       carstate, carrotMan, radarState, pre_lane_enabled and atc_valid and lateral_active and
-      not below_lane_change_speed and not trailer_maneuver_blocked and not driver_enabled, max_distance=city_distance)
+      not below_lane_change_speed and not trailer_maneuver_blocked and not lamp_busy_for_atc, max_distance=city_distance)
     if city_direction != BLINKER_NONE:
       pre_lane_direction = city_direction
     earlier_exit = self._earlier_exit(carstate, carrotMan)
-    if earlier_exit or not atc_valid or trailer_maneuver_blocked or driver_enabled:
+    if earlier_exit or not atc_valid or trailer_maneuver_blocked or lamp_busy_for_atc:
       pre_lane_direction = BLINKER_NONE
     now = time.monotonic()
     for direction, side_state in ((BLINKER_LEFT, self.left), (BLINKER_RIGHT, self.right)):
       if side_state.lane_line_info_mod == 1:
         self.atc_solid_time[direction] = now
-    atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote, pre_lane_direction)
+    atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st or self.crossing_lamp, remote, pre_lane_direction)
     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.
     confirmed_driver = bool(lever or physical_stalk_press or
                             (getattr(carstate, "turnSignalDriverValid", False) and

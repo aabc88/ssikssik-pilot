@@ -1,0 +1,54 @@
+--- a/KO-직접-조향-시-차선-접근-깜빡이.md
++++ b/KO-직접-조향-시-차선-접근-깜빡이.md
+@@ -28,3 +28,15 @@
+ <!-- CARROT:MANUAL:BEGIN CanfdDriverCrossingSignal -->
+ <!-- CARROT:REVIEW reviewed-for="" -->
++
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### 동작
++
++켜면 운전자의 조향 방향과 차선까지의 거리 변화를 함께 확인해 해당 방향으로 신호를 보냅니다. 끄면 이 자동 점등만 중단됩니다. 실제 레버와 ATC는 기존 조건을 따릅니다.
++<!-- CARROT:SECTION:END BEHAVIOR -->
++
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### 사용
++
++지원되는 현대·기아 CAN-FD 차량에서 Panda/SPAS 깜박이 출력을 켠 뒤 정차 중에 설정하세요. 자동 점등과 잔여 점멸은 차선변경 요청에서 제외됩니다. 차선을 옮기기 전에는 직접 방향지시등을 켜고 주변을 확인하세요.
++<!-- CARROT:SECTION:END USAGE -->
+ <!-- CARROT:MANUAL:END CanfdDriverCrossingSignal -->
+--- a/EN-Lane-approach-signal-when-steering-manually.md
++++ b/EN-Lane-approach-signal-when-steering-manually.md
+@@ -28,3 +28,15 @@
+ <!-- CARROT:MANUAL:BEGIN CanfdDriverCrossingSignal -->
+ <!-- CARROT:REVIEW reviewed-for="" -->
++
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### Behavior
++
++When enabled, steering torque and changes in lane-line distance determine which side to signal. Disabling stops only this indication. The physical lever and ATC retain their existing conditions.
++<!-- CARROT:SECTION:END BEHAVIOR -->
++
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### Usage
++
++On supported Hyundai and Kia CAN-FD vehicles, enable Panda/SPAS Indicator Output and adjust this option while parked. The automatic signal and its remaining flashes cannot request a lane change. Use the lever and check your surroundings before changing lanes.
++<!-- CARROT:SECTION:END USAGE -->
+ <!-- CARROT:MANUAL:END CanfdDriverCrossingSignal -->
+--- a/ZH-手动转向接近车道线时自动打灯.md
++++ b/ZH-手动转向接近车道线时自动打灯.md
+@@ -28,3 +28,15 @@
+ <!-- CARROT:MANUAL:BEGIN CanfdDriverCrossingSignal -->
+ <!-- CARROT:REVIEW reviewed-for="" -->
++
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### 行为
++
++开启后，根据驾驶员施加的转向力矩和与车道线的距离变化判断打灯方向。关闭后只停用此自动打灯功能，实际拨杆操作和 ATC 仍按原有条件执行。
++<!-- CARROT:SECTION:END BEHAVIOR -->
++
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### 使用
++
++支持的现代和起亚 CAN-FD 车辆需先开启 Panda/SPAS 转向灯输出。请在停车时调整本项。自动点亮和后续闪烁都不会发起变道请求。变道前请主动拨动转向灯拨杆并观察周围情况。
++<!-- CARROT:SECTION:END USAGE -->
+ <!-- CARROT:MANUAL:END CanfdDriverCrossingSignal -->

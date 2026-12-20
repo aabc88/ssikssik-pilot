@@ -32,6 +32,7 @@ from openpilot.selfdrive.car.tesla_lane_signals import TeslaLaneSignals
 from openpilot.selfdrive.car.aprk_diag import AprkDiag, RESERVED as APRK_DIAG_RESERVED
 from openpilot.system.hardware import HARDWARE
 from openpilot.selfdrive.car.hyundai_kick import KickOutput
+from openpilot.selfdrive.car.driver_crossing import DriverCrossingLamp
 from openpilot.selfdrive.carrot.bluetooth.model import CommandReader
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate
 from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
@@ -153,6 +154,7 @@ class Car:
     stock_signal = native_indicator(self.CP)
     self.native_voice_indicator = NativeVoiceIndicator(stock_signal) if stock_signal else None
     self.kick_output = KickOutput(self.CP, self.params, event=cloudlog.event)
+    self.crossing_lamp = DriverCrossingLamp() if hasattr(self.CI.CC, "driver_crossing_pulse") else None
     # Bluetooth remote blinkerLeft/Right: Hyundai blinks it natively (carcontroller Kick path, any gear). The Jetson
     # USB2CAN path (tools/jetlink/blink_source.py) reads the same journal on its own; readers do not consume events.
     self.remote_blinker = CommandReader('blinker') if hasattr(self.CI.CC, 'remote_blinker') else None
@@ -281,6 +283,8 @@ class Car:
 
     self.sm.update(0)
     sm_done_ns = time.monotonic_ns()
+    if self.crossing_lamp is not None:
+      self.crossing_lamp.observe(CS, sm_done_ns)
     if self.CP.carFingerprint == "KIA_EV4":
       stamp, request = getattr(self, "_city_signal_sent", (0, 0))
       if CS.canValid and 0 <= sm_done_ns - stamp < 150_000_000 and request == getattr(self.CI.CC, "city_request", 0):
@@ -511,6 +515,8 @@ class Car:
       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid))
       sendcan_done_ns = time.monotonic_ns()
       self.apply_timing.mark('apply_sendcan')
+      if self.crossing_lamp is not None:
+        self.crossing_lamp.sent(CS, self.CI.CC, can_sends, sendcan_done_ns)
       request = getattr(self.CI.CC, "city_request", 0)
       if request and CS.canValid and CC.latActive:
         # Match the final SPAS2 packet after all output filters. The lamp must still be observed independently.

@@ -359,6 +359,8 @@ class CarController(CarControllerBase):
     self.soft_hold_mode = 2
     self.depart_jerk = False
     self.blinker_control = False
+    self.driver_crossing_signal = False
+    self.driver_crossing_pulse = False
     self.city_request = self.city_last_request = 0
     self.blinker_kick_mode = 1  # CanfdBlinkerKickMode: 0 only after an ack, 1 panda piggyback, 2 direct 25 Hz, 3 direct 100 Hz
     self.spas2_only = 0  # CanfdBlinkerSpas2Only: 0 SPAS1+SPAS2, 1 ECU left on + SPAS2 only, 2 ECU silenced + SPAS2 only, 3/4 = 1 in bursts
@@ -563,8 +565,8 @@ class CarController(CarControllerBase):
   def kick_pulse(self, CS):
     """CanfdBlinkerKick trigger, any CAN: starts a pulse (BLINKER_PULSE_FRAMES at least) toward blinker_side (3 left, 4 right) with
     the lamp off, in D, outside a tunnel / roundabout. True while a pulse runs.
-    - the driver crossing a lane line (lane_crossing), not across a yellow line and not during a model lane change:
-      nothing owns that lamp, so it must not light up a change DesireHelper is running.
+    - the driver crossing a lane line (lane_crossing), not across a yellow line or during a model lane change.
+      CAN-FD is opt-in. card identifies its actual SPAS output as indication only, including the lamp tail.
     - CanfdBlinkerKickModelMode (not 1): modelV2 laneChangeState rising to laneChangeStarting (remote, app, voice, navigation), only
       when that side's indicatorIsolationMask bit rides in the same modelV2: DesireHelper owned the lamp on that frame, so
       the kicked lamp cannot read back as the driver's blinker (EV4 10-26: a lamp held through the change never went off,
@@ -576,7 +578,7 @@ class CarController(CarControllerBase):
       one-touch; a cancelled change still cuts them.
     - Modes 2/3/4 also count the driver-crossing pulse on classic CAN (cgw_kick) only: there carState reads the stock CGW1,
       which never shows our forged lamp (Palisade, K5 P tests). CAN-FD reads the real lamp back as the driver's blinker, so a
-      longer unowned pulse there could start a second change: it stays BLINKER_PULSE_FRAMES."""
+      driver-crossing pulses there stay BLINKER_PULSE_FRAMES regardless of the model flash setting."""
     # carrot-wip 00d9cae3 gates, kept without its KickOutput lease: no Kick during a cruise CANCEL latch, while the driver
     # works the lever, or with a trailer
     drive = (CS.out.gearShifter == structs.CarState.GearShifter.drive and
@@ -589,13 +591,17 @@ class CarController(CarControllerBase):
     meta = md.meta if md is not None else None
     state = str(meta.laneChangeState) if meta is not None else None  # None: no fresh modelV2, not a transition
     changing = state in ("laneChangeStarting", "laneChangeFinishing")
+    crossing_enabled = self.cgw_kick or self.driver_crossing_signal
+    if self.driver_crossing_pulse and (not crossing_enabled or self.frame >= self.blinker_pulse_end):
+      self.driver_crossing_pulse = False
+      self.blinker_pulse_end = min(self.blinker_pulse_end, self.frame)
     side = self.lane_crossing.update(md, self.frame * DT_CTRL,
-                                     self.blinker_control and drive and not lamp and not tunnel and not changing,
+                                     crossing_enabled and self.blinker_control and drive and not lamp and not tunnel and not changing,
                                      CS.out.steeringTorque, torque_min=self.params.STEER_THRESHOLD)  # 250 CAN-FD, 150 classic
     for i, line in enumerate((CS.out.leftLaneLine, CS.out.rightLaneLine)):
       if line // 10 == 2:  # camera color: 0 none, 1 white, 2 yellow, 3 blue
         self.yellow_until[i] = self.frame + YELLOW_HOLD_FRAMES
-    if getattr(self, "city_request", 0):
+    if getattr(self, "city_request", 0) or (not self.cgw_kick and self.frame < self.blinker_pulse_end):
       side = 0
     if side and self.frame < self.yellow_until[side - 3]:
       side = 0
@@ -661,12 +667,14 @@ class CarController(CarControllerBase):
         length = REMOTE_FLASHES * MODEL_FLASH_FRAMES
       self.blinker_side, self.blinker_pulse_end, self.model_pulse = side, self.frame + length, model
       self.tbt_turn_pulse = bool(tbt_turn_start and not remote)
+      self.driver_crossing_pulse = not (self.cgw_kick or model or tbt_turn_start or remote)
       self.blinker_pulse_start, self.model_hold, self.remote_pulse = self.frame, {}, bool(remote)
     if not drive and not self.remote_pulse:
       self.blinker_pulse_end, self.model_pulse, self.tbt_turn_pulse = min(self.blinker_pulse_end, self.frame), False, False
     if self.frame >= self.blinker_pulse_end:
       self.remote_pulse = False
       self.tbt_turn_pulse = False
+      self.driver_crossing_pulse = False
     return self.frame < self.blinker_pulse_end
 
   def restart_pulse(self):
@@ -739,6 +747,7 @@ class CarController(CarControllerBase):
         self.city_request = request
         self.city_start = self.blinker_pulse_start = self.frame
         self.blinker_side, self.blinker_pulse_end = bit + 2, self.frame + 2
+        self.driver_crossing_pulse = False
         self.remote_pulse = self.tbt_turn_pulse = self.model_pulse = False
         self.model_hold = {}
     pulse = self.kick_pulse(CS)
@@ -755,6 +764,7 @@ class CarController(CarControllerBase):
     remote = self.remote_pulse and pulse
     if not (kick or remote):
       self.blinker_pulse_end, self.model_pulse, self.tbt_turn_pulse = min(self.blinker_pulse_end, self.frame), False, False
+      self.driver_crossing_pulse = False
     # CanfdHazardTest on a car whose camera sends no 0x1ea (HDA1 Tucson): bit 104 has no carrier, so SPAS2 BLINKER_CONTROL 1
     # (DBC "hazards") asks for them instead, any gear, while the test is on. A car with 0x1ea keeps bit 104 (hyundaicanfd).
     haz_mode = self.hazard_test if getattr(CS, "adrv_0x1ea", None) is None else 0
@@ -964,6 +974,7 @@ class CarController(CarControllerBase):
       self.city_enabled = (self.CP.carFingerprint == CAR.KIA_EV4 and params.get_int("AutoBlinkerControl") == 2
                            and not params.get_bool("CanfdBlinkerControl"))
       self.blinker_control = params.get_bool("CanfdBlinkerKick")
+      self.driver_crossing_signal = params.get_bool("CanfdDriverCrossingSignal")
       self.blinker_kick_mode = params.get_int("CanfdBlinkerKickMode")
       self.spas2_only = params.get_int("CanfdBlinkerSpas2Only")
       model_mode = params.get_int("CanfdBlinkerKickModelMode")  # 0 hold, 1 off, 2/3/4: 3/5/7 flashes

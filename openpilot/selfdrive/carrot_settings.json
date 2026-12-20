@@ -576,6 +576,7 @@
               "zh": "变道转向灯输出",
               "params": [
                 "CanfdBlinkerKick",
+                "CanfdDriverCrossingSignal",
                 "CanfdBlinkerKickMode",
                 "CanfdBlinkerKickModelMode"
               ]
@@ -2919,6 +2920,24 @@
       "cgroup": "启动设置",
       "ctitle": "Panda/SPAS 转向灯输出",
       "cdescr": "通过Panda使用车辆SPAS报文发送共用转向灯请求。默认关闭。支持ECAN上确认SPAS 0x165（24字节）、0x16A（32字节）及拨杆0x3C1或0x417（均为8字节）的摄像头SCC CAN-FD配置，不按车型名称限制。\n自动点亮使用自动转向灯、手动变道转向灯、手动转弯转向灯及模型观察设置，与USB2CAN和BT2CAN共用启动、保持和结束判断。自动转向灯0关闭自动请求，保留蓝牙按钮的单次请求。\n开启在下次OnRoad启动生效，关闭立即生效，需要更新后的Panda固件。开启会停止USB2CAN和BT2CAN输出，等待旧请求到期及独占输出权，。旧SPAS输出及驻车试验已删除。仅选择旧输出时，不会自动切换至新输出或USB2CAN/BT2CAN。在支持的车辆上手动开启此输出并重启后清除旧选择。\n真实拨杆优先并终止自动输出。自动灯光反馈与转向请求隔离。共用请求结束后停止SPAS输出并恢复ECU默认会话，剩余闪烁时间取决于车辆。\n保留已有输出和共用设置值。旧模型变道闪烁次数设置已移除，请使用共用设置。\n手动变道和转弯正常提前完成时，Panda/SPAS从首次发送请求起至少保持2秒。实际拨杆操作、取消、输入或车道错误会立即结束请求。实际闪烁次数取决于车辆。\n每次新请求前需确认10帧CRC正确且计数器连续的原车SPAS报文及新鲜中立拨杆；ECU暂停通信时仍需持续接收拨杆。仅CAN地址相同不代表兼容。\n有效的蓝牙转向灯按钮单次请求，在同方向实际灯光点亮后进入原有变道判断。需车速至少30km/h、横向控制激活，并满足原有车道、盲区及转向确认条件。模型观察或手动转弯自动点灯不会变成变道请求；请求结束或遥控器断开后的剩余闪烁不会触发新的变道。\nPanda/SPAS的蓝牙单次请求在正常输入下确认实际灯光亮灭3次后结束。由该请求启动的同方向变道从开始到收尾持续点灯，提前完成仍补足3次闪烁。拨杆操作、输入错误及遥控器断开优先；变道中横向控制解除、取消或反向转向会立即停止。灯光反馈缺失或固定时限4秒，变道状态持续时最长15秒。延长点灯不会产生新的变道请求。\nPanda/SPAS也支持在嘉华日志中确认的ECAN 0x417（8字节）拨杆输入。启动时选择一种已检测到的协议，两者同时存在时优先0x3C1。所选输入必须校验正确、接收及时且先确认中立状态，不把0x413灯光状态当作驾驶员输入。更新后需重启，实际点灯需在车辆上确认。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "CanfdDriverCrossingSignal",
+      "title": "직접 조향 시 차선 접근 깜빡이",
+      "descr": "지원되는 현대·기아 CAN-FD 차량에서 Panda/SPAS 깜박이 출력이 켜져 있을 때 사용합니다. 운전자가 직접 핸들을 돌려 차선에 가까워지면 해당 방향의 깜빡이를 켭니다. 롱컨을 꺼도 작동합니다.\n이 점멸로 자동 차선변경을 시작하지 않습니다. 끄면 직접 조향에 따른 점등만 중단하며 레버와 ATC는 그대로 동작합니다. 기본 꺼짐입니다.",
+      "egroup": "START",
+      "etitle": "Lane approach signal when steering manually",
+      "edescr": "Requires Panda/SPAS Indicator Output on a supported Hyundai or Kia CAN-FD vehicle. Signals on the side you steer toward as you approach a lane line, even with longitudinal control off.\nThis signal cannot initiate an automatic lane change. Turning it off disables only this indication. Lever and ATC requests are unchanged. Off by default.",
+      "cgroup": "启动设置",
+      "ctitle": "手动转向接近车道线时自动打灯",
+      "cdescr": "适用于支持此功能且已开启 Panda/SPAS 转向灯输出的现代和起亚 CAN-FD 车辆。驾驶员手动转向并接近车道线时，自动点亮该侧转向灯。关闭纵向控制时也可工作。\n此次闪烁不会触发自动变道。关闭本项只停用手动转向时的自动打灯，拨杆和 ATC 请求保持不变。默认关闭。",
       "min": 0,
       "max": 1,
       "default": 0,

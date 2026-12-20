@@ -15,6 +15,14 @@ When the driver steers against an ATC lane change, the system cancels both the l
 > [!IMPORTANT]
 > A turn signal tells other road users what you intend to do, but it is also a **lane-change request** to openpilot. Check the mirrors and blind spot and select a safe gap before signaling. If you signal first and check later, the maneuver may begin immediately depending on your settings.
 
+## Lane approach signal when steering manually
+
+On supported Hyundai and Kia CAN-FD vehicles, enable **Panda/SPAS Indicator Output** and **Lane approach signal when steering manually** (`CanfdDriverCrossingSignal`) to signal on the side the driver steers toward. This works even with longitudinal control off.
+
+The detector checks steering torque direction, changing distances to both lane boundaries and available space in the adjacent lane. Neither the resulting indication nor its remaining flashes can request an automatic lane change. Physical lever and ATC requests retain their existing conditions.
+
+The default is off. Adjust this option while parked. The change takes effect without a reboot. Operate the lever yourself and check your surroundings before changing lanes.
+
 ## Manual lane-change indicator (trial)
 
 Cruise CANCEL stops automatic indicator requests and releases an automatic hold. Parking maneuvers no longer trigger an indication until SET/RES or +/− clears the cruise cancel state. The stock lever and explicit Bluetooth indicator buttons remain available.

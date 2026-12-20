@@ -551,9 +551,14 @@ def test_shared_indicator_settings_are_listed_under_vehicle(settings):
   for name in ("AutoBlinkerControl", "ManualLaneChangeIndicator", "ManualTurnIndicator",
                "ModelDesireIndicator", "ModelPathIndicator"):
     assert placements[name] == ("VEHICLE", "VEH_INDICATORS", "INDICATOR_AUTO")
-  for name in ("CanfdBlinkerKick", "CanfdBlinkerKickMode"):
+  for name in ("CanfdBlinkerKick", "CanfdDriverCrossingSignal", "CanfdBlinkerKickMode"):
     assert placements[name] == ("VEHICLE", "VEH_INDICATORS", "INDICATOR_OUTPUT")
   assert placements["CanfdBlinkerKickModelMode"] == ("VEHICLE", "VEH_INDICATORS", "INDICATOR_OUTPUT")
+
+  signal = by_name["CanfdDriverCrossingSignal"]
+  assert (signal["control"], signal["min"], signal["max"], signal["default"]) == ("toggle", 0, 1, 0)
+  assert signal["risk"] == "high"
+  assert '{"CanfdDriverCrossingSignal", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
 
 
 def test_vehicle_navi_can_control_exposes_route_filter_modes(settings, params):
