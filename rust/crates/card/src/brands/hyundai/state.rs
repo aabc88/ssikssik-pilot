@@ -104,6 +104,7 @@ pub struct State {
     pub param_writes: Vec<(String, Vec<u8>)>,
     pub time_zone: Option<&'static str>,
     pub zone: Option<super::local_time::Zone>,
+    controls_ready_cache: Option<(bool, u64)>,
 }
 
 impl State {
@@ -236,6 +237,7 @@ impl State {
             param_writes: Vec::new(),
             time_zone: None,
             zone: None,
+            controls_ready_cache: None,
         })
     }
 
@@ -261,11 +263,21 @@ impl State {
             parser.update(packets)?;
         }
         if self.config.flags & f::CANFD != 0 {
+            let controls_ready = match self.controls_ready_cache {
+                Some((cached, checked_ns)) if now.saturating_sub(checked_ns) < 100_000_000 => {
+                    cached
+                }
+                _ => {
+                    let ready = self.settings.get_bool("ControlsReady").unwrap_or(false);
+                    self.controls_ready_cache = Some((ready, now));
+                    ready
+                }
+            };
             self.aprk_rx.observe(
                 packets,
                 self.config.bus,
                 self.inputs.pt.last_update,
-                self.settings.get_bool("ControlsReady").unwrap_or(false),
+                controls_ready,
             );
         }
         self.monitor

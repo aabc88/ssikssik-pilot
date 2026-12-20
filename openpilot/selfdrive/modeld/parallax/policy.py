@@ -27,12 +27,19 @@ def motion_speed(cs):
   return cs.vEgo
 
 
-def valid_input(mode, sm, main, extra, calibrated, now):
+def _boot_offset():
+  if hasattr(time, "CLOCK_BOOTTIME") and hasattr(time, "clock_gettime"):
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)
+  return 0.0
+
+
+def valid_input(mode, sm, main, extra, calibrated, now, boot_now=None):
   cs = sm['carState']
+  eof_now = now + _boot_offset() if boot_now is None else boot_now
   if (mode not in (1, 2, 3) or not calibrated or str(getattr(cs, 'gearShifter', '')) != 'drive' or
       not sm.valid['liveCalibration'] or not sm.alive['liveCalibration'] or
       not all(sm.valid[k] and sm.alive[k] and 0 <= now - sm.recv_time[k] < .15 for k in ('carState', 'controlsState')) or
-      not 0 <= now - main.timestamp_eof * 1e-9 < .15 or abs(main.timestamp_sof - extra.timestamp_sof) > 10_000_000 or
+      not 0 <= eof_now - main.timestamp_eof * 1e-9 < .15 or abs(main.timestamp_sof - extra.timestamp_sof) > 10_000_000 or
       not math.isfinite(cs.vEgo) or motion_speed(cs) < 0 or not math.isfinite(sm['controlsState'].curvature)):
     return False
   return True
@@ -43,12 +50,12 @@ def engaged(cs, mode):
   return selected and not (cs.gasPressed or cs.brakePressed or cs.softHoldActive)
 
 
-def eligible(mode, sm, main, extra, calibrated, now):
-  return engaged(sm['carState'], mode) and valid_input(mode, sm, main, extra, calibrated, now)
+def eligible(mode, sm, main, extra, calibrated, now, boot_now=None):
+  return engaged(sm['carState'], mode) and valid_input(mode, sm, main, extra, calibrated, now, boot_now=boot_now)
 
 
-def request(mode, sm, main, extra, calibrated, now):
-  if not valid_input(mode, sm, main, extra, calibrated, now):
+def request(mode, sm, main, extra, calibrated, now, boot_now=None):
+  if not valid_input(mode, sm, main, extra, calibrated, now, boot_now=boot_now):
     return None
   from jetlink.parallax_wire import motion
   cs = sm['carState']
@@ -61,8 +68,8 @@ def request(mode, sm, main, extra, calibrated, now):
   return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
 
 
-def sample(mode, sm, main, extra, calibrated, now, traffic_convention):
-  if not valid_input(mode, sm, main, extra, calibrated, now):
+def sample(mode, sm, main, extra, calibrated, now, traffic_convention, boot_now=None):
+  if not valid_input(mode, sm, main, extra, calibrated, now, boot_now=boot_now):
     return None
   side = np.asarray(traffic_convention, dtype=float).reshape(-1).tolist()
   if side not in ([1., 0.], [0., 1.]):

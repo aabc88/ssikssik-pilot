@@ -3,6 +3,7 @@ import math
 
 
 def candidate(sm, cs, enabled, now, params):
+  """`now` must be CLOCK_BOOTTIME seconds (matching logMonoTime and timestampEof)."""
   model = sm['modelV2']
   action = model.action
   if action.parallaxMode == 3:

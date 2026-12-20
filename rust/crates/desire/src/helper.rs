@@ -1178,9 +1178,14 @@ impl DesireHelper {
             lamp
         };
         let previous_state = self.lane_change_state;
+        let crossing = matches!(
+            previous_state,
+            State::LaneChangeStarting | State::LaneChangeFinishing
+        );
         let auto_allowed = self.has_rear_bsm
             && (!self.require_live_bsm
-                || car.can_valid && input.ev4.as_ref().is_some_and(|r| r.rear_available));
+                || crossing
+                || (car.can_valid && input.ev4.as_ref().is_some_and(|r| r.rear_available)));
         // Losing freshness blocks new starts, without interrupting an ongoing crossing.
         let blocked = !auto_allowed && matches!(previous_state, State::Off | State::PreLaneChange);
         if blocked {

@@ -274,9 +274,9 @@ impl Manager {
         let (mut distance_pairs, mut speed_rejections, mut bearing_rejections, mut gated_pairs) =
             (0, 0, 0, 0);
         let mut order: Vec<_> = (0..m).collect();
-        order.sort_by(|&a, &b| observed[a].0.partial_cmp(&observed[b].0).unwrap());
+        order.sort_by(|&a, &b| observed[a].0.total_cmp(&observed[b].0));
         let mut rows: Vec<_> = (0..n).collect();
-        rows.sort_by(|&a, &b| predicted[a].0.partial_cmp(&predicted[b].0).unwrap());
+        rows.sort_by(|&a, &b| predicted[a].0.total_cmp(&predicted[b].0));
         let (mut lower, mut upper) = (0, 0);
         let window_gate = config.distance_gate_m.next_up();
         for row in rows {
@@ -474,5 +474,32 @@ impl Manager {
         let max_active = self.stats.get_mut("max_active").unwrap();
         *max_active = (*max_active).max(self.states.len());
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_does_not_panic_when_detection_contains_nan() {
+        let mut manager = Manager::new(Config::default(), 1).unwrap();
+        let det = RawDetection {
+            slot: 0,
+            timestamp_ns: 100_000_000,
+            d_rel: f64::NAN,
+            y_rel: 0.0,
+            v_rel: 0.0,
+            raw_word: 0,
+        };
+        let det2 = RawDetection {
+            slot: 1,
+            timestamp_ns: 100_000_000,
+            d_rel: 20.0,
+            y_rel: 0.0,
+            v_rel: 0.0,
+            raw_word: 0,
+        };
+        assert!(manager.update(100_000_000, &[det, det2], None).is_ok());
     }
 }

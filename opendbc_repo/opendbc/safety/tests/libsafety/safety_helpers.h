@@ -190,13 +190,7 @@ void init_tests(void){
     // A new test starts with a fresh classic-CAN button source and clock.
     // In particular the relay scan receives every address, including 0x3EF.
     hyundai_cruise_buttons_alt = false;
-    last_ts_lkas11_from_op = 0U;
-    last_ts_lfahda_mfc_from_op = 0U;
-    last_ts_mdps12_from_op = 0U;
-    last_ts_scc12_from_op = 0U;
-    last_ts_scc13_from_op = 0U;
-    last_ts_fca11_from_op = 0U;
-    last_ts_fca12_from_op = 0U;
+    hyundai_reset_fwd_timers();
   }
   ts_steer_req_mismatch_last = 0;
   valid_steer_req_count = 0;
