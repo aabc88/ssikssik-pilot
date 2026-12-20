@@ -329,7 +329,9 @@ class TestGmCameraLongitudinalSafety(GmLongitudinalBase, TestGmCameraSafetyBase)
     # First enable HW_CAM_LONG so stale global state would leak if gm_init reads gm_cc_long too late.
     self.safety.set_safety_hooks(CarParams.SafetyModel.gm, GMSafetyFlags.HW_CAM | GMSafetyFlags.HW_CAM_LONG)
     self.safety.init_tests()
-    self.assertTrue(self._tx(self._gas_msg(0)))
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._tx(self._send_gas_msg(0)))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, 0x2CB))
 
     # With CC_LONG also set, gm_cam_long must be cleared and longitudinal TX messages rejected.
     self.safety.set_safety_hooks(
@@ -337,7 +339,8 @@ class TestGmCameraLongitudinalSafety(GmLongitudinalBase, TestGmCameraSafetyBase)
       GMSafetyFlags.HW_CAM | GMSafetyFlags.HW_CAM_LONG | GMSafetyFlags.CC_LONG,
     )
     self.safety.init_tests()
-    self.assertFalse(self._tx(self._gas_msg(0)))
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._send_gas_msg(0)))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x2CB))
 
 

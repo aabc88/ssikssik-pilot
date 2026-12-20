@@ -8,6 +8,8 @@ from opendbc.safety.tests.libsafety import libsafety_py
 
 
 class TestLateralPermission(unittest.TestCase):
+  TX_MSGS = None
+
   def test_faults_override_reenabled_controls(self):
     safety = libsafety_py.libsafety
     for timeout, relay, enabled in itertools.product((False, True), repeat=3):
