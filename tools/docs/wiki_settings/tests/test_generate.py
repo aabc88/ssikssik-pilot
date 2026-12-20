@@ -97,6 +97,7 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
     self.assertEqual(len(result.generated_settings), len(names))
     self.assertIn("SoundTtsPack", result.index["settings"])
     self.assertIn("SoundChimePack", result.index["settings"])
+    self.assertIn("ParallaxHorn", result.index["settings"])
     self.assertIn("TeslaAutoSpeedLimit", result.index["settings"])
     self.assertIn("TeslaAutoTurnSignals", result.index["settings"])
     self.assertIn("NNFF", result.index["settings"])

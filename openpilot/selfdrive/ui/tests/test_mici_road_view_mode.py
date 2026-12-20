@@ -22,11 +22,11 @@ def screen():
   cls.bases = [ast.Name(id="CameraBase", ctx=ast.Load())]
   cls.body = [node for node in cls.body if isinstance(node, ast.FunctionDef)
               and node.name in ("_road_view_mode", "_render", "set_cluster_hud_connected")]
-  state = SimpleNamespace(started=True, show_lane_position=False, show_model_view=0, show_brightness_ratio=1.0, started_time=100.0, sm={})
+  state = SimpleNamespace(started=True, parallax_horn=False, show_lane_position=False, show_model_view=0, show_brightness_ratio=1.0, started_time=100.0, sm={})
   rl = Mock()
   rl.Rectangle.side_effect = lambda x, y, width, height: SimpleNamespace(x=x, y=y, width=width, height=height)
   namespace = {
-    "CameraBase": CameraBase, "ui_state": state, "rl": rl, "draw_navigation": Mock(),
+    "CameraBase": CameraBase, "ui_state": state, "rl": rl, "draw_navigation": Mock(), "draw_horn": Mock(),
     "time": SimpleNamespace(monotonic=lambda: 100.0),
     "gui_app": SimpleNamespace(is_recording=lambda: False), "messaging": Mock(),
     "native_draw": SimpleNamespace(active=lambda: False),
@@ -118,3 +118,21 @@ def test_corner_badges_leave_space_for_obd_readings(screen, height):
   view._render(None)
   view._hud_renderer.show_side_labels.assert_called_once_with()
   assert view._hud_renderer.draw_obd_tires_side.call_count == 2
+
+
+
+@pytest.mark.parametrize("mode,timer,connected,visible", ((0, False, False, True), (1, False, False, True),
+                                                         (2, False, False, False), (0, True, False, False),
+                                                         (0, False, True, False)))
+def test_horn_indicator_uses_compact_camera_slot_and_yields_to_timer(screen, mode, timer, connected, visible):
+  view, state, _ = screen
+  state.show_model_view = mode
+  state.parallax_horn = True
+  view._alert_renderer.timer_visible = timer
+  view.set_cluster_hud_connected(connected, False)
+  view._render(None)
+  horn = view._render.__globals__["draw_horn"]
+  if visible:
+    horn.assert_called_once_with(state, view._content_rect, compact=True)
+  else:
+    horn.assert_not_called()

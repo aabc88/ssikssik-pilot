@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { renderLibrary } from '../src/features/tools/model_library.js';
 class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.events = {}; }
@@ -360,4 +361,41 @@ test('warn before switching to v8, restore on cancel and mark the saved model', 
   assert.deepEqual(calls, [{ action: 'select', model: model.id }]);
   assert.match(root.querySelector('strong').textContent, /⚠ Caution/);
   assert.ok(editor.querySelectorAll('p').some(e => e.textContent?.includes('Experimental Jetson')));
+  assertModelCard(editor);
+});
+
+function assertModelCard(editor) {
+  const metadata = JSON.parse(readFileSync(new URL('../../../modeld/parallax/heads/model_card.json', import.meta.url), 'utf8'));
+  const card = editor.querySelectorAll('details').find(e => e.className === 'model-parallax');
+  assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
+  assert.deepEqual(metadata.sections.map(section => section.title), ['better', 'watch for']);
+  assert.equal(card.children.length, 2);
+  assert.match(card.children[1].textContent, /driver takeovers/);
+  assert.match(card.children[1].textContent, /visual only and off by default/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('cross traffic') && e.textContent.includes('pedestrians')));
+}
+
+test('show the card for standard Springbock only inside the model editor and clear it after switching', () => {
+  const { root, editor } = setupDocument();
+  const models = [...data.models, { id: 'springbock', name: 'Springbock', noo: false }];
+  renderLibrary({ ...data, models, selected: 'springbock' });
+  assertModelCard(editor);
+  assert.equal(root.querySelector('details'), undefined);
+  renderLibrary({ ...data, models });
+  assert.equal(editor.querySelectorAll('details').length, 1);
+});
+
+test('show Parallax cautions for an Orin V3 model independently of eGPU selection', () => {
+  const { editor } = setupDocument();
+  const models = [['a', 'N16', 'a'], ['b', 'Springbok + Parallax V4.1.3', 'b']];
+  const library = { ...data, orin_models: models, orin_enabled: true, orin_model: 'b' };
+  renderLibrary(library);
+  assertModelCard(editor);
+  editor.querySelectorAll('details')[1].open = true;
+  renderLibrary({ ...library, orin_progress: 'loading' });
+  assert.equal(editor.querySelectorAll('details')[1].open, true);
+  renderLibrary({ ...library, orin_model: 'a' });
+  assert.equal(editor.querySelectorAll('details').length, 1);
+  renderLibrary({ ...library, orin_model: 'a', orin_next_model: 'b' });
+  assertModelCard(editor);
 });

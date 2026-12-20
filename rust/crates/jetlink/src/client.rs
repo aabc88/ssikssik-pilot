@@ -98,9 +98,9 @@ pub struct Client<T: Transport> {
     ncm_active: bool,
     /// Injectable base directory for `server-version.json` (defaults to AGNOS model root or cache).
     server_version_dir: Option<std::path::PathBuf>,
-    /// V2 peer negotiated `carrot_parallax_v407_grid8` and runs Parallax server-side (8487->2214).
+    /// V2 peer negotiated `carrot_parallax_v413_horn` and runs Parallax server-side (8487->2220).
     parallax_v2: bool,
-    /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2214).
+    /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2220).
     parallax_host: Option<crate::parallax::HostPolicy>,
     pub status: std::sync::Arc<std::sync::Mutex<Value>>,
     pub hello_complete: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -268,7 +268,7 @@ impl<T: Transport> Client<T> {
             {
                 value["sha256"] = json!(sha256);
                 value["model"] = if self.session.as_ref().is_some_and(|s| s.noo_v8) {
-                    json!("Springbok NOO v8 / Parallax V4.0.7")
+                    json!("Springbok NOO v8 / Parallax V4.1.3")
                 } else {
                     json!(crate::status::model_name(sha256))
                 };
@@ -1000,7 +1000,7 @@ impl<T: Transport> Client<T> {
             && self.transport.version() == wire::Version::V2
             && !parallax_v2
         {
-            return Err(Error::Contract("Jetson Parallax V4.0.7 unavailable"));
+            return Err(Error::Contract("Jetson Parallax V4.1.3 unavailable"));
         }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
@@ -1107,7 +1107,7 @@ impl<T: Transport> Client<T> {
         if session.spec.is_parallax() {
             if self.transport.version() == wire::Version::V2 {
                 if !parallax_v2 {
-                    return Err(Error::Contract("Jetson Parallax V4.0.7 unavailable"));
+                    return Err(Error::Contract("Jetson Parallax V4.1.3 unavailable"));
                 }
                 self.parallax_v2 = true;
                 self.parallax_host = None;
@@ -3526,10 +3526,10 @@ mod tests {
         assert_eq!(client.session_contract().wire_packed_count().unwrap(), 12);
         assert_eq!(
             client.session_contract().local_output_count().unwrap(),
-            2214
+            2220
         );
 
-        // V3 HELLO must NOT advertise carrot_parallax_v407_grid8.
+        // V3 HELLO must NOT advertise carrot_parallax_v413_horn.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V3,
@@ -3592,6 +3592,9 @@ mod tests {
                 assert_eq!(out[crate::parallax::PREFIX_FLOATS], 2.0);
                 assert!(out[crate::parallax::PREFIX_FLOATS + 1].is_finite());
                 assert!(out[crate::parallax::PREFIX_FLOATS + 2].is_finite());
+                assert!(out[crate::parallax::SCENE_END..]
+                    .iter()
+                    .all(|&p| p > 0. && p <= 1.));
             }
         }
         assert_eq!(
@@ -3679,13 +3682,13 @@ mod tests {
     }
 
     #[test]
-    fn v2_carrot_parallax_negotiates_capability_sends_8487_and_decodes_2214() {
+    fn v2_carrot_parallax_negotiates_capability_sends_8487_and_decodes_2220() {
         let root = tempfile::tempdir().unwrap();
         let cache = root.path().join("cache");
         crate::jetson_pick::save(&cache, crate::parallax::PARALLAX_SHA).unwrap();
         let spec_val: Value = serde_json::from_slice(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
 
-        // Older hosts share the graph SHA but cannot serve the V4.0.7 policy.
+        // Older hosts share the graph SHA but cannot serve the V4.1.3 policy.
         let mut bad_replies = VecDeque::new();
         bad_replies.push_back(json_reply(
             2,
@@ -3699,6 +3702,7 @@ mod tests {
                 "carrot_parallax_v1": crate::parallax::PARALLAX_SPEC_SHA,
                 "carrot_parallax_v39": crate::parallax::PARALLAX_SPEC_SHA,
                 "carrot_parallax_v404": crate::parallax::PARALLAX_SPEC_SHA,
+                "carrot_parallax_v407_grid8": crate::parallax::PARALLAX_SPEC_SHA,
                 "loaded": crate::parallax::PARALLAX_SHA,
             }),
         ));
@@ -3716,10 +3720,10 @@ mod tests {
         }
         assert!(matches!(
             bad_client.connect(),
-            Err(Error::Contract("Jetson Parallax V4.0.7 unavailable"))
+            Err(Error::Contract("Jetson Parallax V4.1.3 unavailable"))
         ));
 
-        // V2 server WITH carrot_parallax_v407_grid8 connects, sends 8487 floats, and decodes 2214 directly.
+        // V2 server WITH carrot_parallax_v413_horn connects, sends 8487 floats, and decodes 2220 directly.
         let mut replies = VecDeque::new();
         replies.push_back(json_reply(
             2,
@@ -3767,10 +3771,10 @@ mod tests {
         assert_eq!(client.session_contract().wire_packed_count().unwrap(), 8487);
         assert_eq!(
             client.session_contract().local_output_count().unwrap(),
-            2214
+            2220
         );
 
-        // V2 HELLO advertised carrot_parallax_v407_grid8 == PARALLAX_SPEC_SHA.
+        // V2 HELLO advertised carrot_parallax_v413_horn == PARALLAX_SPEC_SHA.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -3780,11 +3784,11 @@ mod tests {
             serde_json::from_slice(&client.transport.sent[0][32..32 + h_hello.length as usize])
                 .unwrap();
         assert_eq!(
-            hello_json["client"]["carrot_parallax_v407_grid8"],
+            hello_json["client"]["carrot_parallax_v413_horn"],
             crate::parallax::PARALLAX_SPEC_SHA
         );
 
-        // Real V2 frame sends all 8487 floats (33948 B) and receives 2,214 floats directly.
+        // Real V2 frame sends all 8487 floats (33948 B) and receives 2,220 floats directly.
         let mut expected = vec![0.05_f32; crate::parallax::REPLY_FLOATS];
         expected[crate::parallax::PREFIX_FLOATS..crate::parallax::ACTION_END]
             .copy_from_slice(&[2.0, -0.35, 0.004, 0.0]);
@@ -3796,7 +3800,7 @@ mod tests {
         let warped = vec![0_u8; contract::WARPED_BYTES];
         let mut packed = [0.0_f32; 8487];
         packed[8] = 1.0;
-        packed[12..].copy_from_slice(&crate::parallax::encode_motion(
+        packed[12..].copy_from_slice(&crate::parallax::encode_motion_with_blindspots(
             2,
             15.0,
             0.002,
@@ -3804,6 +3808,7 @@ mod tests {
             true,
             100,
             30_000_000_000,
+            [true, false],
         ));
         let sent_idx = client.transport.sent.len();
         let out = client
@@ -3822,6 +3827,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(h_inf.length as usize, 8 + contract::WARPED_BYTES + 8487 * 4);
+        let signals = 32 + 8 + contract::WARPED_BYTES + (12 + 3) * 4;
+        assert_eq!(
+            wire::word(&client.transport.sent[sent_idx], signals),
+            6f32.to_bits()
+        );
     }
 
     #[test]
@@ -3859,7 +3869,11 @@ mod tests {
                 .with_noo_v8()
                 .is_err()
         );
-        for capability in [crate::parallax::CAPABILITY, crate::noo_v8::CAPABILITY] {
+        for capability in [
+            crate::parallax::CAPABILITY,
+            "carrot_springbock_noo_v8_px407_grid8",
+            crate::noo_v8::CAPABILITY,
+        ] {
             let mut hello = json!({"protocol":2,"backend":"trt","device":"NVIDIA Orin",
                 "carrot_host":"jetson","stateful_v2":true,"loaded":crate::parallax::PARALLAX_SHA});
             hello[capability] = json!(crate::parallax::PARALLAX_SPEC_SHA);
@@ -3901,7 +3915,7 @@ mod tests {
                 crate::parallax::PARALLAX_SPEC_SHA
             );
             assert!(sent["client"].get(crate::parallax::CAPABILITY).is_none());
-            if capability == crate::parallax::CAPABILITY {
+            if capability != crate::noo_v8::CAPABILITY {
                 assert!(matches!(
                     result,
                     Err(Error::Contract("NOO v8 requires the signed Jetson v2 host"))
@@ -3916,7 +3930,7 @@ mod tests {
             );
             assert_eq!(
                 client.status.lock().unwrap()["model"],
-                "Springbok NOO v8 / Parallax V4.0.7"
+                "Springbok NOO v8 / Parallax V4.1.3"
             );
             assert!(!client.orin_model_changed());
             let size = 32 + 8 + contract::WARPED_BYTES + crate::noo_v8::PIXELS * 4;
@@ -4025,7 +4039,7 @@ mod tests {
         proxy.close();
         server.stop(Duration::from_secs(2)).unwrap();
 
-        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v407_grid8`.
+        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v413_horn`.
         let (mut server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
         let handle = std::thread::spawn(move || {
             let dl = Deadline::after(Duration::from_secs(2)).unwrap();

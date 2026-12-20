@@ -238,7 +238,7 @@ pub struct Runtime {
     shadow_streak: u32,
     /// The connected graph takes N16 or NOO v8 navigation inputs.
     navigation_model: bool,
-    /// The connected graph is the pinned Parallax V4.0.7 export.
+    /// The connected graph is the pinned Parallax V4.1.3 export.
     parallax_model: bool,
     speed: SpeedGate,
     /// Stage times of the peer frame collected since the last `begin`.
@@ -523,7 +523,7 @@ impl Runtime {
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
     }
-    /// Whether the pinned or connected Jetlink model is Parallax V4.0.7.
+    /// Whether the pinned or connected Jetlink model is Parallax V4.1.3.
     pub fn parallax_selected(&self) -> bool {
         self.parallax_model
             || self.selected_sha == crate::parallax::PARALLAX_SHA

@@ -154,6 +154,7 @@ fn slow_param_updates_alternate_two_phases_every_two_and_a_half_seconds() {
     assert_eq!(ui.param_update_phase, 0);
 
     params.put("ShowRadarInfo", b"3").unwrap();
+    params.put_bool("ParallaxHorn", true).unwrap();
     params.put_bool("UsbGpuActive", true).unwrap();
 
     // At +2.5s (not strictly > 2.5s), neither phase has run yet.
@@ -161,6 +162,7 @@ fn slow_param_updates_alternate_two_phases_every_two_and_a_half_seconds() {
     input.now = 12.5;
     ui.update(&input, &params, ModelStatus::default()).unwrap();
     assert_eq!(ui.slow.show_radar_info, 0);
+    assert!(!ui.slow.parallax_horn);
     assert!(!ui.slow.usbgpu_active);
 
     // At +2.6s (> 2.5s), phase 0 refreshes display params only; phase 1 waits.
@@ -168,6 +170,7 @@ fn slow_param_updates_alternate_two_phases_every_two_and_a_half_seconds() {
     input.now = 12.6;
     ui.update(&input, &params, ModelStatus::default()).unwrap();
     assert_eq!(ui.slow.show_radar_info, 3);
+    assert!(ui.slow.parallax_horn);
     assert!(!ui.slow.usbgpu_active);
     assert_eq!(ui.param_update_phase, 1);
 

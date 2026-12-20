@@ -422,9 +422,12 @@ class JetlinkModelState:
       self._parallax_reset = False
       return None
     try:
-      if len(req) == 8:
-        req = (*req, None, None)
-      mode, speed, curvature, left, right, frame_id, timestamp_eof, rhd, strips, audio = req
+      mode, speed, curvature, left, right, frame_id, timestamp_eof, rhd, *extras = req
+      # Older V3 requests only carried optional strips and audio after rhd.
+      blindspots = (False, False)
+      if len(extras) >= 2 and all(isinstance(x, (bool, np.bool_)) for x in extras[:2]):
+        blindspots, extras = extras[:2], extras[2:]
+      strips, audio = extras or (None, None)
       if mode not in (0, 1, 2):
         raise ValueError(f"invalid Parallax mode {mode!r}")
       if self._parallax_runner is None:
@@ -437,6 +440,7 @@ class JetlinkModelState:
         runner.reset()
         self._parallax_reset = False
       runner.context.rhd = bool(rhd)
+      runner.set_blindspot(*blindspots)
       if strips is not None:
         runner.prepare_side(frame_id, strips)
       pred = runner.step_output(frame_id, timestamp_eof, speed, curvature, left, right, model_output,
@@ -446,6 +450,8 @@ class JetlinkModelState:
       if outputs is not None and getattr(pred, 'scene', None) is not None:
         from openpilot.selfdrive.modeld.parallax.scene import pack_scene
         outputs['_parallax_scene'] = pack_scene(pred.scene)
+      if outputs is not None and getattr(pred, 'horn', None) is not None:
+        outputs['_parallax_horn'] = pred.horn.copy()
       return np.array([float(mode), float(pred.acceleration),
                        float(pred.curvature) if mode == 2 else 0.0,
                        float(pred.should_stop)], dtype=np.float32)
@@ -465,6 +471,7 @@ class JetlinkModelState:
     if self._parsed is not None and self._parsed[0] is model_output:
       self._parsed[1].pop('_parallax', None)
       self._parsed[1].pop('_parallax_scene', None)
+      self._parsed[1].pop('_parallax_horn', None)
       return self._parsed[1]
     # the server checks first (Status.NOT_FINITE, which the client raises as
     # this). This is for one that did not, or bytes the link changed: a raw

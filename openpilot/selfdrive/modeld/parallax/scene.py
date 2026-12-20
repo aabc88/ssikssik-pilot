@@ -5,11 +5,17 @@ import numpy as np
 # V3 runs on comma without the V2 jetlink.parallax_wire package.
 SCENE_FIELDS = (('x', 5), ('lane_y', 20), ('lane_std', 20), ('lane_prob', 4), ('edge_y', 10), ('edge_std', 10),
                 ('lead_prob', 3), ('lead', 72))
+HORN_T = (0., 2., 4., 6., 8., 10.)
 SCENE_SIZE = sum(n for _, n in SCENE_FIELDS)
 
 
 def pack_scene(scene):
   return np.concatenate([np.asarray(scene[key], dtype=np.float32).reshape(count) for key, count in SCENE_FIELDS])
+
+
+def publish_horn(model, values):
+  if values.shape == (len(HORN_T),) and np.all((values >= 0.) & (values <= 1.)):
+    model.modelRequests = dict(t=list(HORN_T), hornProbs=values.tolist())
 
 
 def publish_scene(model, values):

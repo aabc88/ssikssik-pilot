@@ -1,16 +1,17 @@
-//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.0.7).
+//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.1.3).
 use super::npz::{NpyArray, NpyData};
 use std::collections::HashMap;
 
 const GEOMETRY_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
 const GEOMETRY_SHA: &str = "45b9986ce9d3df0a8e7a30869aa7e43d773edf1fc9d20ad4bc8162df7f0adbf2";
-pub const WEIGHTS_SHA256: &str = "2797200a7c5ad0098fd480f54f78a9f96a28e37c0d89d76142c90d3b7cb0cd40";
+pub const WEIGHTS_SHA256: &str = "3aa00cb6b93d56b1cf17c4e29a49a6dc76864bcab4c3157605359dfa94aa1d52";
 pub const WEIGHTS_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v4.npz");
 pub const EXPECTED_SCALE: [f32; 6] = [1.0, 5.0, 1.0, 2.0, 2.0, 10.0];
 
 const MOTION_DIM: usize = 96;
+const SIGNAL_COLUMNS: usize = 5 + 80 + 80;
 const FEATURES: usize = MOTION_DIM + 16;
 const BRANCH_DIM: usize = 128;
 const QUERY_DIM: usize = 64;
@@ -21,6 +22,7 @@ pub(super) struct Extras {
     pub distance_plan: DistancePlan,
     pub blinker: [[f32; 2]; 6],
     pub reverse: [f32; 6],
+    pub horn: [f32; 6],
 }
 
 fn sigmoid(x: f32) -> f32 {
@@ -270,6 +272,7 @@ pub struct Weights {
     lead: AuxHead,
     blink: AuxHead,
     reverse: AuxHead,
+    horn: AuxHead,
     lane_mean: [f32; 60],
     lane_std: [f32; 60],
     pub occ: OccWeights,
@@ -364,11 +367,18 @@ pub(super) fn load_weights_from_map(map: &HashMap<String, NpyArray>) -> Result<W
         }
     }
 
+    // This pinned head uses the training mean for every motion column.
+    if take_f32(map, "ctx.motion_mask", &[1, 4, 40])?
+        .iter()
+        .any(|&v| v != 0.)
+    {
+        return Err("Unexpected Parallax motion mask".to_owned());
+    }
     let spatial_1 = take_linear(map, "spatial.1", 32, 512, false)?;
     Ok(Weights {
         scale,
         motion: take_recent(map, "motion", 40, MOTION_DIM, 3)?,
-        signal: take_recent(map, "signal", 85, 16, 2)?,
+        signal: take_recent(map, "signal", SIGNAL_COLUMNS, 16, 2)?,
         summary_1: take_linear(map, "summary.1", MOTION_DIM, 64, false)?,
         request_0: take_norm(map, "request.0", FEATURES)?,
         request_1: take_linear(map, "request.1", 32, FEATURES, true)?,
@@ -380,6 +390,7 @@ pub(super) fn load_weights_from_map(map: &HashMap<String, NpyArray>) -> Result<W
         lead: AuxHead::load(map, "lead", 256, 75)?,
         blink: AuxHead::load(map, "blink", 128, 12)?,
         reverse: AuxHead::load(map, "reverse", 64, 6)?,
+        horn: AuxHead::load(map, "horn", 64, 6)?,
         lane_mean: take_fixed(map, "lane_mean")?,
         lane_std: take_fixed(map, "lane_std")?,
         gridout: take_linear(map, "gridout", MOTION_DIM, 256, false)?,
@@ -631,14 +642,8 @@ impl Head {
             return Err("Nonfinite Parallax head input".to_owned());
         }
 
-        let mut x_flat = [0.0_f32; 4 * 40];
-        for (t, row) in inputs.x.iter().enumerate() {
-            let dst = &mut x_flat[t * 40..(t + 1) * 40];
-            dst.copy_from_slice(row);
-            // V4 excludes the Big plan and lane columns.
-            dst[3..19].fill(0.);
-            dst[23..39].fill(0.);
-        }
+        // ctx.motion_mask is validated once at load. Validity still gates attention.
+        let x_flat = [0.0_f32; 4 * 40];
         let motion_recent = Self::recent(&self.w.motion, &x_flat, inputs.valid);
         let mut summary_proj = [0.0_f32; MOTION_DIM];
         self.w
@@ -649,14 +654,15 @@ impl Head {
             motion[i] = motion_recent[i] + 0.18 * summary_proj[i];
         }
 
-        let mut sig_flat = [0.0_f32; 4 * 85];
-        let lamp = context.map_or_else(
-            || super::context::Lamps::default().columns(),
-            |ctx| ctx.lamp,
+        let mut sig_flat = [0.0_f32; 4 * SIGNAL_COLUMNS];
+        let [lamps, blindspots] = context.map_or_else(
+            || [super::context::Lamps::default().columns(); 2],
+            |ctx| ctx.signals,
         );
-        for (t, row) in inputs.sig.iter().enumerate() {
-            sig_flat[t * 85..t * 85 + 5].copy_from_slice(row);
-            sig_flat[t * 85 + 5..(t + 1) * 85].copy_from_slice(&lamp);
+        for (dst, row) in sig_flat.chunks_exact_mut(SIGNAL_COLUMNS).zip(inputs.sig) {
+            dst[..5].copy_from_slice(row);
+            dst[5..85].copy_from_slice(&lamps);
+            dst[85..].copy_from_slice(&blindspots);
         }
         let signal_vec = Self::recent(&self.w.signal, &sig_flat, inputs.valid);
         let mut signal = [0.0_f32; 16];
@@ -874,6 +880,8 @@ impl Head {
         let rev = self.w.reverse.forward(&features);
         let blinker = std::array::from_fn(|i| [sigmoid(blink[i * 2]), sigmoid(blink[i * 2 + 1])]);
         let reverse = std::array::from_fn(|i| sigmoid(rev[i]));
+        let logits = self.w.horn.forward(&features);
+        let horn = std::array::from_fn(|i| sigmoid(logits[i]));
         // UI only. Keep the order and units of parallax_wire.SCENE_FIELDS.
         let lane = self.w.lane.forward(&features);
         let lead = self.w.lead.forward(&features);
@@ -914,6 +922,7 @@ impl Head {
                 distance_plan,
                 blinker,
                 reverse,
+                horn,
             },
         ))
     }

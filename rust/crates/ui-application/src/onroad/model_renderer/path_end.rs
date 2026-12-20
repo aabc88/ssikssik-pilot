@@ -148,6 +148,10 @@ impl ModelRenderer {
 fn vision_prefers_v4_scene_only_for_a_matching_head_and_nonempty_leads() {
     for (head, prob, x, expected) in [
         ("", Some(0.9), Some(20.), 40. - 1.52),
+        ("V4.1.0", Some(0.9), Some(20.), 20. - 1.52),
+        ("V4.1.1", Some(0.9), Some(20.), 20. - 1.52),
+        ("V4.1.2", Some(0.9), Some(20.), 20. - 1.52),
+        ("V4.1.3", Some(0.9), Some(20.), 20. - 1.52),
         ("V4.0.7", None, None, 40. - 1.52),
         ("V4.0.7", Some(0.9), Some(20.), 20. - 1.52),
         ("V4.0.7", Some(0.5), Some(20.), 0.),

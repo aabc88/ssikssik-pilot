@@ -295,7 +295,7 @@ impl Lamps {
 }
 
 pub struct ContextOutput {
-    pub(super) lamp: [f32; 80],
+    pub(super) signals: [[f32; 80]; 2],
     pub(super) past: [Option<Arc<super::head::PastFrame>>; super::head::COUNT],
     pub x: [[f32; 40]; 4],
     pub valid: [bool; 4],
@@ -349,6 +349,8 @@ pub struct Context {
     views: VecDeque<View>,
     past: std::collections::BTreeMap<u64, Arc<super::head::PastFrame>>,
     lamps: Lamps,
+    blindspots: Lamps,
+    pub(super) blindspot: [bool; 2],
     motion: VecDeque<[f64; 2]>,
     tokens: VecDeque<[f64; 24]>,
     side: i32,
@@ -379,6 +381,8 @@ impl Context {
             views: VecDeque::with_capacity(3),
             past: Default::default(),
             lamps: Lamps::default(),
+            blindspots: Lamps::default(),
+            blindspot: [false; 2],
             motion: VecDeque::with_capacity(27),
             tokens: VecDeque::with_capacity(31),
             side: 0,
@@ -404,6 +408,7 @@ impl Context {
         self.views.clear();
         self.past.clear();
         self.lamps = Lamps::default();
+        self.blindspots = Lamps::default();
         self.motion.clear();
         self.tokens.clear();
         self.side = 0;
@@ -529,8 +534,10 @@ impl Context {
                     .checked_sub(10)
                     .and_then(|id| self.strips.get(&id))
                     .unwrap_or(now);
-                self.edge_tokens
-                    .insert(source, super::side::encode_into(now, previous, &mut self.side_scratch)?);
+                self.edge_tokens.insert(
+                    source,
+                    super::side::encode_into(now, previous, &mut self.side_scratch)?,
+                );
             }
         }
         Ok(())
@@ -642,7 +649,7 @@ impl Context {
             }
         }
         Ok(ContextOutput {
-            lamp: self.lamps.columns(),
+            signals: [self.lamps.columns(), self.blindspots.columns()],
             past: std::array::from_fn(|i| {
                 view.frame_id
                     .checked_sub((i as u64 + 1) * super::head::STRIDE)
@@ -750,6 +757,8 @@ impl Context {
             stage,
         });
         self.lamps.observe(frame_id, v, left, right);
+        self.blindspots
+            .observe(frame_id, v, self.blindspot[0], self.blindspot[1]);
         self.observe(v, k, left, right, lanes, poly);
         if build_output && self.tokens.len() == 31 {
             Ok(Some(self.build_inputs()?))

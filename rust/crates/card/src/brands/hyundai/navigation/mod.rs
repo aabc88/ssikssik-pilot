@@ -41,6 +41,8 @@ pub struct Gv80TbtTurn {
     pub target: f64,
     pub turn_type: i8,
     pub angle: f64,
+    pub min_offset: f64,
+    pub invalid: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -140,7 +142,10 @@ pub struct Navigation {
     pub gv80_horizon_timestamp: u64,
     pub gv80_road_horizon: Vec<(f64, u8)>,
     pub gv80_bump_history: Vec<f64>,
-    pub gv80_steer_history: VecDeque<f64>,
+    gv80_steer_history: VecDeque<f64>,
+    gv80_yaw_deltas: VecDeque<f64>,
+    gv80_steer_ratio: f64,
+    gv80_wheelbase: f64,
     pub gv80_tollgate_target: Option<f64>,
     pub gv80_toll_cooldown_until: Option<f64>,
     pub gv80_tbt_turns: Vec<Gv80TbtTurn>,
@@ -206,7 +211,8 @@ pub struct Navigation {
 }
 
 impl Navigation {
-    pub fn new(candidate: &str, settings: &Params) -> Result<Self, Error> {
+    pub fn new(config: &super::config::CarConfig, settings: &Params) -> Result<Self, Error> {
+        let candidate = config.candidate.as_str();
         let mut nav = Self::with(
             candidate == "KIA_PV5",
             candidate == "KIA_EV4",
@@ -216,6 +222,8 @@ impl Navigation {
             settings.get_bool("VehicleNaviSchoolZoneControl")?,
         );
         nav.gv80_navi = candidate == "GENESIS_GV80";
+        nav.gv80_steer_ratio = config.steer_ratio.max(8.);
+        nav.gv80_wheelbase = config.wheelbase.max(2.);
         let roundabout = settings.get_bool("RoundaboutLaneChangeHold")?;
         let tunnel = settings.get_bool("TunnelLaneChangeHold")?;
         nav.ev4_guidance.roundabout_hold = roundabout;
@@ -247,6 +255,9 @@ impl Navigation {
             gv80_road_horizon: Vec::new(),
             gv80_bump_history: Vec::new(),
             gv80_steer_history: VecDeque::with_capacity(gv80::GV80_RESET_STEER_WINDOW_FRAMES),
+            gv80_yaw_deltas: VecDeque::new(),
+            gv80_steer_ratio: 15.,
+            gv80_wheelbase: 2.95,
             gv80_tollgate_target: None,
             gv80_toll_cooldown_until: None,
             gv80_tbt_turns: Vec::new(),

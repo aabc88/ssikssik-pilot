@@ -24,6 +24,8 @@ pub struct DrivingPrediction {
     pub parallax: Option<[f32; 4]>,
     /// Separate display geometry. Never substitute for the planner's stock fields.
     pub parallax_scene: Option<[f32; 144]>,
+    /// Display-only probabilities at 0, 2, 4, 6, 8 and 10 seconds.
+    pub parallax_horn: Option<[f32; 6]>,
     /// NOO steering readouts for the stock and Parallax actions, and wire mode.
     pub noo_corrections: Option<(Option<f64>, Option<f64>, u8)>,
 }
@@ -84,6 +86,7 @@ impl DrivingPrediction {
             },
             parallax: None,
             parallax_scene: None,
+            parallax_horn: None,
             noo_corrections: None,
         })
     }

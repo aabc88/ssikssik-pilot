@@ -163,9 +163,10 @@ pub fn read_points(line: x_y_z_t_data::Reader<'_>) -> Result<Vec<ModelPoint>, Er
 pub(super) fn v4_scene(
     model: model_data_v2::Reader<'_>,
 ) -> Option<model_data_v2::parallax_scene::Reader<'_>> {
-    (model.get_parallax_head().ok()?.to_str().ok()? == "V4.0.7")
-        .then(|| model.get_parallax_scene().ok())
-        .flatten()
+    match model.get_parallax_head().ok()?.to_str().ok()? {
+        "V4.0.7" | "V4.1.0" | "V4.1.1" | "V4.1.2" | "V4.1.3" => model.get_parallax_scene().ok(),
+        _ => None,
+    }
 }
 
 fn samples<const N: usize>(list: capnp::primitive_list::Reader<'_, f32>) -> Option<[f32; N]> {
@@ -204,7 +205,7 @@ fn parallax_scene_preserves_camera_depth_height_and_outside_samples() {
         model.set_parallax_head(if case == "other_head" {
             "V3.9"
         } else {
-            "V4.0.7"
+            "V4.1.3"
         });
         let mut lanes = model.reborrow().init_lane_lines(4);
         for i in 0..4 {

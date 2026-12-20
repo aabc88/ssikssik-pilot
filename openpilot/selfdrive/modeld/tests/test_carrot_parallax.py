@@ -1,6 +1,7 @@
 """Real NumPy head, Jetlink parsing, mode selection and loss of eligibility."""
 from types import SimpleNamespace as NS
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,7 +26,8 @@ class State(dict):
 
 
 def state():
-  cs = NS(gearShifter='drive', carrotCruise=1, vEgo=13., leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, softHoldActive=0)
+  cs = NS(gearShifter='drive', carrotCruise=1, vEgo=13., leftBlinker=False, rightBlinker=False,
+          leftBlindspot=False, rightBlindspot=False, brakePressed=False, gasPressed=False, softHoldActive=0)
   sm = State(carState=cs, modelV2=log.ModelDataV2.new_message(), longitudinalPlan=None, controlsState=NS(curvature=0.), liveCalibration=None)
   sm.tick(20.)
   sm['modelV2'].timestampEof = 20_000_000_000
@@ -80,6 +82,9 @@ def test_real_policy(monkeypatch, mode):
     ts = 20_000_000_000 + i * 50_000_000
     meta = NS(frame_id=i, timestamp_eof=ts, timestamp_sof=ts)
     row = rng.normal(0., .1, spec.output_nelem).astype(np.float32)
+    cs = sm['carState']
+    cs.leftBlindspot, cs.rightBlindspot = i % 5 == 0, i % 7 == 0
+    reference.set_blindspot(cs.leftBlindspot, cs.rightBlindspot)
     pred = reference.step_output(i, ts, 13., 0., False, False, row)
     sample = policy.request(mode, sm, meta, meta, True, now)
     reply = host.reply(row, sample if sample is not None else np.zeros(px.MOTION, np.float32), np.array([1., 0.]))
@@ -155,16 +160,22 @@ def test_no_stale_command(monkeypatch, fault):
 def test_wire_contract():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   assert spec.wire_packed_nbytes == spec.packed_nbytes + 4 * (10 + 1 + 6400 + 2048 + 16)
-  assert spec.wire_output_nelem * 4 == 8856 and spec.output_nbytes == 88160
+  assert spec.wire_output_nelem * 4 == 8880 and spec.output_nbytes == 88160
   host = px.HostPolicy(spec)
   row = np.zeros(22040, np.float32)
   frame, ts = 2**32 - 2, 2**58 + 1234567
   sample = px.motion(2, 20., .001, True, False, frame, ts)
   assert host.reply(row, sample, np.array([0., 1.]))[-4] == 0.
   assert host.runner.context.rhd
+  assert host.runner.context.blindspot == (False, False)
   assert (host.runner.context.last_frame_id, host.runner.context.timestamp_ns) == (frame, ts)
   assert not host.reply(row, sample, np.array([1., 1.]))[-4:].any()
   assert host.runner.context.last_frame_id is None
+  for value in (-1, .5, 16):
+    sample[3] = value
+    assert not host.reply(row, sample, np.array([1., 0.]))[px.PREFIX:].any()
+    assert host.runner.context.last_frame_id is None
+  sample[3] = 1
   sample[-1] = .5
   assert not host.reply(row, sample, np.array([1., 0.]))[-4:].any()
   assert host.runner.context.last_frame_id is None
@@ -246,7 +257,11 @@ def test_default_microphone_missing_stale_and_disabled(monkeypatch):
   mel, ok = packet()
   assert ok.all() and mel.shape == (16, 128) and np.isfinite(mel).all()
   messages.clear()
+  batch = source.read_audio(defer=True)
   now += 200_000_000
+  deferred_mel, deferred_ok = batch()
+  np.testing.assert_array_equal(deferred_ok, ok)
+  np.testing.assert_array_equal(deferred_mel, mel)
   assert packet() is None
   assert source.read_audio(active=False) is None and source.audio.total == 0
   bus.sub_sock.side_effect = RuntimeError('missing microphone')
@@ -291,7 +306,15 @@ def test_sensor_history_and_reply():
   spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
   host = px.HostPolicy(spec)
   reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
-  assert host.runner.heads.name == 'V4.0.7' and host.runner.heads.has_audio and host.runner.heads.side is not None
+  card = json.loads((Path(__file__).parents[1] / 'parallax/heads/model_card.json').read_text())
+  assert card['id'] == px.WEIGHTS_SHA[:12] and card['name'] == host.runner.heads.name
+  assert 0 < len(card['summary']) <= 90
+  titles = [section['title'] for section in card['sections']]
+  assert 'watch for' in titles and set(titles) <= {'better', 'worse', 'watch for'} and len(titles) == len(set(titles))
+  for section in card['sections']:
+    assert 1 <= len(section['items']) <= 4 and all(0 < len(line) <= 34 for line in section['items'])
+  assert not host.runner.heads.motion_mask.any() and host.runner.context.lamp_width == 160
+  assert host.runner.heads.name == 'V4.1.3' and host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
   row = np.zeros(22040, np.float32)
   for i in range(40):
@@ -312,7 +335,9 @@ def test_sensor_history_and_reply():
     else:
       assert host.runner.heads.side_used
       expected_scene = np.concatenate([expected.scene[key].reshape(count) for key, count in px.SCENE_FIELDS])
-      np.testing.assert_allclose(actual[px.ACTION_END:], expected_scene, atol=1e-6)
+      np.testing.assert_allclose(actual[px.ACTION_END:px.SCENE_END], expected_scene, atol=1e-6)
+      assert expected.horn.shape == (6,) and np.all((expected.horn >= 0.) & (expected.horn <= 1.))
+      np.testing.assert_allclose(actual[px.SCENE_END:], expected.horn, atol=1e-6)
       np.testing.assert_allclose(actual[px.PREFIX:px.ACTION_END], [2., expected.acceleration, expected.curvature, expected.should_stop], atol=1e-6)
   for index, value in [(px.HEADER, 2), (px.SIDE.start, .5), (px.SIDE.start, 65536), (px.MASK.start, .5), (px.MEL.start, 1.)]:
     sample = px.motion(2, 9., .001, False, True, 40, ts + 50_000_000)
@@ -338,3 +363,61 @@ def test_local_scene_matches_usb_layout_and_leaves_planner_geometry_untouched():
     model = log.ModelDataV2.new_message()
     publish_scene(model, bad)
     assert not len(model.parallaxScene.leads)
+
+
+def test_horn_only_changes_display_payload():
+  from openpilot.selfdrive.modeld.parallax.runner import BLINKER_T
+  from openpilot.selfdrive.modeld.parallax.scene import HORN_T, publish_horn
+  assert HORN_T == px.HORN_T
+  from openpilot.selfdrive.ui.onroad.horn_indicator import current_horn, horn_text
+
+  assert tuple(BLINKER_T) == px.HORN_T
+  spec = ModelSpec.from_dict(json.loads((catalog.DIRECTORY / 'parallax.json').read_text()))
+  host = px.HostPolicy(spec)
+  host.runner.finish = lambda _: None
+  pred = NS(acceleration=.2, curvature=.002, should_stop=False, scene=None)
+  row = np.zeros(spec.output_nelem, np.float32)
+  cases = [None, np.zeros(4), np.full(6, np.nan), np.full(6, 1.1), np.full(6, -.1), np.ones(6),
+           np.array([.012, .1, .25, .3, .35, .4], np.float32)]
+  baseline = None
+  for i, horn in enumerate(cases):
+    pred.horn = horn
+    reply = host.reply_prepared(row, (2, pred))
+    assert np.isfinite(reply).all()
+    if baseline is None:
+      baseline = reply[:px.SCENE_END].copy()
+    np.testing.assert_array_equal(reply[:px.SCENE_END], baseline)
+    parsed = parse_outputs(Parser(), spec, reply)
+    assert parsed['_parallax'][0] == 2
+    model = log.ModelDataV2.new_message()
+    model.parallaxHead = 'V4.1.3'
+    model.action.parallaxMode = 2
+    publish_horn(model, parsed['_parallax_horn'])
+    with log.ModelDataV2.from_bytes(model.to_bytes()) as received:
+      requests = received.modelRequests
+      assert not requests.leftBlinkerProbs and not requests.rightBlinkerProbs and not requests.reverseProbs
+      if i < 5:
+        assert not requests.hornProbs
+      else:
+        np.testing.assert_array_equal(list(requests.hornProbs), horn)
+        assert list(requests.t) == list(px.HORN_T)
+  sm = State(modelV2=model)
+  sm.tick(10.)
+  sm.recv_frame = {'modelV2': 2}
+  state = NS(sm=sm, started=True, started_frame=1, parallax_horn=False)
+  assert current_horn(state, 10.) is None
+  state.parallax_horn = True
+  assert current_horn(state, 10.01) == ('horn now 1.2% · 2s 10% · 4s 25%', .25)
+  assert current_horn(state, 9.99) is None and current_horn(state, 10.16) is None
+  for field in (sm.valid, sm.alive):
+    field['modelV2'] = False
+    assert current_horn(state, 10.) is None
+    field['modelV2'] = True
+  state.started_frame = 2
+  assert current_horn(state, 10.) is None
+  state.started_frame = 1
+  model.action.parallaxMode = 0
+  assert current_horn(state, 10.) is None
+  assert horn_text(px.HORN_T, []) is None and horn_text(px.HORN_T, [0., 1.]) is None
+  assert horn_text(px.HORN_T, [np.nan, .6, .2, .3, .4, .5]) == ('horn 2s 60% · 4s 20%', .6)
+  assert horn_text(px.HORN_T, [.0004, .003, .0061, .02, .02, .02]) == ('horn now 0.0% · 2s 0.3% · 4s 0.6%', .0061)

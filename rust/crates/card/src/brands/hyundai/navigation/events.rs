@@ -487,11 +487,7 @@ impl Navigation {
         output.section_active = false;
         output.speed = 0.;
         if !self.ev4 && !self.wrapped {
-            if self.gv80_steer_history.len() == super::gv80::GV80_RESET_STEER_WINDOW_FRAMES {
-                self.gv80_steer_history.pop_front();
-            }
-            self.gv80_steer_history
-                .push_back(input.steering_angle_deg.abs());
+            self.gv80_record_motion(input);
         }
         let now_ns = input.last_update;
         let hda_age = i128::from(now_ns) - i128::from(input.hda_timestamp);

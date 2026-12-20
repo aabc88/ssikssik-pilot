@@ -12,8 +12,8 @@ pub struct Adapter {
     previous_features: Vec<f32>,
     /// A navigation graph (N16): `navigation` follows the 12 scalars.
     navigation: bool,
-    /// Pinned Parallax V4.0.7 graph: 8,475 motion and sensor floats follow the 12 scalars
-    /// and 4 forecast floats follow the 2,066 driving outputs.
+    /// Pinned Parallax V4.1.3 graph: 8,475 motion and sensor floats follow the 12 scalars
+    /// and the 2,066 driving outputs are followed by action, scene, and horn.
     parallax: bool,
 }
 impl Adapter {
@@ -169,10 +169,17 @@ impl Adapter {
             parsed.parallax = Some([tail[0], tail[1], tail[2], tail[3]]);
             if tail[0] != 0.0 {
                 parsed.parallax_scene = Some(
-                    tail[4..]
+                    output[crate::parallax::ACTION_END..crate::parallax::SCENE_END]
                         .try_into()
                         .map_err(|_| Error::Contract("Parallax scene shape"))?,
                 );
+                let horn = &output[crate::parallax::SCENE_END..];
+                if horn.iter().all(|p| (0.0..=1.0).contains(p)) {
+                    parsed.parallax_horn = Some(
+                        horn.try_into()
+                            .map_err(|_| Error::Contract("Parallax horn shape"))?,
+                    );
+                }
             }
         }
         if let Some([start, stop]) = self.hidden {
@@ -269,7 +276,7 @@ mod n16_tests {
     }
 
     #[test]
-    fn parallax_adapter_packs_8487_floats_and_parses_2214_outputs() {
+    fn parallax_adapter_packs_8487_floats_and_parses_2220_outputs() {
         let spec =
             crate::model_spec::ModelSpec::parse(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
         let mut adapter = Adapter::for_spec(&spec).unwrap();
@@ -315,7 +322,7 @@ mod n16_tests {
         );
 
         let deadline = crate::Deadline(crate::now_ns() + 1_000_000_000);
-        for bad_len in [2066_usize, 22040, 2069, 2071] {
+        for bad_len in [2066_usize, 22040, 2069, 2071, 2214] {
             let bad = vec![0.0_f32; bad_len];
             assert!(adapter.parse(&bad, deadline).is_err(), "len={bad_len}");
         }
@@ -328,6 +335,19 @@ mod n16_tests {
         assert_eq!(
             parsed.parallax_scene,
             Some([0.01; crate::parallax::SCENE_SIZE])
+        );
+        assert_eq!(parsed.parallax_horn, Some([0.01; 6]));
+        for invalid in [-1., 1.01] {
+            output[crate::parallax::SCENE_END] = invalid;
+            let filtered = adapter.parse(&output, deadline).unwrap();
+            assert_eq!(filtered.parallax_horn, None);
+            assert_eq!(filtered.parallax, parsed.parallax);
+            assert_eq!(filtered.parallax_scene, parsed.parallax_scene);
+        }
+        output[crate::parallax::PREFIX_FLOATS..].fill(0.);
+        assert_eq!(
+            adapter.parse(&output, deadline).unwrap().parallax_horn,
+            None
         );
     }
 }

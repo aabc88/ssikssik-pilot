@@ -423,13 +423,15 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 | 중분류 | 파라미터 | 용도 |
 |---|---|---|
 | C4 주행 화면 | `NewUi`, `NewUiLeadInfo` | 주행 화면 모드와 Wayon 화면의 앞차 상대속도·거리 |
-| 정보 표시 | `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowRadarInfo`, `ShowPathEnd`, `CarrotTireTrajectory` | 차량·기기 정보, 웹 목표 차간거리 표시와 타이어 궤적 |
+| 정보 표시 | `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowRadarInfo`, `ParallaxHorn`, `ShowPathEnd`, `CarrotTireTrajectory` | 차량·기기 정보, 웹 목표 차간거리 표시와 타이어 궤적 |
 | 밝기·주행화면 | `ShowCustomBrightness`, `ScreenOn`, `ShowModelView` | 밝기, 화면 켜기·끄기, 카메라와 주행 경로 표시 |
 | 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마 |
 | 외부 HUD·화면·카메라 | `ClusterHudEncoder`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode`, `ShowCameraWithCluster` | 인코더와 화면·카메라·좌우 패널 구성 |
 | 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
 
 C4의 기본값은 Wayon 전체 화면(1)입니다. 화면 설정의 **주행 화면**에서 Wayon(1), 시계(2), 로봇(3) 중 하나를 선택하면 곧바로 적용됩니다. **앞차 상대속도·거리 표시**를 끄면 Wayon 화면에 앞차 표시 막대만 남습니다.
+
+**화면 표시 → 정보 표시 → Parallax 경적 예측 표시** (`ParallaxHorn`, 기본 꺼짐)는 Jetson Parallax V4.1.3이 활성인 동안 콤마 카메라 화면 상단에 운전자가 경적을 누를 확률을 표시합니다. `now`는 현재, `2s`와 `4s`는 각각 지금부터 2초와 4초 이내입니다. 어느 하나가 5% 이상이면 글자가 더 밝아집니다. 경고가 표시 중이거나 최신 예측이 없으면 숨깁니다. 실제 경적, 경고음, 조향과 가감속에 영향을 주지 않습니다.
 
 ARS 표시 스트림을 지원하는 RAV4 2022에서는 장치 기본 주행 화면의 `ShowRadarInfo=3`이
 제어용 앞차 목록과 분리한 옆 차선 객체도 표시합니다. 1/2와 다른 수신기의 동작은 유지합니다.
@@ -594,7 +596,7 @@ ssikssik Web의 **도구 → Nav Map / 내비 지도**에서 지도를 보고 �
 
 내부 모델은 CD210, Cheddar, Scarab, DTR6, K-model Nav 중에서 선택합니다. K-model Nav는 콤마 내부에서 경로 지도를 사용합니다. `NavModelCommand`를 켜면 회전 안내도 입력받습니다. 외부 JetLink 모델 선택은 그대로 유지됩니다. K-model Nav가 없거나 부팅 전 파일 검사에 실패하면 검증을 통과한 CD210을 이번 부팅에만 사용합니다.
 
-[외부 모델 변경](ssikssik-web.md)에서 선택하는 **Springbok NOO v8**은 서명된 서버와 모델이 있는 JetLink V2용 실험 기능입니다. L4T 36.4.7과 TensorRT 10.3이 필요합니다. JetLink V3에서는 기존 Orin 선택을 유지하며 Parallax V4.0.7은 콤마에서 실행합니다. eGPU에서는 기본 Springbok으로 작동합니다. 실제 도로에서 검증되지 않았습니다.
+[외부 모델 변경](ssikssik-web.md)에서 선택하는 **Springbok NOO v8**은 서명된 서버와 모델이 있는 JetLink V2용 실험 기능입니다. L4T 36.4.7과 TensorRT 10.3이 필요합니다. JetLink V3에서는 기존 Orin 선택을 유지하며 Parallax V4.1.3은 콤마에서 실행합니다. eGPU에서는 기본 Springbok으로 작동합니다. 실제 도로에서 검증되지 않았습니다.
 
 # 앞차 브레이크등 관찰 (시험)
 

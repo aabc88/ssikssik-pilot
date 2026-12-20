@@ -1,5 +1,6 @@
 mod bookmark;
 mod border;
+mod horn;
 use crate::{
     context::Context,
     mici::onroad as compact,
@@ -557,14 +558,17 @@ impl Widget for Road {
             measure(3, &mut || {
                 Self::render_child(self.hud.widget(), content, frame, draw)
             })?;
+            let alert = match &self.alerts {
+                Alerts::Big(alerts) => alerts.current()?.is_some(),
+                _ => false,
+            };
+            if !self.suppress_camera && !alert {
+                horn::draw(&self.context, content, draw)?;
+            }
             measure(4, &mut || {
                 Self::render_child(self.alerts.widget(), content, frame, draw)
             })?;
             measure(2, &mut || {
-                let alert = match &self.alerts {
-                    Alerts::Big(alerts) => alerts.current()?.is_some(),
-                    _ => false,
-                };
                 self.driver
                     .draw_onroad(content, alert, frame.monotonic, draw)?;
                 Ok(())
@@ -621,6 +625,13 @@ impl Widget for Road {
                         if let Some(navigation) = &mut self.navigation {
                             navigation.draw(content, new_ui, lane_setting, draw)?;
                         }
+                    }
+                    if !self.suppress_camera
+                        && matches!(mode, 0 | 1)
+                        && alert.is_none()
+                        && !timer_visible
+                    {
+                        horn::draw(&self.context, content, draw)?;
                     }
                     Ok(())
                 })?;

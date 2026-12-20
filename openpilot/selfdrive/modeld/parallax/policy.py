@@ -71,7 +71,8 @@ def request(mode, sm, main, extra, calibrated, now, boot_now=None):
     mode = 0
   elif mode == 3:
     mode = wire_mode(cs, mode)
-  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof)
+  return motion(mode, motion_speed(cs), sm['controlsState'].curvature, cs.leftBlinker, cs.rightBlinker, main.frame_id, main.timestamp_eof,
+                left_blindspot=cs.leftBlindspot, right_blindspot=cs.rightBlindspot)
 
 
 def sample(mode, sm, main, extra, calibrated, now, traffic_convention, boot_now=None):
@@ -84,7 +85,7 @@ def sample(mode, sm, main, extra, calibrated, now, traffic_convention, boot_now=
   # V3 evaluates the policy locally. None resets history, while mode 0 only advances it.
   return (wire_mode(cs, mode) if engaged(cs, mode) else 0, float(motion_speed(cs)), float(sm['controlsState'].curvature),
           int(bool(cs.leftBlinker)), int(bool(cs.rightBlinker)),
-          int(main.frame_id), int(main.timestamp_eof), bool(side[1] > 0.5))
+          int(main.frame_id), int(main.timestamp_eof), bool(side[1] > 0.5), bool(cs.leftBlindspot), bool(cs.rightBlindspot))
 
 
 def publish(outputs, action, mode, sm, main, extra, calibrated, started):

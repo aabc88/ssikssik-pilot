@@ -2,7 +2,31 @@
 
 공개 브랜치 [`carrot-wip`](https://github.com/ajouatom/openpilot/commits/carrot-wip/)에서 사용자가 체감할 만한 변경을 최신순으로 정리합니다. 날짜는 한국 시간 기준입니다.
 
+## 2026년 12월 21일
+
+### Jetson Parallax V4.1.3
+
+일반 Springbok과 NOO v8에서 여러 차량의 주행 자료를 학습할 때부터 측면 영상을 사용한 [Parallax V4.1.3](docs/user/ko/cruise-gap.md)을 적용했습니다. 공식 모의 시험에서 보행자 앞에 정지하지 않았습니다. 교차 차량이 올 때 긴 대기와 고속도로에서 속도 저하나 차로 쏠림에 주의하세요. 서명된 JetLink V2에서는 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 기존 Parallax 카메라 엔진을 쓰는 ssikssik JetLink V3에서는 콤마가 새 예측을 계산하므로 젯슨 서버를 교체할 필요가 없습니다.
+
+[화면 표시 → 정보 표시](docs/user/ko/settings.md)에서 **Parallax 경적 예측 표시**를 켜면 운전자가 경적을 누를 확률을 볼 수 있습니다. 기본값은 꺼짐이며 경적을 제어하거나 경고음을 내지 않습니다.
+
+### Jetson Parallax V4.1.2
+
+일반 Springbok과 NOO v8에 [Parallax V4.1.2](docs/user/ko/cruise-gap.md)를 적용했습니다. 운전자 개입 사례를 추가하고 학습 자료의 측면 영상 밝기와 방향지시등 입력을 보정했습니다. 교차 차량이 오면 오래 기다리거나 출발할 때 과하게 조향할 수 있습니다. [모델 변경 창](docs/user/ko/ssikssik-web.md)에서 주의 사항을 확인하세요. 기존 설정은 유지됩니다. V2에서는 주차 후 콤마와 Jetson을 함께 업데이트하고 재시작하세요.
+
+### Jetson Parallax V4.1.1
+
+일반 Springbok과 NOO v8에 최근 운전자 개입 사례를 추가로 학습한 [Parallax V4.1.1](docs/user/ko/cruise-gap.md)을 적용했습니다. 당근웹 [모델 변경 창](docs/user/ko/ssikssik-web.md)에서 주의 사항을 확인하고 이전 버전과의 비교를 펼쳐 볼 수 있습니다. 출발할 때 핸들이 과하게 돌아가거나 회전 후 늦게 풀릴 수 있습니다. V4.1.0과 혼용할 수 없으므로 V2에서는 주차 후 콤마와 Jetson을 함께 업데이트하고 재시작하세요.
+
 ## 2026년 12월 20일
+
+### Jetson Parallax V4.1.0
+
+일반 Springbock과 NOO v8에서 [Parallax](docs/user/ko/cruise-gap.md)가 영상으로 움직임을 추정하고 좌우 사각지대 신호 이력을 읽습니다. 조향과 가감속이 달라질 수 있습니다. 당근웹의 모델 변경 창에 버전과 주의 사항을 표시합니다. V4.0.7과 혼용할 수 없어 콤마와 Jetson을 함께 업데이트해야 합니다.
+
+### Jetson 모델 변경과 영상 처리
+
+Jetson에 Springbock NOO v8이 실행 중일 때 콤마에서 같은 버전의 일반 Springbock과 Parallax를 요청하면 경로 보정 없이 일반 모델로 연결합니다. 측면 영상과 마이크 입력 준비 시간을 줄이고 지연 측정 항목을 추가했습니다. 설치 후에는 [모델 변경 안내](docs/user/ko/carrot-web.md)에 따라 정차 상태에서 콤마와 Jetson을 함께 업데이트하고 재시작하세요.
 
 ### C3X 화면 색상 보정
 

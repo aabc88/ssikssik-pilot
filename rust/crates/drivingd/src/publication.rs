@@ -153,7 +153,10 @@ impl Publication {
         };
         let mut data = data?;
         if action.parallax_mode != 0 {
-            data.set_parallax_head("V4.0.7");
+            data.set_parallax_head("V4.1.3");
+            if let Some(horn) = &output.prediction.parallax_horn {
+                crate::parallax::publish_horn(data.reborrow(), horn)?;
+            }
             if let Some(scene) = &output.prediction.parallax_scene {
                 crate::parallax::publish_scene(data.reborrow(), scene)?;
             }

@@ -598,7 +598,7 @@ def main(demo=False):
           model.noo_motion = (meta_main.frame_id, meta_main.timestamp_eof, parallax.motion_speed(sm['carState']),
                               sm['controlsState'].curvature)
         sample = parallax.request(px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
-        audio = px_sensors.read_audio(active=sample is not None)
+        audio = px_sensors.read_audio(active=sample is not None, defer=getattr(model, 'active', False))
         model.parallax_input = None
         if sample is not None:
           model.parallax_input = partial(px_sensors.prepare, sample, buf_extra, dc.ecam.intrinsics, device_from_calib_euler, audio)
@@ -678,9 +678,13 @@ def main(demo=False):
             action.desiredCurvature = base
           if steering is not None and actual == 2 and action.parallaxMode:
             action.parallaxCurvature = steering
+        horn = model_output.pop('_parallax_horn', None)
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
-          modelv2_send.modelV2.parallaxHead = 'V4.0.7'
+          if horn is not None:
+            from openpilot.selfdrive.modeld.parallax.scene import publish_horn
+            publish_horn(modelv2_send.modelV2, horn)
+          modelv2_send.modelV2.parallaxHead = 'V4.1.3'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)
@@ -841,6 +845,7 @@ def main(demo=False):
       postprocess_ms=(time.perf_counter() - mt2) * 1000,
       loop_ms=(time.monotonic() - loop_start) * 1000, thread_cpu_ms=(time.thread_time() - cpu_start) * 1000,
       dropped_frames=vipc_dropped_frames, published=int(model_output is not None),
+      **(getattr(getattr(model, 'warp', None), 'stage_timings', {}) if getattr(model, 'active', False) else {}),
     )
 
 

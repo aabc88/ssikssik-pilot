@@ -5,7 +5,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 
-pub const CAPABILITY: &str = "carrot_springbock_noo_v8_px407_grid8";
+pub const CAPABILITY: &str = "carrot_springbock_noo_v8_px413_horn";
 pub const SPEED: usize = 12 + parallax::MOTION_FLOATS;
 const ROUTE: usize = SPEED + 1;
 const COMMAND: usize = ROUTE + 4;

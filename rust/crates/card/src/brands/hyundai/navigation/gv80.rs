@@ -25,7 +25,16 @@ pub const GV80_RESET_STEER_WINDOW_FRAMES: usize = 300;
 pub const GV80_BUMP_PAIR_CHAIN_GAP: f64 = 60.0;
 pub const GV80_BUMP_PAIR_MAX_KEEP: f64 = 180.0;
 pub const GV80_TBT_TURN_TYPE: u8 = 0xa9;
-pub const GV80_TBT_TURN_MIN_ANGLE: f64 = 28.0;
+const GV80_TBT_TURN_MIN_ANGLE: f64 = 45.0;
+const GV80_TBT_TURN_MAX_ANGLE: f64 = 135.0;
+const GV80_TURN_REANCHOR_MAX_OFFSET: f64 = 250.0;
+const GV80_TURN_REANCHOR_MIN_GAIN: f64 = 30.0;
+const GV80_TURN_REANCHOR_TOLERANCE: f64 = 35.0;
+const GV80_RESET_HARD_STEER_DEG: f64 = 90.0;
+const GV80_RESET_YAW_DELTA_DEG: f64 = 25.0;
+const GV80_FORK_CURVE_MAX_SPEED: f64 = 75.0;
+const GV80_FORK_GAP: std::ops::RangeInclusive<f64> = -25.0..=140.0;
+const GV80_TURN_MAX_DISTANCE: f64 = 2000.0;
 pub const GV80_LANE_HORIZON_MAX_AGE: f64 = 15000.0;
 pub const GV80_SCHOOL_ZONE_PRE_DISTANCE: f64 = 150.0;
 
@@ -140,12 +149,49 @@ impl Navigation {
         !self.gv80_bump_burst(event.target)
     }
 
-    pub fn gv80_prune_bumps_on_reset(&mut self, road_class_4b4: u8) {
-        let max_abs_steer = self
-            .gv80_steer_history
+    pub(super) fn gv80_record_motion(&mut self, input: &Input<'_>) {
+        if self.gv80_steer_history.len() == GV80_RESET_STEER_WINDOW_FRAMES {
+            self.gv80_steer_history.pop_front();
+        }
+        self.gv80_steer_history
+            .push_back(input.steering_angle_deg.abs());
+        if !self.gv80_navi {
+            return;
+        }
+        // Signed yaw estimate over the same 3-second window at 100 Hz.
+        let yaw_step = if input.v_ego > 0.3 {
+            let wheel_rad = (input.steering_angle_deg / self.gv80_steer_ratio).to_radians();
+            (input.v_ego * wheel_rad.tan() / self.gv80_wheelbase * 0.01).to_degrees()
+        } else {
+            0.
+        };
+        if self.gv80_yaw_deltas.len() == GV80_RESET_STEER_WINDOW_FRAMES {
+            self.gv80_yaw_deltas.pop_front();
+        }
+        self.gv80_yaw_deltas.push_back(yaw_step);
+    }
+
+    fn gv80_max_abs_steer(&self) -> f64 {
+        self.gv80_steer_history
             .iter()
             .copied()
-            .fold(0.0_f64, f64::max);
+            .fold(0.0_f64, f64::max)
+    }
+
+    fn gv80_prune_turns_on_reset(&mut self, road_class: u8) {
+        let steer = self.gv80_max_abs_steer();
+        let turned = steer >= GV80_RESET_HARD_STEER_DEG
+            || (steer >= GV80_RESET_TURN_STEER_DEG
+                && (self.gv80_yaw_deltas.is_empty()
+                    || self.gv80_yaw_deltas.iter().sum::<f64>().abs() >= GV80_RESET_YAW_DELTA_DEG));
+        if turned || (1..=4).contains(&road_class) {
+            self.gv80_tbt_turns.clear();
+            self.gv80_tollgate_target = None;
+        }
+    }
+
+    pub fn gv80_prune_bumps_on_reset(&mut self, road_class_4b4: u8) {
+        let max_abs_steer = self.gv80_max_abs_steer();
         let major_road_entry = (1..=4).contains(&road_class_4b4);
         if max_abs_steer < GV80_RESET_TURN_STEER_DEG && !major_road_entry {
             return;
@@ -205,16 +251,47 @@ impl Navigation {
     pub fn gv80_add_tbt_turn(&mut self, turn_type: i8, offset_m: f64, turn_angle: f64) {
         let target = self.total_distance + offset_m;
         for ev in &mut self.gv80_tbt_turns {
-            if ev.turn_type == turn_type && (ev.target - target).abs() <= 60.0 {
+            let delta = (ev.target - target).abs();
+            if delta < 15.0 {
+                if ev.turn_type != turn_type {
+                    ev.invalid = true;
+                } else {
+                    ev.angle = turn_angle;
+                    if offset_m <= GV80_TURN_REANCHOR_MAX_OFFSET && ev.min_offset > offset_m {
+                        ev.target = target;
+                        ev.min_offset = offset_m;
+                    }
+                }
+                return;
+            }
+            // Correct odometer drift when the same distant turn is repeated nearby.
+            if ev.turn_type == turn_type
+                && !ev.invalid
+                && offset_m <= GV80_TURN_REANCHOR_MAX_OFFSET
+                && delta <= GV80_TURN_REANCHOR_TOLERANCE
+                && ev.min_offset - offset_m >= GV80_TURN_REANCHOR_MIN_GAIN
+            {
                 ev.target = target;
                 ev.angle = turn_angle;
+                ev.min_offset = offset_m;
                 return;
+            }
+        }
+        let mut invalid = false;
+        for ev in &mut self.gv80_tbt_turns {
+            if (ev.target - target).abs() < 60.0
+                && (ev.angle + turn_angle).abs() > GV80_TBT_TURN_MAX_ANGLE
+            {
+                ev.invalid = true;
+                invalid = true;
             }
         }
         self.gv80_tbt_turns.push(Gv80TbtTurn {
             target,
             turn_type,
             angle: turn_angle,
+            min_offset: offset_m,
+            invalid,
         });
         self.gv80_tbt_turns
             .sort_by(|a, b| a.target.total_cmp(&b.target));
@@ -251,7 +328,7 @@ impl Navigation {
                 continue;
             }
             let turn_angle = f64::from(raw[5] as i8) * 1.40625;
-            if turn_angle.abs() >= GV80_TBT_TURN_MIN_ANGLE {
+            if (GV80_TBT_TURN_MIN_ANGLE..=GV80_TBT_TURN_MAX_ANGLE).contains(&turn_angle.abs()) {
                 self.gv80_add_tbt_turn(
                     if turn_angle < 0.0 { 1 } else { 2 },
                     f64::from(offset),
@@ -342,6 +419,50 @@ impl Navigation {
             .filter(|&dist| (0.0..=1000.0).contains(&dist))
     }
 
+    /// Only promote an exit supported by the selected path. A nearby side-ramp
+    /// curve alone vetoes road-class or lane-count evidence for a straight exit.
+    fn gv80_confirmed_fork(&self, link_class: u8) -> Option<(f64, i8)> {
+        if !self.curve.route_active || !matches!(link_class, 1 | 2) {
+            return None;
+        }
+        let highway = matches!(self.gv80_current_road_class(), Some(1 | 2));
+        let lanes = self.gv80_current_road_lanes();
+        let mut nearest = None;
+        for j in &self.curve.junctions {
+            if j.kind != 1
+                || !matches!(j.side, 1 | 2)
+                || !(0.0..=GV80_TURN_MAX_DISTANCE).contains(&(j.start - self.total_distance))
+            {
+                continue;
+            }
+            let nearby = |target: f64| GV80_FORK_GAP.contains(&(target - j.start));
+            let ramp_curve = |c: &super::curve::CurvePoint| {
+                c.speed <= GV80_FORK_CURVE_MAX_SPEED && nearby(c.target)
+            };
+            if !self.curve.curves.iter().any(ramp_curve) {
+                if self.curve.ramp_curves.iter().any(ramp_curve) {
+                    continue;
+                }
+                let road_drop = highway
+                    && self
+                        .gv80_road_horizon
+                        .iter()
+                        .any(|&(dist, class)| matches!(class, 5 | 6) && nearby(dist));
+                let lane_drop = lanes >= 3
+                    && self.gv80_lane_horizon.iter().any(|&(dist, count)| {
+                        (1..=(lanes - 2).min(2)).contains(&count) && nearby(dist)
+                    });
+                if !road_drop && !lane_drop {
+                    continue;
+                }
+            }
+            if nearest.is_none_or(|(target, _)| j.start < target) {
+                nearest = Some((j.start, if j.side == 1 { 3 } else { 4 }));
+            }
+        }
+        nearest
+    }
+
     /// Port of `carstate.py:_update_gv80_navi_match_output` (lanes, tollgate, `0x4B5` `0xA9` TBT).
     pub fn gv80_navi_match_output(
         &mut self,
@@ -363,21 +484,26 @@ impl Navigation {
                 turn: None,
             };
         }
-        let best_turn = if self.route_state == 1 && hda_fresh && link_class > 1 {
+        let best_turn = if self.route_state == 1 && hda_fresh {
             self.gv80_tbt_turns
                 .iter()
-                .copied()
-                .filter(|ev| ev.target - self.total_distance <= 2000.0)
-                .min_by(|a, b| a.target.total_cmp(&b.target))
+                .filter(|ev| {
+                    link_class != 1
+                        && !ev.invalid
+                        && ev.target - self.total_distance <= GV80_TURN_MAX_DISTANCE
+                })
+                .map(|ev| (ev.target, ev.turn_type))
+                .chain(self.gv80_confirmed_fork(link_class))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
         } else {
             None
         };
-        let turn = if let Some(tg) = tg_dist.filter(|&d| {
-            best_turn.is_none_or(|bt| d < bt.target - self.total_distance)
-        }) {
+        let turn = if let Some(tg) = tg_dist
+            .filter(|&d| best_turn.is_none_or(|(target, _)| d < target - self.total_distance))
+        {
             Some((6, tg.max(0.0), None))
         } else {
-            best_turn.map(|bt| (bt.turn_type, (bt.target - self.total_distance).max(0.0), Some(1)))
+            best_turn.map(|(target, kind)| (kind, (target - self.total_distance).max(0.0), Some(1)))
         };
         Gv80MatchOutput { mapped_lanes, turn }
     }
@@ -577,8 +703,7 @@ impl Navigation {
                             Vec::new()
                         };
                         if self.gv80_navi {
-                            self.gv80_tbt_turns.clear();
-                            self.gv80_tollgate_target = None;
+                            self.gv80_prune_turns_on_reset(road_class);
                             self.gv80_lane_horizon = if (1..=6).contains(&lanes_4b4) {
                                 vec![(self.total_distance, lanes_4b4)]
                             } else {
@@ -789,11 +914,16 @@ mod tests {
     #[test]
     fn gv80_4b5_a9_tbt_turn_and_4b4_lane_horizon_follow_double_lock_and_expiry() {
         let mut nav = make_alt_nav(5);
-        // 0x4B5 0xA9 left turn (-90 deg) at 250 m with guidance=true, plus sub-threshold 15 deg ignored.
-        let f_small = encode_4b5(100, 8, GV80_TBT_TURN_TYPE, 5, true, 15.0);
+        // Ignore gentle bends and U-turns even with active guidance.
+        let f_small = encode_4b5(100, 8, GV80_TBT_TURN_TYPE, 5, true, 32.0);
+        let f_uturn = encode_4b5(160, 8, GV80_TBT_TURN_TYPE, 5, true, 160.0);
         let f_left = encode_4b5(250, 8, GV80_TBT_TURN_TYPE, 5, true, -90.0);
         let seg_vals = bytes_values(f_left);
-        let batch = [(1_000_000_000u64, f_small), (1_010_000_000u64, f_left)];
+        let batch = [
+            (1_000_000_000, f_small),
+            (1_005_000_000, f_uturn),
+            (1_010_000_000, f_left),
+        ];
         // 0x4B4 path=8 offset=0 lanes=4 (upper nibble of byte 4 = 0x40), road_class=5
         let mut pos_4b4 = [0u8; 8];
         let h_pos = (8u32 << 13).to_le_bytes();
@@ -822,6 +952,12 @@ mod tests {
         assert_eq!(m.mapped_lanes, 4);
         assert_eq!(m.turn, Some((1, 250.0, Some(1))));
 
+        assert_eq!(
+            nav.gv80_navi_match_output(None, true, 0, false).turn,
+            m.turn
+        );
+        assert_eq!(nav.gv80_navi_match_output(None, false, 0, false).turn, None);
+
         // Highway mainline (link_class=1) suppresses intersection turn while preserving mapped lanes.
         let m_hwy = nav.gv80_navi_match_output(Some(&hda_city), true, 1, false);
         assert_eq!(m_hwy.mapped_lanes, 4);
@@ -835,5 +971,133 @@ mod tests {
         // Lane horizon expires after 15 km.
         nav.total_distance = GV80_LANE_HORIZON_MAX_AGE + 1.0;
         assert_eq!(nav.gv80_current_road_lanes(), 0);
+    }
+
+    fn highway_forks() -> Navigation {
+        let mut nav = make_alt_nav(1);
+        let right = encode_4b5(600, 8, 0x49, 1, true, 45.);
+        let left = encode_4b5(773, 8, 0x49, 1, true, -45.);
+        let seg = bytes_values(left);
+        let batch = [(1_000_000_000, right), (1_010_000_000, left)];
+        let input = Input {
+            segment_4b5: Some(&seg),
+            segment_4b5_timestamp: 1_010_000_000,
+            segment_4b5_size: 8,
+            segment_4b5_batch: &batch,
+            last_update: 1_010_000_000,
+            ..Input::default()
+        };
+        nav.update_events(&input, &mut Output::default(), false)
+            .unwrap();
+        nav
+    }
+
+    fn ramp(path: f64, target: f64) -> Values {
+        values(&[
+            ("PROSHORT_OFFSET", target),
+            ("PROSHORT_PATH_INDEX", path),
+            ("PROSHORT_DISTANCE", 20.),
+            ("PROSHORT_VALUE_0", 530.),
+            ("PROSHORT_PROFILE_TYPE", 1.),
+        ])
+    }
+
+    #[test]
+    fn gv80_selected_curve_confirms_only_matching_fork_during_fresh_guidance() {
+        let mut nav = highway_forks();
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        nav.curve
+            .consume_proshort(&ramp(8., 839.), 1_020_000_000, 0, 0., true);
+        let left = Some((3, 773., Some(1)));
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, left);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 2, false).turn, left);
+        assert_eq!(nav.gv80_navi_match_output(None, false, 1, false).turn, None);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, true).turn, None);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 0, false).turn, None);
+        nav.curve.curves[0].speed = 95.;
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        nav.curve.curves[0].speed = 75.;
+        nav.curve.route_active = false;
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        nav.curve.route_active = true;
+        nav.route_state = 0;
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+    }
+
+    #[test]
+    fn gv80_straight_exit_requires_road_or_lane_drop_without_side_ramp_veto() {
+        let mut nav = highway_forks();
+        let right = Some((4, 600., Some(1)));
+        nav.gv80_update_road_horizon(710., 5);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, right);
+        nav.gv80_update_road_horizon(710., 2);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        nav.gv80_update_lane_horizon(0., 4);
+        nav.gv80_update_lane_horizon(680., 3);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        nav.gv80_update_lane_horizon(680., 2);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, right);
+        nav.curve
+            .consume_ramp(&ramp(9., 660.), 1_020_000_000, 0, 0., true);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        nav.curve
+            .consume_proshort(&ramp(8., 660.), 1_030_000_000, 0, 0., true);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, right);
+    }
+
+    #[test]
+    fn gv80_reanchors_long_range_turn_without_merging_conflicting_turns() {
+        let mut nav = make_alt_nav(5);
+        nav.route_state = 1;
+        nav.gv80_add_tbt_turn(1, 1998., -90.);
+        nav.total_distance = 1910.;
+        nav.gv80_add_tbt_turn(1, 63., -92.);
+        assert_eq!(nav.gv80_tbt_turns.len(), 1);
+        assert_eq!(
+            nav.gv80_navi_match_output(None, true, 0, false).turn,
+            Some((1, 63., Some(1)))
+        );
+        nav.gv80_add_tbt_turn(2, 68., 90.);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 0, false).turn, None);
+        nav.gv80_add_tbt_turn(1, 300., -90.);
+        nav.gv80_add_tbt_turn(1, 340., -85.);
+        assert_eq!(nav.gv80_navi_match_output(None, true, 0, false).turn, None);
+    }
+
+    #[test]
+    fn gv80_reset_preserves_stopped_steering_but_clears_after_turn_or_major_road() {
+        for (angle, speed, class, clear) in [
+            (70., 0., 6, false),
+            (70., 10., 6, true),
+            (90., 0., 6, true),
+            (5., 5., 6, false),
+            (5., 5., 2, true),
+        ] {
+            let mut nav = make_alt_nav(6);
+            nav.gv80_add_tbt_turn(1, 120., -90.);
+            nav.gv80_tollgate_target = Some(300.);
+            let motion = Input {
+                steering_angle_deg: angle,
+                v_ego: speed,
+                ..Input::default()
+            };
+            for _ in 0..GV80_RESET_STEER_WINDOW_FRAMES {
+                nav.gv80_record_motion(&motion);
+            }
+            let reset = Input {
+                position_4b4_raw: Some([0, 0, 0, class, 0, 0, 0, 0]),
+                position_timestamp: 1_000_000_000,
+                last_update: 1_000_000_000,
+                ..motion
+            };
+            nav.update_events(&reset, &mut Output::default(), false)
+                .unwrap();
+            assert_eq!(
+                nav.gv80_tbt_turns.is_empty(),
+                clear,
+                "angle={angle} speed={speed}"
+            );
+            assert_eq!(nav.gv80_tollgate_target.is_none(), clear);
+        }
     }
 }

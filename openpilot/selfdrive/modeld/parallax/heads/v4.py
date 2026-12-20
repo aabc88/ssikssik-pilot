@@ -1,4 +1,4 @@
-"""Parallax V4.0.7: a head that does not read Big's plan or lane lines (their motion-token columns are set to zero). It reads Big's
+"""Parallax V4.1.3: a head that does not read Big's plan or lane lines (their motion-token columns are set to zero). It reads Big's
 vision grid, the early cells of the history slots, its own motion, the lamps, and a summary and memory made from the mean of the
 vision grid (context/v4.py). Same outputs and plan format as heads.head.Head. The weights file holds the network, the plan head,
 the context statistics and the glimpse sizes, so a new file of the same kind replaces it without code changes; parallax_v4.json
@@ -6,7 +6,7 @@ holds the file's SHA-256. The V4.0.2 weights were trained on the car's own input
 normal manual driving and on all of his takeovers whose V4 inputs match the car's (the recovery stage). At a stop the curvature
 output is trained to his wheel's curvature 250 ms later. V4.0.3 added the wide camera's side view: the side strips of each history
 slot's frame (heads.edge.Encoder tokens) as extra look cells, masked where a slot frame has no tokens, so without the wide camera it
-runs without side cells. V4.0.4 also reads the microphone like v3.10.4 (audio.* weights; no audio adds exactly 0). V4.0.7 adds a
+runs without side cells. V4.0.4 also reads the microphone like v3.10.4 (audio.* weights; no audio adds exactly 0). V4.0.5 added a
 memory of the recent past: the glimpses read the vision grids of the 16 frames 0.4, 0.8 ... 6.4 s back together with the current grid
 (the past frames pass through the weights' PCA table as in training; a frame not yet seen is masked), trained from the fleet stage up,
 and the blinker history: left / right at the recent and far history times and distances, and the time and distance since each lamp was
@@ -37,13 +37,15 @@ LEAD_SCALE = np.array([50., 5., 10., 3.], np.float32)
 LAMP_NEVER = np.zeros(80, np.float32)
 LAMP_NEVER[[74, 77]], LAMP_NEVER[[75, 78]] = np.log1p(LAMP_CAP_S), np.log1p(LAMP_CAP_M)
 
-NAME = "V4.0.7"  # shown on the home screen
+NAME = "V4.1.3"  # shown on the home screen
 # shown in the model settings, a few plain lines written with the head
 DESCRIPTION = ("Does not use the big model's plan: it decides from the camera features, its memory and the blinker.\n" +
+               "Does not read the car's own motion: it predicts it from the camera.\n" +
                "Reads the newest camera frame it has (1 frame old).\n" +
                "Reads the side of the wide camera.\n" +
                "Hears the microphone.\n" +
                "Remembers the last 6 s of the camera and the blinker.\n" +
+               "Sees the blind-spot lights and remembers them as it does the blinker.\n" +
                "Plans its own path 10 s ahead and predicts the blinker and reverse.\n" +
                "Trained on the driver's drives and all of his takeovers, from its first stage.\n" +
                "Learns his wheel at walking pace (to 5 m/s), not only at a stop.")
@@ -110,14 +112,18 @@ class V4Head(Head):
     self.has_plan = "plan_head.1" in self.linear
     self.has_blinker = "blink_head.1" in self.linear
     self.has_reverse = "reverse_head.1" in self.linear
+    self.has_horn = "horn_head.1" in self.linear
     self.has_scene = "lane_head.1" in self.linear and "lead_head.1" in self.linear
-    self.plan = self.blinker = self.reverse = self.scene_raw = None
+    self.plan = self.blinker = self.reverse = self.horn = self.scene_raw = None
     self.ask = p["memoryk.weight"].shape[1]
     self.glimpses = p["content.weight"].shape[1] // 512
     # rich memory: the glimpse positions cover 32 current tokens plus 32 per past frame (0 = no past read)
     self.past = p["position.weight"].shape[1] // self.glimpses // 32 - 1
     # lamp history: the lamp embedding reads 80 more columns after the 5 lamp columns (0 = none)
     self.lamp_hist = p["signal.embed.weight"].shape[2] - 5
+    # the car's own motion as an input: ctx.motion_mask [4, 40] keeps (1) or removes (0, the training mean) each motion column, as the
+    # head was trained (none = every column); a head without motion inputs predicts its motion from vision instead
+    self.motion_mask = weights()["ctx.motion_mask"][0] if "ctx.motion_mask" in weights() else None
     self.looks = p["look.weight"].shape[1] // 36
     self.past_table = PastTable({**weights(), **p}) if self.past and "ctx.past_proj" in weights() else None
     # side view: present when the weights file carries side_* weights. A slot without tokens (no wide camera, or a strip frame not
@@ -137,7 +143,7 @@ class V4Head(Head):
            lamp_history=None):
     fc = self._fc
     if self.lamp_hist:   # the blinker history columns at each lamp index; none = "no lamp seen yet", as in training
-      extra = LAMP_NEVER if lamp_history is None else lamp_history
+      extra = np.tile(LAMP_NEVER, self.lamp_hist // len(LAMP_NEVER)) if lamp_history is None else lamp_history
       sig = np.concatenate((sig, np.broadcast_to(extra, sig.shape[:-1] + (self.lamp_hist,))), axis=-1)
     x = x.copy()
     x[:, HIDDEN_COLUMNS] = 0.
@@ -210,6 +216,9 @@ class V4Head(Head):
     if self.has_reverse:
       logits = fc("reverse_head.3", _silu(fc("reverse_head.1", self._norm("reverse_head.0", features))))[:, 0]
       self.reverse = (1. / (1. + np.exp(-logits))).mean(axis=0)
+    if self.has_horn:   # the horn between now and each horizon (UI only)
+      logits = fc("horn_head.3", _silu(fc("horn_head.1", self._norm("horn_head.0", features))))[:, 0]
+      self.horn = (1. / (1. + np.exp(-logits))).mean(axis=0)
     if self.has_scene:   # lane lines, road edges and leads (UI only): raw outputs, decoded by scene()
       self.scene_raw = tuple(fc(f"{name}.3", _silu(fc(f"{name}.1", self._norm(f"{name}.0", features))))[:, 0].mean(axis=0)
                              for name in ("lane_head", "lead_head"))
@@ -240,8 +249,10 @@ class V4Head(Head):
               lamp_history=None):
     """Return float32 [m/s², °/s, 2 x °/m, m, m/s, °], as heads.head.Head.predict. side_tokens: one entry per history slot (None =
     that slot frame has no tokens), delta [8, 4] slot poses; both from the context, for weights with a side view."""
+    if self.motion_mask is not None:
+      x = np.asarray(x, dtype=np.float32) * self.motion_mask
     values = _inputs((x, valid, sig, summary, grid, older, available, cells, history))
-    self.plan = self.blinker = self.reverse = self.scene_raw = None
+    self.plan = self.blinker = self.reverse = self.horn = self.scene_raw = None
     if self.side is None:
       side_tokens = None
     elif side_tokens is not None:

@@ -7,7 +7,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from .context.runtime import SOURCE_LAG, Context
 from .heads.head import Head
-from .plan_view import TIME_VIEW_MIN, PlanView
+from .plan_view import PlanView, head_views
 from .vision.taps import WIDTH, unpack
 
 MIN_SPEED = 1.0
@@ -43,6 +43,7 @@ class Forecast:
   reverse: np.ndarray | None = None
   # the head's lane lines, road edges and leads (heads.v4.V4Head.scene), None without those weights; the UI draws them
   scene: dict | None = None
+  horn: np.ndarray | None = None  # UI only, probabilities at BLINKER_T
 
   def ui_plan(self):
     """The head's plan moved to Big's plan point, so it starts where Big's path starts. Columns as Head.path."""
@@ -122,13 +123,8 @@ class ParallaxRunner:
     self.held = 0
 
   def plan_views(self) -> set[PlanView]:
-    """The UI plan views this head fills: the 10 s path when its time plan goes past TIME_VIEW_MIN, the metre path with a distance plan"""
-    views = set()
-    if self.heads.has_plan and float(np.max(self.heads.params["plan_horizons"])) > TIME_VIEW_MIN:
-      views.add(PlanView.TIME)
-    if getattr(self.heads, "has_distance_plan", False):
-      views.add(PlanView.DISTANCE)
-    return views
+    """The UI plan views this head fills"""
+    return head_views(self.heads)
 
   def step(self, frame_id, timestamp_ns, speed, curvature, left, right, lanes, path, visual, early, off_summary, *, prefix=False,
            audio=None, history_only=False):
@@ -141,6 +137,10 @@ class ParallaxRunner:
     except Exception:
       self.reset()
       raise
+
+  def set_blindspot(self, left, right):
+    """carState left / rightBlindspot of the next frame (heads with blind-spot history read it; others ignore it)"""
+    self.context.blindspot = (bool(left), bool(right))
 
   def begin(self, frame_id, timestamp_ns, speed, curvature, left, right, *, audio=None, history_only=False):
     """The forecast of this frame before its Big outputs exist (a context with EARLY: V4), for modeld to run during the Big
@@ -211,8 +211,9 @@ class ParallaxRunner:
     distance_plan = self.heads.distance_path() if hasattr(self.heads, 'distance_path') else None
     reverse = self.heads.reverse_probs() if hasattr(self.heads, 'reverse_probs') else None
     scene = self.heads.scene(speed) if hasattr(self.heads, 'scene') else None
+    horn = self.heads.horn_probs() if hasattr(self.heads, "horn_probs") else None
     return Forecast(prediction, acceleration, desired_curvature, bool(speed < 0.3 and acceleration < 0.1),
-                    self.context.source_frame, self.context.source_timestamp_ns, plan, blinker, distance_plan, reverse, scene)
+                    self.context.source_frame, self.context.source_timestamp_ns, plan, blinker, distance_plan, reverse, scene, horn)
 
   def prepare_side(self, frame_id, strips, encode=True):
     """Store this frame's side strips and encode the pair of the source frame the next step will use (frame_id - SOURCE_LAG),

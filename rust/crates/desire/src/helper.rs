@@ -824,11 +824,21 @@ impl DesireHelper {
             "fork right" | "atc right" => false,
             _ => return 0,
         };
-        if input.car.can_valid && r.known() {
-            if r.lane == if left { 1 } else { r.count } {
-                return 0;
-            }
-        } else if last_lane(if left { &self.left } else { &self.right }) {
+        let p = &self.display_position;
+        let at_edge = if input.car.can_valid && r.known() {
+            r.lane == if left { 1 } else { r.count }
+        } else if !self.ev4_enabled
+            && p.sensor
+            && p.confidence >= 65
+            && p.count >= 2
+            && (1..=p.count).contains(&p.lane)
+        {
+            // EV4 handles preparation separately and calls here only to retain its veto.
+            p.lane == if left { 1 } else { p.count }
+        } else {
+            last_lane(if left { &self.left } else { &self.right })
+        };
+        if at_edge {
             return 0;
         }
         let d = input.navigation.x_dist_to_turn;
@@ -2013,22 +2023,11 @@ impl DesireHelper {
                                 && now - self.atc_pre_lane_cancel_time >= 10.0
                                 && crate::ev4::fresh_line(input)
                                 && side.lane_change_available
-                                && {
-                                    let has_navi = car.can_valid
-                                        && input.ev4.as_ref().is_some_and(|r| r.known());
-                                    if has_navi {
-                                        if blinker == 2 {
-                                            matches!(
-                                                side.lane_line_info_raw,
-                                                10 | 15 | 20 | 25 | 35
-                                            )
-                                        } else {
-                                            matches!(side.lane_line_info_raw, 10 | 15 | 20 | 25)
-                                        }
-                                    } else {
-                                        matches!(side.lane_line_info_raw, 15 | 35)
-                                    }
-                                };
+                                && freeway_retry_dashed(
+                                    side.lane_line_info_raw,
+                                    blinker,
+                                    car.can_valid && input.ev4.as_ref().is_some_and(|r| r.known()),
+                                );
                             let new_request = !self.prev_desire_enabled
                                 || non_ev4_pre_lane_retry
                                 || (self.ev4.merge_active() && ev4_automatic)
@@ -2715,6 +2714,14 @@ fn target_front_clear(input: &Input, side: usize) -> bool {
     ev4_tracks_clear
         && lead_clear(&input.leads[side])
         && input.objects[side].iter().all(lead_clear)
+}
+
+fn freeway_retry_dashed(line: i32, direction: u8, has_navi_lane: bool) -> bool {
+    if has_navi_lane {
+        matches!(line, 10 | 15 | 20 | 25) || direction == 2 && line == 35
+    } else {
+        matches!(line, 10 | 15 | 30 | 35)
+    }
 }
 
 fn last_lane(side: &SideState) -> bool {
@@ -5522,6 +5529,62 @@ mod domain3_parity_tests {
         assert!(helper.atc_lane_change);
         assert!(!helper.right.edge_available);
         assert!(!helper.right.lane_available);
+    }
+
+    #[test]
+    fn freeway_preparation_prefers_stock_then_confident_sensor_then_geometry() {
+        let mut helper = DesireHelper::new(false, None).with_oem_bsm(true, false);
+        let mut input = open_road_input(10.);
+        input.navigation.atc_type = "fork right prepare".into();
+        input.navigation.x_dist_to_turn = 1200.;
+        input.ev4.as_mut().unwrap().controlled = true;
+        let direction = |h: &DesireHelper, i: &Input| h.freeway_pre_lane_direction(i, true, 2000.);
+        helper.right.lane_change_available_geom = true;
+        helper.display_position.sensor = true;
+        helper.display_position.count = 3;
+        helper.display_position.lane = 3;
+        helper.display_position.confidence = 64;
+        assert_eq!(direction(&helper, &input), 2);
+        helper.display_position.confidence = 65;
+        assert_eq!(direction(&helper, &input), 0);
+        input.ev4.as_mut().unwrap().lane = 2;
+        input.ev4.as_mut().unwrap().count = 3;
+        assert_eq!(direction(&helper, &input), 2);
+
+        input.ev4.as_mut().unwrap().lane = 0;
+        input.navigation.atc_type = "fork left prepare".into();
+        helper.left.lane_change_available_geom = true;
+        helper.display_position.lane = 1;
+        assert_eq!(direction(&helper, &input), 0);
+        helper.display_position.lane = 4;
+        assert_eq!(direction(&helper, &input), 1);
+        helper.display_position.lane = 2;
+        helper.left.lane_change_available_geom = false;
+        helper.left.lane_exist_count.counter = -1;
+        assert_eq!(direction(&helper, &input), 1);
+        helper.display_position.sensor = false;
+        assert_eq!(direction(&helper, &input), 0);
+    }
+
+    #[test]
+    fn freeway_retry_without_stock_lane_accepts_only_white_or_blue_dashed() {
+        for (line, no_lane, stock_left, stock_right) in [
+            (0, false, false, false),
+            (10, true, true, true),
+            (11, false, false, false),
+            (12, false, false, false),
+            (15, true, true, true),
+            (20, false, true, true),
+            (25, false, true, true),
+            (30, true, false, false),
+            (31, false, false, false),
+            (35, true, false, true),
+        ] {
+            assert_eq!(super::freeway_retry_dashed(line, 1, false), no_lane);
+            assert_eq!(super::freeway_retry_dashed(line, 2, false), no_lane);
+            assert_eq!(super::freeway_retry_dashed(line, 1, true), stock_left);
+            assert_eq!(super::freeway_retry_dashed(line, 2, true), stock_right);
+        }
     }
 
     #[test]

@@ -1508,8 +1508,11 @@ BO_ 1200 NEW_MSG_4B0: 8 XXX
 BO_ 1204 NEW_MSG_4B4: 8 XXX
  SG_ MAP_LANE_COUNT : 50|4@1+ (1,0) [0|15] "" XXX
  SG_ POS_OFFSET : 0|13@1+ (1,0) [0|8191] "m" XXX
+ SG_ POS_PATH_INDEX : 13|6@1+ (1,0) [0|63] "" XXX
  SG_ POS_CYCLIC_COUNTER : 19|2@1+ (1,0) [0|3] "" XXX
  SG_ POS_RANGE_AVG_SPEED : 21|9@1+ (1,0) [0|511] "km/h" XXX
+ SG_ SEGMENT_FOW : 32|4@1+ (1,0) [0|15] "" XXX
+ SG_ SEGMENT_LANE_COUNT : 36|4@1+ (1,0) [0|15] "" XXX
 
 BO_ 1205 NEW_MSG_4B5: 8 XXX
  SG_ BYTE_1 : 7|8@0+ (1,0) [0|255] "" XXX
@@ -1830,8 +1833,14 @@ VAL_ 1079 TRAILER_CONNECTED 1 "CONNECTED" 0 "DISCONNECTED";
 VAL_ 1144 DRIVE_MODE2 3 "Set Sport" 1 "Set Normal" 2 "Set Eco";
 VAL_ 1240 DISTANCE_UNIT 1 "Miles" 0 "Kilometers";
 
+CM_ BO_ 1200 "Alternate 8-byte PROSHORT ramp curvature stream (path_index=9 side/parallel ramp, e.g., 2022 GV80).";
+CM_ BO_ 1204 "Legacy CAN FD navi POSITION/horizon stream. In 0x4B5/0x4B8/0x4DE navi architectures (e.g., 2022 GV80), byte 3 bits 0..2 carry ahead road class (FRC: 1=highway, 2=expressway, 5/6=ramp/local) and POS_PATH_INDEX=0 marks a horizon reset.";
+CM_ BO_ 1205 "Alternate 8-byte navi SEGMENT/route-active stream (0x4B5/0x4B8/0x4DE family): BYTE_5 bit 3 = route guidance active, BYTE_5 bits 0..2 = road class (FRC).";
+CM_ BO_ 1207 "Alternate 8-byte PROSHORT curvature/junction stream (path_index=8 main/branch, e.g., 2022 GV80; profile_type=1 curvature, 4 junction/turn angle).";
 CM_ SG_ 867 MAP_LANE_COUNT "Raw map road lane count, not ego lane index; zero/unknown codes are not valid lane-change evidence.";
 
 CM_ SG_ 1204 MAP_LANE_COUNT "Raw map road lane count, not ego lane index; zero/unknown codes are not valid lane-change evidence.";
+CM_ SG_ 1204 POS_PATH_INDEX "Horizon path index (0 indicates horizon reset/resync; non-zero carries forward road segments).";
+CM_ SG_ 1204 SEGMENT_LANE_COUNT "Raw segment lane count (byte 4 high nibble) in 0x4B5/0x4B8/0x4DE navi architectures; may describe a future road segment.";
 CM_ SG_ 153 SEGMENT_LANE_COUNT "Raw segment lane count; may describe a future road. Reject reset, padding and unknown data before use.";
 CM_ SG_ 1209 SEGMENT_LANE_COUNT "Raw segment lane count; may describe a future road. Reject reset, padding and unknown data before use.";

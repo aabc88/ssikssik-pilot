@@ -2,7 +2,7 @@
 //! Missing, late, or ineligible predictions always leave the stock action intact.
 use crate::bus;
 use openpilot_cereal::car_capnp::car_state;
-use openpilot_jetlink::parallax::{encode_motion, MOTION_FLOATS};
+use openpilot_jetlink::parallax::{encode_motion_with_blindspots, HORN_T, MOTION_FLOATS};
 use openpilot_messaging::state::State;
 use openpilot_modeld::action::Action;
 
@@ -115,7 +115,7 @@ pub fn request(
     now: f64,
 ) -> Option<[f32; MOTION_FLOATS]> {
     let (speed, curvature) = valid_motion(mode, state, car, frame, calibrated, now)?;
-    Some(encode_motion(
+    Some(encode_motion_with_blindspots(
         if engaged(mode, car) {
             wire_mode(mode, car)
         } else {
@@ -127,6 +127,7 @@ pub fn request(
         car.get_right_blinker(),
         frame.frame_id,
         frame.timestamp_eof,
+        [car.get_left_blindspot(), car.get_right_blindspot()],
     ))
 }
 
@@ -159,6 +160,18 @@ pub fn publish(result: Option<[f32; 4]>, action: &mut Action, ctx: &PublishConte
         action.parallax_curvature = f64::from(curvature);
     }
     action.parallax_mode = ctx.mode as u8;
+}
+
+pub fn publish_horn(
+    model: openpilot_cereal::log_capnp::model_data_v2::Builder<'_>,
+    values: &[f32; 6],
+) -> capnp::Result<()> {
+    if values.iter().all(|v| (0.0..=1.0).contains(v)) {
+        let mut requests = model.init_model_requests();
+        requests.set_t(&HORN_T[..])?;
+        requests.set_horn_probs(&values[..])?;
+    }
+    Ok(())
 }
 
 /// Publish display-only fields independently from the stock plan, lines, and leads.
@@ -205,7 +218,25 @@ pub fn publish_scene(
 mod tests {
     use super::*;
     use openpilot_cereal::log_capnp::event;
+    use openpilot_jetlink::parallax::encode_motion;
     use openpilot_messaging::state::Options;
+
+    #[test]
+    fn horn_prediction_is_optional_and_display_only() {
+        use openpilot_cereal::log_capnp::model_data_v2;
+        let mut msg = capnp::message::Builder::new_default();
+        let mut model = msg.init_root::<model_data_v2::Builder>();
+        for bad in [f32::NAN, -0.1, 1.01] {
+            publish_horn(model.reborrow(), &[bad; 6]).unwrap();
+            assert!(!model.has_model_requests());
+        }
+        publish_horn(model.reborrow(), &[0., 0.25, 0.5, 0.6, 0.7, 1.]).unwrap();
+        assert!(!model.has_action());
+        let requests = model.into_reader().get_model_requests().unwrap();
+        assert_eq!(requests.get_t().unwrap().get(5), 10.);
+        assert_eq!(requests.get_horn_probs().unwrap().get(2), 0.5);
+        assert!(!requests.has_left_blinker_probs());
+    }
 
     #[test]
     fn scene_geometry_is_validated_and_leads_are_transposed() {

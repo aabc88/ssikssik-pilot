@@ -8,8 +8,9 @@ import numpy as np
 from jetlink.output_projection import canonical
 
 # The ONNX and the reply shape are shared with older policies. Require a matching HELLO.
-CAPABILITY = 'carrot_parallax_v407_grid8'
-WEIGHTS_SHA = '2797200a7c5ad0098fd480f54f78a9f96a28e37c0d89d76142c90d3b7cb0cd40'
+STANDARD_CAPABILITY = 'carrot_parallax_v413_horn'
+NOO_CAPABILITY = 'carrot_springbock_noo_v8_px413_horn'
+WEIGHTS_SHA = '3aa00cb6b93d56b1cf17c4e29a49a6dc76864bcab4c3157605359dfa94aa1d52'
 MODEL_SHA = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9'
 SPEC_SHA = '50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900'
 
@@ -24,8 +25,7 @@ def _v8_selected():
 
 
 V8 = _v8_selected()
-if V8:
-  CAPABILITY = 'carrot_springbock_noo_v8_px407_grid8'
+CAPABILITY = NOO_CAPABILITY if V8 else STANDARD_CAPABILITY
 HEADER = 10
 # Two uint8 luma pixels per finite float32 (every uint16 is exact).
 SIDE = slice(HEADER + 1, HEADER + 1 + 80 * 80)
@@ -43,7 +43,9 @@ ACTION_END = PREFIX + 4
 SCENE_FIELDS = (('x', 5), ('lane_y', 20), ('lane_std', 20), ('lane_prob', 4), ('edge_y', 10), ('edge_std', 10),
                 ('lead_prob', 3), ('lead', 72))
 SCENE_SIZE = sum(n for _, n in SCENE_FIELDS)
-REPLY = ACTION_END + SCENE_SIZE
+SCENE_END = ACTION_END + SCENE_SIZE
+HORN_T = (0., 2., 4., 6., 8., 10.)
+REPLY = SCENE_END + len(HORN_T)
 
 
 def compact_noo(packed, spec):
@@ -79,12 +81,13 @@ def validate(spec):
     raise ValueError('Parallax requires the pinned graph and tensor contract')
 
 
-def motion(mode, speed, curvature, left, right, frame_id, eof):
+def motion(mode, speed, curvature, left, right, frame_id, eof, *, left_blindspot=False, right_blindspot=False):
   # Every uint16 limb is exactly representable in the shared float32 buffer.
   if not 0 <= frame_id < 2**32 or not 0 <= eof < 2**64:
     raise ValueError('Invalid camera counter')
   sample = np.zeros(MOTION, np.float32)
-  sample[:HEADER] = (mode, speed, curvature, int(left) + 2 * int(right), frame_id >> 16, frame_id & 65535,
+  signals = int(left) + 2 * int(right) + 4 * int(left_blindspot) + 8 * int(right_blindspot)
+  sample[:HEADER] = (mode, speed, curvature, signals, frame_id >> 16, frame_id & 65535,
                      eof >> 48, eof >> 32 & 65535, eof >> 16 & 65535, eof & 65535)
   return sample
 
@@ -132,7 +135,7 @@ class HostPolicy:
     from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
     from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head, WEIGHTS
     if hashlib.sha256(WEIGHTS.read_bytes()).hexdigest() != WEIGHTS_SHA:
-      raise ValueError('Parallax V4.0.7 weights do not match the USB policy')
+      raise ValueError('Parallax V4.1.3 weights do not match the USB policy')
     self.runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
     self.next_log = 0.
 
@@ -154,8 +157,8 @@ class HostPolicy:
     try:
       if sample.shape != (MOTION,):
         raise ValueError('Invalid Parallax packet size')
-      mode, speed, curvature, blinkers, hi, lo, a, b, c, d = sample[:HEADER].tolist()
-      if (mode not in (0, 1, 2) or blinkers not in range(4) or not np.isfinite(sample).all() or
+      mode, speed, curvature, signals, hi, lo, a, b, c, d = sample[:HEADER].tolist()
+      if (mode not in (0, 1, 2) or signals not in range(16) or not np.isfinite(sample).all() or
           any(not x.is_integer() or not 0 <= x <= 65535 for x in (hi, lo, a, b, c, d))):
         raise ValueError('Invalid Parallax motion sample')
       # The stock camera graph already receives driverMonitoringState.isRHD
@@ -169,9 +172,10 @@ class HostPolicy:
       strips, audio = sensors(sample)
       if strips is not None:
         self.runner.prepare_side(frame, strips)
-      # V4.0.7 forecasts from the preceding real frame. Finish this frame only
+      # V4.1.3 forecasts from the preceding real frame. Finish this frame only
       # after Springbock has returned its validated, unmodified camera row.
-      pred = self.runner.begin(frame, eof, speed, curvature, bool(int(blinkers) & 1), bool(int(blinkers) & 2),
+      self.runner.set_blindspot(int(signals) & 4, int(signals) & 8)
+      pred = self.runner.begin(frame, eof, speed, curvature, bool(int(signals) & 1), bool(int(signals) & 2),
                                audio=audio, history_only=mode == 0)
       return mode, pred
     except Exception:
@@ -192,6 +196,14 @@ class HostPolicy:
       self.runner.finish(row)
       if mode in (1, 2) and pred is not None:
         result[PREFIX:ACTION_END] = mode, pred.acceleration, pred.curvature if mode == 2 else 0., pred.should_stop
+        # Keep display-only probabilities out of the action and scene slices.
+        # An unavailable head uses a finite sentinel so it cannot fault the driving link.
+        horn = getattr(pred, 'horn', None)
+        if (isinstance(horn, np.ndarray) and horn.shape == (len(HORN_T),) and
+            np.all((horn >= 0.) & (horn <= 1.))):
+          result[SCENE_END:] = horn
+        else:
+          result[SCENE_END:] = -1.
         if pred.scene is not None:
           at = ACTION_END
           for key, count in SCENE_FIELDS:

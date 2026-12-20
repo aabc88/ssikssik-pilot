@@ -295,6 +295,7 @@ class UIState:
             self.has_longitudinal_control = self.CP.openpilotLongitudinalControl
 
       self.show_radar_info = self.params.get_int("ShowRadarInfo")
+      self.parallax_horn = self.params.get_bool("ParallaxHorn")
       self.show_brightness_ratio = self.params.get_int("ShowCustomBrightness") / 100.0
       self.screen_off = IS_MICI and self.params.get("ScreenOn", return_default=True) is False  # unset key keeps the screen on
       self.show_model_view = self.params.get_int("ShowModelView")

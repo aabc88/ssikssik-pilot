@@ -93,6 +93,14 @@ def test_web_settings_have_localized_labels_and_descriptions(params):
         assert all(label.strip() for label in options[lang]), item["name"]
 
 
+def test_parallax_horn_is_optional_display_only(params):
+  horn = next(item for item in params if item["name"] == "ParallaxHorn")
+  assert horn["egroup"] == "DISP" and (horn["min"], horn["max"], horn["default"]) == (0, 1, 0)
+  assert '{"ParallaxHorn", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert "ParallaxHorn" in next(group for cat in json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))["menu"]
+                                 for group in cat["groups"] if group["id"] == "DISP_SCREEN")["params"]
+
+
 def test_localized_setting_summaries_and_related_controls(params):
   by_name = {p["name"]: p for p in params}
   for name, item in by_name.items():

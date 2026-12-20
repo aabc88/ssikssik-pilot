@@ -287,13 +287,15 @@ SSID·비밀번호 변경 때문에 SD카드를 꺼낼 필요는 없습니다. P
 
 K-model Nav는 콤마 내부에서 경로 지도를 사용합니다. `NavModelCommand`를 켜면 회전 안내도 입력받습니다. 외부 JetLink 모델 선택은 그대로 유지됩니다. K-model Nav가 없거나 부팅 전 파일 검사에 실패하면 검증을 통과한 CD210을 이번 부팅에만 사용합니다.
 
+Springbok 또는 NOO v8을 선택했거나 사용 중이면 모델 변경 창에 [Parallax](cruise-gap.md) 주의 사항이 표시됩니다. 버전 줄을 눌러 학습 자료의 변경 내용을 펼쳐 볼 수 있습니다. [화면 표시 → 정보 표시](settings.md)에서 경적 예측 표시를 별도로 켤 수 있습니다. 이 표시는 콤마에 설치된 버전 기준입니다.
+
 DTR6는 콤마에 포함되어 별도로 다운로드할 필요가 없습니다. DTR6를 선택하면 CD210 전용 신호등 비교 기능은 실행되지 않습니다. 내부 모델은 외부 모델을 사용하지 않을 때와 외부 모델 오류로 복귀할 때 사용합니다.
 
 Jetson과 eGPU 모델은 내부 모델과 별도로 선택합니다. 주행 중 예약한 Jetson 모델은 다음 주행에 적용합니다. 새 Jetson 모델은 파일 다운로드와 엔진 준비 시간이 필요할 수 있습니다. Rust 버전에서는 기존 체스트넛 모델 8종과 SPT 배포본 33종을 선택할 수 있습니다. N16 Nav가 기본값이며 Flip Flop, Light speed, Light speed 2, Springbok, Cinque Terre V3, Mountain Dew (retrained), Mountain Dew V3 (eGPU)를 지원합니다. 마지막 3종은 체스트넛 전용이며 JetLink 선택을 바꾸지 않습니다. 다음 부팅 때 선택한 사전 컴파일 PKL을 확인하고 파일이 없으면 내려받습니다.
 
 이름 끝에 (SPT)가 붙은 항목은 sunnypilot의 체스트넛 전용 시험 모델입니다. 같은 이름의 기존 모델과 별도로 저장하며 JetLink 선택에 영향을 주지 않습니다. 처음 선택하면 약 0.8~1.8 GB를 내려받습니다. Rust 실행기가 파일과 GPU 시험 출력을 확인합니다. 검증에 실패하면 해당 모델을 사용하지 않습니다. SPT 33종의 실기 속도와 주행 성능은 아직 확인되지 않았습니다.
 
-**Springbok NOO v8**은 서명된 서버와 모델이 있는 JetLink V2용 실험 기능입니다. L4T 36.4.7과 TensorRT 10.3이 필요합니다. JetLink V3에서는 기존 Orin 선택을 유지하며 Parallax V4.0.7은 콤마에서 실행합니다. eGPU에서는 기본 Springbok으로 작동합니다. v8에서 eGPU 전용 모델로 바꾸면 V2도 기본 Springbok으로 돌아갑니다. 실제 도로에서 검증되지 않았습니다.
+**Springbok NOO v8**은 서명된 서버와 모델이 있는 JetLink V2용 실험 기능입니다. L4T 36.4.7과 TensorRT 10.3이 필요합니다. JetLink V3에서는 기존 Orin 선택을 유지하며 Parallax V4.1.3은 콤마에서 실행합니다. eGPU에서는 기본 Springbok으로 작동합니다. v8에서 eGPU 전용 모델로 바꾸면 V2도 기본 Springbok으로 돌아갑니다. 실제 도로에서 검증되지 않았습니다.
 
 `NOO 지원`은 경로 영상과 내비게이션 입력을 받는 모델이라는 표시입니다. eGPU에서는 N16만
 지원합니다. 이 표시는 경로 입력의 현재 유효성이나
