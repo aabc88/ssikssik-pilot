@@ -141,7 +141,7 @@ def test_remote_lamp_uses_normal_lane_change_gates(monkeypatch, direction, fault
   journal = {'time': 10., 'direction': direction, 'mask': 3, 'bluetooth_lane_request': 'button-1'}
   monkeypatch.setattr(module, 'read_json', lambda *args: journal)
   monkeypatch.setattr(module.time, 'monotonic', lambda: 10.05)
-  h = module.DesireHelper(kick_supported=True)
+  h = module.DesireHelper(has_rear_bsm=True, kick_supported=True)
   h._check_desire_state = lambda *args: None
   h._process_sides = lambda *args: None
   h.bluetooth_commands = NS(read=lambda **kw: None)

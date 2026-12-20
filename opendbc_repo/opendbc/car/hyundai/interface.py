@@ -64,6 +64,9 @@ class CarInterface(CarInterfaceBase):
       ret.enableBsm = any(fingerprint[bus].get(addr) == size
                           for bus in (CAN.ECAN, CAN.CAM) for addr, size in ((0x1BA, 24), (0x1E5, 16)))
 
+      if any(fingerprint[bus].get(0x1BA) == 24 for bus in (CAN.ECAN, CAN.CAM)):
+        ret.extFlags |= HyundaiExtFlags.CANFD_REAR_BSM.value
+
       if 0x105 in fingerprint[CAN.ECAN]:
         ret.flags |= HyundaiFlags.HYBRID.value
 

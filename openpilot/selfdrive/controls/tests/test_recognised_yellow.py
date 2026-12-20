@@ -13,7 +13,7 @@ def packet(now_ns, left=None, right=None):
 
 
 def helper(on=True):
-  h = DesireHelper()
+  h = DesireHelper(has_rear_bsm=True)
   h.lane_type_on = on
   return h
 

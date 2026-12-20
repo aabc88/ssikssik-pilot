@@ -58,6 +58,16 @@ pub fn check_buffer(id: u64, current: u64, recv: u64, now: u64) -> Result<(), Dr
         Ok(())
     }
 }
+
+pub fn requires_live_rear_bsm(brand: &str, flags: u32) -> bool {
+    brand == "hyundai" && flags & (1 << 13) != 0
+}
+
+pub fn has_oem_rear_bsm(brand: &str, flags: u32, ext_flags: u32, enable_bsm: bool) -> bool {
+    // CAN-FD enableBsm also accepts a front-only 0x1E5 fingerprint.
+    enable_bsm && (!requires_live_rear_bsm(brand, flags) || ext_flags & (1 << 25) != 0)
+}
+
 /// Mirrors opendbc.car.hyundai.values.is_hda1_ccnc, using CarParams.flags.
 pub fn hda1_ccnc(brand: &str, flags: u32) -> bool {
     const CANFD: u32 = 1 << 13;
@@ -206,6 +216,18 @@ impl Snapshot<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn canfd_front_only_or_stale_profile_cannot_enable_overtake() {
+        let canfd = 1 << 13;
+        let rear = 1 << 25;
+        assert!(!has_oem_rear_bsm("hyundai", canfd, 0, true));
+        assert!(!has_oem_rear_bsm("hyundai", canfd, rear, false));
+        assert!(has_oem_rear_bsm("hyundai", canfd, rear, true));
+        assert!(has_oem_rear_bsm("hyundai", 0, 0, true));
+        assert!(has_oem_rear_bsm("toyota", canfd, 0, true));
+        assert!(!has_oem_rear_bsm("toyota", 0, rear, false));
+    }
+
     #[test]
     fn line_and_color_expire_independently() {
         let data = serde_json::json!({"type":"ccncLaneMarking","version":1,"cameraMonoTimeNanos":20,

@@ -15,7 +15,7 @@ def drive(monkeypatch):
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.Params', lambda: NS())
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.CommandReader', lambda *a, **kw: NS(read=lambda **kw: None))
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.read_json', lambda *a: {})
-  helper = DesireHelper()
+  helper = DesireHelper(has_rear_bsm=True)
   helper._update_params_periodic = lambda: None
   helper.atcPreLaneChangeDistance = 2000
   helper._check_desire_state = lambda *args: None
@@ -1961,3 +1961,27 @@ def test_ev4_city_second_move_requires_time_or_lane(repeat, distance, known, blo
                                 vehicleNaviLaneCount=3 if known else 0)
   nav = NS(vehicleNaviAtcActive=True, atcType='atc right', xTurnInfo=2, xDistToTurn=distance)
   assert ev4_late_atc_move(cs, nav, repeat=repeat) == blocked
+
+
+@pytest.mark.parametrize('equipped, fresh', [(False, True), (True, False)])
+def test_oem_bsm_required_for_atc_and_torqueless_driver_change(drive, equipped, fresh):
+  drive.h.has_rear_bsm = equipped
+  drive.h.require_live_bsm = True
+  drive.cs.tbtRearInputsAvailable = fresh
+  drive.cs.rightLaneLine = 10
+  assert drive.step(25) == LCS.off
+  drive.cs.rightBlinker = True
+  drive.cs.turnSignalDriverValid = True
+  drive.cs.turnSignalDriverDirection = 2
+  assert drive.step(20) == LCS.preLaneChange
+  drive.cs.steeringPressed, drive.cs.steeringTorque = True, -500.
+  assert drive.step(5) == LCS.laneChangeStarting
+  assert not drive.h.atc_lane_change
+
+
+def test_bsm_loss_does_not_interrupt_accepted_crossing(drive):
+  drive.h.require_live_bsm = True
+  drive.cs.rightLaneLine = 10
+  assert drive.step(25) == LCS.laneChangeStarting
+  drive.cs.tbtRearInputsAvailable = False
+  assert drive.step(4) == LCS.laneChangeStarting

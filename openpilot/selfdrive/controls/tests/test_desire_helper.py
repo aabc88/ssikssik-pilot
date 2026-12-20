@@ -29,7 +29,7 @@ def make_car_state(left_blinker=False):
 
 class TestDesireHelperDriverIntent:
   def setup_method(self):
-    self.helper = DesireHelper()
+    self.helper = DesireHelper(has_rear_bsm=True)
     self.helper._update_params_periodic = lambda: None
     self.helper._process_sides = lambda car, model, radar: None
     self.helper._check_desire_state = lambda model, car, maneuver: None
@@ -120,7 +120,7 @@ class TestDesireHelperDriverIntent:
 
 class TestAtcNoPreLaneMove:
   def setup_method(self):
-    self.helper = DesireHelper()
+    self.helper = DesireHelper(has_rear_bsm=True)
     self.helper._update_params_periodic = lambda: None
     self.helper._process_sides = lambda car, model, radar: None
     self.helper._check_desire_state = lambda model, car, maneuver: None
@@ -176,7 +176,7 @@ class TestAtcNoPreLaneMove:
 
 class TestAutoOvertakeAndReturn:
   def setup_method(self):
-    self.helper = DesireHelper()
+    self.helper = DesireHelper(has_rear_bsm=True)
     self.helper._update_params_periodic = lambda: None
     self.helper._process_sides = lambda car, model, radar: None
     self.helper._check_desire_state = lambda model, car, maneuver: None
@@ -206,6 +206,20 @@ class TestAutoOvertakeAndReturn:
 
   def _radar(self, has_lead=True):
     return SimpleNamespace(leadOne=SimpleNamespace(status=has_lead, dRel=18.0))
+
+  @pytest.mark.parametrize("returning", [True, False])
+  def test_no_oem_bsm_blocks_pass_and_return_even_with_saved_settings(self, returning):
+    h = self.helper
+    h.has_rear_bsm = False
+    h.auto_overtake_slow_timer = 10.
+    h.auto_overtake_return_pending = returning
+    h.auto_overtake_return_wait_timer, h.auto_overtake_return_clear_timer = 5., 3.
+    nav = SimpleNamespace(atcType="none", xDistToTurn=0., carrotCmdIndex=0, carrotCmd="", carrotArg="")
+    for _ in range(230):
+      h.update(self._car(98.), SimpleNamespace(), True, 0.1, nav, self._radar())
+      assert h.lane_change_state == log.LaneChangeState.off
+      assert not (h.auto_overtake_in_progress or h.auto_overtake_return_pending or h.auto_overtake_return_in_progress)
+      assert h.ssikssik_lane_change_count == 0
 
   def test_distant_highway_fork_prepare_allows_overtake_and_return(self):
     # Real 000003ac seg 10/12 bug: highway navigation holds atcType='fork right prepare' 10-50 km ahead.
@@ -1010,7 +1024,7 @@ class TestAutoOvertakeAndReturn:
 
 class TestPostMergeLeftLaneChange:
   def setup_method(self):
-    self.helper = DesireHelper()
+    self.helper = DesireHelper(has_rear_bsm=True)
     self.helper._update_params_periodic = lambda: None
     self.helper._process_sides = lambda *args, **kwargs: None
     self.helper._check_desire_state = lambda *args, **kwargs: None
@@ -1275,7 +1289,7 @@ class TestPostMergeLeftLaneChange:
 
 class TestKeepRightFromLane1:
   def setup_method(self):
-    self.helper = DesireHelper()
+    self.helper = DesireHelper(has_rear_bsm=True)
     self.helper._update_params_periodic = lambda: None
     self.helper._process_sides = lambda *args, **kwargs: None
     self.helper._check_desire_state = lambda *args, **kwargs: None
@@ -1472,7 +1486,7 @@ class TestKeepRightFromLane1:
 
 class TestRearFarLaneChangeGuard:
   def setup_method(self):
-    self.helper = DesireHelper()
+    self.helper = DesireHelper(has_rear_bsm=True)
     self.helper.laneChangeDelay = 0.0
     self.helper.laneChangeNeedTorque = 0
     self.helper.laneChangeBsd = 1  # strict BSD mode: driver torque should still override far-rear (>=24.9m) when OEM BSD is off

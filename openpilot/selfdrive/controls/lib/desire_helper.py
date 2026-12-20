@@ -214,7 +214,10 @@ class MainlineExit:
 
 class DesireHelper:
   def __init__(self, tesla_auto_signals=False, boundary_indicator_supported=False, *, fingerprint='', native_voice_signal=False,
-               kick_supported=False):
+               kick_supported=False, has_rear_bsm=False, require_live_bsm=False):
+    self.has_rear_bsm = has_rear_bsm
+    self.require_live_bsm = require_live_bsm
+    self.auto_lane_allowed = has_rear_bsm and not require_live_bsm
     self.params = Params()
     # carrot-wip's KickOutput path (CANFD_BLINKER_KICK harness only); modeld does not pass it on this branch, so False
     self.ev4_lane_checks = fingerprint == "KIA_EV4"
@@ -573,7 +576,7 @@ class DesireHelper:
     # manual/model/low-speed indication. Require the real lamp and a neutral,
     # valid driver lever; ordinary lane/BSD/torque/FSM admission still follows.
     requested = self.bluetooth_lane_signal or (BLINKER_RIGHT if allow_tbt_lane and self.tbt_lane_signal else BLINKER_NONE)
-    if (requested and valid and lamps == requested and st == BLINKER_NONE and
+    if (self.auto_lane_allowed and requested and valid and lamps == requested and st == BLINKER_NONE and
         self._manual_signal_direction == BLINKER_NONE and carstate.vEgo >= LANE_CHANGE_SPEED_MIN and
         (self.bluetooth_lane_signal or not carstate.steeringPressed) and not getattr(carstate, 'blinkerLever', 0) and
         getattr(carstate, 'turnSignalDriverValid', False) and getattr(carstate, 'turnSignalDriverDirection', 0) == 0):
@@ -1216,7 +1219,7 @@ class DesireHelper:
     else:
       self.auto_overtake_rear_samples["right"].clear()
       self.auto_overtake_rear_block_until["right"] = 0.0
-    if not self.autoOvertakeEnabled:
+    if not self.auto_lane_allowed or not self.autoOvertakeEnabled:
       self.auto_overtake_rear_samples["left"].clear()
       self.auto_overtake_rear_block_until["left"] = 0.0
       self.auto_overtake_slow_timer = 0.0
@@ -1494,7 +1497,7 @@ class DesireHelper:
                                       carrotMan, driver_enabled, stalk_press, remote):
     self.centerline_guard_cooldown = max(0.0, self.centerline_guard_cooldown - DT_MDL)
 
-    if not self.centerlineReturnGuard or driver_enabled or stalk_press != BLINKER_NONE or \
+    if not self.auto_lane_allowed or not self.centerlineReturnGuard or driver_enabled or stalk_press != BLINKER_NONE or \
        not lateral_active or trailer_maneuver_blocked or below_lane_change_speed or \
        remote or self.turn_desire_state or \
        getattr(carrotMan, "atcType", "") not in ("", "none", "none prepare", "straight", "straight prepare"):
@@ -1542,7 +1545,7 @@ class DesireHelper:
                                      carrotMan, driver_enabled, stalk_press, remote, driver_st=BLINKER_NONE):
     self.merge_left_cooldown = max(0.0, self.merge_left_cooldown - DT_MDL)
 
-    if not self.vehicleNaviJunctionAssist:
+    if not self.auto_lane_allowed or not self.vehicleNaviJunctionAssist:
       self._reset_merge_left_state()
       return
 
@@ -1718,7 +1721,7 @@ class DesireHelper:
                               stalk_press, remote, driver_st=BLINKER_NONE):
     self.keep_right_cooldown = max(0.0, self.keep_right_cooldown - DT_MDL)
 
-    if self.keepRightLaneTime <= 0:
+    if not self.auto_lane_allowed or self.keepRightLaneTime <= 0:
       self.keep_right_lane1_timer = 0.0
       self.keep_right_clear_timer = 0.0
       self.keep_right_in_progress = False
@@ -1933,7 +1936,15 @@ class DesireHelper:
     atc_type = carrotMan.atcType
     atc_blinker_state = BLINKER_NONE
 
-    # 유지 카운트는 DesireHelper에서 관리
+    # Consume rejected app commands so a fresh BSD frame cannot replay them. Keep turn guidance.
+    if not self.auto_lane_allowed:
+      if carrotMan.carrotCmd == "LANECHANGE":
+        self.ssikssik_cmd_index_last = carrotMan.carrotCmdIndex
+      remote = None
+      pre_lane_direction = BLINKER_NONE
+      if atc_type not in ("turn left", "turn right"):
+        atc_type = ""
+
     if self.tesla_auto_signals and self._auto_app_direction:
       atc_blinker_state = self._auto_app_direction
     elif self.ssikssik_lane_change_count > 0:
@@ -2006,7 +2017,7 @@ class DesireHelper:
                  BLINKER_RIGHT if new_command and ssikssik_man.carrotArg == "RIGHT" else BLINKER_NONE)
     waiting = self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)
     now = time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
-    permitted = (lateral_active and carstate.canValid and not carstate.trailerConnected and
+    permitted = (self.auto_lane_allowed and lateral_active and carstate.canValid and not carstate.trailerConnected and
                  not getattr(carstate, "vehicleSensorsInvalid", False) and
                  str(getattr(carstate, "gearShifter", "drive")) == "drive" and
                  carstate.turnSignalDriverValid and not driver_st and not stalk_press and
@@ -2177,6 +2188,14 @@ class DesireHelper:
              indicator_yaw_rate=None, atc_valid=False, commanded_lamps=0):
     self.frame += 1
     self._update_params_periodic()
+    # A transient BSD loss inhibits new requests, without interrupting an ongoing crossing.
+    crossing = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+    self.auto_lane_allowed = self.has_rear_bsm and (
+      not self.require_live_bsm or crossing or (carstate.canValid and getattr(carstate, 'tbtRearInputsAvailable', False)))
+    if not self.auto_lane_allowed:
+      self.ssikssik_lane_change_count = 0
+      self.ssikssik_blinker_state = BLINKER_NONE
+      self.auto_lane_change_enable = False
     if self.boundary_indicator_supported:
       indicator_now = time.monotonic()
       # Reset parking maneuver evidence while CANCEL is latched. Keep updating
@@ -2304,7 +2323,7 @@ class DesireHelper:
     if self.lever_wait.update(self.laneChangeLeverWait, stalk_press, lever, driver_st, self.lane_change_state,
                               self.laneChangeDelay):
       driver_enabled = driver_changed = False  # one-touch request timed out: ignore the lamp until it goes dark
-    remote = self.bluetooth_commands.read(allowed=(lateral_active and carstate.canValid and
+    remote = self.bluetooth_commands.read(allowed=(self.auto_lane_allowed and lateral_active and carstate.canValid and
       not below_lane_change_speed and not trailer_maneuver_blocked))
     # Separate authenticated voice intent; never synthesize physical remote events,
     # steering torque or turn-signal acknowledgement. All normal FSM gates remain.
@@ -2325,7 +2344,7 @@ class DesireHelper:
         (raw_lamps and raw_lamps != expected_lamps) or
         ((lever or physical_stalk_press) and not self.assistant_lane.own_tap(carstate)))
       assistant_state = {
-        'valid': assistant_valid and carstate.canValid and not getattr(carstate, 'vehicleSensorsInvalid', True),
+        'valid': self.auto_lane_allowed and assistant_valid and carstate.canValid and not getattr(carstate, 'vehicleSensorsInvalid', True),
         'lateral_active': lateral_active, 'drive': str(getattr(carstate, 'gearShifter', '')) == 'drive',
         'trailer': trailer_maneuver_blocked, 'speed': v_ego,
         'phase': {LaneChangeState.off: 'off', LaneChangeState.preLaneChange: 'preLaneChange',
@@ -2388,7 +2407,7 @@ class DesireHelper:
     if lane_satisfied and not keep_pending_prep and self.atc_active != 2 and carrotMan.atcType not in ('turn left', 'turn right'):
       pre_lane_direction = BLINKER_NONE
     earlier_exit = self._earlier_exit(carstate, carrotMan)
-    if earlier_exit or not atc_valid or trailer_maneuver_blocked or driver_enabled:
+    if not self.auto_lane_allowed or earlier_exit or not atc_valid or trailer_maneuver_blocked or driver_enabled:
       pre_lane_direction = BLINKER_NONE
     now = time.monotonic()
     for direction, side_state in ((BLINKER_LEFT, self.left), (BLINKER_RIGHT, self.right)):
@@ -2932,6 +2951,8 @@ class DesireHelper:
               # Even a turn cue can retain a pending lane change on a line edge.
               if hold_atc_lane and not torque_applied:
                 can_start = False
+              if not self.auto_lane_allowed:
+                can_start = can_start and driver_enabled and driver_st == blinker_state and torque_applied
               if can_start and assistant_direction and not self.tesla_auto_signals and self.assistant_lane.signal_route != 'ordinary':
                 # Reserve our lamp before publishing its intent. A delayed blink must never become driver input.
                 self.boundary_indicator.own(time.monotonic(), blinker_state)
@@ -2979,7 +3000,7 @@ class DesireHelper:
                                   (city_direction and self.atc_pre_lane_move and can_start))
                 front_clear = target_front_clearance(radarState, left=target_left)
                 city_signal_checked = bool(
-                  stock_city_side == blinker_state and city_automatic and
+                  self.auto_lane_allowed and stock_city_side == blinker_state and city_automatic and
                   atc_valid and indicator_valid and not below_lane_change_speed and self.laneChangeNeedTorque == 0 and
                   not driver_enabled and not physical_stalk_press and not assistant_direction and not self.ssikssik_lane_change_count and
                   (not self.next_lane_change or self.atc_repeat_crossed) and

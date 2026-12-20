@@ -16,6 +16,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.modeld.egpu_events import log_event
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
 from openpilot.common.params import Params
+from openpilot.common.oem_bsd import has_oem_rear_bsm, requires_live_rear_bsm
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import config_realtime_process, DT_MDL
@@ -450,7 +451,8 @@ def main(demo=False):
   # kick_supported (carrot-wip's CANFD_BLINKER_KICK lease) is not passed on this branch: our Kick has its own path
   DH = DesireHelper(fingerprint=CP.carFingerprint, native_voice_signal=native_indicator(CP) is not None,
                     tesla_auto_signals=CP.brand == "tesla" and bool(CP.flags & TeslaFlags.AUTO_TURN_SIGNALS),
-                    boundary_indicator_supported=not CP.passive)
+                    boundary_indicator_supported=not CP.passive, has_rear_bsm=has_oem_rear_bsm(CP),
+                    require_live_bsm=requires_live_rear_bsm(CP))
   boundary_observer = BoundaryObserver(cloudlog.event) if DH.boundary_indicator_supported else None
   nav_input = MapInput()
 

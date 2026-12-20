@@ -59,6 +59,7 @@ pub mod ext {
     /// `CanfdBlinkerKickNoStock`: the Kick runs on a car with no stock SPAS
     /// sender (no APRK); always together with `KICK_NO_LEVER`.
     pub const KICK_NO_STOCK: u32 = 1 << 24;
+    pub const CANFD_REAR_BSM: u32 = 1 << 25;
 }
 
 pub mod safety {

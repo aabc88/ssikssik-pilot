@@ -248,3 +248,15 @@ def test_gv80_pe_section_not_cleared_by_380_pulse(monkeypatch):
   )
   assert cs.vehicleNaviSpeedZoneActive
   assert not cs.vehicleNaviSpeedZoneUsesNaviStatus
+
+
+@pytest.mark.parametrize("bus,dlc,expected", [(0, 24, True), (2, 24, True), (1, 24, False), (2, 32, False), (2, None, False)])
+def test_rear_bsm_distinguishes_front_only_fingerprint(monkeypatch, bus, dlc, expected):
+  _mock_params(monkeypatch)
+  fp = _pe_fingerprint()
+  del fp[2][0x1BA]
+  if dlc:
+    fp[bus][0x1BA] = dlc
+  cp = CarInterface.get_params(CAR.GENESIS_GV80_PE, fp, [], False, False, False)
+  assert cp.enableBsm  # Front corner frame remains available.
+  assert bool(cp.extFlags & HyundaiExtFlags.CANFD_REAR_BSM) == expected

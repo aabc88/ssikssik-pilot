@@ -166,7 +166,7 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
   journal = dict(time=10., direction=2, mask=2, tbt_lane_request='admitted-tbt') if native else {}
   monkeypatch.setattr(module, 'read_json', lambda *args: journal)
   monkeypatch.setattr(module.time, 'monotonic', lambda: 10.05)
-  h = module.DesireHelper(kick_supported=native)
+  h = module.DesireHelper(has_rear_bsm=True, kick_supported=native)
   h._check_desire_state = lambda *args: None
   h._process_sides = lambda *args: None
   h.bluetooth_commands = NS(read=lambda **kw: None)

@@ -56,7 +56,7 @@ def test_manual_dashed_400ms_cadence_drives_existing_executor_without_steering(d
            front=(1, 0) if direction == 1 else (0, 1))
   cs.leftBlinker, cs.rightBlinker = direction == 1, direction == 2
   # Genuine-stalk filtering is the production steering isolation, not a fake desire.
-  helper = DesireHelper(tesla_auto_signals=True)
+  helper = DesireHelper(has_rear_bsm=True, tesla_auto_signals=True)
   assert helper._update_driver_blinker(cs)[0] == 0
   assert helper._update_driver_blinker(cs)[0] == 0
   assert observer.update(cs, cc, md, v, now+10_000_000, allowed=True) == request

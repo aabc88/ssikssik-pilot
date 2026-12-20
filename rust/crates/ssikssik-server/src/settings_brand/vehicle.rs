@@ -12,6 +12,7 @@ pub(crate) struct Vehicle {
     pub(super) hda1_ccnc: bool,
     pub(super) fingerprint: String,
     pub(super) angle: bool,
+    pub(super) oem_rear_bsm: bool,
     pub(super) torque: bool,
     pub(super) hidden: Vec<&'static str>,
     /// Developer `ShowUsb2canSettings`: list the `usb2can_only` settings.
@@ -153,6 +154,12 @@ impl Vehicle {
                 && cp.get_openpilot_longitudinal_control()
                 && flags & (CC_ONLY | PEDAL) == CC_ONLY | PEDAL,
             hda1_ccnc: hyundai && flags & (CANFD | CAMERA_SCC | HDA2) == CANFD | CAMERA_SCC,
+            oem_rear_bsm: openpilot_ssikssik::peripherals::has_oem_rear_bsm(
+                &brand,
+                flags,
+                cp.get_ext_flags(),
+                cp.get_enable_bsm(),
+            ),
             brand,
             fingerprint,
             angle,

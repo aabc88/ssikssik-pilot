@@ -180,6 +180,7 @@ class HyundaiFlags(IntFlag):
   CC_ONLY_CAR = 2 ** 31
 
 class HyundaiExtFlags(IntFlag):
+  CANFD_REAR_BSM = 2 ** 25  # BLINDSPOTS_REAR_CORNERS on ECAN or CAM
   NAVI_CLUSTER = 2 ** 2
   HAS_LFAHDA = 2 ** 4
   CANFD_GEARS_NONE = 2 ** 6

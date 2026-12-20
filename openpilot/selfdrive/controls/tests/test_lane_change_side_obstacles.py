@@ -248,7 +248,7 @@ def test_rear_release_distance_ignores_cars_beside(front, vision, rear, expected
 
 def test_desire_helper_passes_each_side_its_own_rear_distance():
   from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
-  helper = DesireHelper()
+  helper = DesireHelper(has_rear_bsm=True)
   seen = {}
   for name in ("left", "right"):
     side = getattr(helper, name)

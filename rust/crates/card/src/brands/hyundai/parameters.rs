@@ -305,6 +305,29 @@ mod kick_no_lever_tests {
     const NO_LEVER: u32 = flags::ext::KICK_NO_LEVER;
 
     #[test]
+    fn rear_bsm_requires_exact_rear_frame_on_ecan_or_cam() {
+        for (bus, addr, len, expected) in [
+            (0, 0x1ba, 24, true),
+            (2, 0x1ba, 24, true),
+            (0, 0x1ba, 32, false),
+            (0, 0x1e5, 16, false),
+            (1, 0x1ba, 24, false),
+        ] {
+            let mut fp = tucson(None);
+            for (id, frames) in &mut fp {
+                frames.retain(|&(a, _)| a != 0x1ba);
+                if *id == bus {
+                    frames.push((addr, len));
+                }
+            }
+            assert_eq!(
+                run(&fp, false, false).1 & flags::ext::CANFD_REAR_BSM != 0,
+                expected
+            );
+        }
+    }
+
+    #[test]
     fn a_car_without_a_lever_needs_both_switches() {
         let fp = tucson(None);
         let (param, ext) = run(&fp, true, true);

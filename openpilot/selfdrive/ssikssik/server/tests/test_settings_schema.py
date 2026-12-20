@@ -1447,3 +1447,31 @@ def test_carrot_cruise_mode(params):
   for key in ('descr', 'edescr', 'cdescr'):
     assert [line[:2] for line in item[key].splitlines()[1:5]] == ['0:', '1:', '2:', '3:']
     assert 'Jetson' in item[key] and 'Parallax' in item[key]
+
+
+def test_auto_overtake_menu_requires_oem_bsm(monkeypatch, settings_feature):
+  from openpilot.cereal import car
+
+  feature = settings_feature
+  _, _, by_name, _ = feature.get_settings_cached()
+  keys = {name for name in by_name if name.startswith("AutoOvertake")}
+  assert len(keys) == 8
+  monkeypatch.setattr(feature, "read_setting_favorites", lambda: {"favorites": sorted(keys)})
+  monkeypatch.setattr(feature, "current_device_type", lambda: "mici")
+  params = {}
+  monkeypatch.setattr(feature, "current_vehicle_settings_context", lambda: current_vehicle_settings_context(params))
+  for brand, enabled, rear, shown in (
+    ("toyota", False, False, False), ("toyota", True, False, True),
+    ("hyundai", True, False, False), ("hyundai", True, True, True),
+    ("hyundai", False, True, False), ("", False, False, False),
+  ):
+    cp = car.CarParams.new_message(brand=brand, carFingerprint="KIA_EV4" if brand == "hyundai" else "TOYOTA_PRIUS",
+                                  enableBsm=enabled, flags=1 << 13 if brand == "hyundai" else 0, extFlags=1 << 25 if rear else 0)
+    params["CarParamsPersistent"] = cp.to_bytes() if brand else b"invalid"
+    snapshot = feature._settings_snapshot_payload()
+    catalog = snapshot["settings"]
+    names = {item["name"] for items in catalog["items_by_group"].values() for item in items}
+    menu_names = {k for cat in catalog["categories"] for group in cat["groups"] for section in group["sections"] for k in section["items"]}
+    expected = keys if shown else set()
+    assert keys & names == keys & menu_names == keys & snapshot["values"].keys() == set(snapshot["favorites"]) == expected
+    assert "LaneChangeNeedTorque" in names

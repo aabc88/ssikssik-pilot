@@ -70,7 +70,7 @@ def test_multi_sensor_fallback_uses_yellow_line_and_radar_tracks():
 
 
 def test_desire_helper_uses_fallback_for_highway_pre_lane_and_overtake_guard():
-  h = DesireHelper(fingerprint="KIA_EV4")
+  h = DesireHelper(has_rear_bsm=True, fingerprint="KIA_EV4")
   h.atcPreLaneChange = True
   # Simulate anchored 2/4 estimate during a temporary stock-navi 0/0 dropout.
   h.lane_position = h.lane_estimator.update(
@@ -125,7 +125,7 @@ def test_mainline_map_disagreement_preserves_lane_without_inventing_total():
 
 
 def test_mainline_camera_extra_lanes_do_not_extend_exit_approach():
-  h = DesireHelper(fingerprint="KIA_EV4")
+  h = DesireHelper(has_rear_bsm=True, fingerprint="KIA_EV4")
   cs = SimpleNamespace(canValid=True, vehicleNaviControlledAccessRoad=True,
                        vehicleNaviCurrentLane=3, vehicleNaviLaneCount=6, vehicleNaviMappedLaneCount=4)
   nav = SimpleNamespace(atcType="fork right prepare", xDistToTurn=3000)

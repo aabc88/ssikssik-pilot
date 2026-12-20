@@ -206,6 +206,18 @@ pub fn run(
                 None
             },
         )
+        .with_oem_bsm(
+            openpilot_ssikssik::peripherals::has_oem_rear_bsm(
+                cp.get_brand()?.to_str()?,
+                cp.get_flags(),
+                cp.get_ext_flags(),
+                cp.get_enable_bsm(),
+            ),
+            openpilot_ssikssik::peripherals::requires_live_rear_bsm(
+                cp.get_brand()?.to_str()?,
+                cp.get_flags(),
+            ),
+        )
         .with_ev4(fingerprint == "KIA_EV4")
         .with_kick(support.kick)
         .with_tesla(tesla_signals, (process::monotonic() * 1e9) as u64)

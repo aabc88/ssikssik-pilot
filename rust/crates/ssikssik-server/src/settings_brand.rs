@@ -77,6 +77,7 @@ fn hidden(item: &Value, vehicle: &Vehicle, device: &str) -> Result<bool, Error> 
         }
     }
     if vehicle.hidden.contains(&name.as_str())
+        || (!vehicle.oem_rear_bsm && name.starts_with("AutoOvertake"))
         || (!vehicle.hda1_ccnc && item.get("visible_hda1").truth())
         || (!vehicle.usb2can && item.get("usb2can_only").truth())
     {
@@ -198,6 +199,8 @@ mod tests {
             {"name":"CcncLaneTypeDetection","visible_hda1":true},
             {"name":"SoundVolumeAdjust","min":5},
             {"name":"SoundVolumeAdjustEngage","min":1},
+            {"name":"AutoOvertakeEnabled","group":"Overtake"},
+            {"name":"AutoOvertakeReturnEnabled","group":"Overtake"},
             {"name":"Simple","hidden_devices":["mici"]},
             {"name":"LateralTorqueKp","group":"조향토크"},
             {"name":"ManualTurnIndicator","group":"방향지시등","usb2can_only":true}
@@ -240,6 +243,22 @@ mod tests {
             &Value::parse("[55,60,70,80]").unwrap()
         );
         assert!(plain.groups.has("조향토크"));
+    }
+
+    #[test]
+    fn overtake_group_requires_rear_bsm_and_does_not_mutate_the_catalog() {
+        let source = catalog();
+        for oem_rear_bsm in [false, true, false] {
+            let vehicle = Vehicle {
+                oem_rear_bsm,
+                ..Vehicle::default()
+            };
+            let visible = source.for_device(&vehicle, "mici").unwrap();
+            assert_eq!(
+                array(visible.groups.get("Overtake")).unwrap().len(),
+                if oem_rear_bsm { 2 } else { 0 }
+            );
+        }
     }
 
     #[test]

@@ -36,6 +36,7 @@ class VehicleSettingsContext:
   torque_available: bool | None = None
   angle_control: bool = False
   hidden_settings: frozenset[str] = frozenset()
+  oem_rear_bsm: bool = False
 
 
 def _unavailable_vehicle_settings(cp, brand: str, fingerprint: str, angle_control: bool) -> frozenset[str]:
@@ -84,6 +85,7 @@ def current_vehicle_settings_context(params=None) -> VehicleSettingsContext:
     cp_bytes = params.get("CarParamsPersistent")
     if cp_bytes:
       from openpilot.cereal import car
+      from openpilot.common.oem_bsd import has_oem_rear_bsm
       from opendbc.car.hyundai.values import is_hda1_ccnc, is_ray_pedal_control
       with car.CarParams.from_bytes(cp_bytes) as cp:
         brand = _param_text(cp.brand).lower()
@@ -97,7 +99,7 @@ def current_vehicle_settings_context(params=None) -> VehicleSettingsContext:
             torque_available = (cp.steerControlType == car.CarParams.SteerControlType.torque and
                                 (cp.lateralTuning.which() == "torque" or switchable))
           return VehicleSettingsContext(brand, is_ray_pedal_control(cp), is_hda1_ccnc(cp), fingerprint, torque_available,
-                                        angle_control=angle_control,
+                                        angle_control=angle_control, oem_rear_bsm=has_oem_rear_bsm(cp),
                                         hidden_settings=_unavailable_vehicle_settings(cp, brand, fingerprint, angle_control))
   except Exception:
     pass
@@ -292,6 +294,7 @@ def filter_settings_catalog_for_brand(
   angle_control: bool = False,
   hidden_settings: frozenset[str] = frozenset(),
   show_usb2can: bool = True,
+  show_auto_overtake: bool = True,
 ) -> tuple[Dict[str, list], List[Dict[str, Any]], List[Dict[str, Any]] | None, set[str]]:
   """Return a catalog view with brand- and device-restricted settings removed.
 
@@ -318,6 +321,8 @@ def filter_settings_catalog_for_brand(
   if device_type:
     hidden_names.update(item["name"] for items in groups.values() for item in items
                         if device_type in item.get("hidden_devices", ()))
+  if not show_auto_overtake:
+    hidden_names.update(item["name"] for items in groups.values() for item in items if item["name"].startswith("AutoOvertake"))
   # usb2can_only: external-device indicator settings, listed only with the developer ShowUsb2canSettings switch
   if not show_usb2can:
     hidden_names.update(item["name"] for items in groups.values() for item in items if item.get("usb2can_only"))

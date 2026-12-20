@@ -574,7 +574,7 @@ mod tests {
         let mut radar = Builder::new_default();
         radar.init_root::<radar_state::Builder>();
 
-        let mut helper = DesireHelper::new(false, None);
+        let mut helper = DesireHelper::new(false, None).with_oem_bsm(true, false);
         let cfg = Config {
             atc_without_bsd: true,
             ..Config::default()

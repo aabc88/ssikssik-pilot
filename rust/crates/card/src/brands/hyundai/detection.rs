@@ -152,6 +152,12 @@ pub fn detect(input: DetectionInput<'_>) -> Detection {
         if contains(fp, bus.ecan, 0x1fa) {
             ext_flags |= ext::NAVI_CLUSTER;
         }
+        if [bus.ecan, bus.cam]
+            .iter()
+            .any(|&b| size(fp, b, 0x1ba) == Some(24))
+        {
+            ext_flags |= ext::CANFD_REAR_BSM;
+        }
         // carrot 51058773: rear-corner (0x1BA, 24 B) or front-corner (0x1E5, 16 B) BSD on ECAN or CAM.
         (
             [bus.ecan, bus.cam]
