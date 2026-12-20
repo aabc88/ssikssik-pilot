@@ -211,6 +211,12 @@ class CarInterface(CarInterfaceBase):
 
     # Common lateral control setup
 
+    # GT shares the EV4 fingerprint. Apply before the common payload, inertia
+    # and tire stiffness calculations, without changing vehicle identification.
+    if candidate == CAR.KIA_EV4 and not docs and params.get_int("EV4GTProfile") == 1:
+      ret.mass = 1990.
+      ret.wheelbase = 2.82
+      ret.extFlags |= HyundaiExtFlags.EV4_GT.value
     ret.centerToFront = ret.wheelbase * 0.4
     ret.steerActuatorDelay = 0.1
     ret.steerLimitTimer = 0.4

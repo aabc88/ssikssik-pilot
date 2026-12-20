@@ -133,6 +133,7 @@
                 "LatJerkMax",
                 "CenterToFrontRatio",
                 "SteerRatioHighSpeedRate",
+                "EV4GTProfile",
                 "EV4ShudderDamping"
               ]
             },
@@ -1842,6 +1843,22 @@
       "default": 100,
       "unit": 1,
       "display_unit": "percent"
+    },
+    {
+      "group": "조향튜닝",
+      "name": "EV4GTProfile",
+      "title": "[EV4] GT 전용 프로필",
+      "descr": "0: 일반 EV4 (기본) / 1: EV4 GT 전용 (공차중량 1,990kg, 축거 2.82m). GT-Line 제외. 주차 후 변경 및 재부팅. 떨림 완화 사용 시 40km/h 미만에서 GT용 필터 추가.",
+      "egroup": "LAT",
+      "etitle": "[EV4] GT profile",
+      "edescr": "0: regular EV4 (default) / 1: EV4 GT only (1,990 kg, 2.82 m). Excludes GT-Line. Change while parked and reboot. Enable shudder reduction for additional GT filtering below 40 km/h.",
+      "cgroup": "转向",
+      "ctitle": "[EV4] GT 专用配置",
+      "cdescr": "0: 普通 EV4（默认） / 1: 仅限 EV4 GT（1990 kg，轴距 2.82 m），不含 GT-Line。停车后更改并重启。开启抖动抑制后，低于 40 km/h 时增加 GT 滤波。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1
     },
     {
       "group": "조향튜닝",

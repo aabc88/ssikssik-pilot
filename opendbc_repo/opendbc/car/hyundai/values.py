@@ -195,6 +195,7 @@ class HyundaiExtFlags(IntFlag):
   BOSCH_RADAR_BUS1 = 2 ** 18  # Observed receive src=1; otherwise use LKAS camera CAN (src=2)
   CANFD_INDICATOR_HOLD = 2 ** 19  # Observed camera ADRV_0x1EA/DLC32 for an external indicator hold
   CANFD_ALT_BLINKER_STALKS = 2 ** 20  # ECAN 0x417/DLC8 lever, selected instead of 0x3C1/DLC8
+  EV4_GT = 2 ** 22  # Manual vehicle profile, never a Panda safety flag
   CORNER_RADAR_OBJECTS_241 = 2 ** 21  # GV80 ACAN, two banks of 15 DLC24 objects
 
 # The same bits as plain ints, for checks that run every 10 ms frame. `CP.flags & HyundaiFlags.X`

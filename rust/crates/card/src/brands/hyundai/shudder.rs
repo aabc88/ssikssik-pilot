@@ -7,21 +7,52 @@ const DT: f64 = 0.01;
 const FULL: f64 = 250.;
 
 #[derive(Default)]
-pub struct Smoother(Option<f64>);
+pub struct Smoother {
+    value: Option<f64>,
+    history: VecDeque<f64>,
+}
 impl Smoother {
     pub fn update(&mut self, target: f64, speed: f64, active: bool) -> Result<f64, Error> {
+        self.update_profile(target, speed, active, false)
+    }
+    pub fn update_profile(
+        &mut self,
+        target: f64,
+        speed: f64,
+        active: bool,
+        gt: bool,
+    ) -> Result<f64, Error> {
         if !target.is_finite() || !speed.is_finite() {
             return Err(Error::Numeric);
         }
         let tau = interp(speed, &[0., 11.1, 13.9], &[0.018, 0.015, 0.])?;
-        let angle = match self.0 {
+        let angle = match self.value {
             Some(previous) if active && tau > 0. => {
                 previous + DT / (tau + DT) * (target - previous)
             }
             _ => target,
         };
-        self.0 = Some(angle);
-        Ok(angle)
+        let first = self.value.is_none();
+        self.value = Some(angle);
+        let blend = ((40. - speed * 3.6) / 10.).clamp(0., 1.);
+        if first || !gt || !active || blend == 0. {
+            self.history.clear();
+            return Ok(angle);
+        }
+        // Five ticks are half a cycle at 10 Hz. Cancel constant-rate turns
+        // and never extrapolate past the uncorrected midpoint.
+        let correction = if self.history.len() == 10 {
+            let middle = self.history[5];
+            let oldest = self.history.pop_front().ok_or(Error::Numeric)?;
+            let span = middle - angle;
+            (0.1 * (2. * middle - oldest - angle))
+                .clamp(span.min(0.), span.max(0.))
+                .clamp(-0.25, 0.25)
+        } else {
+            0.
+        };
+        self.history.push_back(angle);
+        Ok(angle + blend * correction)
     }
 }
 
@@ -105,6 +136,26 @@ impl Damper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gt_filter_bounds_lag_and_clears_history() {
+        let mut stock = Smoother::default();
+        let mut gt = Smoother::default();
+        let mut energy = [0., 0.];
+        for tick in 0..300 {
+            let target = (tick as f64 * std::f64::consts::TAU * 0.1).sin();
+            let a = stock.update(target, 5., true).unwrap();
+            let b = gt.update_profile(target, 5., true, true).unwrap();
+            assert!((a - b).abs() <= 0.25);
+            if tick >= 100 {
+                energy[0] += a * a;
+                energy[1] += b * b;
+            }
+        }
+        assert!(energy[1] < 0.50 * energy[0]);
+        assert_eq!(gt.update_profile(100., 5., false, true).unwrap(), 100.);
+        assert_eq!(gt.update_profile(100., 5., true, true).unwrap(), 100.);
+    }
 
     #[test]
     fn only_sustained_oscillation_reduces_cap_and_driver_resets_filter() {

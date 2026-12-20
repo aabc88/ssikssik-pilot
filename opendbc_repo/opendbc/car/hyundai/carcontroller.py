@@ -16,7 +16,7 @@ from opendbc.car.hyundai.steering_handover import SteeringHandover
 from opendbc.car.hyundai.shudder_damping import AngleStepSmoother, ShudderDamper
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.values import (HyundaiSafetyFlags, Buttons, CarControllerParams, CAR, CAN_GEARS,
+from opendbc.car.hyundai.values import (HyundaiExtFlags, HyundaiSafetyFlags, Buttons, CarControllerParams, CAR, CAN_GEARS,
                                         HYUNDAI_FLAG_BITS as _HF)
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.vehicle_model import VehicleModel
@@ -480,7 +480,7 @@ class CarController(CarControllerBase):
     self.lkas_max_torque = 0
     self.angle_max_torque = 250
     self.shudder_damping = 1  # EV4ShudderDamping
-    self.angle_smoother = AngleStepSmoother()
+    self.angle_smoother = AngleStepSmoother(gt=bool(CP.carFingerprint == CAR.KIA_EV4 and CP.extFlags & HyundaiExtFlags.EV4_GT))
     self.shudder_damper = ShudderDamper(self.angle_max_torque)
     self.steering_pressed_prev = False
     self.recovering_from_override = False

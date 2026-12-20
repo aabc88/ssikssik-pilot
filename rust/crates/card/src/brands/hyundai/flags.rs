@@ -50,6 +50,7 @@ pub mod ext {
     // Shared CarParams bits must match HyundaiExtFlags in this checkout.
     pub const CANFD_ALT_BLINKER_STALKS: u32 = 1 << 20;
     pub const CORNER_241: u32 = 1 << 21;
+    pub const EV4_GT: u32 = 1 << 22;
     // Rust-only experiments must not interpret a stock stalk or GV80 radar as a kick.
     /// `CanfdBlinkerKickNoLever`: the Kick runs on a car with stock SPAS but
     /// no 0x3C1 lever message; drivingd must not treat it as a verified-lever

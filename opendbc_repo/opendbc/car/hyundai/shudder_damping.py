@@ -48,19 +48,41 @@ DAMP_RATE_UP = 4.0                   # per tick, ~0.25 s back to 250
 
 
 class AngleStepSmoother:
-  def __init__(self):
+  def __init__(self, *, gt=False):
+    self.gt = gt
+    self.history = deque(maxlen=10)
     self.reset()
 
   def reset(self):
+    self.history.clear()
     self.value = None
 
   def update(self, target: float, v_ego: float, active: bool) -> float:
     tau = float(np.interp(v_ego, SMOOTH_SPEED_BP, SMOOTH_TAU_V))
     if not active or self.value is None or tau <= 0.0:
+      self.history.clear()
       self.value = target
       return target
     self.value += DT_CTRL / (tau + DT_CTRL) * (target - self.value)
-    return self.value
+    if not self.gt:
+      return self.value
+
+    # Five ticks are half a cycle at 10 Hz. The second difference cancels
+    # constant-rate turns. Use only uncorrected samples, never extrapolate.
+    blend = max(0., min(1., (40. - v_ego * 3.6) / 10.))
+    if not blend:
+      self.history.clear()
+      return self.value
+    correction = 0.
+    if len(self.history) == 10:
+      middle, oldest = self.history[5], self.history[0]
+      delta = 0.1 * (2. * middle - oldest - self.value)
+      # Stay within the span from the current angle to the midpoint.
+      span = middle - self.value
+      bounded = max(min(span, 0.), min(max(span, 0.), delta))
+      correction = max(-0.25, min(0.25, bounded))
+    self.history.append(self.value)
+    return self.value + blend * correction
 
 
 class ShudderDamper:

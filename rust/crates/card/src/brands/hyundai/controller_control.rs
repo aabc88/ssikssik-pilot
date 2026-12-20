@@ -87,7 +87,12 @@ impl Steering {
         let speed = f64::from(cs.get_v_ego_raw());
         let desired = f64::from(actuators.get_steering_angle_deg());
         let desired = if ev4 {
-            self.smoother.update(desired, speed, mitigate)?
+            self.smoother.update_profile(
+                desired,
+                speed,
+                mitigate,
+                state.config.ext_flags & f::ext::EV4_GT != 0,
+            )?
         } else {
             desired
         };

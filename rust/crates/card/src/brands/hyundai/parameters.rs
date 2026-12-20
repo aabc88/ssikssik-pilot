@@ -140,6 +140,15 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     }
     cp.set_brand("hyundai");
     cp.set_flags(detection.flags);
+    // Use the same EV4 safety configuration and fingerprint. finish() adds
+    // payload and derives stiffness and inertia from the selected geometry.
+    if input.candidate == "KIA_EV4"
+        && input.settings.get("EV4GTProfile")?.as_deref() == Some(b"1".as_slice())
+    {
+        cp.set_mass(1990.);
+        cp.set_wheelbase(2.82);
+        detection.ext_flags |= flags::ext::EV4_GT;
+    }
     cp.set_ext_flags(detection.ext_flags);
     cp.set_alpha_longitudinal_available(true);
     cp.set_enable_bsm(detection.bsm);
@@ -449,6 +458,41 @@ mod ev4_alt2_tests {
             .get_root_as_reader::<car_params::Reader<'_>>()
             .unwrap();
         cp.get_safety_configs().unwrap().get(0).get_safety_param()
+    }
+
+    #[test]
+    fn gt_profile_applies_before_payload_and_preserves_safety() {
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = Params::open(tmp.path(), "d").unwrap();
+        let fp = vec![];
+        let read = |value: &[u8]| {
+            settings.put("EV4GTProfile", value).unwrap();
+            let msg = parameters(ParamsInput {
+                candidate: "KIA_EV4",
+                fingerprints: &fp,
+                firmware: &[],
+                alpha_long: false,
+                is_release: false,
+                settings: &settings,
+            })
+            .unwrap();
+            let cp = msg.get_root_as_reader::<car_params::Reader<'_>>().unwrap();
+            (
+                cp.get_mass(),
+                cp.get_wheelbase(),
+                cp.get_center_to_front(),
+                cp.get_ext_flags(),
+                cp.get_safety_configs().unwrap().get(0).get_safety_param(),
+            )
+        };
+        let stock = read(b"0");
+        let gt = read(b"1");
+        assert_eq!(stock, read(b"2"));
+        assert_eq!(stock.0, 1846.);
+        assert_eq!((gt.0, gt.1), (2126., 2.82));
+        assert!((gt.2 - 1.128).abs() < 1e-5);
+        assert_eq!(gt.3 ^ stock.3, flags::ext::EV4_GT);
+        assert_eq!(gt.4, stock.4);
     }
 
     #[test]
