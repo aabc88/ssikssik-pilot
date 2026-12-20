@@ -8,8 +8,18 @@ import shutil
 import stat
 import urllib.request
 from dataclasses import dataclass, field
+from urllib.parse import urlparse
 
 from ..config import SSIKSSIK_DATA_DIR
+
+MAX_CLOUDFLARED_BYTES = 128 * 1024 * 1024
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+  def redirect_request(self, req, fp, code, msg, headers, newurl):
+    if urlparse(newurl).scheme.lower() != "https":
+      raise RuntimeError("refusing non-HTTPS redirect during cloudflared download")
+    return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 TRYCLOUDFLARE_RE = re.compile(r"https://[a-zA-Z0-9.-]+\.trycloudflare\.com")
@@ -96,12 +106,23 @@ def _download_cloudflared() -> str:
   url = _cloudflared_download_url()
   if not url:
     raise RuntimeError(f"cloudflared not found and auto-install is unsupported on {platform.system()} {platform.machine()}")
+  if urlparse(url).scheme.lower() != "https":
+    raise RuntimeError("cloudflared download requires https://")
   target = _local_cloudflared_path()
   os.makedirs(os.path.dirname(target), exist_ok=True)
   tmp_path = f"{target}.tmp"
   try:
-    with urllib.request.urlopen(url, timeout=60) as response, open(tmp_path, "wb") as out:
-      shutil.copyfileobj(response, out)
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler)
+    with opener.open(url, timeout=60) as response, open(tmp_path, "wb") as out:
+      downloaded = 0
+      while True:
+        chunk = response.read(64 * 1024)
+        if not chunk:
+          break
+        downloaded += len(chunk)
+        if downloaded > MAX_CLOUDFLARED_BYTES:
+          raise RuntimeError("cloudflared download exceeds maximum size")
+        out.write(chunk)
     os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
     os.replace(tmp_path, target)
   except Exception as exc:

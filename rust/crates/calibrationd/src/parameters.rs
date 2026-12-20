@@ -2,7 +2,7 @@
 use crate::Error;
 use openpilot_params::Params;
 use std::{
-    sync::mpsc,
+    sync::{mpsc, Arc, Mutex, PoisonError},
     thread::{self, JoinHandle},
 };
 
@@ -49,50 +49,71 @@ pub fn yaw_trim(params: &Params) -> Result<f64, Error> {
     })
 }
 
-enum Write {
-    Calibration(Vec<u8>),
-    Finish,
-}
-
+/// Bounded single-slot coalescing writer so slow storage never grows memory unboundedly
+/// and pending writes always converge to the latest snapshot.
 pub struct PendingWrites {
-    sender: mpsc::Sender<Write>,
+    pending: Arc<Mutex<Option<Vec<u8>>>>,
+    sender: Option<mpsc::SyncSender<()>>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl PendingWrites {
     pub fn new(params: Params) -> Result<Self, Error> {
-        let (sender, receiver) = mpsc::channel();
+        Self::with_writer(move |bytes| {
+            if let Err(error) = params.put("CalibrationParams", bytes) {
+                eprintln!("calibrationd: error writing CalibrationParams: {error}");
+            }
+        })
+    }
+
+    fn with_writer(mut write: impl FnMut(&[u8]) + Send + 'static) -> Result<Self, Error> {
+        let pending: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+        let worker_pending = Arc::clone(&pending);
+        let (sender, receiver) = mpsc::sync_channel::<()>(1);
         let worker = thread::Builder::new()
             .name("calibration-params".to_owned())
-            .spawn(move || {
-                while let Ok(command) = receiver.recv() {
-                    match command {
-                        Write::Calibration(bytes) => {
-                            if let Err(error) = params.put("CalibrationParams", &bytes) {
-                                eprintln!("calibrationd: error writing CalibrationParams: {error}");
-                            }
-                        }
-                        Write::Finish => break,
-                    }
+            .spawn(move || loop {
+                let wakeup = receiver.recv();
+                let next = worker_pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                if let Some(bytes) = next {
+                    write(&bytes);
+                }
+                if wakeup.is_err()
+                    && worker_pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .is_none()
+                {
+                    break;
                 }
             })?;
         Ok(Self {
-            sender,
+            pending,
+            sender: Some(sender),
             worker: Some(worker),
         })
     }
 
     pub fn put(&self, bytes: Vec<u8>) -> Result<(), Error> {
-        self.sender
-            .send(Write::Calibration(bytes))
-            .map_err(|_| Error::Contract("Params writer stopped"))
+        let sender = self
+            .sender
+            .as_ref()
+            .ok_or(Error::Contract("Params writer stopped"))?;
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes);
+        match sender.try_send(()) {
+            Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
+            Err(mpsc::TrySendError::Disconnected(())) => Err(Error::Contract("Params writer stopped")),
+        }
     }
 }
 
 impl Drop for PendingWrites {
     fn drop(&mut self) {
-        // An already stopped writer needs no further signal; otherwise drain queued writes like Params::~Params.
-        let _ = self.sender.send(Write::Finish);
+        // Closing the wakeup channel lets the worker flush the final coalesced snapshot and exit.
+        self.sender.take();
         if self
             .worker
             .take()
@@ -165,6 +186,36 @@ mod tests {
         let io_params = Params::open(io_dir.path(), "d")?;
         fs::create_dir(io_params.directory().join("CameraYawTrimDeg"))?;
         assert_eq!(yaw_trim(&io_params)?, 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_writes_coalesces_to_latest_and_flushes_on_drop() -> Result<(), Error> {
+        use std::sync::{mpsc, Arc, Mutex};
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let mut first = true;
+        let writer = super::PendingWrites::with_writer(move |bytes| {
+            sink.lock().unwrap().push(bytes.to_vec());
+            if first {
+                first = false;
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+            }
+        })?;
+        writer.put(b"first".to_vec())?;
+        started_rx.recv().unwrap();
+        writer.put(b"second".to_vec())?;
+        writer.put(b"third".to_vec())?;
+        writer.put(b"fourth".to_vec())?;
+        release_tx.send(()).unwrap();
+        drop(writer);
+        assert_eq!(
+            *written.lock().unwrap(),
+            vec![b"first".to_vec(), b"fourth".to_vec()]
+        );
         Ok(())
     }
 }

@@ -320,6 +320,54 @@ def test_ev4_cancel_button_keeps_always_lateral_stream(monkeypatch):
   assert not ctrl.ev4_lateral_cancelled
 
 
+def test_ev4_main_button_not_cleared_by_stale_panda_controls_allowed(monkeypatch):
+  ctrl, cs, cc = make_ev4_controller(monkeypatch)
+  cc.enabled = False
+  cc.latActive = True
+  cs.panda_controls_allowed = True
+  ctrl.update(cc.as_reader(), cs, 10_000_000)
+  assert not ctrl.ev4_lateral_cancelled
+
+  # MAIN pressed while Panda still reports True (1-frame lag) must latch cancellation.
+  cs.out.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.mainCruise, pressed=True)]
+  ctrl.update(cc.as_reader(), cs, 20_000_000)
+  assert ctrl.ev4_lateral_cancelled
+
+  # Staying True on the next tick must not clear it; only False -> True rising edge clears it.
+  cs.out.buttonEvents = []
+  ctrl.update(cc.as_reader(), cs, 30_000_000)
+  assert ctrl.ev4_lateral_cancelled
+  cs.panda_controls_allowed = False
+  ctrl.update(cc.as_reader(), cs, 40_000_000)
+  assert ctrl.ev4_lateral_cancelled
+  cs.panda_controls_allowed = True
+  ctrl.update(cc.as_reader(), cs, 50_000_000)
+  assert not ctrl.ev4_lateral_cancelled
+
+
+def test_spas_assist_fails_closed_without_fresh_mdps_and_keeps_angle_on_cancel(monkeypatch):
+  ctrl, cs, cc = make_ev4_controller(monkeypatch, spas_assist_kph=10)
+  cs.out.vEgo = cs.out.vEgoRaw = 8.0 / 3.6
+  cs.out.wheelSpeeds = structs.CarState.WheelSpeeds(fl=8.0 / 3.6, fr=8.0 / 3.6, rl=8.0 / 3.6, rr=8.0 / 3.6)
+  cs.out.steeringAngleDeg = 160.0
+  cc.actuators.steeringAngleDeg = 175.0
+  cs.panda_controls_allowed = True
+  # Enter SPAS assist with missing cp/0xEA: after the echo window, LKAS 0xCB must stay active (fail-closed).
+  for i in range(45):
+    _, msgs = ctrl.update(cc.as_reader(), cs, (i + 1) * 10_000_000)
+  assert ctrl.spas_assist_active and ctrl.spas_assist_sending
+  assert decode_lfa_alt(msgs)[0] == 2
+
+  # Exit while TX is still allowed -> mode=3 cancel keeps current rate-limited angle (not 0.0 deg).
+  cs.out.steeringAngleDeg = 120.0
+  cc.actuators.steeringAngleDeg = 5.0
+  _, exit_msgs = ctrl.update(cc.as_reader(), cs, 500_000_000)
+  spas_exit = [m for m in exit_msgs if m[0] == 0x165]
+  assert len(spas_exit) == 1
+  angle_raw = int.from_bytes(spas_exit[0][1][12:14], "little", signed=True)
+  assert abs(angle_raw) > 0
+
+
 def test_ev4_safety_refreshes_when_card_sets_alternative_experience_after_init(monkeypatch):
   # Mirrors card.py startup order: get_car() constructs CarController while
   # CP.alternativeExperience is still 0, then card.py sets DISABLE_DISENGAGE_ON_GAS (bit 0).

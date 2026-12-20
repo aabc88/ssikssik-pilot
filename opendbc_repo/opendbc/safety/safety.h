@@ -471,6 +471,7 @@ int set_safety_hooks(uint16_t mode, uint16_t param) {
   controls_allowed = false;
   relay_malfunction_reset();
   safety_rx_checks_invalid = false;
+  gm_skip_relay_check = false;
   _prev_msgvalid_print_us = 0U;
   _prev_msgvalid_printed = false;
   _prev_not_allowed_addr = -1;

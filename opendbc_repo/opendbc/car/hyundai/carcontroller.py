@@ -1,4 +1,5 @@
 from collections import deque
+import math
 
 import numpy as np
 from opendbc.car.hyundai.stalk_trial import crc as stalk_checksum
@@ -515,6 +516,7 @@ class CarController(CarControllerBase):
     self.refresh_ev4_safety()
     self.ev4_angle_last_ns = None
     self.ev4_lateral_cancelled = False
+    self.ev4_panda_allowed_prev = False
     self.camera_scc_params = Params().get_int("HyundaiCameraSCC")
     self.is_ldws_car = Params().get_bool("IsLdwsCar")
     self.enable_corner_radar = 0
@@ -836,7 +838,9 @@ class CarController(CarControllerBase):
     def give_back():
       if getattr(self, "spas_assist_sending", False):
         if _spas_steer_tx_allowed(CC, CS, getattr(CS, "panda_controls_allowed", None)):
-          ret.extend(hyundaicanfd.create_spas_steer(self.packer, self.CAN, 3, 0.0))
+          # Keep the current rate-limited angle on mode=3 cancel instead of stepping abruptly to 0 deg.
+          cancel_angle = self.spas_angle if math.isfinite(self.spas_angle) else 0.0
+          ret.extend(hyundaicanfd.create_spas_steer(self.packer, self.CAN, 3, cancel_angle))
         else:
           ret.append(self.packer.make_can_msg("SPAS1", self.CAN.ECAN, {}))
         carlog.info("SPAS_ASSIST exit: v_kph=%.1f eps_deg=%.1f acked=%s",
@@ -981,14 +985,20 @@ class CarController(CarControllerBase):
       inputs_fresh = bool(CS.out.canValid and not CS.out.canTimeout)
       ev4_ready = not motion_inhibited and inputs_fresh and not CS.out.brakePressed
       btn_type = structs.CarState.ButtonEvent.Type
+      main_pressed = False
       for b in getattr(CS.out, "buttonEvents", ()):
         # CANCEL ends cruise only, as on origin/main; MAIN also ends always-on steering.
         if b.pressed and b.type == btn_type.mainCruise:
           self.ev4_lateral_cancelled = True
+          main_pressed = True
         elif not b.pressed and ev4_ready and b.type in (btn_type.accelCruise, btn_type.decelCruise, btn_type.lfaButton):
           self.ev4_lateral_cancelled = False
-      if panda_controls_allowed is True:
+      # Clear the cancel latch only on a rising edge of panda_controls_allowed, not on a
+      # stale True value carried over on the same tick MAIN was pressed.
+      panda_allowed_now = panda_controls_allowed is True
+      if panda_allowed_now and not self.ev4_panda_allowed_prev and not main_pressed:
         self.ev4_lateral_cancelled = False
+      self.ev4_panda_allowed_prev = panda_allowed_now
       angle_fresh = (self.ev4_angle_last_ns is not None and
                      0 <= now_nanos - self.ev4_angle_last_ns < EV4_ANGLE_CONT_TIMEOUT_NS)
       if not vehicle_moving or motion_inhibited or not inputs_fresh:
@@ -1354,8 +1364,13 @@ class CarController(CarControllerBase):
     v_kph = CS.out.vEgoRaw * CV.MS_TO_KPH
     enter_kph = min(max(0.0, float(self.spas_steer_assist)), SPAS_ASSIST_MAX_CONFIG_KPH)
     exit_kph = enter_kph + SPAS_ASSIST_SPEED_HYST_KPH
-    mdps_raw = getattr(getattr(CS, "cp", None), "dat", {}).get(0xEA, b"")
-    mdps_spas_mode = (mdps_raw[5] & 0x07) if len(mdps_raw) > 5 else None
+    cp = getattr(CS, "cp", None)
+    mdps_raw = getattr(cp, "dat", {}).get(0xEA, b"") if cp is not None else b""
+    mdps_ts = max(getattr(cp, "ts_nanos", {}).get("MDPS", {}).values(), default=0) if cp is not None else 0
+    mdps_ref = getattr(cp, "_last_update_nanos", 0) or getattr(CS, "can_nanos", 0)
+    mdps_fresh = (cp is not None and not getattr(cp, "bus_timeout", False) and
+                  mdps_ts > 0 and 0 <= mdps_ref - mdps_ts <= 150_000_000)
+    mdps_spas_mode = (mdps_raw[5] & 0x07) if (mdps_fresh and len(mdps_raw) > 5) else None
     if self.spas_assist_active and CS.out.steeringPressed:
       self.spas_assist_override_frames += 1
     else:
@@ -1392,9 +1407,9 @@ class CarController(CarControllerBase):
     else:
       self.spas_assist_active = False
 
-    # Yield LKAS 0xCB only during the brief mode-4 ask window or while MDPS 0xEA confirms mode 4/5.
+    # Yield LKAS 0xCB only during the brief mode-4 ask window or while fresh MDPS 0xEA confirms mode 4/5.
     spas_age = self.frame - self.aprk_frame if self.aprk_state == APRK_ACTIVE else 0
-    mdps_confirmed = (mdps_spas_mode in (4, 5)) if mdps_spas_mode is not None else True
+    mdps_confirmed = mdps_spas_mode in (4, 5)
     spas_owns_steering = (self.spas_assist_active and self.aprk_state == APRK_ACTIVE and
                           (spas_age <= SPAS_ASSIST_ECHO_WAIT_FRAMES or mdps_confirmed))
     CC_steer = CC

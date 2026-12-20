@@ -160,15 +160,10 @@ impl Hyundai {
                 input.control.get_hud_control()?.get_physical_blinker_hold();
         }
         let now = input.now_ns as f64 * 1e-9;
+        let sub_now = input.monotonic_ns as f64 * 1e-9;
         if self.kick.configured {
-            // carrot card.py `kick_valid`.
-            let fresh = |name: &str| {
-                input.subscribers.is_some_and(|subs| {
-                    subs.topic(name).is_ok_and(|t| {
-                        t.valid && t.alive && (0. ..0.2).contains(&(now - t.receive_time))
-                    })
-                })
-            };
+            // carrot card.py `kick_valid` (t.receive_time uses monotonic_ns, not replay now_ns).
+            let fresh = |name: &str| topic_fresh(input.subscribers, name, sub_now, 0.2);
             let cs = self
                 .state
                 .out
@@ -240,13 +235,7 @@ impl Hyundai {
             }
         }
         if self.cgw.configured {
-            let fresh = |name: &str| {
-                input.subscribers.is_some_and(|subs| {
-                    subs.topic(name).is_ok_and(|t| {
-                        t.valid && t.alive && (0. ..0.2).contains(&(now - t.receive_time))
-                    })
-                })
-            };
+            let fresh = |name: &str| topic_fresh(input.subscribers, name, sub_now, 0.2);
             let cs = self
                 .state
                 .out
@@ -684,6 +673,19 @@ fn cs_blinkers(state: &State) -> Result<(bool, bool), Error> {
 
 const CITY_SIGNAL_SENT_MAX_AGE_NS: u64 = 150_000_000;
 
+fn topic_fresh(
+    subscribers: Option<&openpilot_messaging::state::State>,
+    name: &str,
+    monotonic_s: f64,
+    max_age_s: f64,
+) -> bool {
+    subscribers.is_some_and(|subs| {
+        subs.topic(name).is_ok_and(|t| {
+            t.valid && t.alive && (0. ..max_age_s).contains(&(monotonic_s - t.receive_time))
+        })
+    })
+}
+
 fn matching_city_spas2_sent(frames: &[openpilot_can::Frame], ecan: u8, blinker_side: u8) -> bool {
     frames.iter().any(|frame| {
         frame.address == 0x16A
@@ -712,6 +714,31 @@ fn city_signal_sent_request(
 mod tests {
     use super::*;
     use openpilot_can::Frame;
+
+    #[test]
+    fn topic_fresh_uses_monotonic_clock_domain_not_replay_now_ns() {
+        let mut state = openpilot_messaging::state::State::new(
+            &["carControl"],
+            openpilot_messaging::state::Options::default(),
+        )
+        .unwrap();
+        let mut event = capnp::message::Builder::new_default();
+        {
+            let mut root = event.init_root::<openpilot_cereal::log_capnp::event::Builder<'_>>();
+            root.set_valid(true);
+            root.set_log_mono_time(1_000_000_000);
+            let _ = root.init_car_control();
+        }
+        let bytes = capnp::serialize::write_message_to_words(&event);
+        state
+            .update_with_clock(&[bytes], || 100.0)
+            .unwrap();
+        // Replay/boottime clock (e.g. 500.0) diverges from receive_time (100.0),
+        // while monotonic_s (100.05) stays within the 0.2 s freshness window.
+        assert!(topic_fresh(Some(&state), "carControl", 100.05, 0.2));
+        assert!(!topic_fresh(Some(&state), "carControl", 500.0, 0.2));
+        assert!(!topic_fresh(Some(&state), "carControl", 100.25, 0.2));
+    }
 
     #[test]
     fn city_signal_sent_matches_final_spas2_packet_and_freshness_window() {

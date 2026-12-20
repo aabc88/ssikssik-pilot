@@ -18,6 +18,7 @@ from ..services.param_changes import (
 from ..services.params import (
   HAS_PARAMS,
   INTERNAL_SESSION_PARAMS,
+  SECRET_PARAMS,
   ParamKeyType,
   build_params_qr_payload,
   clamp_numeric,
@@ -40,7 +41,7 @@ async def api_params_bulk(request: web.Request) -> web.Response:
   if not names:
     return web.json_response({"ok": False, "error": "missing names"}, status=400)
 
-  req_names = [n for n in names.split(",") if n]
+  req_names = [n for n in names.split(",") if n and n not in SECRET_PARAMS]
   try:
     _, _, by_name, _ = get_settings_cached()
   except Exception:
@@ -91,6 +92,12 @@ async def api_param_set(request: web.Request) -> web.Response:
   if name in INTERNAL_SESSION_PARAMS:
     error = "driver monitoring is controlled by the vehicle CANCEL gesture" if name == "DriverMonitoringSessionDisabled" else "internal parameter"
     return web.json_response({"ok": False, "error": error}, status=403)
+  if name.startswith("AutoOvertake"):
+    from ..services.settings import current_vehicle_settings_context
+    ctx = current_vehicle_settings_context()
+    disabling = name == "AutoOvertakeEnabled" and str(value).strip().lower() in ("0", "false", "off", "no")
+    if ctx.fingerprint and not ctx.oem_rear_bsm and not disabling:
+      return web.json_response({"ok": False, "error": "auto overtake requires OEM rear BSM"}, status=403)
 
   # clamp using settings if numeric
   p = None

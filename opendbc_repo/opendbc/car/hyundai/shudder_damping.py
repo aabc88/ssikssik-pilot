@@ -58,6 +58,9 @@ class AngleStepSmoother:
     self.value = None
 
   def update(self, target: float, v_ego: float, active: bool) -> float:
+    if not (math.isfinite(target) and math.isfinite(v_ego)):
+      self.history.clear()
+      return self.value if (self.value is not None and math.isfinite(self.value)) else 0.0
     tau = float(np.interp(v_ego, SMOOTH_SPEED_BP, SMOOTH_TAU_V))
     if not active or self.value is None or tau <= 0.0:
       self.history.clear()
@@ -132,11 +135,17 @@ class ShudderDamper:
     if not active:
       self.reset()
       return self.full_torque
+    if not (math.isfinite(column_torque) and math.isfinite(v_ego)):
+      self.reset()
+      return self.full_torque
 
     if self._detect(float(column_torque)):
       self.hold = DAMP_HOLD
     elif self.hold > 0:
       self.hold -= 1
+    if not (math.isfinite(self.lp) and math.isfinite(self.energy)):
+      self.reset()
+      return self.full_torque
 
     self.active = self.hold > 0
     target = float(np.interp(v_ego, DAMP_SPEED_BP, DAMP_TORQUE_V)) if self.active else self.full_torque

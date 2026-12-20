@@ -145,6 +145,7 @@ pub struct Controller {
     pub ev4_safety: Ev4Safety,
     pub ev4_angle_last_ns: Option<u64>,
     pub ev4_lateral_cancelled: bool,
+    pub ev4_panda_allowed_prev: bool,
 }
 
 impl Controller {
@@ -194,6 +195,7 @@ impl Controller {
             ev4_safety: Ev4Safety::default(),
             ev4_angle_last_ns: None,
             ev4_lateral_cancelled: false,
+            ev4_panda_allowed_prev: false,
         })
     }
 
@@ -248,8 +250,8 @@ impl Controller {
             self.jerk.jerk_u = self.jerk.jerk_u.max(depart_jerk);
         }
         self.jerk.check_cruise(CruiseInput {
-            decel: super::settings_float::read(&state.settings, "CarrotCruiseDecel")?,
-            atc_decel: super::settings_float::read(&state.settings, "CarrotCruiseAtcDecel")?,
+            decel: self.settings.cruise_decel,
+            atc_decel: self.settings.cruise_atc_decel,
             atc_distance: f64::from(hud.get_atc_distance()),
             carrot_cruise: i32::from(cs.get_carrot_cruise()),
             override_active: cc.get_cruise_control()?.get_override(),
@@ -279,6 +281,7 @@ impl Controller {
         let inputs_fresh = cs.get_can_valid() && !cs.get_can_timeout();
         let ev4_ready = !motion_inhibited && inputs_fresh && !cs.get_brake_pressed();
         use car_state::button_event::Type as Button;
+        let mut main_pressed = false;
         for event in cs.get_button_events()?.iter() {
             let Ok(kind) = event.get_type() else {
                 continue;
@@ -287,6 +290,7 @@ impl Controller {
             // always-on steering.
             if event.get_pressed() && kind == Button::MainCruise {
                 self.ev4_lateral_cancelled = true;
+                main_pressed = true;
             } else if !event.get_pressed()
                 && ev4_ready
                 && matches!(
@@ -297,9 +301,13 @@ impl Controller {
                 self.ev4_lateral_cancelled = false;
             }
         }
-        if panda_allowed == Some(true) {
+        // Clear the cancel latch only on a rising edge of panda_controls_allowed,
+        // not on a stale Some(true) carried over on the same tick MAIN was pressed.
+        let panda_allowed_now = panda_allowed == Some(true);
+        if panda_allowed_now && !self.ev4_panda_allowed_prev && !main_pressed {
             self.ev4_lateral_cancelled = false;
         }
+        self.ev4_panda_allowed_prev = panda_allowed_now;
         let angle_fresh = self.ev4_angle_last_ns.is_some_and(|last| {
             now_ns
                 .checked_sub(last)
@@ -368,6 +376,9 @@ impl Controller {
         } else {
             input.control
         };
+        if self.frame.is_multiple_of(10) {
+            self.settings.refresh_cruise_decel(&state.settings)?;
+        }
         if self.frame.is_multiple_of(50) {
             self.settings.refresh(&state.settings)?;
         }
@@ -799,5 +810,47 @@ mod tests {
             )
             .unwrap());
         assert!(ctrl.ev4_lateral_cancelled);
+
+        // MAIN pressed while Panda still reports Some(true) must stay cancelled
+        // across the stale tick, and clear only on a False -> True rising edge.
+        let cs_moving = make_cs(30.0, false, false, car_state::GearShifter::Drive);
+        assert!(ctrl
+            .ev4_angle_allowed(
+                cc_always.get_root_as_reader().unwrap(),
+                cs_moving.get_root_as_reader().unwrap(),
+                Some(true),
+                220_000_000,
+            )
+            .unwrap());
+        assert!(!ctrl.ev4_lateral_cancelled);
+        assert!(ctrl
+            .ev4_angle_allowed(
+                cc_always.get_root_as_reader().unwrap(),
+                cs_main.get_root_as_reader().unwrap(),
+                Some(true),
+                230_000_000,
+            )
+            .unwrap());
+        assert!(ctrl.ev4_lateral_cancelled);
+        // Even if Panda drops to Some(false) on the next tick, cancel latch holds.
+        assert!(!ctrl
+            .ev4_angle_allowed(
+                cc_always.get_root_as_reader().unwrap(),
+                cs_moving.get_root_as_reader().unwrap(),
+                Some(false),
+                240_000_000,
+            )
+            .unwrap());
+        assert!(ctrl.ev4_lateral_cancelled);
+        // Rising edge Some(false) -> Some(true) clears cancel latch.
+        assert!(ctrl
+            .ev4_angle_allowed(
+                cc_always.get_root_as_reader().unwrap(),
+                cs_moving.get_root_as_reader().unwrap(),
+                Some(true),
+                250_000_000,
+            )
+            .unwrap());
+        assert!(!ctrl.ev4_lateral_cancelled);
     }
 }

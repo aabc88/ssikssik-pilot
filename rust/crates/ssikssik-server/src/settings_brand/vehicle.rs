@@ -10,9 +10,9 @@ pub(crate) struct Vehicle {
     pub brand: String,
     pub ray_pedal_control: bool,
     pub(super) hda1_ccnc: bool,
-    pub(super) fingerprint: String,
+    pub(crate) fingerprint: String,
     pub(super) angle: bool,
-    pub(super) oem_rear_bsm: bool,
+    pub(crate) oem_rear_bsm: bool,
     pub(super) torque: bool,
     pub(super) hidden: Vec<&'static str>,
     /// Developer `ShowUsb2canSettings`: list the `usb2can_only` settings.

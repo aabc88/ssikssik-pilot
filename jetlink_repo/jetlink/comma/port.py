@@ -497,7 +497,12 @@ class Port:
       gadget.log.warning("jetlink: no host came back on the USB-C port; leaving it dual role until the next plug")
     else:
       gadget.log.warning("jetlink: the USB-C port is empty; back to dual role")
-    self.held = self.stale_hold_pending = False
+    # Reset per-plug recovery and judge state so a reconnect within UNPLUGGED (1.5 s)
+    # does not inherit settled=True / stale recovery flags and stay stuck as source.
+    self.held = False
+    self.settled = False
+    self.asks = 0
+    self._reset_recovery()
     run_script('off')
 
   def off(self) -> None:

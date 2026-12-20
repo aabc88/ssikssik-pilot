@@ -5,7 +5,19 @@ use std::{
     mem::size_of,
     os::fd::{AsRawFd, IntoRawFd},
     ptr::NonNull,
+    time::{Duration, Instant},
 };
+
+/// Finite KGSL wait timeout (ms) so a stalled GPU surfaces an error instead of hanging forever.
+const WAIT_TIMEOUT_MS: u32 = 5_000;
+
+fn remaining_timeout_ms(deadline: Instant, now: Instant) -> Option<u32> {
+    let remaining = deadline.checked_duration_since(now)?;
+    if remaining.is_zero() {
+        return None;
+    }
+    Some(remaining.as_millis().clamp(1, u128::from(u32::MAX)) as u32)
+}
 
 pub(in crate::qcom) struct Linux {
     file: Option<File>,
@@ -236,14 +248,22 @@ impl Driver for Linux {
     }
 
     fn wait(&mut self, timestamp: u32) -> io::Result<()> {
-        let mut wait = abi::WaitTimestamp {
-            context_id: self
-                .context
-                .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "KGSL context closed"))?,
-            timestamp,
-            timeout: u32::MAX,
-        };
+        let context_id = self
+            .context
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "KGSL context closed"))?;
+        let deadline = Instant::now() + Duration::from_millis(u64::from(WAIT_TIMEOUT_MS));
         loop {
+            let Some(timeout) = remaining_timeout_ms(deadline, Instant::now()) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("KGSL wait timed out after {WAIT_TIMEOUT_MS} ms"),
+                ));
+            };
+            let mut wait = abi::WaitTimestamp {
+                context_id,
+                timestamp,
+                timeout,
+            };
             match self.ioctl(abi::WAIT_TIMESTAMP, &mut wait) {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 result => return result,
@@ -285,5 +305,27 @@ impl Drop for Linux {
         if let Err(error) = self.close() {
             eprintln!("QCOM device cleanup failed: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wait_timeout_is_finite_and_bounds_eintr_retries() {
+        assert_eq!(WAIT_TIMEOUT_MS, 5_000);
+        let now = Instant::now();
+        let deadline = now + Duration::from_millis(u64::from(WAIT_TIMEOUT_MS));
+        assert_eq!(remaining_timeout_ms(deadline, now), Some(WAIT_TIMEOUT_MS));
+        assert_eq!(
+            remaining_timeout_ms(deadline, deadline - Duration::from_micros(200)),
+            Some(1)
+        );
+        assert_eq!(remaining_timeout_ms(deadline, deadline), None);
+        assert_eq!(
+            remaining_timeout_ms(deadline, deadline + Duration::from_millis(1)),
+            None
+        );
     }
 }

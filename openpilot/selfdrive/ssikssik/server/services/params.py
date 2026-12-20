@@ -370,7 +370,20 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
 # Pairing and trust must only be written by the dedicated Jetlink flow, never by a backup or generic parameter edit.
 INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending",
                                      "SsikssikJetlinkWifi", "SsikssikJetlinkWifiStatus"})
-BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled", "ModelVSignalDecel"})
+SECRET_PARAMS = frozenset({
+  "AccessToken",
+  "AssistNowToken",
+  "CarrotExceptionDiscordWebhookUrl",
+  "CarrotDiscordWebhookUrl",
+  "CarrotDiscordWebhookURL",
+  "DiscordWebhookUrl",
+  "DiscordWebhookURL",
+  "CarrotParamValueCfId",
+  "CarrotParamValueCfSecret",
+  "GithubSshKeys",
+  "MapboxSecretKey",
+})
+BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled", "ModelVSignalDecel"}) | SECRET_PARAMS
 
 
 def _canonical_backup_values(values: dict) -> dict:
@@ -627,12 +640,14 @@ def ensure_qr_dependency() -> Dict[str, Any]:
 
     os.makedirs(QR_BACKUP_PYDEPS_DIR, exist_ok=True)
     _ensure_pydeps_on_path()
+    pinned_dep = f"{QR_BACKUP_DEPENDENCY}==1.2.0"
     cmd = [
       sys.executable or "python3",
       "-m", "pip", "install",
+      "--only-binary=:all:",
       "--target", QR_BACKUP_PYDEPS_DIR,
       "--upgrade",
-      QR_BACKUP_DEPENDENCY,
+      pinned_dep,
     ]
 
     wheel_files = []
@@ -649,10 +664,11 @@ def ensure_qr_dependency() -> Dict[str, Any]:
         sys.executable or "python3",
         "-m", "pip", "install",
         "--no-index",
+        "--only-binary=:all:",
         "--find-links", QR_BACKUP_WHEEL_DIR,
         "--target", QR_BACKUP_PYDEPS_DIR,
         "--upgrade",
-        QR_BACKUP_DEPENDENCY,
+        pinned_dep,
       ]
 
     env = os.environ.copy()
@@ -662,9 +678,10 @@ def ensure_qr_dependency() -> Dict[str, Any]:
       fallback_cmd = [
         sys.executable or "python3",
         "-m", "pip", "install",
+        "--only-binary=:all:",
         "--target", QR_BACKUP_PYDEPS_DIR,
         "--upgrade",
-        QR_BACKUP_DEPENDENCY,
+        pinned_dep,
       ]
       proc = subprocess.run(fallback_cmd, capture_output=True, text=True, timeout=180, env=env, check=False)
 

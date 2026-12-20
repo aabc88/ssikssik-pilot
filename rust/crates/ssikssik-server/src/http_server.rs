@@ -1,7 +1,14 @@
 use crate::{http::Application, http_route::route, Error};
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{future::Future, sync::Arc, time::Duration};
-use tokio::{net::TcpListener, sync::watch, task::JoinSet};
+use tokio::{
+    net::TcpListener,
+    sync::{watch, Semaphore},
+    task::JoinSet,
+};
+
+const MAX_CONNECTIONS: usize = 128;
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub async fn serve(
     app: Arc<Application>,
@@ -25,6 +32,7 @@ async fn serve_local(
     let (sound_stop, _) = watch::channel(crate::web_sound::Shutdown::Running);
     let (sound, mut launches) = crate::web_sound_http::Sessions::channel(sound_stop.subscribe());
     let mut connections = JoinSet::new();
+    let connection_limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut sounds = JoinSet::new();
     tokio::pin!(shutdown);
     let served = loop {
@@ -35,15 +43,25 @@ async fn serve_local(
                     Ok(socket) => socket,
                     Err(error) => break Err(Error::Io(error)),
                 };
+                let Ok(permit) = Arc::clone(&connection_limit).try_acquire_owned() else {
+                    let _ = socket.try_write(
+                        b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    drop(socket);
+                    continue;
+                };
                 let app = Arc::clone(&app);
                 let sound = sound.clone();
                 let mut stopped = stop.subscribe();
                 connections.spawn(async move {
+                    let _permit = permit;
                     let service = hyper::service::service_fn(move |mut request| {
                         request.extensions_mut().insert(peer);
                         route(request, Arc::clone(&app), sound.clone())
                     });
                     let connection = hyper::server::conn::http1::Builder::new()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(HEADER_READ_TIMEOUT)
                         .preserve_raw_conditional_headers(true)
                         .close_after_response(true)
                         .prefetch_buffered_body(true)

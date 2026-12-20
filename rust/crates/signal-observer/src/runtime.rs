@@ -85,7 +85,7 @@ fn run_classical_selected(
     mode: &mut impl FnMut() -> Mode,
     event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if !mode().enabled() || !mode().enabled() {
+    if !mode().enabled() {
         return Ok(());
     }
     fs::create_dir_all(&config.directory)?;
@@ -123,7 +123,6 @@ fn run_classical_selected(
     )?;
     let mut count = 0;
     while !stop.load(Ordering::Relaxed)
-        && mode().enabled()
         && mode().enabled()
         && flag(config, "daytime_comparison_enabled")? == comparison_selection
         && config

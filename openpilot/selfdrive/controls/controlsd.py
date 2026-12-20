@@ -11,6 +11,7 @@ from openpilot.common.cached_params import CachedParams
 from openpilot.common.pid import MultiplicativeUnwindPID
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.swaglog import cloudlog
+from openpilot.common.time_helpers import boottime, boottime_ns
 import numpy as np
 from collections import deque
 
@@ -258,8 +259,8 @@ class Controls:
     response_valid = (long_active and self.CP.carFingerprint == "KIA_EV4" and not self.force_decel() and
                       self.sm.all_checks(['longitudinalPlan', 'modelV2', 'carState', 'selfdriveState']) and
                       ev4_transition_inputs_fresh(long_plan, self.sm.logMonoTime['longitudinalPlan'],
-                                                  self.sm.logMonoTime['radarState'], time.monotonic_ns()))
-    parallax = carrot_cruise_candidate(self.sm, CS, long_active, time.monotonic(), self.params)
+                                                  self.sm.logMonoTime['radarState'], boottime_ns()))
+    parallax = carrot_cruise_candidate(self.sm, CS, long_active, boottime(), self.params)
     accel, aTarget, jerk = self.LoC.update(
       long_active, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'],
       lane_changing=model_v2.meta.laneChangeState != log.LaneChangeState.off,
@@ -317,8 +318,7 @@ class Controls:
       # 무관한 독립 신호다. 종료 후 홀드오프·슬루 제한은 보정기 내부에서 처리한다.
       lane_changing = (model_v2.meta.desire != log.Desire.none
                        or model_v2.meta.laneChangeState != log.LaneChangeState.off
-                       or CS.leftBlinker or CS.rightBlinker
-                       or getattr(self.sm['carrotMan'], 'atc_active', False))
+                       or CS.leftBlinker or CS.rightBlinker)
       clamp_kappa = self.clamp_steer_corrector.update(model_v2, CS.vEgo, lane_changing)
       # Snapshot only this cycle's slew clock. A bypass must not reuse the previous correction.
       if self.CP.carFingerprint == "KIA_EV4":
@@ -329,7 +329,7 @@ class Controls:
       lane_avoidance = lat_plan.laneAvoidance
       if (lane_avoidance.applyEnabled and self.sm.valid['lateralPlan'] and not lane_changing
           and not (CS.steeringPressed or CS.brakePressed or CS.gasPressed)
-          and 0 <= time.monotonic() - self.sm.logMonoTime['lateralPlan'] * 1e-9 <= 0.20
+          and 0 <= boottime() - self.sm.logMonoTime['lateralPlan'] * 1e-9 <= 0.20
           and abs(self.sm.logMonoTime['modelV2'] - lat_plan.modelMonoTime) <= 150_000_000
           and lane_avoidance.side in (-1, 1) and 0.0 < lane_avoidance.strength <= 1.0
           and math.isfinite(lane_avoidance.approachStart)):

@@ -47,3 +47,44 @@ const DECIMAL_STARTS: &[u32] = &[
     0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
     0x1fbf0,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use indexmap::IndexMap;
+
+    #[test]
+    fn whitespace_matches_ascii_unicode_and_separators() {
+        for ch in [' ', '\t', '\n', '\u{1c}', '\u{1d}', '\u{1e}', '\u{1f}'] {
+            assert!(whitespace(ch), "expected whitespace for {ch:?}");
+        }
+        assert!(!whitespace('a'));
+    }
+
+    #[test]
+    fn converts_numbers_booleans_and_unicode_decimal_strings() {
+        assert_eq!(convert(&Value::Integer("-12".into())), Some(-12));
+        assert_eq!(convert(&Value::Bool(true)), Some(1));
+        assert_eq!(convert(&Value::Bool(false)), Some(0));
+        assert_eq!(convert(&Value::Float(9.9)), Some(9));
+        assert_eq!(convert(&Value::Float(f64::NAN)), None);
+        assert_eq!(convert(&Value::Float(f64::INFINITY)), None);
+        assert_eq!(convert(&Value::Null), None);
+        assert_eq!(convert(&Value::Array(Vec::new())), None);
+        assert_eq!(convert(&Value::Object(IndexMap::new())), None);
+        assert_eq!(convert(&Value::Text(b" +1_024 ".to_vec())), Some(1024));
+        assert_eq!(convert(&Value::Text("\u{0660}\u{0661}\u{0662}".as_bytes().to_vec())), Some(12));
+        assert_eq!(convert(&Value::Text("\u{ff14}\u{ff12}".as_bytes().to_vec())), Some(42));
+        for bad in [
+            b"".as_slice(),
+            b"_1",
+            b"1_",
+            b"1__2",
+            b"-",
+            b"12a",
+            &[0xff],
+        ] {
+            assert_eq!(convert(&Value::Text(bad.to_vec())), None, "input={bad:?}");
+        }
+    }
+}

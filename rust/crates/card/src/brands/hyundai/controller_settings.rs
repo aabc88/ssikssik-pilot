@@ -26,6 +26,8 @@ pub struct Settings {
     pub stop_go_assist: i32,
     pub stop_go_start_strength: i32,
     pub ldws: bool,
+    pub cruise_decel: f64,
+    pub cruise_atc_decel: f64,
 }
 
 impl Settings {
@@ -56,7 +58,15 @@ impl Settings {
             stop_go_assist: 0,
             stop_go_start_strength: 5,
             ldws: params.get_bool("IsLdwsCar")?,
+            cruise_decel: super::settings_float::read(params, "CarrotCruiseDecel")?,
+            cruise_atc_decel: super::settings_float::read(params, "CarrotCruiseAtcDecel")?,
         })
+    }
+
+    pub fn refresh_cruise_decel(&mut self, params: &Params) -> Result<(), Error> {
+        self.cruise_decel = super::settings_float::read(params, "CarrotCruiseDecel")?;
+        self.cruise_atc_decel = super::settings_float::read(params, "CarrotCruiseAtcDecel")?;
+        Ok(())
     }
 
     pub fn refresh(&mut self, params: &Params) -> Result<(), Error> {

@@ -3,11 +3,111 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{body::Body, Method, Request, Response};
 use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
-use std::{convert::Infallible, path::Path, sync::Arc};
+use std::{
+    convert::Infallible,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 use tokio::{net::TcpListener, sync::watch, task::JoinSet};
 use tokio_rustls::TlsAcceptor;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+fn shared_client() -> Result<&'static reqwest::Client, Error> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    match CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(300))
+            .connect_timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(client) => Ok(client),
+        Err(error) => Err(error.clone().into()),
+    }
+}
+
+fn split_host_port(authority: &str, default_port: u16) -> Option<(String, u16)> {
+    let authority = authority.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']')?;
+        let port = if tail.is_empty() {
+            default_port
+        } else {
+            tail.strip_prefix(':')?.parse::<u16>().ok()?
+        };
+        return Some((format!("[{}]", host.to_ascii_lowercase()), port));
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => {
+            Some((host.to_ascii_lowercase(), port.parse::<u16>().ok()?))
+        }
+        _ => Some((authority.to_ascii_lowercase(), default_port)),
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+}
+
+fn origin_matches_host(origin: &str, host: &str) -> bool {
+    let origin = origin.trim();
+    let (scheme_port, rest) = if let Some(rest) = origin.strip_prefix("http://") {
+        (80u16, rest)
+    } else if let Some(rest) = origin.strip_prefix("https://") {
+        (443u16, rest)
+    } else {
+        return false;
+    };
+    if rest.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    let (Some((origin_host, origin_port)), Some((target_host, target_port))) = (
+        split_host_port(rest, scheme_port),
+        split_host_port(host, scheme_port),
+    ) else {
+        return false;
+    };
+    origin_port == target_port
+        && (origin_host == target_host || (is_loopback(&origin_host) && is_loopback(&target_host)))
+}
+
+fn same_origin_allowed(headers: &hyper::HeaderMap) -> bool {
+    if headers.get_all("sec-fetch-site").iter().any(|value| {
+        value
+            .to_str()
+            .is_ok_and(|text| text.trim().eq_ignore_ascii_case("cross-site"))
+    }) {
+        return false;
+    }
+    let host = headers
+        .get(hyper::header::HOST)
+        .and_then(|value| value.to_str().ok());
+    for origin in headers.get_all(hyper::header::ORIGIN) {
+        let (Ok(origin), Some(host)) = (origin.to_str(), host) else {
+            return false;
+        };
+        if !origin_matches_host(origin, host) {
+            return false;
+        }
+    }
+    true
+}
+
+fn restrict_key_permissions(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
 
 fn response(status: u16, mime: &str, bytes: &[u8], head: bool) -> Response<Full<Bytes>> {
     Response::builder()
@@ -54,6 +154,30 @@ where
     B: Body<Data = Bytes> + Send,
     B::Error: std::error::Error + Send + Sync + 'static,
 {
+    let client = match shared_client() {
+        Ok(client) => client,
+        Err(error) => {
+            eprintln!("webjoystick client: {error}");
+            return response(
+                500,
+                "text/plain; charset=utf-8",
+                b"500 Internal Server Error",
+                false,
+            );
+        }
+    };
+    handle_with_client(request, upstream, client).await
+}
+
+pub async fn handle_with_client<B>(
+    request: Request<B>,
+    upstream: &str,
+    client: &reqwest::Client,
+) -> Response<Full<Bytes>>
+where
+    B: Body<Data = Bytes> + Send,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
     let method = request.method();
     let path = request.uri().path();
     let head = *method == Method::HEAD;
@@ -74,6 +198,14 @@ where
             head,
         );
     }
+    if !same_origin_allowed(request.headers()) {
+        return response(
+            403,
+            "text/plain; charset=utf-8",
+            b"cross-origin request rejected",
+            false,
+        );
+    }
     let Ok(body) = Limited::new(request.into_body(), 1024 * 1024)
         .collect()
         .await
@@ -90,15 +222,7 @@ where
         let sdp = params.get("sdp").ok_or("missing sdp")?;
         let offer = serde_json::json!({"sdp":sdp,"cameras":["driver"],
             "bridge_services_in":["testJoystick"],"bridge_services_out":["carState"]});
-        let result = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(std::time::Duration::from_secs(300))
-            .connect_timeout(std::time::Duration::from_secs(30))
-            .build()?
-            .post(upstream)
-            .json(&offer)
-            .send()
-            .await?;
+        let result = client.post(upstream).json(&offer).send().await?;
         if result.status() != 200 {
             return Err::<Vec<u8>, Error>("webrtcd rejected offer".into());
         }
@@ -160,6 +284,7 @@ pub fn tls_config(root: &Path, openssl: &Path) -> Result<Arc<rustls::ServerConfi
             .into());
         }
     }
+    restrict_key_permissions(&key)?;
     let certs =
         CertificateDer::pem_slice_iter(&std::fs::read(cert)?).collect::<Result<Vec<_>, _>>()?;
     let key = PrivateKeyDer::from_pem_slice(&std::fs::read(key)?)?;
@@ -205,4 +330,69 @@ pub async fn serve(
     connections.abort_all();
     while connections.join_next().await.is_some() {}
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ping_and_origin_guards_work_without_recreating_client() -> Result<(), Error> {
+        let ping_req = Request::builder()
+            .method(Method::GET)
+            .uri("/ping")
+            .body(Full::new(Bytes::new()))?;
+        let ping_resp = handle(ping_req, "http://127.0.0.1:9/stream").await;
+        assert_eq!(ping_resp.status(), 200);
+        assert_eq!(ping_resp.body().clone().collect().await?.to_bytes().as_ref(), b"pong");
+
+        let cross = Request::builder()
+            .method(Method::POST)
+            .uri("/offer")
+            .header(hyper::header::HOST, "127.0.0.1:5000")
+            .header(hyper::header::ORIGIN, "https://evil.example")
+            .body(Full::new(Bytes::from_static(br#"{"sdp":"x"}"#)))?;
+        assert_eq!(handle(cross, "http://127.0.0.1:9/stream").await.status(), 403);
+
+        let fetch_site = Request::builder()
+            .method(Method::POST)
+            .uri("/offer")
+            .header(hyper::header::HOST, "127.0.0.1:5000")
+            .header("sec-fetch-site", "cross-site")
+            .body(Full::new(Bytes::from_static(br#"{"sdp":"x"}"#)))?;
+        assert_eq!(handle(fetch_site, "http://127.0.0.1:9/stream").await.status(), 403);
+
+        let same_loopback = Request::builder()
+            .method(Method::POST)
+            .uri("/offer")
+            .header(hyper::header::HOST, "127.0.0.1:5000")
+            .header(hyper::header::ORIGIN, "https://localhost:5000")
+            .body(Full::new(Bytes::from_static(br#"{}"#)))?;
+        assert_eq!(handle(same_loopback, "http://127.0.0.1:9/stream").await.status(), 500);
+
+        let oversized = Request::builder()
+            .method(Method::POST)
+            .uri("/offer")
+            .header(hyper::header::HOST, "127.0.0.1:5000")
+            .body(Full::new(Bytes::from(vec![b'a'; 1024 * 1024 + 1])))?;
+        assert_eq!(handle(oversized, "http://127.0.0.1:9/stream").await.status(), 413);
+
+        let client_a = shared_client()? as *const reqwest::Client;
+        let client_b = shared_client()? as *const reqwest::Client;
+        assert_eq!(client_a, client_b);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn key_permissions_are_restricted_to_owner() -> Result<(), Error> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let key = dir.path().join("key.pem");
+        std::fs::write(&key, b"test-key")?;
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644))?;
+        restrict_key_permissions(&key)?;
+        assert_eq!(std::fs::metadata(&key)?.permissions().mode() & 0o777, 0o600);
+        Ok(())
+    }
 }

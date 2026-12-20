@@ -3,14 +3,12 @@ use super::{
     bank::{PoseBank, SLOTS},
     f16::{f16_to_f32, f32_to_f16},
     geometry::{cells_from_slots, from_grid, prepare_slot, PreparedSlot},
-    npz::{load_npz, NpyArray, NpyData},
+    npz::{NpyArray, NpyData},
 };
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, OnceLock},
+    sync::Arc,
 };
-
-use super::head::{WEIGHTS_BYTES as STATS_BYTES, WEIGHTS_SHA256 as STATS_SHA256};
 
 const SLOTS_S: [f64; 3] = [3.0, 8.0, 20.0];
 const SLOTS_M: [f64; 3] = [15.0, 40.0, 80.0];
@@ -18,7 +16,7 @@ const TTL: f64 = 300.0;
 const RATE: f64 = 20.0;
 const PATH_TIMES: [f64; 4] = [1.0, 2.0, 3.0, 5.0];
 
-struct Stats {
+pub(super) struct Stats {
     mass_mean: Vec<f64>,
     mass_std: Vec<f64>,
     center: [f64; 24],
@@ -68,41 +66,43 @@ fn take_f32(
     }
 }
 
-fn load_stats_from(bytes: &[u8]) -> Result<Stats, String> {
-    let map = load_npz(bytes, STATS_SHA256)?
-        .into_iter()
-        .filter_map(|(name, array)| Some((name.strip_prefix("ctx.")?.to_owned(), array)))
-        .collect();
-    let center: [f64; 24] = take_f64(&map, "center", &[24])?
+pub(super) fn load_stats_from_map(map: &HashMap<String, NpyArray>) -> Result<Stats, String> {
+    let ctx_f64 = |name: &str, shape: &[usize]| -> Result<Vec<f64>, String> {
+        take_f64(map, &format!("ctx.{name}"), shape)
+    };
+    let ctx_f32 = |name: &str, shape: &[usize]| -> Result<Vec<f32>, String> {
+        take_f32(map, &format!("ctx.{name}"), shape)
+    };
+    let center: [f64; 24] = ctx_f64("center", &[24])?
         .try_into()
         .map_err(|_| "stats center len".to_owned())?;
-    let scale: [f64; 24] = take_f64(&map, "scale", &[24])?
+    let scale: [f64; 24] = ctx_f64("scale", &[24])?
         .try_into()
         .map_err(|_| "stats scale len".to_owned())?;
-    let dm = take_f64(&map, "diffmean", &[4, 24])?;
-    let ds = take_f64(&map, "diffstd", &[4, 24])?;
+    let dm = ctx_f64("diffmean", &[4, 24])?;
+    let ds = ctx_f64("diffstd", &[4, 24])?;
     let mut diffmean = [[0.0_f64; 24]; 4];
     let mut diffstd = [[0.0_f64; 24]; 4];
     for r in 0..4 {
         diffmean[r].copy_from_slice(&dm[r * 24..(r + 1) * 24]);
         diffstd[r].copy_from_slice(&ds[r * 24..(r + 1) * 24]);
     }
-    let mean: [f64; 512] = take_f64(&map, "mean", &[512])?
+    let mean: [f64; 512] = ctx_f64("mean", &[512])?
         .try_into()
         .map_err(|_| "stats mean len".to_owned())?;
-    let std: [f64; 512] = take_f64(&map, "std", &[512])?
+    let std: [f64; 512] = ctx_f64("std", &[512])?
         .try_into()
         .map_err(|_| "stats std len".to_owned())?;
-    let proj = take_f64(&map, "proj", &[512, 64])?;
-    let grid_mean: [f32; 512] = take_f32(&map, "grid_mean", &[512])?
+    let proj = ctx_f64("proj", &[512, 64])?;
+    let grid_mean: [f32; 512] = ctx_f32("grid_mean", &[512])?
         .try_into()
         .map_err(|_| "stats grid_mean len".to_owned())?;
-    let grid_std: [f32; 512] = take_f32(&map, "grid_std", &[512])?
+    let grid_std: [f32; 512] = ctx_f32("grid_std", &[512])?
         .try_into()
         .map_err(|_| "stats grid_std len".to_owned())?;
     Ok(Stats {
-        mass_mean: take_f64(&map, "mass_mean", &[4])?,
-        mass_std: take_f64(&map, "mass_std", &[4])?,
+        mass_mean: ctx_f64("mass_mean", &[4])?,
+        mass_std: ctx_f64("mass_std", &[4])?,
         center,
         scale,
         diffmean,
@@ -115,12 +115,8 @@ fn load_stats_from(bytes: &[u8]) -> Result<Stats, String> {
     })
 }
 
-fn statistics() -> Result<&'static Stats, String> {
-    static STATS: OnceLock<Result<Stats, String>> = OnceLock::new();
-    STATS
-        .get_or_init(|| load_stats_from(STATS_BYTES))
-        .as_ref()
-        .map_err(Clone::clone)
+pub(super) fn statistics() -> Result<&'static Stats, String> {
+    super::assets().map(|assets| &assets.stats)
 }
 
 fn project(stats: &Stats, summary: &[f32; 512]) -> [f32; 64] {
@@ -317,7 +313,7 @@ struct View {
     real: bool,
     frame_id: u64,
     timestamp_ns: u64,
-    grid: Box<[[f32; 512]; 32]>,
+    grid: Arc<[[f32; 512]; 32]>,
     summary: [f32; 512],
     indices: [i32; SLOTS],
     mask: [bool; SLOTS],
@@ -332,9 +328,9 @@ struct LastInputs {
     right: bool,
     lanes: [f64; 4],
     poly: [[f64; 5]; 2],
-    grid: Box<[[f32; 512]; 32]>,
+    grid: Arc<[[f32; 512]; 32]>,
     summary: [f32; 512],
-    stage: Box<[[f32; 24]; 128]>,
+    stage: Arc<[[f32; 24]; 128]>,
 }
 
 pub struct Context {
@@ -348,6 +344,7 @@ pub struct Context {
     frames: HashMap<i64, PreparedSlot>,
     strips: HashMap<u64, Vec<u8>>,
     edge_tokens: std::collections::BTreeMap<u64, Vec<f32>>,
+    side_scratch: super::side::Scratch,
     tick_frame: HashMap<i64, u64>,
     views: VecDeque<View>,
     past: std::collections::BTreeMap<u64, Arc<super::head::PastFrame>>,
@@ -377,6 +374,7 @@ impl Context {
             frames: HashMap::new(),
             strips: HashMap::new(),
             edge_tokens: Default::default(),
+            side_scratch: super::side::Scratch::default(),
             tick_frame: HashMap::new(),
             views: VecDeque::with_capacity(3),
             past: Default::default(),
@@ -401,6 +399,7 @@ impl Context {
         self.frames.clear();
         self.strips.clear();
         self.edge_tokens.clear();
+        self.side_scratch = super::side::Scratch::default();
         self.tick_frame.clear();
         self.views.clear();
         self.past.clear();
@@ -531,7 +530,7 @@ impl Context {
                     .and_then(|id| self.strips.get(&id))
                     .unwrap_or(now);
                 self.edge_tokens
-                    .insert(source, super::side::encode(now, previous)?);
+                    .insert(source, super::side::encode_into(now, previous, &mut self.side_scratch)?);
             }
         }
         Ok(())
@@ -673,10 +672,11 @@ impl Context {
         right: bool,
         lanes: Option<[f64; 4]>,
         poly: Option<[[f64; 5]; 2]>,
-        grid: Box<[[f32; 512]; 32]>,
+        grid: Arc<[[f32; 512]; 32]>,
         summary: [f32; 512],
-        stage: Box<[[f32; 24]; 128]>,
+        stage: Arc<[[f32; 24]; 128]>,
         prefix: bool,
+        build_output: bool,
         real: bool,
     ) -> Result<Option<ContextOutput>, String> {
         self.last_frame_id = Some(frame_id);
@@ -719,7 +719,7 @@ impl Context {
             self.past
                 .insert(frame_id, Arc::new(super::head::past_frame(&grid)?));
         }
-        let view_grid = grid.clone();
+        let view_grid = Arc::clone(&grid);
         if self.views.len() == 3 {
             self.views.pop_front();
         }
@@ -751,7 +751,7 @@ impl Context {
         });
         self.lamps.observe(frame_id, v, left, right);
         self.observe(v, k, left, right, lanes, poly);
-        if self.tokens.len() == 31 {
+        if build_output && self.tokens.len() == 31 {
             Ok(Some(self.build_inputs()?))
         } else {
             Ok(None)
@@ -773,6 +773,40 @@ impl Context {
         early: &[[f32; 24]; 128],
         off_summary: [f32; 512],
         prefix: bool,
+    ) -> Result<Option<ContextOutput>, String> {
+        self.step_with_output(
+            frame_id,
+            timestamp_ns,
+            speed,
+            curvature,
+            left,
+            right,
+            lanes,
+            path,
+            visual,
+            early,
+            off_summary,
+            prefix,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_output(
+        &mut self,
+        frame_id: u64,
+        timestamp_ns: u64,
+        speed: f64,
+        curvature: f64,
+        left: bool,
+        right: bool,
+        lanes: Option<[f64; 4]>,
+        path: Option<[[f64; 5]; 2]>,
+        visual: Box<[[f32; 512]; 32]>,
+        early: &[[f32; 24]; 128],
+        off_summary: [f32; 512],
+        prefix: bool,
+        build_output: bool,
     ) -> Result<Option<ContextOutput>, String> {
         match self.discontinuous(frame_id, timestamp_ns) {
             Ok(true) => self.reset(),
@@ -831,9 +865,10 @@ impl Context {
                         last.right,
                         Some(last.lanes),
                         Some(last.poly),
-                        last.grid.clone(),
+                        Arc::clone(&last.grid),
                         last.summary,
-                        last.stage.clone(),
+                        Arc::clone(&last.stage),
+                        false,
                         false,
                         false,
                     )?;
@@ -855,10 +890,11 @@ impl Context {
             right,
             lanes,
             path,
-            visual,
+            Arc::from(visual),
             off_summary,
-            stage,
+            Arc::from(stage),
             prefix,
+            build_output,
             true,
         )
     }
@@ -917,6 +953,77 @@ mod tests {
             for row in &context.history.rows {
                 let id = start + (row.time * RATE).round() as u64;
                 assert_eq!(id % 4, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_context_has_no_history_and_history_only_skips_output_with_exact_parity() {
+        let mut passive = Context::new(1).unwrap();
+        let mut active = Context::new(1).unwrap();
+        assert!(passive.frames.is_empty());
+        assert!(passive.strips.is_empty());
+        assert!(passive.edge_tokens.is_empty());
+        assert!(passive.tick_frame.is_empty());
+        assert!(passive.views.is_empty());
+        assert!(passive.tokens.is_empty());
+        assert!(passive.history.rows.is_empty());
+
+        for i in 0..=40_u64 {
+            let mut visual = Box::new([[0.0_f32; 512]; 32]);
+            visual[0][0] = i as f32 * 0.01;
+            let mut early = [[0.0_f32; 24]; 128];
+            early[0][0] = (i as f32) * 0.02;
+            let out_p = passive
+                .step_with_output(
+                    i,
+                    i * 50_000_000,
+                    12.0,
+                    0.001,
+                    false,
+                    false,
+                    Some([0.0; 4]),
+                    Some([[0.0; 5]; 2]),
+                    visual.clone(),
+                    &early,
+                    [0.0; 512],
+                    false,
+                    i == 40,
+                )
+                .unwrap();
+            let out_a = active
+                .step_with_output(
+                    i,
+                    i * 50_000_000,
+                    12.0,
+                    0.001,
+                    false,
+                    false,
+                    Some([0.0; 4]),
+                    Some([[0.0; 5]; 2]),
+                    visual,
+                    &early,
+                    [0.0; 512],
+                    false,
+                    true,
+                )
+                .unwrap();
+            if i < 40 {
+                assert!(out_p.is_none());
+            } else {
+                let p = out_p.expect("output built on active frame");
+                let a = out_a.expect("active output");
+                assert_eq!(p.x, a.x);
+                assert_eq!(p.sig, a.sig);
+                assert_eq!(p.summary, a.summary);
+                assert_eq!(p.grid, a.grid);
+                assert_eq!(p.older, a.older);
+                assert_eq!(p.available, a.available);
+                assert_eq!(p.cells, a.cells);
+                assert_eq!(p.history, a.history);
+                assert_eq!(p.edges, a.edges);
+                assert_eq!(passive.source_frame, active.source_frame);
+                assert_eq!(passive.source_timestamp_ns, active.source_timestamp_ns);
             }
         }
     }

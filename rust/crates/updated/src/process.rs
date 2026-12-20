@@ -85,9 +85,7 @@ impl Commands for NativeCommands {
         let mut check_transfer = || -> Result<(), Error> {
             if guard_transfer && Instant::now() >= next_check {
                 if !self.params.updates_allowed()? {
-                    return Err(Error::Contract(
-                        "updater stopped because updates are disabled or vehicle is not offroad",
-                    ));
+                    return Err(Error::Interrupted);
                 }
                 next_check = Instant::now() + Duration::from_millis(500);
             }
@@ -188,7 +186,7 @@ mod tests {
                 [installer, "--check-prebuilt"],
             ] {
                 assert!(
-                    matches!(commands.run(&args(&cmd), None), Err(Error::Contract(_))),
+                    matches!(commands.run(&args(&cmd), None), Err(Error::Interrupted)),
                     "{cmd:?}"
                 );
             }

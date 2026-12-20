@@ -81,3 +81,19 @@ fn bytes_repr(bytes: &[u8]) -> String {
     output.push(char::from(quote));
     output
 }
+
+#[cfg(test)]
+mod tests {
+    use super::bytes_repr;
+
+    #[test]
+    fn formats_ascii_quotes_and_escapes_like_python() {
+        assert_eq!(bytes_repr(b""), "b''");
+        assert_eq!(bytes_repr(b"hello"), "b'hello'");
+        assert_eq!(bytes_repr(b"it's"), "b\"it's\"");
+        assert_eq!(bytes_repr(b"say \"hi\""), "b'say \"hi\"'");
+        assert_eq!(bytes_repr(b"a'b\"c"), "b'a\\'b\"c'");
+        assert_eq!(bytes_repr(b"\t\n\r\\"), "b'\\t\\n\\r\\\\'");
+        assert_eq!(bytes_repr(&[0x00, 0x1f, 0x7f, 0xff]), "b'\\x00\\x1f\\x7f\\xff'");
+    }
+}

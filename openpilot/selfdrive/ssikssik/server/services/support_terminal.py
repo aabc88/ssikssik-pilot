@@ -505,7 +505,11 @@ class SupportTerminalManager:
           if typ != "auth":
             continue
           pin = str(data.get("pin") or "").strip()
-          if pin != session.pin:
+          import hmac
+          if session.pin_failures >= PIN_FAILURE_LIMIT:
+            await ws.close()
+            return ws
+          if not hmac.compare_digest(pin, session.pin):
             session.pin_failures += 1
             await ws.send_str(json.dumps({"type": "auth_failed", "remaining": max(0, PIN_FAILURE_LIMIT - session.pin_failures)}))
             if session.pin_failures >= PIN_FAILURE_LIMIT:

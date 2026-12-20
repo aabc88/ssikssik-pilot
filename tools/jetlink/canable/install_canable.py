@@ -16,7 +16,7 @@ import webbrowser
 
 ROOT = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent
 VERSION = 'carrot-b1-slcan-2'
-IMAGE = 'canable2-'+VERSION+'.bin'
+IMAGE = 'canable2-ssikssik-b1-slcan-2.bin'
 IMAGE_SHA256 = 'aa59e9f7733d3398537d1a7d7c07cdd5e17edc91ac689fd7e0bd738dad03cd26'
 WIKI = 'https://github.com/ajouatom/openpilot/wiki/KO-CANable-2.0-설치'
 

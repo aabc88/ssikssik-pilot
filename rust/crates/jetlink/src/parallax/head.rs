@@ -1,6 +1,6 @@
 //! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.0.7).
-use super::npz::{load_npz, NpyArray, NpyData};
-use std::{collections::HashMap, sync::OnceLock};
+use super::npz::{NpyArray, NpyData};
+use std::collections::HashMap;
 
 const GEOMETRY_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
@@ -351,61 +351,60 @@ fn take_recent(
     })
 }
 
-pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
-    let map = load_npz(bytes, WEIGHTS_SHA256)?;
-    let geometry = load_npz(GEOMETRY_BYTES, GEOMETRY_SHA)?;
-    let scale = take_fixed::<6>(&map, "scale")?;
+pub(super) fn load_weights_from_map(map: &HashMap<String, NpyArray>) -> Result<Weights, String> {
+    let geometry = super::npz::load_npz(GEOMETRY_BYTES, GEOMETRY_SHA)?;
+    let scale = take_fixed::<6>(map, "scale")?;
     if scale != EXPECTED_SCALE {
         return Err("Unexpected Parallax model identity".to_owned());
     }
-    for (name, arr) in &map {
+    for (name, arr) in map {
         match &arr.data {
             NpyData::F32(v) if v.iter().all(|x| x.is_finite()) => {}
             _ => return Err(format!("Invalid Parallax parameter {name}")),
         }
     }
 
-    let spatial_1 = take_linear(&map, "spatial.1", 32, 512, false)?;
+    let spatial_1 = take_linear(map, "spatial.1", 32, 512, false)?;
     Ok(Weights {
         scale,
-        motion: take_recent(&map, "motion", 40, MOTION_DIM, 3)?,
-        signal: take_recent(&map, "signal", 85, 16, 2)?,
-        summary_1: take_linear(&map, "summary.1", MOTION_DIM, 64, false)?,
-        request_0: take_norm(&map, "request.0", FEATURES)?,
-        request_1: take_linear(&map, "request.1", 32, FEATURES, true)?,
-        content: take_linear(&map, "content", 4096, 32, false)?,
-        position: take_linear(&map, "position", POSITIONS * 8, 32, true)?,
-        past: PastTable::load(&map, &spatial_1)?,
+        motion: take_recent(map, "motion", 40, MOTION_DIM, 3)?,
+        signal: take_recent(map, "signal", 85, 16, 2)?,
+        summary_1: take_linear(map, "summary.1", MOTION_DIM, 64, false)?,
+        request_0: take_norm(map, "request.0", FEATURES)?,
+        request_1: take_linear(map, "request.1", 32, FEATURES, true)?,
+        content: take_linear(map, "content", 4096, 32, false)?,
+        position: take_linear(map, "position", POSITIONS * 8, 32, true)?,
+        past: PastTable::load(map, &spatial_1)?,
         spatial_1,
-        lane: AuxHead::load(&map, "lane", 256, 64)?,
-        lead: AuxHead::load(&map, "lead", 256, 75)?,
-        blink: AuxHead::load(&map, "blink", 128, 12)?,
-        reverse: AuxHead::load(&map, "reverse", 64, 6)?,
-        lane_mean: take_fixed(&map, "lane_mean")?,
-        lane_std: take_fixed(&map, "lane_std")?,
-        gridout: take_linear(&map, "gridout", MOTION_DIM, 256, false)?,
-        memoryk: take_linear(&map, "memoryk", 32, 72, true)?,
-        memoryv: take_linear(&map, "memoryv", 24, 72, true)?,
-        memoryout: take_linear(&map, "memoryout", MOTION_DIM, 24, false)?,
-        intent_0: take_linear(&map, "intent.0", 64, FEATURES, true)?,
-        intent_2: take_linear(&map, "intent.2", 16, 64, true)?,
-        branch_0_0: take_linear(&map, "branch.0.0", BRANCH_DIM, FEATURES, true)?,
-        branch_0_2: take_linear(&map, "branch.0.2", MOTION_DIM, BRANCH_DIM, true)?,
-        branch_1_0: take_linear(&map, "branch.1.0", BRANCH_DIM, FEATURES, true)?,
-        branch_1_2: take_linear(&map, "branch.1.2", MOTION_DIM, BRANCH_DIM, true)?,
-        read_0: take_linear(&map, "read.0", 3, MOTION_DIM, true)?,
-        read_1: take_linear(&map, "read.1", 3, MOTION_DIM, true)?,
-        query_0: take_norm(&map, "query.0", FEATURES)?,
-        query_1: take_linear(&map, "query.1", QUERY_DIM, FEATURES, true)?,
-        path: take_linear(&map, "path", QUERY_DIM, 6, false)?,
-        look: take_linear(&map, "look", 144, QUERY_DIM, true)?,
-        mix_1: take_linear(&map, "mix.1", MOTION_DIM, 144, false)?,
-        plan_norm: take_norm(&map, "plan_head.0", FEATURES)?,
-        plan_hidden: take_linear(&map, "plan_head.1", 256, FEATURES, true)?,
-        plan_out: take_linear(&map, "plan_head.3", 80, 256, true)?,
-        plan_horizons: take_fixed::<10>(&map, "plan_horizons")?,
-        plan_mean: take_fixed::<80>(&map, "plan_mean")?,
-        plan_std: take_fixed::<80>(&map, "plan_std")?,
+        lane: AuxHead::load(map, "lane", 256, 64)?,
+        lead: AuxHead::load(map, "lead", 256, 75)?,
+        blink: AuxHead::load(map, "blink", 128, 12)?,
+        reverse: AuxHead::load(map, "reverse", 64, 6)?,
+        lane_mean: take_fixed(map, "lane_mean")?,
+        lane_std: take_fixed(map, "lane_std")?,
+        gridout: take_linear(map, "gridout", MOTION_DIM, 256, false)?,
+        memoryk: take_linear(map, "memoryk", 32, 72, true)?,
+        memoryv: take_linear(map, "memoryv", 24, 72, true)?,
+        memoryout: take_linear(map, "memoryout", MOTION_DIM, 24, false)?,
+        intent_0: take_linear(map, "intent.0", 64, FEATURES, true)?,
+        intent_2: take_linear(map, "intent.2", 16, 64, true)?,
+        branch_0_0: take_linear(map, "branch.0.0", BRANCH_DIM, FEATURES, true)?,
+        branch_0_2: take_linear(map, "branch.0.2", MOTION_DIM, BRANCH_DIM, true)?,
+        branch_1_0: take_linear(map, "branch.1.0", BRANCH_DIM, FEATURES, true)?,
+        branch_1_2: take_linear(map, "branch.1.2", MOTION_DIM, BRANCH_DIM, true)?,
+        read_0: take_linear(map, "read.0", 3, MOTION_DIM, true)?,
+        read_1: take_linear(map, "read.1", 3, MOTION_DIM, true)?,
+        query_0: take_norm(map, "query.0", FEATURES)?,
+        query_1: take_linear(map, "query.1", QUERY_DIM, FEATURES, true)?,
+        path: take_linear(map, "path", QUERY_DIM, 6, false)?,
+        look: take_linear(map, "look", 144, QUERY_DIM, true)?,
+        mix_1: take_linear(map, "mix.1", MOTION_DIM, 144, false)?,
+        plan_norm: take_norm(map, "plan_head.0", FEATURES)?,
+        plan_hidden: take_linear(map, "plan_head.1", 256, FEATURES, true)?,
+        plan_out: take_linear(map, "plan_head.3", 80, 256, true)?,
+        plan_horizons: take_fixed::<10>(map, "plan_horizons")?,
+        plan_mean: take_fixed::<80>(map, "plan_mean")?,
+        plan_std: take_fixed::<80>(map, "plan_std")?,
         occ: OccWeights {
             mean: take_fixed::<4>(&geometry, "occ.mean")?,
             std: take_fixed::<4>(&geometry, "occ.std")?,
@@ -422,12 +421,13 @@ pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
     })
 }
 
+pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
+    let map = super::npz::load_npz(bytes, WEIGHTS_SHA256)?;
+    load_weights_from_map(&map)
+}
+
 pub(crate) fn weights() -> Result<&'static Weights, String> {
-    static WEIGHTS: OnceLock<Result<Weights, String>> = OnceLock::new();
-    WEIGHTS
-        .get_or_init(|| load_weights_from(WEIGHTS_BYTES))
-        .as_ref()
-        .map_err(Clone::clone)
+    super::assets().map(|assets| &assets.weights)
 }
 
 #[inline]

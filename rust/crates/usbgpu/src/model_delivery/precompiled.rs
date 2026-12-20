@@ -224,6 +224,29 @@ pub fn ensure(
     )
 }
 
+fn verified_existing(
+    root: &Path,
+    existing: &Path,
+    catalog: &Catalog,
+    assets: &Path,
+) -> Result<bool, Error> {
+    match sha256(existing) {
+        Ok(digest) if digest == catalog.pickle.sha256 => {}
+        Ok(_) => return Ok(false),
+        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    if package(catalog, assets).is_ok() {
+        return Ok(true);
+    }
+    match sha256(&root.join("runtime.tar.gz")) {
+        Ok(digest) => Ok(digest == catalog.runtime.sha256),
+        // Missing cached runtime archive should fall through to re-download rather than fail permanently.
+        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn ensure_fallible(
     catalog_agent: &ureq::Agent,
     artifact_agent: &ureq::Agent,
@@ -242,10 +265,7 @@ pub fn ensure_fallible(
             .ok_or_else(|| Error::Invalid("installed model has no directory".into()))?;
         match marker(root, model)? {
             Some(catalog) => {
-                if sha256(&existing)? == catalog.pickle.sha256
-                    && (package(&catalog, assets).is_ok()
-                        || sha256(&root.join("runtime.tar.gz"))? == catalog.runtime.sha256)
-                {
+                if verified_existing(root, &existing, &catalog, assets)? {
                     return Ok(Some(existing));
                 }
             }
@@ -713,5 +733,66 @@ mod tests {
         )
         .unwrap();
         assert!(installed(&model, &cache, &assets).is_err());
+    }
+
+    #[test]
+    fn missing_or_mismatched_runtime_archive_falls_through_instead_of_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let assets = dir.path().join("assets");
+        fs::create_dir_all(&assets).unwrap();
+
+        let pickle_bytes = b"model-payload".to_vec();
+        let runtime_bytes = b"runtime-archive".to_vec();
+        let pickle_sha = format!("{:x}", Sha256::digest(&pickle_bytes));
+        let runtime_sha = format!("{:x}", Sha256::digest(&runtime_bytes));
+        let runtime_dir = format!("runtime-{}", &runtime_sha[..16]);
+        let model = Manifest {
+            model_id: "comma-test-runtime-missing".into(),
+            filename: "big_driving_tinygrad.pkl".into(),
+            size: pickle_bytes.len() as u64,
+            sha256: pickle_sha.clone(),
+            url: "https://nas.example/models/big_driving_tinygrad.pkl".into(),
+        };
+        let root = cache.join("precompiled").join(&model.sha256);
+        fs::create_dir_all(root.join(&runtime_dir)).unwrap();
+        fs::write(root.join("model.pkl"), &pickle_bytes).unwrap();
+        fs::write(
+            root.join("installed.json"),
+            json!({
+                "protocol": 1,
+                "format": "comma-generic-onnx",
+                "serialization": "oob-v1",
+                "model_sha256": &pickle_sha,
+                "model_checkpoint": "11111111",
+                "gpu_arch": "gfx1200",
+                "frame_skip": 4,
+                "camera_resolutions": [[1928, 1208], [1344, 760]],
+                "pickle": {"url": "https://nas.example/models/model.pkl", "size": pickle_bytes.len(), "sha256": &pickle_sha},
+                "runtime": {"url": "https://nas.example/models/runtime.tar.gz", "size": runtime_bytes.len(), "sha256": &runtime_sha},
+                "runtime_directory": runtime_dir,
+                "catalog_url": "https://nas.example/models/precompiled.json",
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let existing = installed(&model, &cache, &assets).unwrap().unwrap();
+        let catalog = marker(&root, &model).unwrap().unwrap();
+
+        // Missing runtime.tar.gz returns Ok(false) so ensure_fallible re-downloads.
+        assert!(!verified_existing(&root, &existing, &catalog, &assets).unwrap());
+
+        // Corrupt runtime.tar.gz also returns Ok(false).
+        fs::write(root.join("runtime.tar.gz"), b"wrong").unwrap();
+        assert!(!verified_existing(&root, &existing, &catalog, &assets).unwrap());
+
+        // Matching runtime.tar.gz returns Ok(true).
+        fs::write(root.join("runtime.tar.gz"), &runtime_bytes).unwrap();
+        assert!(verified_existing(&root, &existing, &catalog, &assets).unwrap());
+
+        // Missing model.pkl returns Ok(false) instead of failing with NotFound.
+        fs::remove_file(&existing).unwrap();
+        assert!(!verified_existing(&root, &existing, &catalog, &assets).unwrap());
     }
 }

@@ -528,6 +528,7 @@ fn install_incremental(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn download_one_delta(
     idx: usize,
     artifact: &Artifact,
@@ -536,28 +537,38 @@ fn download_one_delta(
     dl_dir: &Path,
     staging: &Path,
     download: &impl Download,
+    cancel: &AtomicBool,
 ) -> Result<()> {
     let dl_file = dl_dir.join(format!("delta-{idx}.gz.part"));
     let url = delta.url(base);
-    download.download(&url, &dl_file, delta.gz_bytes)?;
-    if fs::metadata(&dl_file)?.len() != delta.gz_bytes
-        || identity::digest(&dl_file)? != delta.gz_sha256
-    {
+    let before = fs::symlink_metadata(&dl_file).map_or(0, |m| if m.is_file() { m.len() } else { 0 });
+    for attempt in 0..2 {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(invalid("runtime download cancelled"));
+        }
+        download.download_cancellable(&url, &dl_file, delta.gz_bytes, cancel)?;
+        if fs::metadata(&dl_file)?.len() == delta.gz_bytes
+            && identity::digest(&dl_file)? == delta.gz_sha256
+        {
+            let result = archive::extract_gzip_file(
+                &dl_file,
+                &staging.join(&artifact.path),
+                delta.bytes,
+                &delta.sha256,
+                delta.executable,
+            );
+            let _ = fs::remove_file(&dl_file);
+            return result;
+        }
         let _ = fs::remove_file(&dl_file);
-        return Err(invalid(format!(
-            "delta asset bytes or SHA-256 mismatch: {}",
-            delta.asset
-        )));
+        if before == 0 || attempt > 0 {
+            break;
+        }
     }
-    let result = archive::extract_gzip_file(
-        &dl_file,
-        &staging.join(&artifact.path),
-        delta.bytes,
-        &delta.sha256,
-        delta.executable,
-    );
-    let _ = fs::remove_file(&dl_file);
-    result
+    Err(invalid(format!(
+        "delta asset bytes or SHA-256 mismatch: {}",
+        delta.asset
+    )))
 }
 
 fn download_deltas(
@@ -580,8 +591,9 @@ fn download_deltas(
 
     let workers = DELTA_CONCURRENCY.min(missing_delta.len());
     if workers <= 1 {
+        let cancel = AtomicBool::new(false);
         for (idx, (artifact, delta)) in missing_delta.iter().enumerate() {
-            download_one_delta(idx, artifact, delta, base, dl_dir, staging, download)?;
+            download_one_delta(idx, artifact, delta, base, dl_dir, staging, download, &cancel)?;
             *downloaded_bytes = downloaded_bytes.saturating_add(delta.gz_bytes);
             *downloaded_assets += 1;
         }
@@ -601,9 +613,9 @@ fn download_deltas(
                 let Some(&(artifact, delta)) = missing_delta.get(idx) else {
                     break;
                 };
-                if let Err(err) =
-                    download_one_delta(idx, artifact, delta, base, dl_dir, staging, download)
-                {
+                if let Err(err) = download_one_delta(
+                    idx, artifact, delta, base, dl_dir, staging, download, &failed,
+                ) {
                     failed.store(true, Ordering::Relaxed);
                     let mut slot = first_error.lock().unwrap_or_else(|e| e.into_inner());
                     if slot.is_none() {

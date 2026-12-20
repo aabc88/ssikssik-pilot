@@ -374,6 +374,7 @@ static bool canfd_should_block_fwd(int tx_bus, int addr, uint32_t now) {
 #define CANFD_BFWD_MAX_QUEUE 6
 #define CANFD_BFWD_START_COUNT 2
 #define CANFD_BFWD_REUSE_MAX 2
+#define CANFD_BFWD_REUSE_MAX_AGE_US 150000U
 // Drain a persistent LFA backlog caused by producer/stock clock drift, one command
 // at a time. Require 100 consecutive deep, request-ON pops so fault-avoidance OFF
 // pulses and their minimum ON run are not shortened by trimming. Only skip when
@@ -400,6 +401,7 @@ typedef struct {
   CANPacket_t last_pkt;
 
   uint32_t last_push_us;
+  uint32_t last_push_tick;
   uint32_t last_push_dt_us;
   uint32_t overflow_count;
   uint8_t deep_pops;
@@ -432,6 +434,7 @@ CanfdBufferedFwd canfd_bfwd[] = {
 typedef struct {
   CANPacket_t pkt;
   bool pending;
+  bool stock_seen;
   uint32_t push_us;
   uint32_t stock_us;
 } HyundaiSpasPiggyback;
@@ -478,6 +481,7 @@ static void canfd_bfwd_reset(CanfdBufferedFwd* st) {
   st->has_last_pkt = false;
   st->last_pkt = (CANPacket_t){0};
   st->last_push_us = 0U;
+  st->last_push_tick = 0U;
   st->last_push_dt_us = 0U;
   st->overflow_count = 0U;
   st->deep_pops = 0U;
@@ -497,6 +501,7 @@ static void canfd_bfwd_push(CanfdBufferedFwd* st, const CANPacket_t* pkt) {
     st->last_push_dt_us = now - st->last_push_us;
   }
   st->last_push_us = now;
+  st->last_push_tick = safety_mode_cnt;
 
   // Keep the newest host commands when a burst fills the queue.
   if (st->count >= CANFD_BFWD_MAX_QUEUE) {
@@ -584,6 +589,11 @@ static bool canfd_bfwd_reuse_last(CanfdBufferedFwd* st, CANPacket_t* pkt) {
   }
 
   if (!st->has_last_pkt || (st->reuse_left == 0U)) {
+    return false;
+  }
+  if (((safety_mode_cnt - st->last_push_tick) > 2U) ||
+      (get_ts_elapsed(microsecond_timer_get(), st->last_push_us) >= CANFD_BFWD_REUSE_MAX_AGE_US)) {
+    canfd_bfwd_reset(st);
     return false;
   }
 
@@ -1010,35 +1020,40 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   // values are allowed through. Nothing else may be non-zero. 11-20 (GV80 auto-parking logs): byte 3 is 0x26 while its
   // parking system is armed, and the parking ECU's own lamp frames carry byte 18 = 0x40 with BLINKER_CONTROL 3/4.
   if ((addr == 0x165) || (addr == 0x16A)) {
-    for (uint8_t i = 3U; i < GET_LEN(to_send); i++) {
-      uint8_t b = GET_BYTE(to_send, i);
-      bool blinker = (addr == 0x16A) && (i == 16U) && ((b & 0x1FU) == 0U);
-      bool stock_field = false;
-      if (addr == 0x16A) {
-        if ((i == 3U) || (i == 4U)) {
-          stock_field = (b == 0x01U) || ((i == 3U) && (b == 0x26U));   // both cars: 01 01; GV80 b3 26 when armed
-        } else if ((i >= 10U) && (i <= 13U)) {
-          stock_field = (b == 0x80U);   // GV80: 80 80 80 80
-        } else if ((i == 14U) || (i == 15U)) {
-          stock_field = (b == 0x03U);   // Ioniq 5 b14, both cars b15
-        } else if (i == 18U) {
-          stock_field = (b == 0x40U);   // GV80: with BLINKER_CONTROL 3/4 in the parking ECU's lamp frames
-        } else if (i == 20U) {
-          stock_field = (b == 0x10U);   // GV80 b20
+    const uint8_t expected_len = (addr == 0x165) ? 24U : 32U;
+    if (GET_LEN(to_send) != expected_len) {
+      tx = false;
+    } else {
+      for (uint8_t i = 3U; i < expected_len; i++) {
+        uint8_t b = GET_BYTE(to_send, i);
+        bool blinker = (addr == 0x16A) && (i == 16U) && ((b & 0x1FU) == 0U);
+        bool stock_field = false;
+        if (addr == 0x16A) {
+          if ((i == 3U) || (i == 4U)) {
+            stock_field = (b == 0x01U) || ((i == 3U) && (b == 0x26U));   // both cars: 01 01; GV80 b3 26 when armed
+          } else if ((i >= 10U) && (i <= 13U)) {
+            stock_field = (b == 0x80U);   // GV80: 80 80 80 80
+          } else if ((i == 14U) || (i == 15U)) {
+            stock_field = (b == 0x03U);   // Ioniq 5 b14, both cars b15
+          } else if (i == 18U) {
+            stock_field = (b == 0x40U);   // GV80: with BLINKER_CONTROL 3/4 in the parking ECU's lamp frames
+          } else if (i == 20U) {
+            stock_field = (b == 0x10U);   // GV80 b20
+          }
         }
-      }
-      // SpasSteerTest / SpasSteerAssist: the parking ECU's steering request - byte 3 constant (0x4B/0x48),
-      // byte 11 mode 3/4/5, bytes 12-13 angle (+/-450 deg max) - allowed while stopped, or while active in
-      // low-speed experimental envelope (<= 7.5 m/s = 27.0 km/h) with gas not pressed.
-      int16_t spas_angle_raw = (int16_t)((uint16_t)GET_BYTE(to_send, 12) | ((uint16_t)GET_BYTE(to_send, 13) << 8U));
-      bool spas_speed_ok = (!vehicle_moving && !gas_pressed) ||
-                           (controls_allowed && !gas_pressed && (vehicle_speed.max <= 7500));
-      bool spas_angle_ok = (spas_angle_raw >= -4500) && (spas_angle_raw <= 4500);
-      bool spas_steer = (addr == 0x165) && spas_speed_ok && spas_angle_ok &&
-                        ((i == 12U) || (i == 13U) || ((i == 3U) && ((b == 0x4BU) || (b == 0x48U))) ||
-                         ((i == 11U) && ((b == 0x0CU) || (b == 0x10U) || (b == 0x14U))));
-      if ((b != 0U) && !blinker && !stock_field && !spas_steer) {
-        tx = false;
+        // SpasSteerTest / SpasSteerAssist: the parking ECU's steering request - byte 3 constant (0x4B/0x48),
+        // byte 11 mode 3/4/5, bytes 12-13 angle (+/-450 deg max) - allowed while stopped, or while active in
+        // low-speed experimental envelope (<= 7.5 m/s = 27.0 km/h) with gas not pressed.
+        int16_t spas_angle_raw = (int16_t)((uint16_t)GET_BYTE(to_send, 12) | ((uint16_t)GET_BYTE(to_send, 13) << 8U));
+        bool spas_speed_ok = (!vehicle_moving && !gas_pressed) ||
+                             (controls_allowed && !gas_pressed && (vehicle_speed.max <= 7500));
+        bool spas_angle_ok = (spas_angle_raw >= -4500) && (spas_angle_raw <= 4500);
+        bool spas_steer = (addr == 0x165) && spas_speed_ok && spas_angle_ok &&
+                          ((i == 12U) || (i == 13U) || ((i == 3U) && ((b == 0x4BU) || (b == 0x48U))) ||
+                           ((i == 11U) && ((b == 0x0CU) || (b == 0x10U) || (b == 0x14U))));
+        if ((b != 0U) && !blinker && !stock_field && !spas_steer) {
+          tx = false;
+        }
       }
     }
   }
@@ -1133,10 +1148,11 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
-  if (!hyundai_spas_direct && ((addr == 0x165) || (addr == 0x16A)) && (GET_BUS(to_send) == 0)) {
+  if (!hyundai_spas_direct && ((addr == 0x165) || (addr == 0x16A)) && (GET_BUS(to_send) == 0) &&
+      (GET_LEN(to_send) == ((addr == 0x165) ? 24U : 32U))) {
     HyundaiSpasPiggyback *pb = &hyundai_spas_pb[(addr == 0x165) ? 0 : 1];
     uint32_t now = microsecond_timer_get();
-    if (get_ts_elapsed(now, pb->stock_us) < HYUNDAI_SPAS_PB_STOCK_US) {
+    if (pb->stock_seen && (get_ts_elapsed(now, pb->stock_us) < HYUNDAI_SPAS_PB_STOCK_US)) {
       canfd_copy_packet(&pb->pkt, to_send);
       pb->pending = true;
       pb->push_us = now;
@@ -1160,6 +1176,7 @@ static bool hyundai_canfd_rx_tx_hook(const CANPacket_t *to_push, CANPacket_t *to
     }
     HyundaiSpasPiggyback *pb = &hyundai_spas_pb[(addr == 0x165) ? 0 : 1];
     uint32_t now = microsecond_timer_get();
+    pb->stock_seen = true;
     pb->stock_us = now;
     if (pb->pending) {
       pb->pending = false;

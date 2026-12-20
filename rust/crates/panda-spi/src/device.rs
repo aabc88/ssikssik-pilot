@@ -272,25 +272,31 @@ impl<T: Transport> Device<T> {
         let diag_start = self.clock.now_ns();
         let mut stats = RetryStats::default();
         let mut timeout_count: i32 = 0;
+        let mut error_count: i32 = 0;
         let mut nack_count: i32 = 0;
         let result = loop {
             let (result, timing) = self.attempt(request, output.as_deref_mut())?;
             stats.observe(result, timing);
             let mut timed_out = false;
             if result < 0 {
-                timed_out = request.timeout_ms != 0 && timeout_count > 5;
-                timeout_count = timeout_count.wrapping_add(i32::from(result == -3));
+                timed_out = retry_timed_out(
+                    request.timeout_ms,
+                    timeout_count,
+                    error_count,
+                    self.clock.now_ms() - start_ms,
+                );
+                timeout_count = timeout_count.saturating_add(i32::from(result == -3));
+                error_count = error_count.saturating_add(1);
                 self.clock.yield_now();
                 if result == -2 {
-                    nack_count = nack_count.wrapping_add(1);
+                    nack_count = nack_count.saturating_add(1);
                     if nack_count > 3 {
                         {
                             let mut state = self.state.lock().expect("SPI state mutex poisoned");
                             let State { protocol, io } = &mut *state;
                             protocol.log(io, 10, format!("NACK sleep {nack_count}"));
                         }
-                        self.clock
-                            .sleep_us(nack_count.saturating_mul(10).clamp(200, 2000) as u32);
+                        self.clock.sleep_us(nack_sleep_us(nack_count));
                     }
                 }
             }
@@ -319,6 +325,20 @@ impl<T: Transport> Device<T> {
         Ok(result)
     }
 }
+const MIN_DEADLINE_RETRIES: i32 = 5;
+const MAX_NON_TIMEOUT_RETRIES: i32 = 64;
+
+fn nack_sleep_us(nack_count: i32) -> u32 {
+    nack_count.saturating_mul(10).clamp(200, 2000) as u32
+}
+
+fn retry_timed_out(timeout_ms: u32, timeout_count: i32, error_count: i32, elapsed_ms: f64) -> bool {
+    timeout_ms != 0
+        && (timeout_count > 5
+            || (error_count >= MIN_DEADLINE_RETRIES && elapsed_ms >= f64::from(timeout_ms))
+            || error_count >= MAX_NON_TIMEOUT_RETRIES)
+}
+
 impl<T: Transport> Drop for Device<T> {
     fn drop(&mut self) {
         let _bus = self.shared.bus.lock().expect("SPI hardware mutex poisoned");
@@ -509,6 +529,7 @@ mod tests {
             fn now_ns(&mut self) -> u64 {
                 self.clock.now_ns()
             }
+            fn wait_until(&mut self, _: u64, _: u64) {}
             fn log(&mut self, _: u8, _: String) {}
             fn transfer(&mut self, tx: &mut [u8], rx: &mut [u8], length: usize) -> i32 {
                 rx[..length].fill(0);
@@ -569,5 +590,78 @@ mod tests {
         assert_eq!(sleeps.load(Ordering::SeqCst), 1);
         assert!(yield_lock_free.load(Ordering::SeqCst));
         assert!(sleep_lock_free.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn nack_backoff_saturates_and_retry_bounds_repeating_nack_and_error() {
+        assert_eq!(nack_sleep_us(i32::MAX), 2000);
+        assert_eq!(nack_sleep_us(i32::MAX.saturating_add(1)), 2000);
+        assert!(!retry_timed_out(0, 100, 100, 1000.0));
+        assert!(!retry_timed_out(5, 0, 4, 10.0));
+        assert!(retry_timed_out(5, 0, 5, 5.0));
+        assert!(retry_timed_out(100, 0, MAX_NON_TIMEOUT_RETRIES, 0.0));
+
+        struct FixedClock(Arc<AtomicU64>);
+        impl Clone for FixedClock {
+            fn clone(&self) -> Self {
+                Self(Arc::clone(&self.0))
+            }
+        }
+        impl Clock for FixedClock {
+            fn now_ns(&self) -> u64 {
+                self.0.load(Ordering::SeqCst)
+            }
+            fn wait_until(&self, _: u64, _: u64) {}
+            fn sleep_us(&self, _: u32) {}
+        }
+        struct AlwaysNackIo {
+            clock: FixedClock,
+            attempts: usize,
+        }
+        impl Io for AlwaysNackIo {
+            fn now_ns(&mut self) -> u64 {
+                self.clock.now_ns()
+            }
+            fn wait_until(&mut self, _: u64, _: u64) {}
+            fn log(&mut self, _: u8, _: String) {}
+            fn transfer(&mut self, tx: &mut [u8], rx: &mut [u8], length: usize) -> i32 {
+                rx[..length].fill(0);
+                if length == 1024 && tx[0] == 0x14 {
+                    rx[0] = 0x1f;
+                } else if length == 7 && tx[0] == 0x5a {
+                    self.attempts += 1;
+                } else if length == 1 && tx[0] == 0x11 {
+                    rx[0] = 0x1f;
+                }
+                length as i32
+            }
+        }
+        impl Transport for AlwaysNackIo {
+            type Clock = FixedClock;
+            fn clock(&self) -> Self::Clock {
+                self.clock.clone()
+            }
+            fn file_lock(&mut self) {}
+            fn file_unlock(&mut self) {}
+            fn yield_now(&mut self) {}
+            fn sleep_us(&mut self, _: u32) {}
+            fn close(&mut self) {}
+        }
+
+        let clock = FixedClock(Arc::new(AtomicU64::new(1_000_000_000)));
+        let device = Device {
+            shared: Arc::new(Shared::default()),
+            clock: clock.clone(),
+            state: Mutex::new(State {
+                protocol: Protocol::default(),
+                io: AlwaysNackIo { clock, attempts: 0 },
+            }),
+            serial: "always-nack".into(),
+            connected: AtomicBool::new(true),
+            healthy: AtomicBool::new(true),
+        };
+        assert_eq!(device.control_write(0xa1, 0, 0, 5).unwrap(), -2);
+        let attempts = device.state.lock().unwrap().io.attempts;
+        assert_eq!(attempts, (MAX_NON_TIMEOUT_RETRIES + 1) as usize);
     }
 }

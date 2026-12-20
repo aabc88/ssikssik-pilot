@@ -336,12 +336,14 @@ static safety_config gm_init(uint16_t param) {
   } else {
   }
 
+  gm_pedal_long = GET_FLAG(param, GM_PARAM_PEDAL_LONG);
+  gm_cc_long = GET_FLAG(param, GM_PARAM_CC_LONG);
 #ifdef ALLOW_DEBUG
   const uint16_t GM_PARAM_HW_CAM_LONG = 2;
   gm_cam_long = GET_FLAG(param, GM_PARAM_HW_CAM_LONG) && !gm_cc_long;
+#else
+  gm_cam_long = false;
 #endif
-  gm_pedal_long = GET_FLAG(param, GM_PARAM_PEDAL_LONG);
-  gm_cc_long = GET_FLAG(param, GM_PARAM_CC_LONG);
   gm_pcm_cruise = (gm_hw == GM_CAM) && (!gm_cam_long || gm_cc_long) && !gm_force_ascm && !gm_pedal_long;
   gm_skip_relay_check = GET_FLAG(param, GM_PARAM_NO_CAMERA);
   gm_has_acc = !GET_FLAG(param, GM_PARAM_NO_ACC);

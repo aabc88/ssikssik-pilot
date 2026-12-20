@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import time
 import traceback
+from urllib.parse import urlparse
 
 from aiohttp import ClientSession, web
 
@@ -29,6 +30,71 @@ from .services.settings import get_settings_cached
 from .services.static_assets import create_static_cache_middleware, start_precompress
 
 VISION_DIAG_UPLOAD_MAX_BYTES = 16 * 1024 * 1024
+
+
+def _split_host_port(authority: str, default_port: int) -> tuple[str, int] | None:
+  text = str(authority or "").strip()
+  if not text:
+    return None
+  if text.startswith("["):
+    end = text.find("]")
+    if end == -1:
+      return None
+    host = text[:end + 1].lower()
+    tail = text[end + 1:]
+    if not tail:
+      return host, default_port
+    if not tail.startswith(":"):
+      return None
+    try:
+      return host, int(tail[1:])
+    except ValueError:
+      return None
+  if text.count(":") == 1:
+    host, port_text = text.rsplit(":", 1)
+    try:
+      return host.lower(), int(port_text)
+    except ValueError:
+      return None
+  return text.lower(), default_port
+
+
+def _is_loopback_host(host: str) -> bool:
+  return host in ("localhost", "127.0.0.1", "[::1]")
+
+
+def _check_same_origin(headers) -> str | None:
+  for value in headers.getall("Sec-Fetch-Site", ()):
+    if str(value).strip().lower() == "cross-site":
+      return "cross-site request"
+  host = headers.get("Host", "")
+  for origin in headers.getall("Origin", ()):
+    parsed = urlparse(str(origin).strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+      return "origin mismatch"
+    default_port = 80 if parsed.scheme == "http" else 443
+    origin_hp = _split_host_port(parsed.netloc, default_port)
+    host_hp = _split_host_port(host, default_port)
+    if origin_hp is None or host_hp is None:
+      return "origin mismatch"
+    if origin_hp[1] != host_hp[1]:
+      return "origin mismatch"
+    if origin_hp[0] != host_hp[0] and not (_is_loopback_host(origin_hp[0]) and _is_loopback_host(host_hp[0])):
+      return "origin mismatch"
+  return None
+
+
+@web.middleware
+async def origin_csrf_mw(request, handler):
+  upgrade = request.headers.get("Upgrade", "").strip().lower()
+  is_ws = request.path.startswith("/ws/") or upgrade == "websocket"
+  if request.method in ("POST", "PUT", "PATCH", "DELETE") or is_ws:
+    reason = _check_same_origin(request.headers)
+    if reason is not None:
+      if is_ws:
+        return web.Response(status=403, text=reason)
+      return web.json_response({"ok": False, "error": reason}, status=403)
+  return await handler(request)
 
 
 # ===== request log middleware =====
@@ -212,7 +278,7 @@ def make_app() -> web.Application:
   # keep their settings instead of seeing defaults once.
   migrate_legacy_ssikssik_state()
   app = web.Application(
-    middlewares=[log_mw, create_static_cache_middleware(str(WEB_DIR))],
+    middlewares=[log_mw, origin_csrf_mw, create_static_cache_middleware(str(WEB_DIR))],
     client_max_size=VISION_DIAG_UPLOAD_MAX_BYTES,
   )
   app.on_startup.append(on_startup)

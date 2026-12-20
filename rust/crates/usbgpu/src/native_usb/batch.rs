@@ -40,44 +40,83 @@ unsafe extern "C" fn completed(transfer: *mut RawTransfer) {
     unsafe { &*cell }.set(true);
 }
 
+const LIBUSB_ERROR_NOT_FOUND: i32 = -5;
+const LIBUSB_ERROR_INTERRUPTED: i32 = -10;
+const MAX_CONSECUTIVE_EVENT_ERRORS: u32 = 8;
+
+fn drain_loop(
+    mut has_active: impl FnMut() -> bool,
+    mut cancel_all: impl FnMut(),
+    mut handle_events: impl FnMut() -> i32,
+    mut failure: Option<(i32, &'static str)>,
+) -> (Option<(i32, &'static str)>, bool) {
+    let mut cancelled = false;
+    let mut consecutive_errors = 0_u32;
+    while has_active() {
+        if failure.is_some() && !cancelled {
+            cancel_all();
+            cancelled = true;
+        }
+        let code = handle_events();
+        if code < 0 && code != LIBUSB_ERROR_INTERRUPTED {
+            if failure.is_none() {
+                failure = Some((code, "libusb_handle_events"));
+            }
+            consecutive_errors = consecutive_errors.saturating_add(1);
+            if consecutive_errors >= MAX_CONSECUTIVE_EVENT_ERRORS {
+                return (failure, true);
+            }
+        } else if code >= 0 {
+            consecutive_errors = 0;
+        }
+    }
+    (failure, false)
+}
+
 struct Batch<'a> {
     usb: &'a Usb,
     pending: Vec<Pending>,
+    drain_aborted: bool,
 }
 impl Batch<'_> {
-    fn drain(&mut self, mut failure: Option<(i32, &'static str)>) -> Option<(i32, &'static str)> {
-        let mut cancelled = false;
-        while self.pending.iter().any(Pending::active) {
-            if failure.is_some() && !cancelled {
-                for item in self.pending.iter().filter(|item| item.active()) {
+    fn drain(&mut self, failure: Option<(i32, &'static str)>) -> Option<(i32, &'static str)> {
+        let usb = self.usb;
+        let pending = &self.pending;
+        let (result, aborted) = drain_loop(
+            || pending.iter().any(Pending::active),
+            || {
+                for item in pending.iter().filter(|item| item.active()) {
                     // SAFETY: submitted transfers are still live; cancellation is followed by mandatory callback drain.
-                    let code = unsafe { (self.usb.api.cancel)(item.pointer.as_ptr()) };
-                    if code < 0 && code != -5 {
+                    let code = unsafe { (usb.api.cancel)(item.pointer.as_ptr()) };
+                    if code < 0 && code != LIBUSB_ERROR_NOT_FOUND {
                         eprintln!("usbgpu: USB cancellation failed; awaiting terminal callback");
                     }
                 }
-                cancelled = true;
-            }
-            let mut interval = libc::timeval {
-                tv_sec: 0,
-                tv_usec: 10000,
-            };
-            // SAFETY: this !Send owner handles its live context with no other event thread; transfer/data remain owned.
-            let code = unsafe {
-                (self.usb.api.events)(self.usb.context, &mut interval, std::ptr::null_mut())
-            };
-            if code < 0 && code != -10 && failure.is_none() {
-                failure = Some((code, "libusb_handle_events"));
-            }
+            },
+            || {
+                let mut interval = libc::timeval {
+                    tv_sec: 0,
+                    tv_usec: 10000,
+                };
+                // SAFETY: this !Send owner handles its live context with no other event thread; transfer/data remain owned.
+                unsafe { (usb.api.events)(usb.context, &mut interval, std::ptr::null_mut()) }
+            },
+            failure,
+        );
+        if aborted {
+            self.drain_aborted = true;
+            eprintln!(
+                "usbgpu: aborting USB event drain after {MAX_CONSECUTIVE_EVENT_ERRORS} consecutive libusb errors"
+            );
         }
-        failure
+        result
     }
 }
 impl Drop for Batch<'_> {
     fn drop(&mut self) {
         // Also protect cancellation/unwinding paths: a transfer may never be
         // freed while libusb can still access its buffer or completion Cell.
-        if self.pending.iter().any(Pending::active) {
+        if !self.drain_aborted && self.pending.iter().any(Pending::active) {
             if let Some((code, operation)) = self.drain(Some((-1, "USB batch unwound"))) {
                 eprintln!("usbgpu: {operation}: {}", self.usb.api.text(code));
             }
@@ -93,6 +132,7 @@ impl Usb {
         let mut batch = Batch {
             usb: self,
             pending: Vec::with_capacity(requests.len()),
+            drain_aborted: false,
         };
         for request in requests.iter_mut() {
             let length = i32::try_from(request.data.len())
@@ -169,5 +209,72 @@ mod tests {
         // SAFETY: the actual production callback receives this live transfer and its stable boxed Cell on the same thread.
         unsafe { completed(&mut transfer) };
         assert!(finished.get());
+    }
+
+    #[test]
+    fn drain_loop_retries_eintr_but_bounds_repeated_fatal_libusb_errors() {
+        // EINTR repeats beyond MAX_CONSECUTIVE_EVENT_ERRORS without failing or aborting.
+        let active = Cell::new(true);
+        let mut cancels = 0usize;
+        let mut calls = 0u32;
+        let (failure, aborted) = drain_loop(
+            || active.get(),
+            || cancels += 1,
+            || {
+                calls += 1;
+                if calls <= MAX_CONSECUTIVE_EVENT_ERRORS + 2 {
+                    LIBUSB_ERROR_INTERRUPTED
+                } else {
+                    active.set(false);
+                    0
+                }
+            },
+            None,
+        );
+        assert_eq!(failure, None);
+        assert!(!aborted);
+        assert_eq!(cancels, 0);
+
+        // Repeated fatal error cancels once and exits cleanly after MAX_CONSECUTIVE_EVENT_ERRORS.
+        let mut cancels = 0usize;
+        let mut calls = 0u32;
+        let (failure, aborted) = drain_loop(
+            || true,
+            || cancels += 1,
+            || {
+                calls += 1;
+                -4
+            },
+            None,
+        );
+        assert_eq!(failure, Some((-4, "libusb_handle_events")));
+        assert!(aborted);
+        assert_eq!(cancels, 1);
+        assert_eq!(calls, MAX_CONSECUTIVE_EVENT_ERRORS);
+
+        // Progress resets consecutive error count while retaining the first error.
+        let active = Cell::new(true);
+        let mut cancels = 0usize;
+        let mut step = 0u32;
+        let (failure, aborted) = drain_loop(
+            || active.get(),
+            || cancels += 1,
+            || {
+                step += 1;
+                if step < MAX_CONSECUTIVE_EVENT_ERRORS || step == MAX_CONSECUTIVE_EVENT_ERRORS + 1
+                {
+                    -1
+                } else if step == MAX_CONSECUTIVE_EVENT_ERRORS {
+                    0
+                } else {
+                    active.set(false);
+                    0
+                }
+            },
+            None,
+        );
+        assert_eq!(failure, Some((-1, "libusb_handle_events")));
+        assert!(!aborted);
+        assert_eq!(cancels, 1);
     }
 }
