@@ -1,9 +1,26 @@
 #!/usr/bin/env python3
+import itertools
 import unittest
 
 import opendbc.safety.tests.common as common
 from opendbc.car.structs import CarParams
 from opendbc.safety.tests.libsafety import libsafety_py
+
+
+class TestLateralPermission(unittest.TestCase):
+  def test_faults_override_reenabled_controls(self):
+    safety = libsafety_py.libsafety
+    for timeout, relay, enabled in itertools.product((False, True), repeat=3):
+      with self.subTest(timeout=timeout, relay=relay, enabled=enabled):
+        self.assertEqual(safety.set_safety_hooks(CarParams.SafetyModel.hyundai, 0), 0)
+        safety.init_tests()
+        if timeout:
+          safety.set_timer(2_000_000)
+          safety.safety_tick_current_safety_config()
+        safety.set_relay_malfunction(relay)
+        # A new cruise engagement can arrive before the next RX health check.
+        safety.set_controls_allowed(enabled)
+        self.assertEqual(safety.get_lateral_allowed(), not (timeout or relay))
 
 
 class TestDefaultRxHookBase(common.PandaSafetyTest):

@@ -241,9 +241,11 @@ class TestHyundaiSafety(HyundaiButtonBase, common.PandaCarSafetyTest, common.Dri
     # RX check failure revokes lateral steering immediately.
     self.safety.set_timer(2_000_000)
     self.safety.safety_tick_current_safety_config()
-    self._set_prev_torque(0)
-    self.assertFalse(self._tx(self._torque_cmd_msg(self.MAX_RATE_UP)))
-    self.assertTrue(self._tx(self._torque_cmd_msg(0, steer_req=0)))
+    for enabled in (False, True):
+      self.safety.set_controls_allowed(enabled)
+      self._set_prev_torque(0)
+      self.assertFalse(self._tx(self._torque_cmd_msg(self.MAX_RATE_UP)))
+      self.assertTrue(self._tx(self._torque_cmd_msg(0, steer_req=0)))
 
   def test_mdps_camera_feedback_only(self):
     def send(data, bus=2):

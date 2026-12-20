@@ -299,7 +299,7 @@ bool get_lateral_allowed(void) {
   // Match origin/main always-on-lateral (aol_allowed = true) so mid-drive AlwaysLateral 0->1
   // toggles work across non-EV4 brands without Panda blocking, while still revoking on RX timeout
   // or relay malfunction. EV4 ALT2 uses its own dedicated hyundai_ev4_angle_allowed() gate.
-  return controls_allowed || (!safety_rx_checks_invalid && !relay_malfunction);
+  return !safety_rx_checks_invalid && !relay_malfunction;
 }
 
 // Given a CRC-8 poly, generate a static lookup table to use with a fast CRC-8
