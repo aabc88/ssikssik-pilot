@@ -34,7 +34,10 @@ def control_fixture(*, clock=None, entry_lead=0):
   cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Controls')
   names = {'lateral_control_allowed', 'state_control'}
   nodes = [n for n in tree.body + cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
-  ns = {'time': clock or NS(monotonic=lambda: 10.), 'math': math, 'np': np, 'Number': Number, 'car': car, 'log': log, 'DT_CTRL': DT_CTRL, 'CV': CV,
+  clock = clock or NS(monotonic=lambda: 10.)
+  # Simulate a boot with no suspend time, using the same timeline as the fixture's messages.
+  ns = {'time': clock, 'boottime': clock.monotonic, 'boottime_ns': lambda: int(clock.monotonic() * 1e9),
+        'math': math, 'np': np, 'Number': Number, 'car': car, 'log': log, 'DT_CTRL': DT_CTRL, 'CV': CV,
         'MIN_LATERAL_CONTROL_SPEED': MIN_LATERAL_CONTROL_SPEED, 'LaneChangeState': log.LaneChangeState,
         'LaneChangeDirection': log.LaneChangeDirection, 'ACTUATOR_FIELDS': tuple(car.CarControl.Actuators.schema.fields),
         'carrot_cruise_candidate': carrot_cruise_candidate,
