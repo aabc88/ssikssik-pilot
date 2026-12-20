@@ -230,7 +230,7 @@ def test_default_microphone_missing_stale_and_disabled(monkeypatch):
   bus = Mock()
   bus.sub_sock.side_effect = lambda name, conflate: name
   now = 20_000_000_000
-  monkeypatch.setattr(sensors, 'time', NS(monotonic_ns=lambda: now))
+  monkeypatch.setattr(sensors, 'boottime_ns', lambda: now)
   messages = []
   bus.drain_sock.side_effect = lambda sock: messages if sock == 'rawAudioData' else []
   source = sensors.Sensors(bus, Mock())

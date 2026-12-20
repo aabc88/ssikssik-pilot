@@ -1178,10 +1178,7 @@ impl DesireHelper {
             lamp
         };
         let previous_state = self.lane_change_state;
-        let crossing = matches!(
-            previous_state,
-            State::LaneChangeStarting | State::LaneChangeFinishing
-        );
+        let crossing = matches!(previous_state, State::Starting | State::Finishing);
         let auto_allowed = self.has_rear_bsm
             && (!self.require_live_bsm
                 || crossing
