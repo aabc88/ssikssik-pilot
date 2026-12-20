@@ -131,6 +131,16 @@ impl<B: HcqBus> Host for HcqGpu<B> {
     }
 }
 impl<B: HcqBus> Device for HcqGpu<B> {
+    fn scratch_waves(&self) -> Result<u32, Error> {
+        let p = &self.gpu.properties;
+        if p.target[0] != 12 || p.shader_engines == 0 {
+            return Err(Error::Contract("invalid gfx12 scratch topology"));
+        }
+        Ok(
+            ((u64::from(p.slots_per_cu) * u64::from(p.cu_count) / u64::from(p.shader_engines))
+                & 0xfff) as u32,
+        )
+    }
     fn dispatch_position(&mut self) -> Result<Option<u64>, Error> {
         if self.warp.is_some() {
             Ok(Some(self.gpu.refresh_compute_position()?))

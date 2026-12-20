@@ -117,6 +117,10 @@ pub(super) enum Patch {
         view: View,
         blob: Blob,
     },
+    ScratchWaves {
+        view: View,
+        base: u32,
+    },
     Word {
         view: View,
         bytes: u8,

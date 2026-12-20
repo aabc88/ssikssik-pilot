@@ -42,3 +42,32 @@ has separate LGPL terms and provenance in `native/README.md`.
 The inherited stock-UAS stale result-window bug is intentionally corrected;
 see `docs/naver/rust-usbgpu-uas-160.md`. All other stated comparisons are bounded
 to their recorded scenarios and do not establish device timing or performance.
+
+## 체스트넛 gfx1200 네이티브 모델
+
+`rust/ci/runtime/{egpu-test,ssikssik-egpu}.sha256`에 등록한 모델은 부팅 검증,
+주행 프로세스, 복구 프로세스에서 같은 Rust 워커를 사용한다. 기존 캐시에
+Python 런타임이 남아 있어도 선택에 영향을 주지 않는다. 새 설치는 원본
+모델만 다운로드한다. 실행 정보가 없거나 손상되면 외장 모델 검증을 중단한다.
+
+Springbok의 카탈로그 키는 `springbock`이다. 원본 SHA-256이 `165e00a3…`인
+버전의 버퍼 범위, 초기값, 주소 패치, 출력 구간을 추출해
+`rust/ci/runtime/usbgpu-models`에 넣었다. 가중치와 커널 본문은 원본 파일에서
+읽는다. 실행을 지시하는 프로그램은 Light Speed 2의 HCQ2 형식을 사용하며
+명령 버퍼 크기, 캐시 길이, 주소 상수는 Springbok 원본에 맞췄다. 큐는
+Rust가 할당하는 1 MiB 링을 사용한다. 469개 커널의 scratch 설정 중 하위
+12비트는 장치에서 읽은 연산 유닛 수와 셰이더 엔진 수로 계산한다.
+원본이 바뀌면 실행 정보를 다시 생성하고 해시를 갱신해야 한다.
+
+오프라인 재검사 시 `SSIKSSIK_NATIVE_PROBE`에 테스트 디렉터리를 지정한다.
+그 아래 `assets/`에 배포용 usbgpu-assets 내용 전체를 복사하고
+`precompiled/<SHA-256>/`에 각 모델의 model.pkl과 catalog_url을 포함한
+installed.json을 둔다. rust 디렉터리에서 다음 명령으로 검사한다.
+
+```sh
+cargo test -p openpilot-usbgpu --lib --no-default-features native_dispatch_without_python -- --ignored --nocapture
+```
+
+가상 장치는 USB 읽기에 0을 반환한다. 이 검사는 파일 무결성, 주소 연결,
+두 번의 명령 제출과 상태 초기화를 확인한다. 실제 GPU 추론값과 처리 시간은
+실물에서 따로 검증해야 한다.

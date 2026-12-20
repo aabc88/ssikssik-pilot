@@ -69,24 +69,6 @@ fn native_worker_forced() -> bool {
     std::env::var_os("USBGPU_NATIVE_WORKER").is_some_and(|value| value == "1")
 }
 
-fn installed_requires_python(model: &Path) -> bool {
-    let Some(directory) = model.parent() else {
-        return false;
-    };
-    let Ok(bytes) = std::fs::read(directory.join("installed.json")) else {
-        return false;
-    };
-    let Ok(installed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return false;
-    };
-    installed["serialization"].as_str() == Some("persistent-buffer-v1")
-        || installed["format"].as_str() == Some("comma-run-model")
-        || installed["pickle"]["sha256"]
-            .as_str()
-            .and_then(crate::model_delivery::assets::pending_native_hcq_model)
-            .is_some()
-}
-
 pub const PYTHON_WORKER_UNAVAILABLE: &str = "precompiled Python eGPU worker unavailable";
 
 // current_exe() resolves the installer's rust/bin symlink. Only unwrap the
@@ -108,6 +90,13 @@ fn python_worker_script(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf
     let directory = model.parent()?;
     let installed: serde_json::Value =
         serde_json::from_slice(&std::fs::read(directory.join("installed.json")).ok()?).ok()?;
+    // Old caches can still contain tinygrad even after the native upgrade.
+    if installed["pickle"]["sha256"]
+        .as_str()
+        .is_some_and(crate::model_delivery::assets::native_model)
+    {
+        return None;
+    }
     let runtime = installed["runtime_directory"].as_str()?;
     if !directory.join(runtime).is_dir() {
         return None;
@@ -127,22 +116,17 @@ pub(crate) fn resolved_worker_path(
     model: &Path,
     force_python: bool,
 ) -> Result<(PathBuf, &'static str), Error> {
-    if force_python || installed_requires_python(model) {
+    if force_python {
         let (script, _) = python_worker_script(worker, model)
             .ok_or(Error::Contract(PYTHON_WORKER_UNAVAILABLE))?;
         return Ok((script, "python-precompiled"));
-    }
-    if !native_worker_forced() {
-        if let Some((script, _)) = python_worker_script(worker, model) {
-            return Ok((script, "python-precompiled"));
-        }
     }
     Ok((worker.to_path_buf(), "native-usbgpu"))
 }
 
 #[cfg(test)]
 fn python_worker(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf)> {
-    if native_worker_forced() && !installed_requires_python(model) {
+    if native_worker_forced() {
         return None;
     }
     python_worker_script(worker, model)
@@ -185,7 +169,7 @@ fn worker_command_with_fallback(
     force_python: bool,
     native_forced: bool,
 ) -> Result<(Command, bool), Error> {
-    if force_python || installed_requires_python(model) {
+    if force_python {
         let (script, repository) = python_worker_script(worker, model)
             .ok_or(Error::Contract(PYTHON_WORKER_UNAVAILABLE))?;
         return Ok((build_python_command(script, repository), true));
@@ -262,8 +246,12 @@ impl Client {
         })
     }
     pub fn launch(launch: Launch<'_>) -> Result<Self, Error> {
-        let (command, python) =
-            worker_command_with_fallback(launch.worker, launch.model, false, native_worker_forced())?;
+        let (command, python) = worker_command_with_fallback(
+            launch.worker,
+            launch.model,
+            false,
+            native_worker_forced(),
+        )?;
         Self::from_command(command, launch, python, false)
     }
     pub fn launch_with_assets(
@@ -274,7 +262,7 @@ impl Client {
             launch.worker,
             launch.model,
             binding.is_python_fallback(),
-            native_worker_forced(),
+            true,
         )?;
         if !binding.is_python_fallback() {
             command
@@ -292,7 +280,7 @@ impl Client {
             launch.worker,
             launch.model,
             binding.is_python_fallback(),
-            native_worker_forced(),
+            true,
         )?;
         if !binding.is_python_fallback() {
             command
@@ -540,7 +528,7 @@ mod worker_choice_tests {
     }
 
     #[test]
-    fn python_fallback_overrides_native_worker_forced_for_springbock_while_keeping_native_for_oob() {
+    fn validated_binding_selects_worker_independent_of_serialization() {
         use super::worker_command_with_fallback;
         let root = tempfile::tempdir().unwrap();
         let repository = root.path().join("openpilot");
@@ -560,28 +548,38 @@ mod worker_choice_tests {
         let oob_model = oob.join("model.pkl");
 
         // Standard oob-v1 with valid native companions keeps native Rust worker when USBGPU_NATIVE_WORKER=1.
-        let (_, is_python) = worker_command_with_fallback(&worker, &oob_model, false, true).unwrap();
+        let (_, is_python) =
+            worker_command_with_fallback(&worker, &oob_model, false, true).unwrap();
         assert!(!is_python);
         // When native companions are missing (force_python = true), falls back to Python even with USBGPU_NATIVE_WORKER=1.
         let (_, is_python) = worker_command_with_fallback(&worker, &oob_model, true, true).unwrap();
         assert!(is_python);
 
-        // Springbok / persistent-buffer-v1 always uses Python worker even with USBGPU_NATIVE_WORKER=1.
+        // Persistent buffers can use native HCQ even when a Python script exists.
         let springbock = root.path().join("models/precompiled/springbock");
         fs::create_dir_all(springbock.join("runtime-0123456789abcdef")).unwrap();
         fs::write(
             springbock.join("installed.json"),
-            r#"{"format":"comma-generic-onnx","serialization":"persistent-buffer-v1","runtime_directory":"runtime-0123456789abcdef"}"#,
+            serde_json::json!({"format":"comma-generic-onnx","serialization":"persistent-buffer-v1",
+            "pickle":{"sha256":crate::model_delivery::assets::SPRINGBOCK_SHA256},
+            "runtime_directory":"runtime-0123456789abcdef"}).to_string(),
         )
         .unwrap();
         let springbock_model = springbock.join("model.pkl");
         let (_, is_python) =
             worker_command_with_fallback(&worker, &springbock_model, false, true).unwrap();
-        assert!(is_python);
+        assert!(!is_python);
+        assert_eq!(
+            super::resolved_worker_path(&worker, &springbock_model, false).unwrap(),
+            (worker.clone(), "native-usbgpu")
+        );
 
-        // Missing precompiled_worker.py fails cleanly instead of silently launching native worker.
+        let (_, python) =
+            worker_command_with_fallback(&worker, &springbock_model, false, false).unwrap();
+        assert!(!python);
+        // A legacy Python binding still requires its worker.
         fs::remove_file(&script).unwrap();
-        assert!(worker_command_with_fallback(&worker, &springbock_model, true, true).is_err());
+        assert!(worker_command_with_fallback(&worker, &oob_model, true, true).is_err());
     }
 
     #[test]
@@ -630,10 +628,7 @@ mod worker_choice_tests {
                     },
                 ],
                 output_count: 4,
-                output_slices: BTreeMap::from([(
-                    "outputs".into(),
-                    [Some(0), Some(4), None],
-                )]),
+                output_slices: BTreeMap::from([("outputs".into(), [Some(0), Some(4), None])]),
             },
             camera,
         )
@@ -692,7 +687,10 @@ while True:
         assert!(sidecar.exists());
         py_ok.reset().unwrap();
         drop(py_ok);
-        assert!(!sidecar.exists(), "sidecar .progress must be cleaned up on drop");
+        assert!(
+            !sidecar.exists(),
+            "sidecar .progress must be cleaned up on drop"
+        );
 
         let mut py_bad = spawn_mock(true, "1\n", true).unwrap();
         let err = py_bad.reset().unwrap_err();

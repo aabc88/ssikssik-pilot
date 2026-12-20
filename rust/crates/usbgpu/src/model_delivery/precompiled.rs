@@ -148,21 +148,10 @@ fn package(catalog: &Catalog, assets: &Path) -> Result<assets::Package, Error> {
     Ok(package)
 }
 
-/// Models without shipped native AMD HCQ companions (such as Springbok /
-/// `persistent-buffer-v1` or `comma-run-model`) fall back to carrot's
-/// `precompiled_worker.py` instead of failing closed. Shipped-but-corrupt
-/// native manifests for standard `oob-v1` models remain fail-closed.
+// A broken native package must never be reinterpreted by another worker.
 pub(crate) fn allows_python_fallback(catalog: &Catalog, assets: &Path) -> bool {
-    if !catalog.generic {
-        return true;
-    }
-    if catalog.value["serialization"].as_str() == Some("persistent-buffer-v1") {
-        return true;
-    }
-    if assets::pending_native_hcq_model(&catalog.pickle.sha256).is_some() {
-        return true;
-    }
-    !assets::has_manifest_for(assets, &catalog.pickle.sha256)
+    !assets::native_model(&catalog.pickle.sha256)
+        && (!catalog.generic || !assets::has_manifest_for(assets, &catalog.pickle.sha256))
 }
 
 fn ensure_package_or_python_fallback(
@@ -199,11 +188,13 @@ pub fn installed(model: &Manifest, cache: &Path, assets: &Path) -> Result<Option
     if !path.is_file() || path.metadata()?.len() != catalog.pickle.size {
         return Ok(None);
     }
+    if ensure_package_or_python_fallback(&catalog, assets)?.is_some() {
+        return Ok(Some(path));
+    }
     let directory = format!("runtime-{}", &catalog.runtime.sha256[..16]);
     if catalog.value["runtime_directory"] != directory || !root.join(&directory).is_dir() {
         return Ok(None);
     }
-    ensure_package_or_python_fallback(&catalog, assets)?;
     Ok(Some(path))
 }
 
@@ -246,7 +237,8 @@ pub fn ensure_fallible(
         match marker(root, model)? {
             Some(catalog) => {
                 if sha256(&existing)? == catalog.pickle.sha256
-                    && sha256(&root.join("runtime.tar.gz"))? == catalog.runtime.sha256
+                    && (package(&catalog, assets).is_ok()
+                        || sha256(&root.join("runtime.tar.gz"))? == catalog.runtime.sha256)
                 {
                     return Ok(Some(existing));
                 }
@@ -308,10 +300,14 @@ fn ensure_original(
             fs::copy(&original, &path)?;
         }
     }
+    let python = ensure_package_or_python_fallback(&catalog, assets)?.is_none();
     for (artifact, target) in [
         (&catalog.pickle, path.clone()),
         (&catalog.runtime, root.join("runtime.tar.gz")),
     ] {
+        if !python && target != path {
+            continue;
+        }
         let mut observe = |event| match event {
             Event::Progress { downloaded, total } if target == path => progress(downloaded, total),
             Event::Progress { .. } | Event::Verifying => Ok(()),
@@ -326,11 +322,12 @@ fn ensure_original(
             &mut observe,
         )?;
     }
-    let directory = format!("runtime-{}", &catalog.runtime.sha256[..16]);
-    archive::install(&root.join("runtime.tar.gz"), &root.join(&directory))?;
-    ensure_package_or_python_fallback(&catalog, assets)?;
     let mut value = catalog.value;
-    value["runtime_directory"] = serde_json::json!(directory);
+    if python {
+        let directory = format!("runtime-{}", &catalog.runtime.sha256[..16]);
+        archive::install(&root.join("runtime.tar.gz"), &root.join(&directory))?;
+        value["runtime_directory"] = serde_json::json!(directory);
+    }
     value["catalog_url"] = serde_json::json!(url.as_str());
     let mut staging = tempfile::Builder::new()
         .prefix(".installed-")
@@ -374,7 +371,12 @@ mod tests {
         .unwrap()
     }
 
-    fn write_quarantine(root: &Path, pickle_sha: &str, runtime_sha: &str, boot_id: &str) -> Vec<u8> {
+    fn write_quarantine(
+        root: &Path,
+        pickle_sha: &str,
+        runtime_sha: &str,
+        boot_id: &str,
+    ) -> Vec<u8> {
         fs::write(
             root.join("installed.json"),
             json!({
@@ -432,8 +434,18 @@ mod tests {
         assert!(root.join("rejected").exists());
 
         // Mismatched catalog runtime/pickle rejects without consuming.
-        assert!(!consume_retry_request(root, &pickle, &"c".repeat(64), "boot-2"));
-        assert!(!consume_retry_request(root, &"c".repeat(64), &runtime, "boot-2"));
+        assert!(!consume_retry_request(
+            root,
+            &pickle,
+            &"c".repeat(64),
+            "boot-2"
+        ));
+        assert!(!consume_retry_request(
+            root,
+            &"c".repeat(64),
+            &runtime,
+            "boot-2"
+        ));
         assert!(root.join(RETRY_REQUEST).exists());
 
         // Next boot with exact binding succeeds and unlinks retry_request.json before return.
@@ -495,7 +507,12 @@ mod tests {
         }
 
         // Missing any required evidence file or non-bool rejected fails closed.
-        for missing in ["installed.json", "last_failure.json", "rejected", RETRY_REQUEST] {
+        for missing in [
+            "installed.json",
+            "last_failure.json",
+            "rejected",
+            RETRY_REQUEST,
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             let evidence = write_quarantine(root, &pickle, &runtime, "boot-1");
@@ -590,13 +607,13 @@ mod tests {
     }
 
     #[test]
-    fn springbock_persistent_buffer_installs_and_is_ready_without_native_hcq_companions() {
+    fn springbock_cannot_use_python_if_native_assets_are_missing_or_corrupt() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("cache");
         let assets = dir.path().join("assets");
         fs::create_dir_all(&assets).unwrap();
 
-        let springbock_sha = assets::NATIVE_HCQ_PENDING_MODELS[0].1;
+        let springbock_sha = assets::SPRINGBOCK_SHA256;
         let runtime_sha = "c".repeat(64);
         let runtime_dir = format!("runtime-{}", &runtime_sha[..16]);
         let model = Manifest {
@@ -629,23 +646,11 @@ mod tests {
         )
         .unwrap();
 
-        // Empty assets dir (no HCQ companions) -> ready via Python worker fallback.
-        assert_eq!(
-            installed(&model, &cache, &assets).unwrap(),
-            Some(root.join("model.pkl"))
-        );
-
-        // Even when assets has another model's root manifest.json, Springbok stays ready.
-        let other_sha = "d".repeat(64);
-        fs::write(
-            assets.join("manifest.json"),
-            format!(r#"{{"version":1,"model_sha256":"{other_sha}","files":[]}}"#),
-        )
-        .unwrap();
-        assert_eq!(
-            installed(&model, &cache, &assets).unwrap(),
-            Some(root.join("model.pkl"))
-        );
+        assert!(installed(&model, &cache, &assets).is_err());
+        let package = assets.join("models").join(springbock_sha);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("manifest.json"), b"broken").unwrap();
+        assert!(installed(&model, &cache, &assets).is_err());
     }
 
     #[test]

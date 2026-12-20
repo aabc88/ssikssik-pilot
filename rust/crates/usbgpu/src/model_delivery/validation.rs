@@ -201,7 +201,7 @@ mod tests {
         fs::create_dir_all(&installed).unwrap();
         fs::write(
             installed.join("installed.json"),
-            r#"{"format":"comma-generic-onnx"}"#,
+            r#"{"format":"comma-generic-onnx","serialization":"persistent-buffer-v1"}"#,
         )
         .unwrap();
         let model = installed.join("model.pkl");

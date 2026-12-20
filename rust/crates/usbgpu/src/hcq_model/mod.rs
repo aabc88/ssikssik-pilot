@@ -35,6 +35,9 @@ pub struct Request<'a> {
     pub elements: u64,
 }
 pub trait Device: Host {
+    fn scratch_waves(&self) -> Result<u32, Error> {
+        Err(Error::Contract("HCQ scratch topology unavailable"))
+    }
     fn dispatch_position(&mut self) -> Result<Option<u64>, Error> {
         Ok(None)
     }
@@ -285,3 +288,6 @@ impl<D: Device> Model<D> {
             .ok_or(Error::Contract("HCQ tensor name or byte size mismatch"))
     }
 }
+
+#[cfg(test)]
+mod native_probe;

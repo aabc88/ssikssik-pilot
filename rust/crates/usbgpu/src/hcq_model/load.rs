@@ -160,6 +160,18 @@ impl<D: Device> Model<D> {
                         )
                     })?;
                 }
+                Patch::ScratchWaves { view, base } => {
+                    let waves = device.scratch_waves()?;
+                    if base & 0xfff != 0 || waves == 0 || waves > 0xfff {
+                        return Err(Error::Contract("invalid HCQ scratch waves"));
+                    }
+                    storage::buffer(&buffers, *view)?.write(
+                        view.offset,
+                        &(base | waves).to_le_bytes(),
+                        &mut memory,
+                        &mut device,
+                    )?;
+                }
                 Patch::Word { view, bytes, value } => {
                     if ![1, 2, 4, 8].contains(bytes) {
                         return Err(Error::Contract("HCQ patch scalar width"));

@@ -1,5 +1,7 @@
 use crate::{
-    model_delivery::{assets, catalog::Catalog, known_manifest, packaged, precompiled, sha256, Error},
+    model_delivery::{
+        assets, catalog::Catalog, known_manifest, packaged, precompiled, sha256, Error,
+    },
     worker::{Info, Metadata},
 };
 use sha2::{Digest, Sha256};
@@ -194,8 +196,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn write_springbock(root: &Path, checkpoint: &str) -> PathBuf {
-        let sha = assets::NATIVE_HCQ_PENDING_MODELS[0].1;
+    fn write_legacy_generic(root: &Path, checkpoint: &str) -> PathBuf {
+        let sha = &"d".repeat(64);
         let runtime_sha = "b".repeat(64);
         let runtime_dir = format!("runtime-{}", &runtime_sha[..16]);
         fs::create_dir_all(root.join(&runtime_dir)).unwrap();
@@ -224,24 +226,22 @@ mod tests {
     }
 
     #[test]
-    fn springbock_binds_for_python_fallback_and_prepare_stays_native_only() {
+    fn legacy_generic_binds_for_python_fallback_and_prepare_stays_native_only() {
         let dir = tempfile::tempdir().unwrap();
-        let model_dir = dir.path().join("precompiled/springbock");
+        let model_dir = dir.path().join("precompiled/legacy_generic");
         let assets_dir = dir.path().join("assets");
         fs::create_dir_all(&assets_dir).unwrap();
-        let model = write_springbock(&model_dir, "83fa09bf");
+        let model = write_legacy_generic(&model_dir, "83fa09bf");
 
         let binding = bind(&model, &assets_dir).unwrap();
         assert!(binding.is_python_fallback());
-        assert!(binding
-            .manifest_sha256()
-            .starts_with("python-precompiled:"));
+        assert!(binding.manifest_sha256().starts_with("python-precompiled:"));
         // Idempotent across --smoke re-binding with binding.root().
         let rebound = bind(&model, binding.root()).unwrap();
         assert_eq!(rebound.manifest_sha256(), binding.manifest_sha256());
 
         // Mutating installed.json changes the fallback binding identity.
-        write_springbock(&model_dir, "deadbeef");
+        write_legacy_generic(&model_dir, "deadbeef");
         let changed = bind(&model, &assets_dir).unwrap();
         assert_ne!(changed.manifest_sha256(), binding.manifest_sha256());
 

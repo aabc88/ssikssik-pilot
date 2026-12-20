@@ -723,12 +723,7 @@ def stage_overlay(
   runtime.package_x264(bin_dir)
   runtime.local_models(bin_dir, release, local, models_cache)
   runtime.scarab(bin_dir, scarab_dir)
-  for line in (PINS / "egpu-test.sha256").read_text(encoding="ascii").splitlines():
-    expected, name = line.split()
-    dest = bin_dir / "usbgpu-assets/models" / name
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(runtime.checked(Path(os.environ["SSIKSSIK_EGPU_FIXTURES"]) / name, expected), dest)
-    dest.chmod(0o644)
+  runtime.egpu_models(bin_dir)
   for name in sorted(manager.binary_names()):
     dst = bin_dir / name
     shutil.copyfile(release / name, dst)

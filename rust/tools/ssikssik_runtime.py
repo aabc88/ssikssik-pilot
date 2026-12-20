@@ -145,6 +145,17 @@ X264_FILES = {
 }
 
 
+def egpu_models(bin_dir):
+  for pins, source in (("egpu-test.sha256", Path(os.environ["SSIKSSIK_EGPU_FIXTURES"])),
+                       ("ssikssik-egpu.sha256", PINS / "usbgpu-models")):
+    for line in (PINS / pins).read_text(encoding="ascii").splitlines():
+      expected, name = line.split()
+      dest = bin_dir / "usbgpu-assets/models" / name
+      dest.parent.mkdir(parents=True, exist_ok=True)
+      shutil.copyfile(checked(source / name, expected), dest)
+      dest.chmod(0o644)
+
+
 def package_x264(bin_dir, usr=Path("/usr")):
   for target, (name, expected) in X264_FILES.items():
     source = usr / name
@@ -427,11 +438,7 @@ def build(release, model, base):
     package_x264(bin_dir)
     local_models(bin_dir, release, local, store / "ssikssik-models")
     optional_assets(root, local, model)
-    for line in (PINS / "egpu-test.sha256").read_text().splitlines():
-      expected, name = line.split()
-      dest = bin_dir / "usbgpu-assets/models" / name
-      dest.parent.mkdir(parents=True, exist_ok=True)
-      shutil.copyfile(checked(Path(os.environ["SSIKSSIK_EGPU_FIXTURES"]) / name, expected), dest)
+    egpu_models(bin_dir)
     for name in sorted(manager.binary_names()):
       shutil.copy(release / name, bin_dir / name)
     (bin_dir / "ssikssik-internal-model.json").write_text(json.dumps({"selected": model}) + "\n")

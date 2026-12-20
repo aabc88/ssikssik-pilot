@@ -177,7 +177,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn springbock_captures_for_python_fallback_without_native_hcq_companions() {
+    fn legacy_generic_captures_for_python_fallback_without_native_hcq_companions() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("openpilot");
         let worker = repo.join("rust/.runtime-packages/gen-test/rust/bin/openpilot-usbgpu-worker");
@@ -189,7 +189,7 @@ mod tests {
         let assets = dir.path().join("usbgpu-assets");
         fs::create_dir_all(&assets).unwrap();
 
-        let sha = openpilot_usbgpu::model_delivery::assets::NATIVE_HCQ_PENDING_MODELS[0].1;
+        let sha = &"d".repeat(64);
         let runtime_sha = "a".repeat(64);
         let runtime_dir = format!("runtime-{}", &runtime_sha[..16]);
         let model_dir = dir.path().join("models/precompiled").join(sha);

@@ -182,6 +182,10 @@ fi
 # Downloaded eGPU weights share the installed camera kernels and firmware.
 cp -R device-inputs/usbgpu-models/. rust/bin/usbgpu-assets/models/ \
   || fail 'Could not install eGPU model descriptors'
+(cd rust/ci/runtime/usbgpu-models && sha256sum -c ../ssikssik-egpu.sha256) \
+  || fail 'Invalid bundled eGPU model descriptors'
+cp -R rust/ci/runtime/usbgpu-models/. rust/bin/usbgpu-assets/models/ \
+  || fail 'Could not install bundled eGPU model descriptors'
 # Selectable internal models ship as their own bundles so adding one does not
 # change the large runtime bundle. Optional: CD210 runs if one is missing.
 for internal in cheddar popv2 nd dtr6; do
