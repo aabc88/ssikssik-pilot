@@ -220,7 +220,7 @@ mod tests {
     fn decodes_nested_values_special_floats_and_preserves_key_order() {
         let value = decode(r#"{"z": -0, "a": [null, true, false, NaN, Infinity, -Infinity, 1.5e2]}"#)
             .unwrap();
-        let Value::Object(fields) = value else {
+        let Value::Object(ref fields) = value else {
             panic!("expected object");
         };
         let keys: Vec<&[u8]> = fields.keys().map(Vec::as_slice).collect();

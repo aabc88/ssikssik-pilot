@@ -261,7 +261,7 @@ mod tests {
             || cancels += 1,
             || {
                 step += 1;
-                if step == MAX_CONSECUTIVE_EVENT_ERRORS - 1 || step == MAX_CONSECUTIVE_EVENT_ERRORS + 1
+                if step < MAX_CONSECUTIVE_EVENT_ERRORS || step == MAX_CONSECUTIVE_EVENT_ERRORS + 1
                 {
                     -1
                 } else if step == MAX_CONSECUTIVE_EVENT_ERRORS {

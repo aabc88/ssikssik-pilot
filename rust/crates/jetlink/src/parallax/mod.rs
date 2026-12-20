@@ -103,8 +103,8 @@ pub(super) fn assets() -> Result<&'static Assets, String> {
             let map = npz::load_npz(head::WEIGHTS_BYTES, head::WEIGHTS_SHA256)?;
             let weights = head::load_weights_from_map(&map)?;
             let stats = context::load_stats_from_map(&map)?;
-            let side = side::load_from_map(&map)?;
-            let audio = audio::load_from_map(&map)?;
+            let side = side::Encoder::load_from_map(&map)?;
+            let audio = audio::Audio::load_from_map(&map)?;
             Ok(Assets {
                 weights,
                 stats,

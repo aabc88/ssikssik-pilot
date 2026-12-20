@@ -450,7 +450,7 @@ mod asset_tests {
 
     #[test]
     fn recovery_origin_guard_allows_same_origin_and_blocks_cross_site() {
-        let make = |headers: &[(&str, &str)]| request::Request {
+        let make = |headers: &[(&str, &str)]| super::request::Request {
             method: "POST".into(),
             path: "/api/action".into(),
             query: std::collections::BTreeMap::new(),

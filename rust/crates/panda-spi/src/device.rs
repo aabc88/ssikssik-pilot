@@ -529,6 +529,7 @@ mod tests {
             fn now_ns(&mut self) -> u64 {
                 self.clock.now_ns()
             }
+            fn wait_until(&mut self, _: u64, _: u64) {}
             fn log(&mut self, _: u8, _: String) {}
             fn transfer(&mut self, tx: &mut [u8], rx: &mut [u8], length: usize) -> i32 {
                 rx[..length].fill(0);
@@ -610,6 +611,7 @@ mod tests {
             fn now_ns(&self) -> u64 {
                 self.0.load(Ordering::SeqCst)
             }
+            fn wait_until(&self, _: u64, _: u64) {}
             fn sleep_us(&self, _: u32) {}
         }
         struct AlwaysNackIo {
@@ -620,6 +622,7 @@ mod tests {
             fn now_ns(&mut self) -> u64 {
                 self.clock.now_ns()
             }
+            fn wait_until(&mut self, _: u64, _: u64) {}
             fn log(&mut self, _: u8, _: String) {}
             fn transfer(&mut self, tx: &mut [u8], rx: &mut [u8], length: usize) -> i32 {
                 rx[..length].fill(0);
