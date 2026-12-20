@@ -36,7 +36,7 @@ const COMMAND_PARAM: &str = "NavModelCommand";
 pub struct NavigationInput {
     subscriber: Option<SubMaster>,
     k_model: bool,
-    k_unmapped: Option<[f32; NAVIGATION_LEN]>,
+    k_unmapped: Option<UnmappedHint>,
     demand_at: f64,
     params: Option<Params>,
     mode: i64,
@@ -199,7 +199,7 @@ impl NavigationInput {
         if self.mode == 2 {
             self.tracker = Tracker::default();
             let now = crate::clock::monotonic();
-            let linear = update_unmapped(
+            let hint = update_unmapped(
                 &mut self.unmapped,
                 bus,
                 &subscriber.state,
@@ -208,9 +208,13 @@ impl NavigationInput {
                 Path::new(output::PATH),
             )?;
             if self.k_model {
-                self.k_unmapped = Some(k_unmapped_command(linear));
+                self.k_unmapped = hint;
             }
-            return Ok(if wanted { linear } else { [0.; NAVIGATION_LEN] });
+            return Ok(if wanted {
+                hint.map_or([0.; NAVIGATION_LEN], |hint| hint.linear)
+            } else {
+                [0.; NAVIGATION_LEN]
+            });
         }
         let topic = subscriber.state.topic("navInstructionCarrot")?;
         let now = crate::clock::monotonic();
@@ -295,17 +299,30 @@ impl KFrame {
     }
 }
 
-// UnmappedTurn has already gated this pulse by camera, route, blank map
-// and 0 < remaining <= 12 m. Convert a copy so JetLink keeps linear units.
-fn k_unmapped_command(mut linear: [f32; NAVIGATION_LEN]) -> [f32; NAVIGATION_LEN] {
-    linear[NAVIGATION_LEN - 1] = linear[NAVIGATION_LEN - 1].ln_1p();
-    linear
+// JetLink can fail after a newer map has arrived. Keep the command bound
+// to the exact blank map approved by navMissingBranch and UnmappedTurn.
+#[derive(Clone, Copy)]
+struct UnmappedHint {
+    route_id: u64,
+    rendered_ns: u64,
+    linear: [f32; NAVIGATION_LEN],
+}
+
+impl UnmappedHint {
+    fn k_command(self, map: &output::Map) -> [f32; NAVIGATION_LEN] {
+        if map.route_id != self.route_id || map.rendered_ns != self.rendered_ns || !map.is_blank() {
+            return [0.; NAVIGATION_LEN];
+        }
+        let mut command = self.linear;
+        command[NAVIGATION_LEN - 1] = command[NAVIGATION_LEN - 1].ln_1p();
+        command
+    }
 }
 
 fn k_frame(
     nav: &State,
     mode: i64,
-    unmapped: Option<[f32; NAVIGATION_LEN]>,
+    unmapped: Option<UnmappedHint>,
     now: f64,
     path: &Path,
 ) -> Result<Option<KFrame>, Error> {
@@ -335,7 +352,7 @@ fn k_frame(
     } else {
         0
     };
-    let image = (route_id != 0)
+    let map = (route_id != 0)
         .then(|| output::read(path))
         .flatten()
         .filter(|map| {
@@ -343,18 +360,15 @@ fn k_frame(
                 && map.route_id == route_id
                 && map.rendered_ns != 0
                 && (0. ..0.5).contains(&(now - map.rendered_ns as f64 * 1e-9))
-        })
-        .map(|map| map.image);
-    let command = if mode == 2
-        && image
-            .as_ref()
-            .is_some_and(|pixels| pixels.iter().all(|&v| v == 0))
-    {
-        unmapped.unwrap_or([0.; NAVIGATION_LEN])
-    } else {
-        command
+        });
+    let command = match (mode, unmapped, map.as_ref()) {
+        (2, Some(hint), Some(map)) => hint.k_command(map),
+        _ => command,
     };
-    Ok(Some(KFrame { image, command }))
+    Ok(Some(KFrame {
+        image: map.map(|m| m.image),
+        command,
+    }))
 }
 
 fn update_unmapped(
@@ -364,10 +378,10 @@ fn update_unmapped(
     now: f64,
     speed: f64,
     map_path: &Path,
-) -> Result<[f32; NAVIGATION_LEN], Error> {
+) -> Result<Option<UnmappedHint>, Error> {
     let Some(bus) = bus else {
         unmapped.reset();
-        return Ok([0.; NAVIGATION_LEN]);
+        return Ok(None);
     };
     let inst_topic = nav.topic("navInstructionCarrot")?;
     if !inst_topic.seen
@@ -375,11 +389,11 @@ fn update_unmapped(
         || !(0.0..2.0).contains(&(now - inst_topic.receive_time))
     {
         unmapped.reset();
-        return Ok([0.; NAVIGATION_LEN]);
+        return Ok(None);
     }
     let event::Which::NavInstructionCarrot(instruction) = inst_topic.event()?.which()? else {
         unmapped.reset();
-        return Ok([0.; NAVIGATION_LEN]);
+        return Ok(None);
     };
     let maneuvers = instruction?.get_all_maneuvers()?;
     let first_maneuver = if maneuvers.is_empty() {
@@ -520,11 +534,15 @@ fn update_unmapped(
                 let mut out = [0.; NAVIGATION_LEN];
                 out[cmd] = 1.;
                 out[NAVIGATION_LEN - 1] = ratio;
-                return Ok(out);
+                return Ok(Some(UnmappedHint {
+                    route_id,
+                    rendered_ns: map_ns,
+                    linear: out,
+                }));
             }
         }
     }
-    Ok([0.; NAVIGATION_LEN])
+    Ok(None)
 }
 
 #[derive(Default)]
@@ -953,25 +971,44 @@ mod tests {
             publish(&mut bus, &mut nav, now, dist);
             let out = update_unmapped(&mut input.unmapped, Some(&bus), &nav, now, 4.0, &map_path)
                 .unwrap();
-            assert_eq!(out, [0.0; NAVIGATION_LEN], "step={step}");
+            assert!(out.is_none(), "step={step}");
             let cam = make_camera(now);
             input.observe_camera(cam.get_root_as_reader().unwrap());
         }
 
         // At 9.8 m with blank map + matching navMissingBranch, right-turn command fires once.
         publish(&mut bus, &mut nav, 10.05, 9.8);
-        let out =
-            update_unmapped(&mut input.unmapped, Some(&bus), &nav, 10.05, 4.0, &map_path).unwrap();
+        let hint = update_unmapped(&mut input.unmapped, Some(&bus), &nav, 10.05, 4.0, &map_path)
+            .unwrap()
+            .unwrap();
+        let out = hint.linear;
         assert_eq!(out[10], 1.0);
         assert!((out[NAVIGATION_LEN - 1] - 0.0976).abs() < 1e-4);
 
-        let hint = k_unmapped_command(out);
         let k = k_frame(&nav, 2, Some(hint), 10.05, &map_path)
             .unwrap()
             .unwrap();
         assert_eq!(k.command[10], 1.);
         assert!((k.command[46] - 0.0976_f32.ln_1p()).abs() < 1e-4);
         assert!((out[46] - 0.0976).abs() < 1e-4);
+
+        // JetLink failed after the command was approved. Even a fresh, blank
+        // replacement on the same route must not inherit that command.
+        output::write(
+            &map_path,
+            &output::Map {
+                route_id: 123,
+                rendered_ns: map_ns + 60_000_000,
+                valid: true,
+                image: vec![0; output::MAP_BYTES],
+            },
+        )
+        .unwrap();
+        let replaced = k_frame(&nav, 2, Some(hint), 10.07, &map_path)
+            .unwrap()
+            .unwrap();
+        assert!(replaced.image.is_some());
+        assert_eq!(replaced.command, [0.; NAVIGATION_LEN]);
 
         // Non-blank rendered map must fail closed immediately.
         output::write(
@@ -989,7 +1026,7 @@ mod tests {
         publish(&mut bus, &mut nav, 10.10, 9.6);
         let blocked =
             update_unmapped(&mut input.unmapped, Some(&bus), &nav, 10.10, 4.0, &map_path).unwrap();
-        assert_eq!(blocked, [0.0; NAVIGATION_LEN]);
+        assert!(blocked.is_none());
         assert_eq!(
             k_frame(&nav, 2, Some(hint), 10.10, &map_path)
                 .unwrap()

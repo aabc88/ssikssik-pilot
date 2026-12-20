@@ -11,7 +11,8 @@ from openpilot.cereal import log
 from openpilot.common.internal_model_catalog import MODELS, ROOT
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.modeld.parse_model_outputs import DTR6Parser, Parser
-from ssikssik_model_contracts import CONTRACTS, contracts
+from openpilot.selfdrive.navigation.odin import encode_nav_instruction
+from ssikssik_model_contracts import CONTRACTS, contracts, model_path
 
 
 def reference_action():
@@ -35,7 +36,7 @@ def frames(key, count, meta):
   options = ort.SessionOptions()
   options.intra_op_num_threads = 2
   options.log_severity_level = 3
-  session = ort.InferenceSession(str(ROOT / f"driving_{'supercombo' if key == 'cheddar' else key}.onnx"),
+  session = ort.InferenceSession(str(model_path(key)),
                                  options, providers=["CPUExecutionProvider"])
   generator = np.random.default_rng(113)
   recurrent = "new_img" in meta["input_shapes"]
@@ -53,6 +54,11 @@ def frames(key, count, meta):
     speed = [0., 0.3, 1., 2.5, 4., 17., 28.][i % 7]
     delay = 0.12 + 0.01 * (i % 9)
     d = [0, 1, 1, 0, 3, 3, 2, 0, 7][i % 9]
+    # K-model masks turns before pulse detection whenever the route map
+    # is fresh. Keep the first 12 control inputs comparable to the Rust oracle.
+    mapped = key == "k-model" and i % 3 == 2
+    if mapped and d in (1, 2, 5, 6):
+      d = 0
     right = bool(i % 2)
     inputs = dict(lat_action_t=0.075 + (0.2 if i else 0), long_action_t=0.375,
                   v_ego=speed, lat_smooth_seconds=0.12, v_ego_stopping=0.05)
@@ -67,6 +73,14 @@ def frames(key, count, meta):
     images[-1] = generator.integers(0, 256, images.shape[1:], dtype=np.uint8)
     if recurrent:
       feed = dict(new_img=images[-1], desire=pulse, traffic_convention=traffic, action_t=context, **states)
+      if key == "k-model":
+        nav_map = np.zeros((1, 1, 256, 256), dtype=np.float32)
+        navigation = np.zeros((1, 47), dtype=np.float32)
+        if i % 3:
+          navigation = encode_nav_instruction("turn", "right", 100., distance_mode="log1p", include_destination=True)
+        if mapped:
+          nav_map[:, :, :, 120:134] = 255
+        feed.update(nav_map=nav_map, navigation=navigation)
     else:
       desires[:-1], features[:-1] = desires[1:], features[1:]
       desires[-1], features[-1] = pulse, hidden

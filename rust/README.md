@@ -141,13 +141,13 @@ SSIKSSIK_SCARAB_DIR=/path/to/scarab rust/tools/ssikssik_build.sh runtime scarab
 | 구성 | 준비 및 확인 방법 |
 | --- | --- |
 | 실행 파일과 라이브러리 | 이 브랜치에서 빌드한 92개 실행 파일, FFmpeg·FFprobe·OpenSSL, Brotli·GEOS와 공유 라이브러리를 묶습니다. 콤마 4에 없는 libx264와 저작권 안내는 해시를 검증해 포함합니다. SDK 없이 의존성을 확인하고 수치 계산 라이브러리 4개와 조향·가감속 솔버를 불러옵니다. |
-| 모델 | CD210과 Cheddar는 고정한 배포본을 사용합니다. Scarab은 콤마 4에서 내보낸 전용 그래프를 해시로 고정해 사용합니다. 운전자 감시와 DTR6는 배포본의 원본 모델이 달라 저장소의 ONNX에서 콤마 4 해상도용으로 다시 만듭니다. [기존 주행 모델 변환기](tools/ssikssik_model_contracts.py)와 `modeld --check`를 사용합니다. |
+| 모델 | CD210과 Cheddar는 고정한 배포본을 사용합니다. Scarab은 콤마 4에서 내보낸 전용 그래프를 해시로 고정해 사용합니다. 운전자 감시와 DTR6, K-model Nav는 배포본의 원본 모델이 달라 저장소의 ONNX에서 콤마 4 해상도용으로 다시 만듭니다. [기존 주행 모델 변환기](tools/ssikssik_model_contracts.py)와 `modeld --check`를 사용합니다. |
 | 차량별 자료 | 현재 브랜치의 DBC와 토크 자료를 반영합니다. 판다 펌웨어 4개와 부트스텁 2개는 임시 폴더에서 이 브랜치의 안전 코드로 개발용 빌드를 하고 파일에 들어간 버전을 확인합니다. |
 | 웹·화면·차선 인식 | 저장소의 웹 파일, 글꼴, 아이콘, 음향, 계기판 자료, 차선 인식 및 Xiaoge 모델과 OS 검사에 필요한 JSON을 포함합니다. |
 
-[입력 파일 13개](ci/runtime/ssikssik-assets.sha256)는 `device-inputs` 또는 `SSIKSSIK_RUNTIME_INPUTS` 경로에서 찾고, 없으면 고정된 커밋에서 받아 캐시에 보관합니다. 미리 만든 `driver-models`와 `driving-models-dtr6`도 같은 입력 폴더에 둘 수 있습니다. 지정한 인덱스 해시와 저장소의 ONNX가 일치해야 합니다. [빌드 도구](tools/ssikssik_runtime.py)는 검사에 실패한 묶음을 결과 폴더로 옮기지 않습니다.
+[입력 파일 13개](ci/runtime/ssikssik-assets.sha256)는 `device-inputs` 또는 `SSIKSSIK_RUNTIME_INPUTS` 경로에서 찾고, 없으면 고정된 커밋에서 받아 캐시에 보관합니다. 미리 만든 `driver-models`, `driving-models-dtr6`, `driving-models-k-model`도 같은 입력 폴더에 둘 수 있습니다. 지정한 인덱스 해시와 저장소의 ONNX가 일치해야 합니다. [빌드 도구](tools/ssikssik_runtime.py)는 검사에 실패한 묶음을 결과 폴더로 옮기지 않습니다.
 
-독립 Rust 매니저는 이 묶음에만 있는 `ssikssik-internal-model.json`을 처음 선택할 때 사용합니다. 같은 부팅에서 이미 확정한 모델, 다음 부팅에 사용하도록 저장한 모델, 빌드할 때 지정한 모델 순으로 확인합니다. 손상된 선택 파일이나 제공되지 않는 모델을 만나면 시작을 중단합니다. Scarab을 쓸 때는 [콤마 4 전용 변환 도구](tools/ssikssik_scarab.py)로 만든 디렉터리를 지정합니다. 기본값은 입력 폴더 아래의 `scarab`입니다. `SSIKSSIK_SCARAB_DIR`을 지정하거나 입력 폴더에 `scarab` 디렉터리가 있으면 다른 모델을 기본값으로 빌드해도 같이 들어갑니다. 배포 패키지(`release-pack`)는 [고정한 해시](ci/runtime/ssikssik-scarab.sha256)의 `runtime-scarab-v1` 압축 파일을 받아 항상 Scarab을 포함하고, 기본 내부 모델도 Scarab으로 정합니다. 패키지에는 해시가 일치하는 그래프와 가중치, 커널 87개만 복사합니다. 공통 변환본은 허용하지 않습니다.
+독립 Rust 매니저는 이 묶음에만 있는 `ssikssik-internal-model.json`을 처음 선택할 때 사용합니다. 같은 부팅에서 이미 확정한 모델, 다음 부팅에 사용하도록 저장한 모델, 빌드할 때 지정한 모델 순으로 확인합니다. K-model Nav는 첫 선택을 확정하기 전에 `openpilot-driving-modeld --check`로 모델과 가중치, 커널을 확인합니다. 패키지가 없거나 검사에 실패하면 검증을 통과한 CD210을 해당 부팅에만 사용합니다. CD210도 실패하거나 선택 파일이 손상되면 시작을 중단합니다. 부팅 중 모델을 확정한 뒤에는 다른 모델로 임의 전환하지 않습니다. K-model Nav의 콤마 4용 파일은 [고정한 해시](ci/runtime/ssikssik-k-model.sha256)로 검증합니다. Scarab을 쓸 때는 [콤마 4 전용 변환 도구](tools/ssikssik_scarab.py)로 만든 디렉터리를 지정합니다. 기본값은 입력 폴더 아래의 `scarab`입니다. `SSIKSSIK_SCARAB_DIR`을 지정하거나 입력 폴더에 `scarab` 디렉터리가 있으면 다른 모델을 기본값으로 빌드해도 같이 들어갑니다. 배포 패키지(`release-pack`)는 [고정한 해시](ci/runtime/ssikssik-scarab.sha256)의 `runtime-scarab-v1` 압축 파일을 받아 항상 Scarab을 포함하고, 기본 내부 모델도 Scarab으로 정합니다. 패키지에는 해시가 일치하는 그래프와 가중치, 커널 87개만 복사합니다. 공통 변환본은 허용하지 않습니다.
 
 ### 콤마 4 글꼴과 화면 진단
 

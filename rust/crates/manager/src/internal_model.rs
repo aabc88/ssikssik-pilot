@@ -17,6 +17,30 @@ fn read(path: &Path) -> Result<Option<Value>, Error> {
 }
 
 pub fn freeze(binaries: &Path, store: &Path, boot: &str) -> Result<(), Error> {
+    freeze_checked(binaries, store, boot, |id| {
+        // Use drivingd's own contract and asset checks without exposing a
+        // tentative selection to any reader of the real boot file.
+        let probe = tempfile::tempdir_in(store)?;
+        fs::write(
+            probe.path().join("internal-boot-selection.json"),
+            serde_json::to_vec(&json!({"boot": boot, "selected": id}))?,
+        )?;
+        let status = std::process::Command::new(binaries.join("openpilot-driving-modeld"))
+            .env_remove("MANAGER_DAEMON")
+            .env("CARROT_BIG_MODEL_DIR", probe.path())
+            .args(["--check", "--trusted-catalog"])
+            .arg(binaries.join("driving-models"))
+            .status()?;
+        Ok(status.success())
+    })
+}
+
+fn freeze_checked(
+    binaries: &Path,
+    store: &Path,
+    boot: &str,
+    verify: impl Fn(&str) -> Result<bool, Error>,
+) -> Result<(), Error> {
     let Some(profile) = read(&binaries.join("ssikssik-internal-model.json"))? else {
         return Ok(());
     };
@@ -57,13 +81,17 @@ pub fn freeze(binaries: &Path, store: &Path, boot: &str) -> Result<(), Error> {
         "current.json"
     };
     let packaged = binaries.join(directory).join(marker).is_file();
-    // Never switch a running model. If the optional package disappeared
-    // across an update, keep the preference and freeze CD210 for this boot.
-    let fallback = !packaged
-        && selected == "k-model"
-        && current.is_none()
-        && binaries.join("driving-models/current.json").is_file();
-    if !packaged && !fallback {
+    // Only the first selection may fall back. Never replace a model after
+    // the manager has frozen the choice, including on a mid-drive restart.
+    let fallback = current.is_none() && selected == "k-model" && (!packaged || !verify(selected)?);
+    if fallback {
+        if !binaries.join("driving-models/current.json").is_file() || !verify("cd210")? {
+            return Err(Error::Unavailable(
+                "K-model Nav and CD210 both failed validation".into(),
+            ));
+        }
+        eprintln!("K-model Nav unavailable, using verified CD210 for this boot");
+    } else if !packaged {
         return Err(Error::Unavailable(format!(
             "internal model {selected} is not packaged"
         )));
@@ -92,6 +120,8 @@ mod tests {
         let bin = root.path();
         let store = bin.join("store");
         fs::create_dir(&store).unwrap();
+        let freeze =
+            |bin: &Path, store: &Path, boot: &str| freeze_checked(bin, store, boot, |_| Ok(true));
         let pending = store.join("internal-selection.json");
         let boot = store.join("internal-boot-selection.json");
         fs::write(
@@ -114,13 +144,22 @@ mod tests {
         fs::write(&marker, "{}").unwrap();
         freeze(bin, &store, "a").unwrap();
         assert_eq!(read(&boot).unwrap().unwrap()["selected"], "cd210");
-        freeze(bin, &store, "b").unwrap();
+        // A present but corrupt graph must not poison future boots.
+        assert!(freeze_checked(bin, &store, "b", |_| Ok(false)).is_err());
+        assert_eq!(read(&boot).unwrap().unwrap()["boot"], "a");
+        freeze_checked(bin, &store, "b", |id| Ok(id == "cd210")).unwrap();
+        assert_eq!(read(&boot).unwrap().unwrap()["selected"], "cd210");
+        freeze(bin, &store, "c").unwrap();
+        freeze_checked(bin, &store, "c", |_| {
+            panic!("a live model must not be probed again")
+        })
+        .unwrap();
         assert_eq!(
             read(&boot).unwrap().unwrap(),
-            json!({"boot":"b","selected":"k-model"})
+            json!({"boot":"c","selected":"k-model"})
         );
         fs::remove_file(marker).unwrap();
-        assert!(freeze(bin, &store, "b").is_err());
+        assert!(freeze(bin, &store, "c").is_err());
     }
 
     #[test]
