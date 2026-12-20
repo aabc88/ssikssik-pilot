@@ -172,6 +172,9 @@ pub fn catalog_url(model: &Manifest) -> Result<String, Error> {
 
 /// Check native readiness without treating a Python import as an execution provider.
 pub fn installed(model: &Manifest, cache: &Path, assets: &Path) -> Result<Option<PathBuf>, Error> {
+    if let Some(pin) = crate::spt::find(&model.sha256) {
+        return pin.installed(cache, assets);
+    }
     let root = cache.join("precompiled").join(&model.sha256);
     let Some(catalog) = marker(&root, model)? else {
         // A native-package-only install would run the Rust native worker;
@@ -229,6 +232,9 @@ pub fn ensure_fallible(
     assets: &Path,
     progress: &mut impl FnMut(u64, u64) -> Result<(), Error>,
 ) -> Result<Option<PathBuf>, Error> {
+    if let Some(pin) = crate::spt::find(&model.sha256) {
+        return pin.install(cache, assets);
+    }
     let native = native_worker_forced();
     if let Some(existing) = installed(model, cache, assets)? {
         let root = existing

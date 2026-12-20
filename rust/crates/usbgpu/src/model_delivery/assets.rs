@@ -40,6 +40,9 @@ pub(crate) const SPRINGBOCK_SHA256: &str =
 // Keep the provider policy tied to the exact models staged by the release packer.
 // A missing file in a partial install must not change the execution provider.
 pub(crate) fn native_model(digest: &str) -> bool {
+    if crate::spt::find(digest).is_some() {
+        return true;
+    }
     [
         include_str!("../../../../ci/runtime/egpu-test.sha256"),
         include_str!("../../../../ci/runtime/ssikssik-egpu.sha256"),
@@ -242,6 +245,10 @@ mod tests {
         for (key, entry) in library.available().unwrap() {
             let model: Manifest = serde_json::from_value(entry["egpu"].clone()).unwrap();
             assert!(native_model(&model.sha256), "{key}");
+            if crate::spt::find(&model.sha256).is_some() {
+                assert!(entry["egpu_only"] == true);
+                continue;
+            }
             let root = if repo
                 .join("rust/ci/runtime/usbgpu-models")
                 .join(&model.sha256)

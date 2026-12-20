@@ -126,6 +126,7 @@ pub mod kernel;
 mod kernel_graph;
 pub mod probe;
 pub mod runtime_bus;
+pub mod spt;
 pub mod warp;
 pub mod worker;
 pub mod worker_artifact;

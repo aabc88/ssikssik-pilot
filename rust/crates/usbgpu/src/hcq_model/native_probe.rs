@@ -67,6 +67,9 @@ fn native_dispatch_without_python() {
     for (key, entry) in models {
         let manifest: crate::model::Manifest =
             serde_json::from_value(entry["egpu"].clone()).unwrap();
+        if crate::spt::find(&manifest.sha256).is_some() {
+            continue;
+        }
         let path = p
             .join("precompiled")
             .join(&manifest.sha256)

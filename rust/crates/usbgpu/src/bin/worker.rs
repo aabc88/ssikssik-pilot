@@ -67,6 +67,33 @@ fn run() -> Result<(), Error> {
             return Err(Error::Contract("invalid native asset manifest identity"));
         }
     };
+    if let Some(pin) = openpilot_usbgpu::spt::identify(&path) {
+        use openpilot_usbgpu::gpu::{Gpu, Options};
+        let plan = pin.prepare(&path, &assets, camera, expected.as_deref())?;
+        let info = plan.info.clone();
+        if structural {
+            serde_json::to_writer(
+                io::stdout().lock(),
+                &serde_json::json!({
+                 "camera":camera,"checkpoint":info.checkpoint,"frame_size":info.frame_size,
+                 "output_count":info.output_count,"scope":"SPTGPLN1 preparation only; no GPU execution"
+                }),
+            )?;
+            return Ok(());
+        }
+        openpilot_usbgpu::worker_progress::load_stage("open_gpu");
+        let mut firmware = FirmwareDirectory(assets.join("firmware"));
+        let gpu = Gpu::new(native_runtime::open(&mut firmware)?, Options::default())?;
+        let mut runtime = plan.load(gpu)?;
+        let file = OpenOptions::new().read(true).write(true).open(&args[1])?;
+        return worker::serve(
+            &mut runtime,
+            &file,
+            &info,
+            &mut io::stdin().lock(),
+            &mut io::stdout().lock(),
+        );
+    }
     if openpilot_usbgpu::local_artifact::is_local(&path) {
         return local(
             &args,

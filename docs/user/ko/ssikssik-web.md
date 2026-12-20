@@ -264,7 +264,9 @@ SSID·비밀번호 변경 때문에 SD카드를 꺼낼 필요는 없습니다. P
 
 DTR6는 콤마에 포함되어 별도로 다운로드할 필요가 없습니다. DTR6를 선택하면 CD210 전용 신호등 비교 기능은 실행되지 않습니다. 내부 모델은 외부 모델을 사용하지 않을 때와 외부 모델 오류로 복귀할 때 사용합니다.
 
-Jetson과 eGPU 모델은 내부 모델과 별도로 선택합니다. 주행 중 예약한 Jetson 모델은 다음 주행에 적용합니다. 새 Jetson 모델은 파일 다운로드와 엔진 준비 시간이 필요할 수 있습니다. Rust 버전에서는 체스트넛 모델 8종 중 하나를 선택합니다. N16 Nav가 기본값이며 Flip Flop, Light speed, Light speed 2, Springbok, Cinque Terre V3, Mountain Dew (retrained), Mountain Dew V3 (eGPU)를 지원합니다. 마지막 3종은 체스트넛 전용이며 JetLink 선택을 바꾸지 않습니다. 다음 부팅 때 선택한 사전 컴파일 PKL을 확인하고 파일이 없으면 내려받습니다.
+Jetson과 eGPU 모델은 내부 모델과 별도로 선택합니다. 주행 중 예약한 Jetson 모델은 다음 주행에 적용합니다. 새 Jetson 모델은 파일 다운로드와 엔진 준비 시간이 필요할 수 있습니다. Rust 버전에서는 기존 체스트넛 모델 8종과 SPT 배포본 33종을 선택할 수 있습니다. N16 Nav가 기본값이며 Flip Flop, Light speed, Light speed 2, Springbok, Cinque Terre V3, Mountain Dew (retrained), Mountain Dew V3 (eGPU)를 지원합니다. 마지막 3종은 체스트넛 전용이며 JetLink 선택을 바꾸지 않습니다. 다음 부팅 때 선택한 사전 컴파일 PKL을 확인하고 파일이 없으면 내려받습니다.
+
+이름 끝에 (SPT)가 붙은 항목은 sunnypilot의 체스트넛 전용 시험 모델입니다. 같은 이름의 기존 모델과 별도로 저장하며 JetLink 선택에 영향을 주지 않습니다. 처음 선택하면 약 0.8~1.8 GB를 내려받습니다. Rust 실행기가 파일과 GPU 시험 출력을 확인합니다. 검증에 실패하면 해당 모델을 사용하지 않습니다. SPT 33종의 실기 속도와 주행 성능은 아직 확인되지 않았습니다.
 
 `NOO 지원`은 경로 영상과 내비게이션 입력을 받는 모델이라는 표시입니다. 현재 N16만
 지원합니다. 이 표시는 경로 입력의 현재 유효성이나

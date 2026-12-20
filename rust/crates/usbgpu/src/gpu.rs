@@ -790,3 +790,6 @@ impl<B: RuntimeBus> Gpu<B> {
         result
     }
 }
+
+mod batch;
+pub(crate) use batch::{Batch, Launch};

@@ -268,6 +268,8 @@ DTR6 is bundled and needs no separate download. The CD210 traffic light comparis
 
 Jetson and eGPU choices are independent of the internal selection. A Jetson choice queued during a drive applies on the next drive. A new Jetson model may need time to download and prepare its engine. The Rust runtime offers N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbok, Cinque Terre V3, Mountain Dew (retrained) and Mountain Dew V3 (eGPU). The last three choices apply only to Chestnut and leave the JetLink selection unchanged. The next boot checks the selected precompiled PKL and downloads it if missing.
 
+The 33 additional entries marked (SPT) are experimental sunnypilot builds for Chestnut. They are stored separately from similarly named models and leave JetLink unchanged. The selected download takes about 0.8–1.8 GB. The Rust worker checks the file and compares GPU results against the embedded test vectors before use. Failed checks block the model. Device speed and driving performance remain unverified.
+
 `NOO supported` identifies models accepting route images and navigation inputs. Currently
 only N16 Nav supports these inputs. This label does not establish current
 route validity or driving performance. The retired MD v3 selection stays disabled. Mountain Dew V3 (eGPU) uses a separately pinned PKL. Flip Flop uses

@@ -175,6 +175,12 @@ impl Library {
                 json!({"name":name,"manifest_url":url,"egpu":manifest,"egpu_only":true}),
             );
         }
+        for pin in crate::spt::pins() {
+            let model = pin.manifest();
+            if entries.insert(model.model_id.clone(),json!({"name":format!("{} (SPT)",pin.name),"manifest_url":pin.url,"egpu":model,"egpu_only":true})).is_some(){
+                return Err(Error::Invalid("duplicate SPT model"));
+            }
+        }
         Ok(entries)
     }
 
@@ -800,6 +806,29 @@ mod tests {
         lib.reconcile_retired(&|| true);
         assert!(p[0].is_file());
         assert!(lib.select("md-v3").is_err());
+    }
+
+    #[test]
+    fn spt_selection_roundtrips_without_jetlink() {
+        let lib = library();
+        let status = lib.status(0.).unwrap();
+        for pin in crate::spt::pins() {
+            let id = pin.manifest().model_id;
+            let row = status["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["id"] == id)
+                .unwrap();
+            assert_eq!(row["egpu_only"], true);
+            assert_eq!(row["noo"], false);
+            assert!(row["jetson_sha256"].is_null());
+            lib.select(&id).unwrap();
+            fs::write(&lib.boot_id_path, &id).unwrap();
+            assert_eq!(lib.freeze_boot().unwrap(), id);
+            let url = lib.selected_manifest_url().unwrap();
+            assert_eq!(lib.catalog_manifest(&url).unwrap().sha256, pin.sha256);
+        }
     }
 
     #[test]

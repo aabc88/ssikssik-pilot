@@ -131,6 +131,14 @@ fn bind_python_fallback(model: &Path, root: &Path) -> Result<Option<Binding>, Er
 }
 
 pub fn bind(model: &Path, root: &Path) -> Result<Binding, Error> {
+    if let Some(pin) = crate::spt::identify(model) {
+        let root = root.canonicalize()?;
+        return Ok(Binding {
+            manifest_sha256: pin.binding(&root)?,
+            root,
+            python_fallback: false,
+        });
+    }
     if crate::local_artifact::is_local(model) {
         let package = crate::local_artifact::Package::open(model, root, None)?;
         return Ok(Binding {
