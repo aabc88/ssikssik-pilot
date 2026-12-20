@@ -43,7 +43,7 @@ impl BootSpinner {
         spinner
     }
 
-    fn with_binary(
+    pub(super) fn with_binary(
         binary: PathBuf,
         root: PathBuf,
         enabled: bool,
@@ -119,6 +119,16 @@ impl BootSpinner {
         }
     }
 
+    pub(super) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Give the next boot phase the full restart budget. A running spinner
+    /// counts as that phase's first start.
+    pub(super) fn rearm(&mut self) {
+        self.attempts = u8::from(self.is_running());
+    }
+
     pub(super) fn pid(&self) -> Option<u32> {
         self.child.as_ref().map(|child| child.0.id())
     }
@@ -146,7 +156,6 @@ impl BootSpinner {
         let _ = child.0.wait();
     }
 
-    #[cfg(test)]
     fn is_running(&mut self) -> bool {
         self.child
             .as_mut()
@@ -249,6 +258,78 @@ mod tests {
         spinner.close();
         assert!(!spinner.is_running());
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn rearm_restores_the_restart_budget_for_the_next_phase() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("exiting spinner");
+        let starts = dir.path().join("exiting spinner.starts");
+        write_script(&bin, "#!/usr/bin/env bash\necho start >> \"$0.starts\"\n");
+        let mut spinner = BootSpinner::with_binary(
+            bin,
+            dir.path().to_path_buf(),
+            true,
+            Duration::from_millis(100),
+        );
+        let show = |spinner: &mut BootSpinner| {
+            spinner.update("Verifying runtime...");
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while spinner.is_running() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!spinner.is_running());
+            fs::read_to_string(&starts).map_or(0, |text| text.lines().count())
+        };
+        for _ in 0..3 {
+            show(&mut spinner);
+        }
+        assert_eq!(show(&mut spinner), MAX_START_ATTEMPTS as usize);
+        spinner.rearm();
+        for _ in 0..3 {
+            show(&mut spinner);
+        }
+        assert_eq!(show(&mut spinner), 2 * MAX_START_ATTEMPTS as usize);
+    }
+
+    #[test]
+    fn rearm_counts_a_running_spinner_as_the_first_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("reading spinner");
+        write_script(
+            &bin,
+            "#!/usr/bin/env bash\nwhile IFS= read -r line; do :; done\n",
+        );
+        let mut spinner = BootSpinner::with_binary(
+            bin,
+            dir.path().to_path_buf(),
+            true,
+            Duration::from_millis(100),
+        );
+        let kill = |spinner: &mut BootSpinner| {
+            let pid = spinner
+                .pid()
+                .and_then(|pid| i32::try_from(pid).ok())
+                .and_then(Pid::from_raw)
+                .unwrap();
+            kill_process(pid, Signal::KILL).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while spinner.is_running() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(!spinner.is_running());
+        };
+        spinner.update("Verifying runtime...");
+        assert!(spinner.is_running());
+        // An earlier phase already used the whole budget.
+        spinner.attempts = MAX_START_ATTEMPTS;
+        spinner.rearm();
+        kill(&mut spinner);
+        spinner.update("USB eGPU model");
+        assert!(spinner.is_running(), "one restart must remain");
+        kill(&mut spinner);
+        spinner.update("USB eGPU model");
+        assert!(!spinner.is_running(), "the running start counts");
     }
 
     #[test]

@@ -50,14 +50,25 @@ fn verify_package(repository: &std::path::Path) -> Result<(), Error> {
 }
 
 fn verified_package_identity(repository: &std::path::Path) -> Result<(String, Option<i64>), Error> {
+    verify_package_with(repository, |_| ())
+}
+
+/// `before_hashing` runs once, before the full hash pass, with the identity-checked
+/// manifest (`None` for a device build, which has no package).
+fn verify_package_with(
+    repository: &std::path::Path,
+    before_hashing: impl FnOnce(Option<&Manifest>),
+) -> Result<(String, Option<i64>), Error> {
     // Compiled on this device by rust/tools/device_build.sh, like the original
     // SCons build: the source commit is the identity and there is no package.
     if let Ok(commit) = fs::read(repository.join("rust/.device-built")) {
         use sha2::Digest;
+        before_hashing(None);
         return Ok((format!("{:x}", sha2::Sha256::digest(commit)), None));
     }
     let (manifest, digest) = Manifest::read_with_digest(repository)?;
     manifest.verify_identity(repository)?;
+    before_hashing(Some(&manifest));
     manifest.verify(
         repository,
         &[
@@ -84,6 +95,53 @@ fn verified_package_identity(repository: &std::path::Path) -> Result<(String, Op
     Ok((digest, stamp))
 }
 
+/// Packaged code the boot spinner runs or loads (`dlopen`) before the full check.
+const SPINNER_ARTIFACTS: [&str; 2] = [
+    "rust/bin/openpilot-spinner",
+    "rust/bin/lib/libopenpilot-raylib.so",
+];
+
+/// The spinner's own files, and every library the loader may pick from
+/// `rust/bin/lib` (searched first), must already match the manifest.
+fn spinner_files_verified(repository: &std::path::Path, manifest: &Manifest) -> bool {
+    let registered = fs::read_dir(repository.join("rust/bin/lib")).is_ok_and(|mut entries| {
+        entries.all(|entry| {
+            entry.is_ok_and(|entry| {
+                entry.path().strip_prefix(repository).is_ok_and(|relative| {
+                    manifest
+                        .files
+                        .iter()
+                        .any(|artifact| artifact.path == relative)
+                })
+            })
+        })
+    });
+    registered
+        && manifest
+            .verify_artifacts(repository, &SPINNER_ARTIFACTS)
+            .is_ok()
+}
+
+/// Normal-boot package check. It hashes every packaged file (about 2.4 GB), which
+/// takes seconds on comma four, so show progress instead of the bare AGNOS logo.
+fn verify_with_progress(
+    paths: &Paths,
+    spinner: &mut BootSpinner,
+) -> Result<(String, Option<i64>), Error> {
+    let identity = verify_package_with(&paths.repository, |manifest| {
+        // A device build has nothing to hash and goes straight to "Starting".
+        // Otherwise the spinner starts before the full hash pass, so first check
+        // what it runs and loads; on any doubt it stays hidden until that passes.
+        if manifest.is_some_and(|manifest| {
+            spinner.is_enabled() && spinner_files_verified(&paths.repository, manifest)
+        }) {
+            spinner.update("Verifying runtime...");
+        }
+    })?;
+    spinner.update("Starting openpilot...");
+    Ok(identity)
+}
+
 fn check_services(paths: &Paths) -> Result<(), Error> {
     let status = Command::new(paths.binary("openpilot-manager"))
         .args(["--check-services", "--root"])
@@ -108,7 +166,9 @@ fn ready(
         return Ok(());
     }
     let boot_clocks = BootClocksGuard::start(paths);
-    let (package_digest, stamp) = verified_package_identity(&paths.repository)?;
+    // Dropped on every early return, so an error screen never inherits it.
+    let mut spinner = BootSpinner::new(paths);
+    let (package_digest, stamp) = verify_with_progress(paths, &mut spinner)?;
     clock::prepare(paths, stamp)?;
     if paths
         .repository
@@ -126,9 +186,11 @@ fn ready(
             "carrot_server.log",
         )?;
     }
-    let mut model_spinner = BootSpinner::new(paths);
-    let startup_failed = model::prepare(paths, stopped, &mut model_spinner)?;
-    model_spinner.close();
+    // model::prepare reuses the spinner for eGPU delivery progress, with its own
+    // restart budget. Close it before the eGPU check and manager take the display.
+    spinner.rearm();
+    let startup_failed = model::prepare(paths, stopped, &mut spinner)?;
+    spinner.close();
     if stopped.load(Ordering::Relaxed) {
         return Ok(());
     }
@@ -425,6 +487,147 @@ mod tests {
         assert!(Command::new("git").arg("-C").arg(dir).args(["commit", "--quiet", "-m", "v1"]).status().unwrap().success());
         let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", "HEAD"]).output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    #[test]
+    fn package_check_shows_progress_only_until_its_result() {
+        use crate::package::Artifact;
+        use sha2::Digest;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        // A space checks that the fake spinner quotes its paths.
+        let repo = dir.path().join("boot repo");
+        fs::create_dir_all(repo.join("rust/bin/lib")).unwrap();
+        let spinner_bin = repo.join("rust/bin/openpilot-spinner");
+        let log = repo.join("rust/bin/openpilot-spinner.log");
+        fs::write(
+            &spinner_bin,
+            "#!/usr/bin/env bash\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$0.log\"; done\n",
+        )
+        .unwrap();
+        fs::set_permissions(&spinner_bin, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(repo.join("rust/bin/lib/libopenpilot-raylib.so"), "raylib").unwrap();
+        let paths = Paths {
+            repository: repo.clone(),
+            ..Paths::default()
+        };
+        // Explicitly enabled, independent of SSIKSSIK_NO_BOOT_SPINNER.
+        let spinner = || {
+            BootSpinner::with_binary(
+                paths.binary("openpilot-spinner"),
+                repo.clone(),
+                true,
+                Duration::from_secs(2),
+            )
+        };
+        let shown = |expected: usize| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let lines: Vec<String> = fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_owned)
+                    .collect();
+                if lines.len() >= expected || Instant::now() >= deadline {
+                    return lines;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Dropping it, as an early return does, must reap the child (no zombie).
+        let close = |spinner: BootSpinner| {
+            let pid = spinner
+                .pid()
+                .and_then(|pid| i32::try_from(pid).ok())
+                .and_then(rustix::process::Pid::from_raw);
+            drop(spinner);
+            if let Some(pid) = pid {
+                assert_eq!(
+                    rustix::process::test_kill_process(pid),
+                    Err(rustix::io::Errno::SRCH)
+                );
+            }
+        };
+        let manifest = |spinner_sha: String| {
+            let artifact = |path: &str, sha256: String, executable: bool| Artifact {
+                path: path.into(),
+                sha256,
+                executable,
+            };
+            let raylib = format!("{:x}", sha2::Sha256::digest(b"raylib"));
+            let manifest = Manifest {
+                schema: 1,
+                source_commit: "a".repeat(40),
+                agnos_version: "20.8".into(),
+                files: vec![
+                    artifact(SPINNER_ARTIFACTS[0], spinner_sha, true),
+                    artifact(SPINNER_ARTIFACTS[1], raylib, false),
+                ],
+            };
+            let manifest = serde_json::to_vec(&manifest).unwrap();
+            fs::write(repo.join("rust/runtime-manifest.json"), manifest).unwrap();
+        };
+        // Identity matches; the full check then fails on the missing required binaries.
+        fs::write(
+            repo.join("build.json"),
+            format!(r#"{{"openpilot": {{"git_commit": "{}"}}}}"#, "a".repeat(40)),
+        )
+        .unwrap();
+
+        // No manifest: nothing proves the spinner, so it stays hidden.
+        let mut hidden = spinner();
+        assert!(verify_with_progress(&paths, &mut hidden).is_err());
+        assert!(hidden.pid().is_none());
+        close(hidden);
+        assert!(!log.exists());
+
+        // The spinner differs from its manifest entry: still hidden.
+        manifest("0".repeat(64));
+        let mut hidden = spinner();
+        assert!(verify_with_progress(&paths, &mut hidden).is_err());
+        assert!(hidden.pid().is_none());
+        close(hidden);
+        assert!(!log.exists());
+
+        let spinner_sha = sha2::Sha256::digest(fs::read(&spinner_bin).unwrap());
+        manifest(format!("{spinner_sha:x}"));
+        // A library absent from the manifest could be loaded first: still hidden.
+        let stray = repo.join("rust/bin/lib/libgbm.so");
+        fs::write(&stray, "stray").unwrap();
+        let mut hidden = spinner();
+        assert!(verify_with_progress(&paths, &mut hidden).is_err());
+        assert!(hidden.pid().is_none());
+        close(hidden);
+        assert!(!log.exists());
+        fs::remove_file(&stray).unwrap();
+
+        // A matching spinner shows progress, but a failed check never claims startup.
+        let mut failed = spinner();
+        assert!(verify_with_progress(&paths, &mut failed).is_err());
+        assert_eq!(shown(1), ["Verifying runtime..."]);
+        close(failed);
+        let written = fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            written.lines().collect::<Vec<_>>(),
+            ["Verifying runtime..."]
+        );
+
+        // A device build has nothing to hash: no back-to-back lines, just "Starting".
+        fs::remove_file(&log).unwrap();
+        fs::remove_file(repo.join("rust/runtime-manifest.json")).unwrap();
+        fs::write(repo.join("rust/.device-built"), "abc\n").unwrap();
+        let mut started = spinner();
+        let (digest, stamp) = verify_with_progress(&paths, &mut started).unwrap();
+        assert_eq!(digest, format!("{:x}", sha2::Sha256::digest(b"abc\n")));
+        assert_eq!(stamp, None);
+        assert_eq!(shown(1), ["Starting openpilot..."]);
+        close(started);
+        let written = fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            written.lines().collect::<Vec<_>>(),
+            ["Starting openpilot..."]
+        );
     }
 
     #[test]

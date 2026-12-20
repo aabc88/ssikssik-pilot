@@ -84,7 +84,7 @@ impl Manifest {
         Ok(())
     }
 
-    pub fn verify(&self, root: &Path, required_executables: &[&str]) -> Result<(), Error> {
+    fn verify_header(&self) -> Result<(), Error> {
         if self.schema != 1
             || self.source_commit.len() != 40
             || !self
@@ -97,53 +97,21 @@ impl Manifest {
                 "invalid runtime manifest identity or required AGNOS version".into(),
             ));
         }
+        Ok(())
+    }
+
+    pub fn verify(&self, root: &Path, required_executables: &[&str]) -> Result<(), Error> {
+        self.verify_header()?;
         let root = root.canonicalize()?;
         let mut entries = BTreeMap::new();
         for artifact in &self.files {
-            if artifact.path.as_os_str().is_empty()
-                || !artifact
-                    .path
-                    .components()
-                    .all(|component| matches!(component, Component::Normal(_)))
-                || entries.insert(&artifact.path, artifact).is_some()
-            {
+            if entries.insert(&artifact.path, artifact).is_some() {
                 return Err(Error::Configuration(format!(
                     "invalid or duplicate runtime artifact: {}",
                     artifact.path.display()
                 )));
             }
-            let path = root.join(&artifact.path).canonicalize()?;
-            if !path.starts_with(&root) {
-                return Err(Error::Configuration(format!(
-                    "runtime artifact escapes checkout: {}",
-                    artifact.path.display()
-                )));
-            }
-            let metadata = fs::metadata(&path)?;
-            if !metadata.is_file()
-                || (artifact.executable && metadata.permissions().mode() & 0o111 == 0)
-            {
-                return Err(Error::Configuration(format!(
-                    "runtime artifact has wrong file type or mode: {}",
-                    artifact.path.display()
-                )));
-            }
-            let mut file = File::open(&path)?;
-            let mut digest = Sha256::new();
-            let mut buffer = [0; 65536];
-            loop {
-                let count = file.read(&mut buffer)?;
-                if count == 0 {
-                    break;
-                }
-                digest.update(&buffer[..count]);
-            }
-            if format!("{:x}", digest.finalize()) != artifact.sha256 {
-                return Err(Error::Configuration(format!(
-                    "runtime artifact digest mismatch: {}",
-                    artifact.path.display()
-                )));
-            }
+            artifact.verify(&root)?;
         }
         for required in required_executables {
             if !entries
@@ -179,5 +147,123 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+
+    /// Check only the named files with the same per-file rules as `verify`, for
+    /// code that must run before the full check. Each must be listed exactly once.
+    pub fn verify_artifacts(&self, root: &Path, paths: &[&str]) -> Result<(), Error> {
+        self.verify_header()?;
+        let root = root.canonicalize()?;
+        for wanted in paths {
+            let mut found = self
+                .files
+                .iter()
+                .filter(|artifact| artifact.path == Path::new(wanted));
+            match (found.next(), found.next()) {
+                (Some(artifact), None) => artifact.verify(&root)?,
+                _ => {
+                    return Err(Error::Configuration(format!(
+                        "runtime artifact absent or duplicate in manifest: {wanted}"
+                    )))
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Artifact {
+    /// `root` must already be canonical.
+    fn verify(&self, root: &Path) -> Result<(), Error> {
+        if self.path.as_os_str().is_empty()
+            || !self
+                .path
+                .components()
+                .all(|component| matches!(component, Component::Normal(_)))
+        {
+            return Err(Error::Configuration(format!(
+                "invalid or duplicate runtime artifact: {}",
+                self.path.display()
+            )));
+        }
+        let path = root.join(&self.path).canonicalize()?;
+        if !path.starts_with(root) {
+            return Err(Error::Configuration(format!(
+                "runtime artifact escapes checkout: {}",
+                self.path.display()
+            )));
+        }
+        let metadata = fs::metadata(&path)?;
+        if !metadata.is_file() || (self.executable && metadata.permissions().mode() & 0o111 == 0) {
+            return Err(Error::Configuration(format!(
+                "runtime artifact has wrong file type or mode: {}",
+                self.path.display()
+            )));
+        }
+        let mut file = File::open(&path)?;
+        let mut digest = Sha256::new();
+        let mut buffer = [0; 65536];
+        loop {
+            let count = file.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&buffer[..count]);
+        }
+        if format!("{:x}", digest.finalize()) != self.sha256 {
+            return Err(Error::Configuration(format!(
+                "runtime artifact digest mismatch: {}",
+                self.path.display()
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_artifacts_checks_only_named_files_with_full_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("rust/bin")).unwrap();
+        fs::write(root.join("rust/bin/tool"), "tool").unwrap();
+        fs::write(root.join("rust/bin/other"), "changed").unwrap();
+        let sha = |text: &str| format!("{:x}", Sha256::digest(text));
+        let artifact = |path: &str, text: &str| Artifact {
+            path: path.into(),
+            sha256: sha(text),
+            executable: false,
+        };
+        let mut manifest = Manifest {
+            schema: 1,
+            source_commit: "a".repeat(40),
+            agnos_version: "20.8".into(),
+            files: vec![
+                artifact("rust/bin/tool", "tool"),
+                artifact("rust/bin/other", "other"),
+            ],
+        };
+        // Only the named file is checked; the stale other file is left to `verify`.
+        manifest.verify_artifacts(root, &["rust/bin/tool"]).unwrap();
+        assert!(manifest.verify(root, &[]).is_err());
+        let error = |manifest: &Manifest, path: &str| {
+            manifest
+                .verify_artifacts(root, &[path])
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(error(&manifest, "rust/bin/other").contains("digest mismatch"));
+        assert!(error(&manifest, "rust/bin/absent").contains("absent or duplicate"));
+        manifest.files[0].executable = true;
+        assert!(error(&manifest, "rust/bin/tool").contains("wrong file type or mode"));
+        manifest.files[0].executable = false;
+        manifest.files.push(artifact("rust/bin/tool", "tool"));
+        assert!(error(&manifest, "rust/bin/tool").contains("absent or duplicate"));
+        manifest.files.pop();
+        manifest.agnos_version = "19.8".into();
+        assert!(error(&manifest, "rust/bin/tool").contains("AGNOS"));
     }
 }
