@@ -87,6 +87,7 @@ pub struct DormancyInput<'a> {
     pub ios_composite: bool,
     pub server_sleeps: bool,
     pub active_client: bool,
+    pub jetson_wake: bool,
     pub shutdown_requested: bool,
     pub model_selection: Option<&'a str>,
 }
@@ -130,6 +131,7 @@ impl Dormancy {
             || input.ios_composite
             || !input.server_sleeps
             || input.active_client
+            || input.jetson_wake
             || input.shutdown_requested
             || model_changed;
 
@@ -451,6 +453,7 @@ mod tests {
             ios_composite: false,
             server_sleeps: true,
             active_client: false,
+            jetson_wake: false,
             shutdown_requested: false,
             model_selection: Some("sha-a"),
         };
@@ -563,6 +566,24 @@ mod tests {
             assert_eq!(d.step(1000.0, blocked), DormancyAction::None);
             assert!(!d.is_dormant());
         }
+    }
+
+    #[test]
+    fn late_jetson_wakes_to_one_normal_idle_window() {
+        let mut d = Dormancy::default();
+        let idle = DormancyInput {
+            offroad: true,
+            server_sleeps: true,
+            ..Default::default()
+        };
+        assert_eq!(d.step(0., idle), DormancyAction::None);
+        assert_eq!(d.step(300., idle), DormancyAction::GoDormant);
+        assert_eq!(
+            d.step(500., DormancyInput { jetson_wake: true, ..idle }),
+            DormancyAction::Wake
+        );
+        assert_eq!(d.step(799., idle), DormancyAction::None);
+        assert_eq!(d.step(800., idle), DormancyAction::GoDormant);
     }
 
     #[test]

@@ -113,6 +113,7 @@ pub struct Recovery {
     held: bool,
     settled: bool,
     retried: bool,
+    woke_for_jetson: bool,
     restarted: bool,
     unplugged: bool,
     asks: u8,
@@ -279,9 +280,26 @@ impl Recovery {
         self.cleared
     }
 
-    /// Re-arms the single bounded parked peripheral restart when waking from
-    /// offroad dormancy so a host waking with a wedged PHY gets one fresh edge.
+    /// A late boot can leave the comma hosting the Jetson after the gadget
+    /// has gone dormant. Wake at most once per plug, without changing roles.
+    pub fn take_jetson_wake(&mut self, observe: impl FnOnce() -> Cable) -> bool {
+        if self.woke_for_jetson || self.held || !self.settled {
+            return false;
+        }
+        let c = observe();
+        if c.role != Role::Source || !c.parked || !c.jetson || c.busy || c.configured || c.egpu {
+            return false;
+        }
+        self.woke_for_jetson = true;
+        true
+    }
+
+    /// Keep any live hold. Require fresh evidence before a new bounded
+    /// role retry or peripheral restart, even after a long dormant interval.
     pub fn on_wake(&mut self) {
+        self.retried = false;
+        self.jetson_since = None;
+        self.next_probe = 0.;
         self.restarted = false;
         self.unattached = None;
     }
@@ -473,7 +491,7 @@ pub fn observe_with_charging(parked: bool, connected: bool, charge_phone: bool) 
         parked,
         busy,
         egpu,
-        jetson: role == Role::Source && !egpu && jetson(usb),
+        jetson: role == Role::Source && !egpu && read(DATA_ROLE) == "dfp" && jetson(usb),
         stalled: state == "not attached" && mode == "peripheral",
         peripheral_off: mode == "none",
         peripheral_on: mode == "peripheral",
@@ -546,6 +564,70 @@ pub fn apply(name: &str, observed: u64) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_parked_reverse_jetson_can_wake_once_per_plug() {
+        let mut r = Recovery::default();
+        let c = Cable {
+            role: Role::Source,
+            jetson: true,
+            parked: true,
+            ..Default::default()
+        };
+        assert!(!r.take_jetson_wake(|| c));
+        for t in [0., 3.] {
+            r.step(t, c, |_| false);
+        }
+        for blocked in [
+            Cable { busy: true, ..c },
+            Cable { configured: true, ..c },
+            Cable { parked: false, ..c },
+            Cable { egpu: true, ..c },
+            Cable { jetson: false, ..c },
+            Cable { role: Role::Other, ..c },
+            Cable { role: Role::Sink, ..c },
+        ] {
+            assert!(!r.take_jetson_wake(|| blocked));
+        }
+        assert!(r.take_jetson_wake(|| c));
+        r.on_wake();
+        assert!(!r.take_jetson_wake(|| c));
+        let empty = Cable { role: Role::Empty, ..Default::default() };
+        for t in [10., 12.] {
+            r.step(t, empty, |_| false);
+        }
+        for t in [13., 16.] {
+            r.step(t, c, |_| false);
+        }
+        assert!(r.take_jetson_wake(|| c));
+    }
+
+    #[test]
+    fn wake_rearms_one_late_retry_without_reusing_old_jetson_samples() {
+        let mut r = Recovery::default();
+        let reversed = Cable {
+            role: Role::Source,
+            parked: true,
+            jetson: true,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        for t in [0., 3., 4., 6., 8., 10., 300.] {
+            r.step(t, reversed, |a| {
+                actions.push((t, a));
+                false
+            });
+        }
+        assert_eq!(actions, [(3., Action::Hold), (8., Action::Retry)]);
+        r.on_wake();
+        for t in [400., 402., 404., 410., 600.] {
+            r.step(t, reversed, |a| {
+                actions.push((t, a));
+                false
+            });
+        }
+        assert_eq!(actions[2..], [(404., Action::Retry)]);
+    }
 
     #[test]
     fn retry_requires_continuous_jetson_presence_between_probes() {

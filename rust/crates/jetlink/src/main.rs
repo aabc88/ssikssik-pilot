@@ -808,6 +808,18 @@ fn run() -> Result<(), EntryError> {
                 && link
                     .as_ref()
                     .is_some_and(|peer| peer.tcp.load(Ordering::Acquire)));
+        let shutdown_requested = lifecycle::shutdown_requested(shutdown_path);
+        // A reversed Jetson cannot wake a released gadget. Wake the owner
+        // first; the ordinary parked retry still needs fresh identification.
+        let jetson_wake = agnos
+            && dormancy.is_dormant()
+            && offroad
+            && !active_client
+            && !shutdown_requested
+            && !ios_composite
+            && matches!(transport_mode, TransportMode::Usb | TransportMode::Auto)
+            && params.get_bool(openpilot_ssikssik::USB).unwrap_or(false)
+            && recovery.take_jetson_wake(|| recovery::observe(offroad, false));
         match dormancy.step(
             now,
             DormancyInput {
@@ -816,7 +828,8 @@ fn run() -> Result<(), EntryError> {
                 ios_composite,
                 server_sleeps,
                 active_client,
-                shutdown_requested: lifecycle::shutdown_requested(shutdown_path),
+                jetson_wake,
+                shutdown_requested,
                 model_selection: selected_model.as_deref(),
             },
         ) {
