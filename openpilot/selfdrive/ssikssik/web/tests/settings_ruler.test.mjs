@@ -74,13 +74,15 @@ test("a flick glides past release in either direction and saves only the settled
     const results = [8, 16, 33].map(ms => {
       const ui = setup();
       ui.flick(55 * direction);
-      assert.equal(ui.raw(), 137 + 5 * direction);
+      const released = ui.raw();
+      assert.equal(released, 137 + 5 * direction);
       assert.deepEqual(ui.writes, []);
       ui.pointer("lostpointercapture", 200, 49);
       ui.frame(50);
       assert.ok((ui.raw() - 137) * direction > 5);
       assert.deepEqual(ui.writes, []);
       ui.settle(ms);
+      assert.equal((ui.raw() - released) * direction, 12, "55 px in 48 ms coasts another 12 ticks");
       assert.deepEqual(ui.writes, [ui.raw()]);
       return ui.raw();
     });
