@@ -292,3 +292,24 @@ def test_other_platforms_keep_corner180(monkeypatch, car):
   assert cs.CP.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_180
   assert not cs.CP.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_241
   assert radar_interface.RadarInterface(cs.CP).rcp_corner_objects_180 is not None
+
+
+@pytest.mark.parametrize("bus", [Bus.pt, Bus.cam])
+def test_ev6_rear_bsd_discovery_and_recovery(monkeypatch, bus):
+  pair = _setup(monkeypatch, car=CAR.KIA_EV6)
+  cs, parsers = pair
+  parser = parsers[bus]
+  parser.controls_ready = True
+  packer = CANPacker("hyundai_canfd_generated")
+
+  def sample(ms, **values):
+    frame = packer.make_can_msg("BLINDSPOTS_REAR_CORNERS", parser.bus, values)
+    return _read(pair, ms, frame)
+
+  assert sample(1000) == (True, True)
+  assert cs.cp_bsm is parser
+  assert sample(1050) == (False, False)
+  assert sample(1100, FL_INDICATOR=1) == (True, False)
+  assert sample(1150, FR_INDICATOR=1) == (False, True)
+  assert _read(pair, 1350) == (True, True)
+  assert sample(1400) == (False, False)

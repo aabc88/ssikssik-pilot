@@ -648,9 +648,15 @@ fn sleep_warning_emits_only_when_updated_without_active_alert() {
 
 #[test]
 fn big_model_settling_skips_param_reads_after_model_startup_complete() {
-    let build_state = |c: &Controller, healthy: bool| -> State {
+    let build_state = |c: &Controller, invalid: &str| -> State {
         let (names, _) = c.subscription();
-        let active = ["pandaStates", "radarState", "livePose", "roadCameraState"];
+        let active = [
+            "pandaStates",
+            "radarState",
+            "livePose",
+            "roadCameraState",
+            "liveTorqueParameters",
+        ];
         let ignore_other: Vec<String> = names
             .iter()
             .filter(|name| !active.contains(name))
@@ -671,7 +677,7 @@ fn big_model_settling_skips_param_reads_after_model_startup_complete() {
             let mut msg = capnp::message::Builder::new_default();
             let mut root = msg.init_root::<log_capnp::event::Builder>();
             root.set_log_mono_time(1_000_000_000);
-            root.set_valid(healthy || name != "radarState");
+            root.set_valid(name != invalid);
             match name {
                 "pandaStates" => {
                     root.init_panda_states(0);
@@ -684,6 +690,9 @@ fn big_model_settling_skips_param_reads_after_model_startup_complete() {
                     pose.set_inputs_o_k(true);
                     pose.set_sensors_o_k(true);
                     pose.set_posenet_o_k(true);
+                }
+                "liveTorqueParameters" => {
+                    root.init_live_torque_parameters();
                 }
                 _ => {
                     root.init_road_camera_state();
@@ -705,7 +714,7 @@ fn big_model_settling_skips_param_reads_after_model_startup_complete() {
         let (mut c, mut effects, _) = fixture();
         c.model_startup_complete = true;
         effects.usb_gpu_reads = 0;
-        let state = build_state(&c, healthy);
+        let state = build_state(&c, if healthy { "" } else { "radarState" });
         c.health_events(car.state().unwrap(), &state, false, &mut effects)
             .unwrap();
         assert_eq!(
@@ -724,10 +733,31 @@ fn big_model_settling_skips_param_reads_after_model_startup_complete() {
     let (mut c, mut effects, _) = fixture();
     c.model_startup_complete = false;
     effects.usb_gpu_reads = 0;
-    let state = build_state(&c, false);
+    let state = build_state(&c, "radarState");
     c.health_events(car.state().unwrap(), &state, false, &mut effects)
         .unwrap();
     assert_eq!(effects.usb_gpu_reads, 2);
+
+    // Pose and radar may be ready one torqued publication before torque is valid.
+    let (mut c, mut effects, _) = fixture();
+    c.big_model_loading = true;
+    effects.now = 100.;
+    let pending = build_state(&c, "liveTorqueParameters");
+    c.health_events(car.state().unwrap(), &pending, false, &mut effects)
+        .unwrap();
+    assert!(!c.model_startup_complete);
+    assert!(c.events.names().contains(&E::SelfdriveInitializing));
+    assert!(!c.events.names().contains(&E::CommIssue));
+    c.events.clear();
+    effects.now += 5.;
+    c.health_events(car.state().unwrap(), &pending, false, &mut effects)
+        .unwrap();
+    assert!(c.events.names().contains(&E::CommIssue));
+    c.events.clear();
+    let ready = build_state(&c, "");
+    c.health_events(car.state().unwrap(), &ready, false, &mut effects)
+        .unwrap();
+    assert!(c.model_startup_complete);
 }
 
 #[test]

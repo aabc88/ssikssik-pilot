@@ -3966,9 +3966,11 @@ class CarState(CarStateBase):
         elif 442 in cp_cam.seen_addresses:
           self.cp_bsm = cp_cam
           print("######## BSM in CAM")
-      else:
+      if self.cp_bsm is not None:
+        # VLDict registers a newly discovered message on first lookup. Until
+        # the next accepted frame, the initial zero values are not evidence.
+        bsm_info = self.cp_bsm.vl["BLINDSPOTS_REAR_CORNERS"]
         if rear_input_fresh(self.cp_bsm, "BLINDSPOTS_REAR_CORNERS", 0x1BA, 24, now):
-          bsm_info = self.cp_bsm.vl["BLINDSPOTS_REAR_CORNERS"]
           ret.leftBlindspot = (bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]) > 0
           ret.rightBlindspot = (bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]) > 0
         else:

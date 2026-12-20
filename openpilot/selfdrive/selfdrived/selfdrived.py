@@ -475,7 +475,7 @@ class SelfdriveD:
     pose = self.sm['livePose']
     radar_errors = self.sm['radarState'].radarErrors
     model_inputs_ready = (self.sm.all_checks(['modelV2', 'radarState', 'livePose', 'liveCalibration',
-                                             'liveParameters', 'longitudinalPlan', 'driverAssistance']) and
+                                             'liveParameters', 'liveTorqueParameters', 'longitudinalPlan', 'driverAssistance']) and
                           pose.inputsOK and pose.sensorsOK and pose.posenetOK)
     if self.enabled or model_inputs_ready:
       self.model_startup_complete = True

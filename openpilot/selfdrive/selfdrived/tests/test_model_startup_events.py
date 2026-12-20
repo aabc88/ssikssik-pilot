@@ -273,3 +273,22 @@ def test_completed_startup_skips_big_model_params_reads(healthy):
   check(state)
   assert EventName.selfdriveInitializing not in state.events
   assert (EventName.commIssue in state.events) == (not healthy)
+
+
+def test_first_torque_sample_must_be_valid_before_egpu_startup_latches():
+  check = load_policy()
+  state = drive(valid=True)
+  state.sm.all_checks = lambda services=None: services is not None and 'liveTorqueParameters' not in services
+  check(state)
+  assert not state.model_startup_complete
+  assert state.events == {EventName.selfdriveInitializing}
+
+  state.events.clear()
+  state.sm.all_checks = lambda services=None: True
+  check(state)
+  assert state.model_startup_complete
+  assert not state.events
+
+  state.sm.all_checks = lambda services=None: False
+  check(state)
+  assert EventName.selfdriveInitializing not in state.events

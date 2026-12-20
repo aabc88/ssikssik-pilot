@@ -178,6 +178,23 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     // carrot 51058773: an admitted front-corner BSD adds to either rear side.
     let front = super::canfd_signals::front_bsd(&state.inputs, latest)?;
     if state.config.bsm {
+        if state.bsm_channel.is_none() {
+            if state.inputs.pt.seen_addresses.contains(&442) {
+                state.bsm_channel = Some(Channel::Pt);
+                state
+                    .inputs
+                    .diagnostics
+                    .prints
+                    .push("######## BSM in ECAN".into());
+            } else if state.inputs.cam.seen_addresses.contains(&442) {
+                state.bsm_channel = Some(Channel::Cam);
+                state
+                    .inputs
+                    .diagnostics
+                    .prints
+                    .push("######## BSM in CAM".into());
+            }
+        }
         if let Some(channel) = state.bsm_channel {
             let left =
                 state
@@ -211,8 +228,6 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                         "INDICATOR_RIGHT_FOUR",
                         now,
                     )?;
-            ret.set_left_blindspot(left > 0.);
-            ret.set_right_blindspot(right > 0.);
             // carrot rear_gap.tbt_bsd_inputs: fresh OEM right BSD only, for the
             // optional TBT physical-indicator trigger.
             let available = state.inputs.message_fresh(
@@ -222,23 +237,12 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                 latest,
                 150_000_000,
             );
+            // Lazy registration starts with zeroes, not a confirmed clear lane.
+            ret.set_left_blindspot(!available || left > 0.);
+            ret.set_right_blindspot(!available || right > 0.);
             let front_right = front.is_some_and(|front| front[1]);
             ret.set_tbt_rear_inputs_available(available);
             ret.set_tbt_right_rear_blocked(!available || right != 0. || front_right);
-        } else if state.inputs.pt.seen_addresses.contains(&442) {
-            state.bsm_channel = Some(Channel::Pt);
-            state
-                .inputs
-                .diagnostics
-                .prints
-                .push("######## BSM in ECAN".into());
-        } else if state.inputs.cam.seen_addresses.contains(&442) {
-            state.bsm_channel = Some(Channel::Cam);
-            state
-                .inputs
-                .diagnostics
-                .prints
-                .push("######## BSM in CAM".into());
         }
     }
     if state.config.bsm {

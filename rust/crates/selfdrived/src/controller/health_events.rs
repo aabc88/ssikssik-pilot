@@ -167,6 +167,7 @@ impl Controller {
             "livePose",
             "liveCalibration",
             "liveParameters",
+            "liveTorqueParameters",
             "longitudinalPlan",
             "driverAssistance",
         ])? && pose.get_inputs_o_k()
