@@ -251,7 +251,7 @@ impl<'a> Updater<'a> {
         }
         Ok(())
     }
-    pub fn fetch_update(&mut self) -> Result<(), Error> {
+    pub fn fetch_update(&mut self) -> Result<bool, Error> {
         report::info(
             self.context.logger,
             "attempting git fetch inside staging overlay",
@@ -332,7 +332,7 @@ impl<'a> Updater<'a> {
                     if base_branch == branch {
                         self.branches.insert(branch, Some(base_head));
                     }
-                    return Ok(());
+                    return Ok(false);
                 }
                 if !is_hex_sha(&resolved) {
                     return Err(Error::Contract("unexpected prebuilt resolver output"));
@@ -388,7 +388,7 @@ impl<'a> Updater<'a> {
         self.params.put("UpdaterState", b"finalizing update...")?;
         self.finalize_update()?;
         report::info(self.context.logger, "finalize success!")?;
-        Ok(())
+        Ok(true)
     }
 }
 fn short(value: &str) -> String {
@@ -628,7 +628,8 @@ mod tests {
                     is_agnos: false,
                 },
             );
-            updater.fetch_update().unwrap();
+            let fetched = updater.fetch_update().unwrap();
+            assert_eq!(fetched, expect_finalize);
             let branch_val = updater.branches.get("ssikssik-rust").cloned().flatten();
             drop(updater);
 

@@ -2,6 +2,7 @@
 import hashlib
 import os
 import platform
+import sys
 from pathlib import Path
 
 from openpilot.common.basedir import BASEDIR
@@ -63,6 +64,10 @@ PROFILES = {"1": {}, "pose": POSE, "estimators": ESTIMATORS, "sensors": SENSORS}
 UBLOX_DECODER_SHA256 = "5a01f62607b3b86db1805045f9cfbbc82e0301ea3057c06bb77bf9091898f24c"
 # Release pins for the path-normalized Git builds. Do not accept a newly
 # compiled decoder against another version of the vehicle messages.
+# NOTE: Checkout schema drifted to 890dc5a8310ce9acd3f2ed31d65ed1fcf068f698dc5e133fd83156374398ce7b
+# (after #114). Keep C4_APPLY_SCHEMA pinned to 44aff85e... so existing mixed-31
+# prebuilt binaries are never paired with an incompatible schema. Mixed-31
+# requires newly built and pinned binaries matching 890dc5a8... to be published.
 C4_TIMING_SCHEMA = "82edae91d916e780c8521719fd6216a1e7a7a5f10cc8dc672d05270fdeeb7c92"
 C4_PREV_APPLY_SCHEMA = "6185ef3fb9ef5bafa4c46b04280e15eaaa1ec86b176f76b58d73f8cf887881ff"
 C4_APPLY_SCHEMA = "44aff85e7601543ccb8275a11d37486396b4ce948909ac8953b6f146c4e25352"
@@ -220,7 +225,15 @@ def runtime_binaries(root: Path = Path(BASEDIR)) -> dict[str, str]:
   if base is None:
     return {}
   commands, schema = base
-  if mode != "estimators" or variant != "20.8-ssikssik-bt2" or schema not in UBLOX_SCHEMA_HASHES:
+  if mode != "estimators" or variant != "20.8-ssikssik-bt2":
+    return commands
+  if schema not in UBLOX_SCHEMA_HASHES:
+    print(
+      f"rust_runtime: unpinned schema {schema[:12]} (expected matching mixed-31 release pins); "
+      "stopping at estimators",
+      file=sys.stderr,
+      flush=True,
+    )
     return commands
   decoder = f"{relative_dir}/openpilot-ubloxd"
   decoder_pin, support_pin, guidance_pin = PULL_RELEASES.get(

@@ -268,6 +268,12 @@ if [[ "${SSIKSSIK_RUST_ALLOW_PYTHON:-0}" != "1" ]] &&
   fi
   launch_bin="$DIR/rust/bin/openpilot-launch"
   launch_root="$DIR"
+  max_bootstrap_retries="${SSIKSSIK_BOOTSTRAP_MAX_RETRIES:-3}"
+  if [[ ! $max_bootstrap_retries =~ ^[1-9][0-9]*$ ]]; then
+    max_bootstrap_retries=3
+  fi
+  bootstrap_failures=0
+  retry_delay=15
   while [[ ! -x "$DIR/rust/bin/openpilot-launch" || ( ! -f "$DIR/rust/runtime-manifest.json" && ! -f "$DIR/rust/.device-built" ) ]]; do
     bootstrap_rc=1
     if [[ "${SSIKSSIK_DEVICE_BUILD:-0}" != "1" ]]; then
@@ -289,8 +295,27 @@ if [[ "${SSIKSSIK_RUST_ALLOW_PYTHON:-0}" != "1" ]] &&
       echo "WARNING: Remote runtime unavailable while offline; falling back to previously verified local Rust runtime at ${launch_root}." >&2
       break
     fi
-    echo "100% Rust runtime is required on ssikssik-rust; retrying in 15s (set SSIKSSIK_RUST_ALLOW_PYTHON=1 to override)." >&2
-    sleep 15
+    if [[ $bootstrap_rc != 2 ]]; then
+      bootstrap_failures=$((bootstrap_failures + 1))
+      if (( bootstrap_failures >= max_bootstrap_retries )); then
+        if find_verified_local_runtime; then
+          launch_bin="$OFFLINE_LAUNCH_BIN"
+          launch_root="$OFFLINE_RUNTIME_ROOT"
+          echo "WARNING: Runtime bootstrap failed ${bootstrap_failures} times (exit ${bootstrap_rc}); falling back to previously verified local Rust runtime at ${launch_root}." >&2
+          break
+        fi
+        echo "ERROR: Runtime bootstrap failed ${bootstrap_failures} times (exit ${bootstrap_rc}) and no verified local Rust runtime is available." >&2
+        exit 1
+      fi
+    fi
+    echo "100% Rust runtime is required on ssikssik-rust; retrying in ${retry_delay}s (set SSIKSSIK_RUST_ALLOW_PYTHON=1 to override)." >&2
+    sleep "$retry_delay"
+    if [[ $bootstrap_rc == 2 && $retry_delay -lt 60 ]]; then
+      retry_delay=$((retry_delay * 2))
+      if (( retry_delay > 60 )); then
+        retry_delay=60
+      fi
+    fi
   done
   # One locally enrolled device only. The worker verifies its hardware and
   # stable offroad state, and owns no manager or repository lock.

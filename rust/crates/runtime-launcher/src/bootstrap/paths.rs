@@ -30,6 +30,18 @@ impl Default for Paths {
     }
 }
 
+const INHERITED_ENV_REMOVALS: [&str; 2] = [
+    "CARROT_BIG_MODEL_STARTUP_FAILED",
+    "STARTUP_UI_RAYLIB_LIBRARY",
+];
+
+fn clear_inherited_env() {
+    // Previous launcher or caller overrides must not disable boot selection or preload a raylib .so.
+    for name in INHERITED_ENV_REMOVALS {
+        env::remove_var(name);
+    }
+}
+
 impl Paths {
     pub(super) fn binary(&self, name: &str) -> PathBuf {
         self.repository.join("rust/bin").join(name)
@@ -41,8 +53,7 @@ impl Paths {
         )
     }
     pub(super) fn environment(&self) -> Result<(), Error> {
-        // A previous launcher environment must not disable this boot's selection.
-        env::remove_var("CARROT_BIG_MODEL_STARTUP_FAILED");
+        clear_inherited_env();
         for (name, value) in [
             ("OMP_NUM_THREADS", "1"),
             ("MKL_NUM_THREADS", "1"),
@@ -148,5 +159,34 @@ pub(super) fn acquire(paths: &Paths, stopped: &AtomicBool) -> Result<Option<File
             return Ok(None);
         }
         pause(Duration::from_millis(50), stopped);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_inherited_env_removes_raylib_preload_and_startup_override() {
+        const CHILD: &str = "OPENPILOT_PATHS_ENV_TEST_CHILD";
+        if env::var_os(CHILD).as_deref() != Some(std::ffi::OsStr::new("1")) {
+            let status = std::process::Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "bootstrap::paths::tests::clear_inherited_env_removes_raylib_preload_and_startup_override",
+                ])
+                .env(CHILD, "1")
+                .env("STARTUP_UI_RAYLIB_LIBRARY", "/tmp/evil.so")
+                .env("CARROT_BIG_MODEL_STARTUP_FAILED", "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "env sanitization child test failed: {status}");
+            return;
+        }
+        assert!(env::var_os("STARTUP_UI_RAYLIB_LIBRARY").is_some());
+        assert!(env::var_os("CARROT_BIG_MODEL_STARTUP_FAILED").is_some());
+        clear_inherited_env();
+        assert!(env::var_os("STARTUP_UI_RAYLIB_LIBRARY").is_none());
+        assert!(env::var_os("CARROT_BIG_MODEL_STARTUP_FAILED").is_none());
     }
 }

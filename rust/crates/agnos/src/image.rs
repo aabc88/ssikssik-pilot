@@ -46,7 +46,9 @@ pub fn verify(paths: &Paths, slot: u32, partition: &Partition, force: bool) -> R
     Ok(bytes == partition.raw_hash()?.to_lowercase().as_bytes())
 }
 pub fn clear_hash(paths: &Paths, slot: u32, partition: &Partition) -> Result<(), Error> {
-    let mut output = File::create(partition_path(paths, slot, partition)?)?;
+    let mut output = OpenOptions::new()
+        .write(true)
+        .open(partition_path(paths, slot, partition)?)?;
     output.seek(SeekFrom::Start(partition.size()?))?;
     output.write_all(&[0; 64])?;
     rustix::fs::sync();
@@ -117,9 +119,66 @@ pub fn flash(
         compressed(paths, slot, partition, observer)?;
     }
     if !partition.full_check {
-        let mut output = File::create(partition_path(paths, slot, partition)?)?;
+        let mut output = OpenOptions::new()
+            .write(true)
+            .open(partition_path(paths, slot, partition)?)?;
         output.seek(SeekFrom::Start(partition.size()?))?;
         output.write_all(partition.raw_hash()?.to_lowercase().as_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_hash_and_trailer_preserve_existing_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = b"existing-partition-payload-bytes";
+        let image_path = dir.path().join("system_a");
+        let mut initial = payload.to_vec();
+        initial.extend_from_slice(&[b'a'; 64]);
+        std::fs::write(&image_path, &initial).unwrap();
+
+        let paths = Paths {
+            partitions: dir.path().to_path_buf(),
+            ..Paths::default()
+        };
+        let partition = Partition {
+            name: "system".into(),
+            size: Some(payload.len() as u64),
+            hash_raw: Some("a".repeat(64)),
+            hash: String::new(),
+            full_check: false,
+            sparse: false,
+            url: String::new(),
+            has_ab: true,
+            compressed_hash: None,
+            compressed_size: None,
+            casync_caibx: None,
+            casync_store: None,
+        };
+
+        assert!(verify(&paths, 0, &partition, false).unwrap());
+        clear_hash(&paths, 0, &partition).unwrap();
+        let after_clear = std::fs::read(&image_path).unwrap();
+        assert_eq!(&after_clear[..payload.len()], payload.as_slice());
+        assert_eq!(&after_clear[payload.len()..], [0_u8; 64].as_slice());
+        assert!(!verify(&paths, 0, &partition, false).unwrap());
+
+        let mut output = OpenOptions::new()
+            .write(true)
+            .open(partition_path(&paths, 0, &partition).unwrap())
+            .unwrap();
+        output.seek(SeekFrom::Start(partition.size().unwrap())).unwrap();
+        output
+            .write_all(partition.raw_hash().unwrap().to_lowercase().as_bytes())
+            .unwrap();
+        drop(output);
+
+        let after_write = std::fs::read(&image_path).unwrap();
+        assert_eq!(&after_write[..payload.len()], payload.as_slice());
+        assert!(verify(&paths, 0, &partition, false).unwrap());
+    }
 }

@@ -9,8 +9,8 @@ use openpilot_logging::{log_site, record::Level};
 use openpilot_params::Params;
 use std::{
     collections::BTreeMap,
-    fs,
-    io::{self, Write},
+    fs::{self, File},
+    io::{self, Read, Write},
     os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -35,8 +35,24 @@ impl Default for Inputs {
     }
 }
 
-fn read(path: impl AsRef<Path>) -> Vec<u8> {
-    fs::read(path).unwrap_or_default()
+fn read_no_follow(path: impl AsRef<Path>) -> Vec<u8> {
+    use rustix::fs::{open, Mode, OFlags};
+    let Ok(fd) = open(
+        path.as_ref(),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) else {
+        return Vec::new();
+    };
+    let mut file = File::from(fd);
+    if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
+        return Vec::new();
+    }
+    let mut data = Vec::new();
+    if file.read_to_end(&mut data).is_err() {
+        return Vec::new();
+    }
+    data
 }
 
 fn command_output() -> Vec<u8> {
@@ -76,10 +92,15 @@ pub fn boot_event(inputs: &Inputs) -> Result<Vec<u8>, Error> {
             .as_nanos(),
     )?);
     let mut files = BTreeMap::new();
-    if let Ok(directory) = fs::read_dir(&inputs.pstore) {
-        for entry in directory.flatten() {
-            if entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
-                files.insert(entry.file_name().as_bytes().to_vec(), read(entry.path()));
+    if fs::symlink_metadata(&inputs.pstore).is_ok_and(|metadata| metadata.is_dir()) {
+        if let Ok(directory) = fs::read_dir(&inputs.pstore) {
+            for entry in directory.flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    files.insert(
+                        entry.file_name().as_bytes().to_vec(),
+                        read_no_follow(entry.path()),
+                    );
+                }
             }
         }
     }
@@ -95,7 +116,7 @@ pub fn boot_event(inputs: &Inputs) -> Result<Vec<u8>, Error> {
     let mut command = boot.reborrow().init_commands().init_entries(1).get(0);
     command.set_key(JOURNAL_COMMAND)?;
     command.set_value(command_output().as_slice())?;
-    let launch = read(&inputs.launch_log);
+    let launch = read_no_follow(&inputs.launch_log);
     boot.init_launch_log(u32::try_from(launch.len())?)
         .as_bytes_mut()
         .copy_from_slice(&launch);
@@ -147,4 +168,45 @@ pub fn capture(environment: &Environment, inputs: &Inputs) -> Result<PathBuf, Er
     let _ = params.put("CurrentBootlog", id.as_bytes());
     file.finish()?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn boot_event_does_not_follow_symlinks_in_pstore_or_launch_log() {
+        let root = tempfile::tempdir().unwrap();
+        let pstore = root.path().join("pstore");
+        fs::create_dir(&pstore).unwrap();
+        let secret = root.path().join("secret");
+        fs::write(&secret, b"TOP_SECRET").unwrap();
+
+        fs::write(pstore.join("console-ramoops-0"), b"kernel-log").unwrap();
+        symlink(&secret, pstore.join("evil-link")).unwrap();
+        let launch_link = root.path().join("launch_log");
+        symlink(&secret, &launch_link).unwrap();
+
+        let words = boot_event(&Inputs {
+            pstore,
+            launch_log: launch_link,
+        })
+        .unwrap();
+        let mut slice = words.as_slice();
+        let reader = capnp::serialize::read_message_from_flat_slice(
+            &mut slice,
+            capnp::message::ReaderOptions::new(),
+        )
+        .unwrap();
+        let event::Boot(boot) = reader.get_root::<event::Reader>().unwrap().which().unwrap() else {
+            panic!("expected boot event");
+        };
+        let boot = boot.unwrap();
+        let entries = boot.get_pstore().unwrap().get_entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries.get(0).get_key().unwrap().0, b"console-ramoops-0".as_slice());
+        assert_eq!(entries.get(0).get_value().unwrap(), b"kernel-log".as_slice());
+        assert!(boot.get_launch_log().unwrap().0.is_empty());
+    }
 }

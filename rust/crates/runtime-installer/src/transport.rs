@@ -4,30 +4,170 @@ use std::{
     io::{Read, Write},
     path::Path,
     process::{Command, ExitStatus, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     thread,
     time::{Duration, Instant},
 };
 
+const MAX_TRANSIENT_RETRIES: usize = 12;
+const MAX_RANGE_RESETS: usize = 2;
+
 pub trait Download: Sync {
     fn download(&self, url: &str, destination: &Path, max_bytes: u64) -> Result<()>;
+
+    fn download_cancellable(
+        &self,
+        url: &str,
+        destination: &Path,
+        max_bytes: u64,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(invalid("runtime download cancelled"));
+        }
+        self.download(url, destination, max_bytes)
+    }
 }
 
 #[derive(Debug)]
 pub struct CurlDownload;
 impl Download for CurlDownload {
     fn download(&self, url: &str, destination: &Path, max_bytes: u64) -> Result<()> {
+        let cancel = AtomicBool::new(false);
+        self.download_cancellable(url, destination, max_bytes, &cancel)
+    }
+
+    fn download_cancellable(
+        &self,
+        url: &str,
+        destination: &Path,
+        max_bytes: u64,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
         if !url.starts_with("https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-")
         {
             return Err(invalid(
                 "download origin is outside runtime release repository",
             ));
         }
-        curl_download(url, destination, max_bytes, true)
+        curl_download_with_limits(
+            url,
+            destination,
+            max_bytes,
+            true,
+            cancel,
+            MAX_TRANSIENT_RETRIES,
+            Duration::from_secs(5),
+        )
     }
 }
+
+fn parse_final_response_headers(header_bytes: &[u8]) -> (Option<u16>, Option<String>) {
+    let mut http_status = None;
+    let mut content_range = None;
+    for line in header_bytes.split(|byte| *byte == b'\n') {
+        let Ok(line) = std::str::from_utf8(line) else {
+            continue;
+        };
+        let line = line.trim_end_matches('\r');
+        if line.starts_with("HTTP/") {
+            http_status = line
+                .split_ascii_whitespace()
+                .nth(1)
+                .and_then(|code| code.parse::<u16>().ok());
+            content_range = None;
+        } else if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-range") {
+                content_range = Some(value.trim().to_owned());
+            }
+        }
+    }
+    (http_status, content_range)
+}
+
+fn parse_ascii_u64(value: &str) -> Option<u64> {
+    if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse::<u64>().ok()
+}
+
+fn content_range_matches(header: Option<&str>, expected_offset: u64, max_bytes: u64) -> bool {
+    let Some(value) = header else {
+        return false;
+    };
+    let Some((unit, rest)) = value.split_once(' ') else {
+        return false;
+    };
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return false;
+    }
+    let Some((range, total)) = rest.trim().split_once('/') else {
+        return false;
+    };
+    let Some((start, end)) = range.split_once('-') else {
+        return false;
+    };
+    let (Some(start), Some(end)) = (parse_ascii_u64(start), parse_ascii_u64(end)) else {
+        return false;
+    };
+    if start != expected_offset || end < start || end >= max_bytes {
+        return false;
+    }
+    if total == "*" {
+        return true;
+    }
+    let Some(total) = parse_ascii_u64(total) else {
+        return false;
+    };
+    end < total && total <= max_bytes
+}
+
+fn sleep_cancellable(duration: Duration, cancel: &AtomicBool) -> bool {
+    let deadline = Instant::now() + duration;
+    while Instant::now() < deadline {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+    !cancel.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
 fn curl_download(url: &str, destination: &Path, max_bytes: u64, https_only: bool) -> Result<()> {
+    let cancel = AtomicBool::new(false);
+    curl_download_with_limits(
+        url,
+        destination,
+        max_bytes,
+        https_only,
+        &cancel,
+        MAX_TRANSIENT_RETRIES,
+        Duration::from_secs(5),
+    )
+}
+
+fn curl_download_with_limits(
+    url: &str,
+    destination: &Path,
+    max_bytes: u64,
+    https_only: bool,
+    cancel: &AtomicBool,
+    max_retries: usize,
+    retry_delay: Duration,
+) -> Result<()> {
     let resumable = destination.extension().is_some_and(|ext| ext == "part");
+    let mut retries = 0_usize;
+    let mut range_resets = 0_usize;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(invalid("runtime download cancelled"));
+        }
         let offset = if resumable {
             match std::fs::symlink_metadata(destination) {
                 Ok(m) if m.is_file() && m.len() < max_bytes => m.len(),
@@ -38,13 +178,20 @@ fn curl_download(url: &str, destination: &Path, max_bytes: u64, https_only: bool
         } else {
             0
         };
-        let (status, http_status) = curl_attempt(url, destination, max_bytes, https_only, offset)?;
+        let (status, http_status, content_range) =
+            curl_attempt(url, destination, max_bytes, https_only, offset, cancel)?;
         if offset > 0
             && (status.code() == Some(33)
                 || http_status == Some(416)
-                || (status.success() && http_status != Some(206)))
+                || (status.success()
+                    && (http_status != Some(206)
+                        || !content_range_matches(content_range.as_deref(), offset, max_bytes))))
         {
             std::fs::remove_file(destination)?;
+            range_resets += 1;
+            if range_resets > MAX_RANGE_RESETS {
+                return Err(invalid("server returned invalid Content-Range on resume"));
+            }
             continue;
         }
         if status.success() {
@@ -56,11 +203,20 @@ fn curl_download(url: &str, destination: &Path, max_bytes: u64, https_only: bool
                 if !resumable || destination.metadata()?.len() >= max_bytes {
                     std::fs::remove_file(destination)?;
                 }
-                report("Network retry in 5s");
+                if retries >= max_retries {
+                    return Err(invalid(format!(
+                        "runtime download failed after {retries} retries: curl_exit={code} http_status={http_status:?}"
+                    )));
+                }
+                retries += 1;
+                report(&format!("Network retry in {}s", retry_delay.as_secs()));
                 println!(
-                    "Runtime download waiting for network/time; curl_exit={code} http_status={http_status:?} retry_seconds=5"
+                    "Runtime download waiting for network/time; curl_exit={code} http_status={http_status:?} retry_seconds={} attempt={retries}/{max_retries}",
+                    retry_delay.as_secs()
                 );
-                thread::sleep(Duration::from_secs(5));
+                if !sleep_cancellable(retry_delay, cancel) {
+                    return Err(invalid("runtime download cancelled"));
+                }
             }
             (Some(22), Some(404)) => return Err(crate::Error::NotFound(url.to_owned())),
             _ => return Err(invalid(format!("runtime download failed: {status}"))),
@@ -73,7 +229,11 @@ fn curl_attempt(
     max_bytes: u64,
     https_only: bool,
     offset: u64,
-) -> Result<(ExitStatus, Option<u16>)> {
+    cancel: &AtomicBool,
+) -> Result<(ExitStatus, Option<u16>, Option<String>)> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(invalid("runtime download cancelled"));
+    }
     let protocol = if https_only { "=https" } else { "=http,https" };
     let bound = (max_bytes - offset)
         .checked_add(1)
@@ -118,9 +278,41 @@ fn curl_attempt(
         .stdout
         .take()
         .ok_or_else(|| invalid("curl stdout unavailable"))?;
-    let mut output = output.take(bound);
-    let copied = copy_progress(&mut output, &mut file, offset, max_bytes);
-    drop(output);
+    let child = Mutex::new(Some(child));
+    let done = AtomicBool::new(false);
+    let copied = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
+                    if let Some(ref mut c) = *child.lock().unwrap_or_else(|e| e.into_inner()) {
+                        let _ = c.kill();
+                    }
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let mut output = output.take(bound);
+        let result = copy_progress(&mut output, &mut file, offset, max_bytes, cancel);
+        drop(output);
+        done.store(true, Ordering::Relaxed);
+        result
+    });
+    let mut child = child
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .expect("curl child present");
+    if cancel.load(Ordering::Relaxed) {
+        if let Err(e) = child.kill() {
+            if e.kind() != std::io::ErrorKind::InvalidInput {
+                eprintln!("installer download cancellation: {e}");
+            }
+        }
+        if let Err(e) = child.wait() {
+            eprintln!("installer download reap: {e}");
+        }
+        return Err(invalid("runtime download cancelled"));
+    }
     match copied {
         Ok(n) if n < bound => {
             let status = child.wait()?;
@@ -134,13 +326,8 @@ fn curl_attempt(
             if bytes > 65_536 {
                 return Err(invalid("download headers exceed byte bound"));
             }
-            let http_status = header_bytes
-                .split(|byte| *byte == b'\n')
-                .filter_map(|line| std::str::from_utf8(line).ok())
-                .filter(|line| line.starts_with("HTTP/"))
-                .filter_map(|line| line.split_ascii_whitespace().nth(1)?.parse::<u16>().ok())
-                .next_back();
-            Ok((status, http_status))
+            let (http_status, content_range) = parse_final_response_headers(&header_bytes);
+            Ok((status, http_status, content_range))
         }
         result => {
             if let Err(e) = child.kill() {
@@ -182,12 +369,19 @@ fn copy_progress(
     file: &mut File,
     offset: u64,
     total: u64,
+    cancel: &AtomicBool,
 ) -> std::io::Result<u64> {
     let start = Instant::now();
     let mut last = start;
     let mut copied = 0;
     let mut buf = [0; 65536];
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "runtime download cancelled",
+            ));
+        }
         let n = input.read(&mut buf)?;
         if n == 0 {
             return Ok(copied);
@@ -395,5 +589,78 @@ mod tests {
         assert!(result.is_err());
         assert!(std::fs::metadata(path).unwrap().len() <= 9);
         assert_eq!(server.requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn content_range_parsing_uses_final_response_block() {
+        let headers = b"HTTP/1.1 302 Found\r\nLocation: /cdn\r\nContent-Range: bytes 0-1/2\r\n\r\nHTTP/1.1 206 Partial Content\r\ncontent-range: bytes 3-7/8\r\n\r\n";
+        let (status, range) = parse_final_response_headers(headers);
+        assert_eq!(status, Some(206));
+        assert_eq!(range.as_deref(), Some("bytes 3-7/8"));
+        assert!(content_range_matches(range.as_deref(), 3, 8));
+        assert!(!content_range_matches(range.as_deref(), 2, 8));
+        assert!(!content_range_matches(range.as_deref(), 3, 7));
+        assert!(content_range_matches(Some("bytes 3-7/*"), 3, 8));
+        assert!(!content_range_matches(None, 3, 8));
+        assert!(!content_range_matches(Some("items 3-7/8"), 3, 8));
+        assert!(!content_range_matches(Some("bytes 5-4/8"), 5, 8));
+        assert!(!content_range_matches(Some("bytes +3-7/8"), 3, 8));
+    }
+
+    #[test]
+    fn bad_or_missing_content_range_discards_partial_and_restarts_from_zero() {
+        for bad_response in [
+            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-4/8\r\nContent-Length: 5\r\nConnection: close\r\n\r\ncompl".to_vec(),
+            b"HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nConnection: close\r\n\r\nplete".to_vec(),
+        ] {
+            let server = Server::new(vec![
+                bad_response,
+                b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ncomplete".to_vec(),
+            ]);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("asset.part");
+            std::fs::write(&path, b"bad").unwrap();
+            curl_download(&server.url(), &path, 8, false).unwrap();
+            assert_eq!(std::fs::read(path).unwrap(), b"complete");
+            assert_eq!(server.requests.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[test]
+    fn transient_failures_stop_after_retry_bound_and_respect_cancellation() {
+        let unavailable =
+            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_vec();
+        let server = Server::new(vec![unavailable.clone()]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("asset");
+        let cancel = AtomicBool::new(false);
+        let err = curl_download_with_limits(
+            &server.url(),
+            &path,
+            8,
+            false,
+            &cancel,
+            2,
+            Duration::from_millis(10),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("after 2 retries"), "{err}");
+        assert_eq!(server.requests.load(Ordering::SeqCst), 3);
+
+        let server = Server::new(vec![unavailable]);
+        let cancel = AtomicBool::new(true);
+        let err = curl_download_with_limits(
+            &server.url(),
+            &path,
+            8,
+            false,
+            &cancel,
+            10,
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("cancelled"), "{err}");
+        assert_eq!(server.requests.load(Ordering::SeqCst), 0);
     }
 }
