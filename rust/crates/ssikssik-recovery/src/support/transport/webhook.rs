@@ -1,5 +1,4 @@
 use super::*;
-use base64::Engine;
 use chrono::Local;
 
 fn configured(name: &str) -> String {
@@ -18,18 +17,7 @@ fn endpoint() -> Result<String, Error> {
             return Ok(value);
         }
     }
-    let encoded = "CxUGAhxOAlwRGQMMHQZJWFIMDF0THx0CBBASGAAdH15ZAFZTRkBdRxpLQ0BEWUVFFUYEUE4ZJA0lf0AmBhgINy1EJ39XAzlEOwNJHxwmJjUkGkYxVwFYQDVXDVQmEyYfHCI6AAZ0KjQZACAbRhIRHBMVGQwcBAY5CQ==";
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|error| Error::Source(error.to_string()))?;
-    let key = b"carrot-support-v1";
-    let decoded: Vec<_> = bytes
-        .iter()
-        .enumerate()
-        .map(|(index, byte)| byte ^ key[index % key.len()])
-        .collect();
-    let decoded = String::from_utf8(decoded).map_err(|error| Error::Source(error.to_string()))?;
-    Ok(helpers::strip(&decoded).into())
+    Ok(String::new())
 }
 
 fn text(value: &Value, fallback: &str) -> Result<String, Error> {
