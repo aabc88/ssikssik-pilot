@@ -101,6 +101,21 @@ impl Manifest {
     }
 
     pub fn verify(&self, root: &Path, required_executables: &[&str]) -> Result<(), Error> {
+        self.verify_with_workers(root, required_executables, 1)
+    }
+
+    /// Only the launcher, before starting services, may use multiple readers.
+    pub fn verify_for_boot(&self, root: &Path, required_executables: &[&str]) -> Result<(), Error> {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+        self.verify_with_workers(root, required_executables, workers)
+    }
+
+    fn verify_with_workers(
+        &self,
+        root: &Path,
+        required_executables: &[&str],
+        workers: usize,
+    ) -> Result<(), Error> {
         self.verify_header()?;
         let root = root.canonicalize()?;
         let mut entries = BTreeMap::new();
@@ -111,7 +126,12 @@ impl Manifest {
                     artifact.path.display()
                 )));
             }
-            artifact.verify(&root)?;
+            if workers <= 1 {
+                artifact.verify(&root)?;
+            }
+        }
+        if workers > 1 {
+            self.verify_parallel(&root, workers)?;
         }
         for required in required_executables {
             if !entries
@@ -147,6 +167,47 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+
+    fn verify_parallel(&self, root: &Path, workers: usize) -> Result<(), Error> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Claim files dynamically: small metadata files and large models are interleaved.
+        // The counter only assigns indices. Results are synchronized by joining every reader.
+        let next = AtomicUsize::new(0);
+        let check = || loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let artifact = self.files.get(index)?;
+            if let Err(error) = artifact.verify(root) {
+                next.store(self.files.len(), Ordering::Relaxed);
+                return Some((index, error));
+            }
+        };
+        std::thread::scope(|scope| {
+            let mut readers = Vec::new();
+            for _ in 1..workers.min(self.files.len()) {
+                // If threads are scarce the caller still drains the same queue.
+                match std::thread::Builder::new().spawn_scoped(scope, check) {
+                    Ok(reader) => readers.push(reader),
+                    Err(_) => break,
+                }
+            }
+            let mut failure = check();
+            for reader in readers {
+                let result = reader.join().unwrap_or_else(|_| {
+                    Some((
+                        usize::MAX,
+                        Error::Configuration("runtime verification worker panicked".into()),
+                    ))
+                });
+                if let Some((index, error)) = result {
+                    if failure.as_ref().is_none_or(|(first, _)| index < *first) {
+                        failure = Some((index, error));
+                    }
+                }
+            }
+            failure.map_or(Ok(()), |(_, error)| Err(error))
+        })
     }
 
     /// Check only the named files with the same per-file rules as `verify`, for
@@ -265,5 +326,72 @@ mod tests {
         manifest.files.pop();
         manifest.agnos_version = "19.8".into();
         assert!(error(&manifest, "rust/bin/tool").contains("AGNOS"));
+    }
+
+    #[test]
+    fn boot_checks_every_file_again_and_preserves_rejections() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("rust/bin")).unwrap();
+        let data = vec![7u8; 65537];
+        let hash = format!("{:x}", Sha256::digest(&data));
+        let mut manifest = Manifest {
+            schema: 1,
+            source_commit: "a".repeat(40),
+            agnos_version: "20.8".into(),
+            files: (0..17)
+                .map(|n| {
+                    let path = PathBuf::from(format!("rust/bin/{n}"));
+                    fs::write(root.join(&path), &data).unwrap();
+                    Artifact {
+                        path,
+                        sha256: hash.clone(),
+                        executable: n == 0,
+                    }
+                })
+                .collect(),
+        };
+        let tool = root.join("rust/bin/0");
+        let chmod = |mode| fs::set_permissions(&tool, fs::Permissions::from_mode(mode)).unwrap();
+        chmod(0o755);
+        let required = &["rust/bin/0"];
+        let reject = |m: &Manifest| {
+            let reason = m.verify(root, required).unwrap_err().to_string();
+            for workers in [0, 2, 4, 6] {
+                assert_eq!(
+                    m.verify_with_workers(root, required, workers)
+                        .unwrap_err()
+                        .to_string(),
+                    reason
+                );
+            }
+        };
+        manifest.verify_for_boot(root, required).unwrap();
+        for entry in &manifest.files {
+            let path = root.join(&entry.path);
+            let mut damaged = data.clone();
+            *damaged.last_mut().unwrap() ^= 1;
+            fs::write(&path, damaged).unwrap();
+            reject(&manifest);
+            fs::write(&path, &data).unwrap();
+        }
+        chmod(0o644);
+        reject(&manifest);
+        chmod(0o755);
+        manifest.files.push(manifest.files[0].clone());
+        reject(&manifest);
+        manifest.files.pop();
+        assert!(manifest.verify_for_boot(root, &["rust/bin/1"]).is_err());
+        let extra = root.join("rust/bin/unlisted");
+        fs::write(&extra, b"extra").unwrap();
+        reject(&manifest);
+        fs::remove_file(extra).unwrap();
+        let last = root.join("rust/bin/16");
+        fs::remove_file(&last).unwrap();
+        reject(&manifest);
+        let outside = tempfile::NamedTempFile::new().unwrap();
+        fs::write(outside.path(), &data).unwrap();
+        std::os::unix::fs::symlink(outside.path(), last).unwrap();
+        reject(&manifest);
     }
 }

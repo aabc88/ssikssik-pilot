@@ -69,7 +69,7 @@ fn verify_package_with(
     let (manifest, digest) = Manifest::read_with_digest(repository)?;
     manifest.verify_identity(repository)?;
     before_hashing(Some(&manifest));
-    manifest.verify(
+    manifest.verify_for_boot(
         repository,
         &[
             "rust/bin/openpilot-launch",
@@ -189,7 +189,9 @@ fn ready(
     let boot_clocks = BootClocksGuard::start(paths);
     // Dropped on every early return, so an error screen never inherits it.
     let mut spinner = BootSpinner::new(paths);
+    let started = Instant::now();
     let (package_digest, stamp) = verify_with_progress(paths, &mut spinner)?;
+    let verified = Instant::now();
     clock::prepare(paths, stamp)?;
     if paths
         .repository
@@ -210,6 +212,7 @@ fn ready(
     // model::prepare reuses the spinner for eGPU delivery progress, with its own
     // restart budget. Close it before the eGPU check and manager take the display.
     spinner.rearm();
+    let model_started = Instant::now();
     let startup_failed = model::prepare(paths, stopped, &mut spinner)?;
     spinner.close();
     if stopped.load(Ordering::Relaxed) {
@@ -234,6 +237,12 @@ fn ready(
     if stopped.load(Ordering::Relaxed) {
         return Ok(());
     }
+    eprintln!(
+        "runtime launcher: verify_ms={} services_ms={} model_ms={}",
+        (verified - started).as_millis(),
+        (model_started - verified).as_millis(),
+        model_started.elapsed().as_millis()
+    );
     let capture = File::create(paths.temporary.join("launch_log"))?;
     let _ = Command::new("tmux")
         .args(["capture-pane", "-pq", "-S-1500"])
