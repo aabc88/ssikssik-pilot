@@ -260,6 +260,9 @@ class Port:
     data = data_role() if role in ATTACHED else None
     if configured:
       self.jetson_since = self.unattached_since = None
+      # A working session separates boots even if CC never dropped for long.
+      if (role, data) == ('sink', 'ufp'):
+        self.woke_for_jetson = self.stale_hold_pending = False
     if (role, data) != self.roles:
       self.unattached_since = self.jetson_since = None
       if role is not None:
@@ -311,7 +314,7 @@ class Port:
                     gadget.read(CHARGER) or 'unknown')
 
   def _reset_recovery(self) -> None:
-    self.woke_for_jetson = False
+    self.woke_for_jetson = self.stale_hold_pending = False
     self.on_wake()
 
   def on_wake(self) -> None:
@@ -324,20 +327,38 @@ class Port:
     self.retried_udc = False
 
   def _reversed_jetson(self) -> bool:
-    return (self.roles == ('source', 'dfp') and self.settled and not self.held
+    return (self.roles == ('source', 'dfp')
             and not gadget.host_attached() and not chestnut_attached(self.chestnut_ids)
             and (power_role(), data_role()) == self.roles and _usb_present(JETSON_GADGET))
 
   def take_jetson_wake(self) -> bool:
-    """Allow one wake per plug if the Jetson booted after we went dormant."""
+    """Allow one wake per connection if the Jetson booted after we went dormant."""
     if self.woke_for_jetson or not self._reversed_jetson():
       return False
     self.woke_for_jetson = True
+    self.stale_hold_pending = self.held
     return True
 
   def recover_jetson(self, parked) -> None:
     """One late role retry and one device restart per wake, never a host reset."""
     now = time.monotonic()
+    if self.roles == ('source', 'dfp') and self.held and self.stale_hold_pending:
+      # A brief disconnect can leave our old hold in place. Release it once,
+      # then require fresh evidence before the normal role retry below.
+      if not self._reversed_jetson() or not parked():
+        self.jetson_since = None
+      elif self.jetson_since is None:
+        self.jetson_since = now
+      elif now - self.jetson_since >= SWAP_AFTER:
+        self.jetson_since = None
+        if self._reversed_jetson():
+          self.stale_hold_pending = False
+          if run_script('off'):
+            self.held = False
+            self.settled = True
+            self.next_probe = now + RETRY_AFTER
+      return
+
     if self.roles == ('source', 'dfp') and self.settled and not self.held and not self.retried_role:
       if now < self.next_probe and self.jetson_since is None:
         return
@@ -465,6 +486,7 @@ class Port:
   def _hold(self, lasted: float) -> None:
     gadget.log.warning(f"jetlink: hosting something that is not a chestnut for {lasted:.0f} s on the USB-C port; holding it as a device")
     # settled stays set if the hold did not happen, so this plug is not tried every cycle
+    self.stale_hold_pending = False
     self.held = run_script('hold')
     self.settled = True
 
@@ -475,7 +497,7 @@ class Port:
       gadget.log.warning("jetlink: no host came back on the USB-C port; leaving it dual role until the next plug")
     else:
       gadget.log.warning("jetlink: the USB-C port is empty; back to dual role")
-    self.held = False
+    self.held = self.stale_hold_pending = False
     run_script('off')
 
   def off(self) -> None:

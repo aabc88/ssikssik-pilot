@@ -40,6 +40,67 @@ def attach(name, vendor, product):
   (device / 'idProduct').write_text(product)
 
 
+def test_reverse_boot_wakes_before_settling_and_rearms_only_after_a_session(cable):
+  controller = cable.controller
+  attach('4-1', '0955', '7020')
+  cable(0)
+  assert controller.take_jetson_wake()
+  controller.on_wake()
+  cable(1, 'sink', 'ufp')
+  cable(2)
+  assert not controller.take_jetson_wake()
+  cable(3, 'sink', 'ufp', configured=True)
+  cable(340)
+  assert controller.take_jetson_wake()
+  assert not controller.take_jetson_wake()
+  assert port.run_script.call_args_list == [call('off')]
+
+
+def test_reverse_boot_releases_stale_hold_then_waits_for_fresh_evidence(cable):
+  cable(0)
+  cable(3)
+  attach('4-1', '0955', '7020')
+  assert cable.controller.take_jetson_wake()
+  cable.controller.on_wake()
+  cable(10)
+  cable(12, parked=False)
+  cable(13)
+  cable(15)
+  assert port.run_script.call_args_list == [call('off'), call('hold')]
+  cable(16)
+  cable(18)
+  cable(20)
+  assert port.run_script.call_args_list == [call('off'), call('hold'), call('off')]
+  cable(21)
+  cable(60)
+  assert port.run_script.call_args_list == [call('off'), call('hold'), call('off'), call('hold')]
+  assert not cable.controller.take_jetson_wake()
+
+
+def test_stale_hold_rechecks_identity_and_does_not_loop_on_failure(cable):
+  cable(0)
+  cable(3)
+  attach('4-1', '0955', '7020')
+  assert cable.controller.take_jetson_wake()
+  cable.controller.on_wake()
+  cable(10)
+  vendor = port.USB_DEVICES / '4-1' / 'idVendor'
+
+  def park_check():
+    vendor.unlink()
+    return True
+
+  with patch.object(port.time, 'monotonic', return_value=13):
+    cable.controller.recover_jetson(park_check)
+  assert port.run_script.call_count == 2
+  vendor.write_text('0955')
+  port.run_script.return_value = False
+  for t in (15, 18, 23, 30, 60):
+    cable(t)
+  assert port.run_script.call_args_list == [call('off'), call('hold'), call('off')]
+  assert cable.controller.held
+
+
 def test_reversed_jetson_wakes_once_and_retries_with_fresh_evidence(cable):
   controller = cable.controller
   cable(0)
