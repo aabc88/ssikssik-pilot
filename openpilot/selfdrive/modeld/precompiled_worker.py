@@ -58,6 +58,8 @@ def main():
   threading.Thread(target=watch_parent, args=(parent, progress), daemon=True).start()
   manifest = json.loads((pkl.parent / 'installed.json').read_text())
   progress.mark('verify_model')
+  # The runner launches this file by absolute path, sometimes without PYTHONPATH.
+  sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
   from openpilot.selfdrive.modeld import spt_catalog
   spt = manifest.get('serialization') == 'SPTGPLN1'
   if spt or pkl.parent.name in spt_catalog.pins() or manifest['pickle']['sha256'] in spt_catalog.pins():
