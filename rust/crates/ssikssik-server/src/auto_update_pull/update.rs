@@ -66,6 +66,7 @@ impl Update {
                     git_status::State::Ok => "ok",
                     git_status::State::Error => "error",
                     git_status::State::Busy => "busy",
+                    git_status::State::Onroad => "onroad",
                     git_status::State::NoUpstream => "no_upstream",
                     git_status::State::FetchError => "fetch_error",
                 }),

@@ -1,0 +1,204 @@
+//! Explicit Git/package transfers share one offroad gate and process group.
+use super::{
+    context::Context,
+    runner::{Command, Completed, Failure, Runner},
+};
+use crate::git_status::offroad;
+use openpilot_params::Params;
+use std::{
+    collections::HashSet,
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+pub(super) const OFFROAD_REQUIRED: &str =
+    "주행 중이거나 시동 꺼짐을 확인할 수 없어 업데이트를 중단했습니다.";
+
+fn blocked() -> Completed {
+    Completed {
+        code: 1,
+        output: OFFROAD_REQUIRED.into(),
+        streams: None,
+    }
+}
+
+impl Context {
+    pub(super) async fn download(
+        &self,
+        argv: &[String],
+        timeout: u64,
+    ) -> Result<Completed, Failure> {
+        let Some(params) = &self.config.params else {
+            return Ok(blocked());
+        };
+        run(&self.runner, params, argv, timeout).await
+    }
+}
+
+pub(crate) async fn run(
+    runner: &Runner,
+    params: &Params,
+    argv: &[String],
+    timeout: u64,
+) -> Result<Completed, Failure> {
+    if !offroad(params) {
+        return Ok(blocked());
+    }
+    let fetch = argv.first().is_some_and(|arg| arg == "git")
+        && argv.get(1).is_some_and(|arg| arg == "fetch");
+    let packs = fetch
+        .then(|| Packs::snapshot(&runner.repository).ok())
+        .flatten();
+    let command = Command {
+        argv,
+        cwd: Some(&runner.repository),
+        timeout: Some(Duration::from_secs(timeout)),
+    };
+    let result = {
+        // Runner::job always owns a separate session, including for sync HTTP.
+        // Dropping the future kills its entire process group and reaps the leader.
+        let task = runner.job(command, None);
+        tokio::pin!(task);
+        loop {
+            tokio::select! {
+                result = &mut task => break result,
+                () = tokio::time::sleep(Duration::from_millis(250)) => {
+                    if !offroad(params) {
+                        break Ok(blocked());
+                    }
+                }
+            }
+        }
+    };
+    if !matches!(&result, Ok(done) if done.code == 0) {
+        if let Some(packs) = packs {
+            if let Err(error) = packs.cleanup(crate::repo_update::git_running).await {
+                eprintln!("Git temporary pack cleanup skipped: {error}");
+            }
+        }
+    }
+    result
+}
+
+struct Packs {
+    directory: PathBuf,
+    id: (u64, u64),
+    before: HashSet<PathBuf>,
+}
+
+fn files(directory: &Path) -> io::Result<HashSet<PathBuf>> {
+    fs::read_dir(directory)?
+        .map(|item| item.map(|entry| entry.path()))
+        .collect()
+}
+
+fn pack_id(directory: &Path) -> io::Result<(u64, u64)> {
+    for component in directory.ancestors().take(3) {
+        if !component.symlink_metadata()?.is_dir() {
+            return Err(io::Error::other("expected an ordinary Git pack directory"));
+        }
+    }
+    let meta = directory.symlink_metadata()?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+impl Packs {
+    fn snapshot(root: &Path) -> io::Result<Self> {
+        let directory = root.join(".git/objects/pack");
+        Ok(Self {
+            id: pack_id(&directory)?,
+            before: files(&directory)?,
+            directory,
+        })
+    }
+
+    async fn cleanup(self, busy: impl Fn() -> bool) -> io::Result<()> {
+        if pack_id(&self.directory)? != self.id || busy() {
+            return Ok(());
+        }
+        let after = files(&self.directory)?;
+        let mut new = after.difference(&self.before).filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("tmp_pack_"))
+                .is_some_and(|name| {
+                    name.len() == 6 && name.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+        });
+        let Some(path) = new.next() else {
+            return Ok(());
+        };
+        let meta = path.symlink_metadata()?;
+        if new.next().is_some() || !meta.is_file() || meta.nlink() != 1 {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if pack_id(&self.directory)? != self.id || busy() {
+            return Ok(());
+        }
+        let current = path.symlink_metadata()?;
+        let identity = |m: &fs::Metadata| {
+            (
+                m.dev(),
+                m.ino(),
+                m.size(),
+                m.mtime(),
+                m.mtime_nsec(),
+                m.nlink(),
+                m.mode(),
+            )
+        };
+        if identity(&meta) == identity(&current) {
+            fs::remove_file(path)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cleanup_only_removes_one_new_regular_unshared_pack() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join(".git/objects/pack");
+        fs::create_dir_all(&pack).unwrap();
+        let old = pack.join("tmp_pack_000000");
+        let new = pack.join("tmp_pack_abcDEF");
+        let other = pack.join("pack-final.pack");
+        fs::write(&old, "old").unwrap();
+        let snapshot = || Packs::snapshot(dir.path()).unwrap();
+        let initial = snapshot();
+        let busy = snapshot();
+        let ambiguous = snapshot();
+        fs::write(&new, "failed").unwrap();
+        fs::write(&other, "good").unwrap();
+        busy.cleanup(|| true).await.unwrap();
+        assert!(new.exists());
+        let second = pack.join("tmp_pack_abcdef");
+        fs::write(&second, "").unwrap();
+        ambiguous.cleanup(|| false).await.unwrap();
+        assert!(new.exists());
+        fs::remove_file(&second).unwrap();
+        initial.cleanup(|| false).await.unwrap();
+        assert!(!new.exists() && old.exists() && other.exists());
+        let links = snapshot();
+        std::os::unix::fs::symlink(&old, &new).unwrap();
+        links.cleanup(|| false).await.unwrap();
+        assert!(new.is_symlink());
+        let links = snapshot();
+        fs::hard_link(&other, &second).unwrap();
+        links.cleanup(|| false).await.unwrap();
+        assert!(second.exists());
+        let replaced = snapshot();
+        fs::rename(&pack, pack.with_file_name("old-pack")).unwrap();
+        fs::create_dir(&pack).unwrap();
+        let foreign = pack.join("tmp_pack_111111");
+        fs::write(&foreign, "unrelated").unwrap();
+        replaced.cleanup(|| false).await.unwrap();
+        assert!(foreign.exists());
+    }
+}

@@ -100,12 +100,10 @@ async fn run() -> Result<(), Error> {
         config.web.display()
     );
     config.migrate_legacy_state();
-    let backend = Backend::native(
-        openpilot_params::Params::for_runtime()?,
-        config.state.clone(),
-    );
+    let params = openpilot_params::Params::for_runtime()?;
+    let backend = Backend::native(params.clone(), config.state.clone());
     let launcher = env::current_exe()?.with_file_name("openpilot-process-child");
-    let git_status = openpilot_ssikssik_server::git_status::Service::original(launcher);
+    let git_status = openpilot_ssikssik_server::git_status::Service::original(launcher, params);
     serve(
         Application::for_runtime(config, backend, git_status),
         listener,

@@ -7,8 +7,6 @@ pub(crate) struct Background {
     heartbeat: Option<JoinHandle<Result<crate::heartbeat::LoopExit, Error>>>,
     git_stop: watch::Sender<bool>,
     git_status: Option<JoinHandle<Result<(), crate::git_status::Failure>>>,
-    auto_stop: watch::Sender<bool>,
-    auto_update: Option<JoinHandle<()>>,
     network_stop: watch::Sender<bool>,
     network: Option<JoinHandle<()>>,
     popular_upload: Option<JoinHandle<()>>,
@@ -31,10 +29,8 @@ impl Background {
             .git_status
             .clone()
             .map(|service| tokio::spawn(async move { service.run_loop(git_stopped).await }));
-        let (auto_stop, auto_stopped) = watch::channel(false);
-        let auto_update = app.auto_update.clone().map(|service| {
-            tokio::task::spawn_local(async move { service.run(auto_stopped).await })
-        });
+        // The periodic status task owns metadata checks. Never start a second
+        // pull/stage/reboot loop from a saved auto_update_git_pull preference.
         let precompress = app.static_web.start_precompress();
         let (trim_stop, trim_stopped) = watch::channel(false);
         let trim = tokio::spawn(crate::idle_trim::run(Arc::clone(app), trim_stopped));
@@ -55,8 +51,6 @@ impl Background {
             heartbeat,
             git_stop,
             git_status,
-            auto_stop,
-            auto_update,
             network_stop,
             network,
             popular_upload,
@@ -95,12 +89,6 @@ impl Background {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => eprintln!("Git status cleanup: {error}"),
                 Err(error) => eprintln!("Git status task: {error}"),
-            }
-        }
-        self.auto_stop.send_replace(true);
-        if let Some(task) = self.auto_update {
-            if let Err(error) = task.await {
-                eprintln!("Auto update cleanup: {error}");
             }
         }
         if let Some(task) = self.popular_upload {

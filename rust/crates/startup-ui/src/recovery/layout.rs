@@ -56,7 +56,7 @@ pub const LABELS: [(&str, &str, &str); 7] = [
         "Rebooting to rebuild",
     ),
 ];
-pub const AUTO_KO: &str = "30초마다 수정본 확인 · 리빌드는 재부팅 후 수 분 소요";
+pub const MANUAL_KO: &str = "버튼을 눌러 업데이트 · 리빌드는 재부팅 후 수 분 소요";
 pub const BUTTON_KO: &str = "Git pull 후 재부팅";
 pub const REBUILD_KO: &str = "리빌드 · 재부팅";
 pub const ERROR_KO: &str = "시작 오류 · 누르면 다음 내용";
@@ -76,11 +76,11 @@ pub fn labels(native_repair: bool) -> [(&'static str, &'static str, &'static str
     }
     labels
 }
-pub fn automatic_label(native_repair: bool) -> &'static str {
+pub fn recovery_hint(native_repair: bool) -> &'static str {
     if native_repair {
-        "30초마다 수정본 확인 · 복구 중 전원을 유지하세요"
+        "버튼을 눌러 업데이트 · 복구 중 전원을 유지하세요"
     } else {
-        AUTO_KO
+        MANUAL_KO
     }
 }
 pub fn repair_label(native_repair: bool) -> &'static str {
@@ -210,13 +210,13 @@ pub fn frame(screen: Screen<'_>, measure: &impl Measure) -> Result<Frame, Error>
         [200, 200, 200, 255],
     )?;
     line(
-        automatic_label(screen.native_repair),
+        recovery_hint(screen.native_repair),
         160.0,
         11.0,
         [200, 200, 200, 255],
     )?;
     line(
-        "Auto-check every 30s · reboot only after a new update",
+        "Tap Update to download and reboot",
         173.0,
         10.0,
         [200, 200, 200, 255],

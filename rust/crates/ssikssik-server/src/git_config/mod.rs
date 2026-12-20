@@ -12,6 +12,11 @@ pub struct Repository<'a> {
     pub directory: &'a Path,
     pub launcher: &'a Path,
     pub lock: Option<BorrowedFd<'a>>,
+    // Only a manual tools transaction can supply the supervised download.
+    pub manual: Option<(
+        &'a crate::tools::runner::Runner,
+        &'a openpilot_params::Params,
+    )>,
 }
 
 enum Failure {

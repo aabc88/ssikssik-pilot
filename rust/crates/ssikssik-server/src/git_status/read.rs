@@ -1,4 +1,4 @@
-use super::{Failure, Service, State, Status, FETCH_TIMEOUT, GIT_TIMEOUT};
+use super::{Failure, Service, State, Status, GIT_TIMEOUT, STATUS_TIMEOUT};
 use std::{collections::HashSet, fs::File, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
@@ -95,175 +95,84 @@ impl Context<'_> {
             branch = self.text(&["rev-parse", "--short", "HEAD"]).await?;
         }
         let tracking = self.tracking(&branch).await?;
-        let (fetch_code, fetch_output) =
-            if !tracking.remote.is_empty() && !tracking.branch.is_empty() {
-                let refspec = format!(
-                    "+refs/heads/{}:refs/remotes/{}/{}",
-                    tracking.branch, tracking.remote, tracking.branch
-                );
-                self.git(
-                    &["fetch", "--quiet", &tracking.remote, &refspec],
-                    FETCH_TIMEOUT,
-                )
-                .await?
-            } else {
-                (0, String::new())
-            };
-        if tracking.upstream.is_empty() {
-            let mut status = Status::error("no upstream branch", (self.service.now)())?;
+        let mut status = Status::error("", (self.service.now)())?;
+        status.branch = branch;
+        status.head = Some(head.clone());
+        status.upstream = tracking.upstream;
+        status.remote = Some(tracking.remote.clone());
+        status.remote_branch = Some(tracking.branch.clone());
+        if status.upstream.is_empty() || tracking.remote.is_empty() || tracking.branch.is_empty() {
             status.state = State::NoUpstream;
-            status.branch = branch;
-            status.head = Some(head);
-            status.target_head = Some(String::new());
-            status.upstream = tracking.upstream;
-            status.remote = Some(tracking.remote);
-            status.remote_branch = Some(tracking.branch);
-            status.fetch_error = Some(if fetch_code != 0 {
-                fetch_output
-            } else {
-                String::new()
-            });
+            status.error = "no upstream branch".into();
             return Ok(status);
         }
-        let range = format!("HEAD...{}", tracking.upstream);
+        if head.is_empty() {
+            status.error = "failed to read git HEAD".into();
+            return Ok(status);
+        }
+        let reference = format!("refs/heads/{}", tracking.branch);
+        let (code, output) = self
+            .git(
+                &[
+                    "ls-remote",
+                    "--exit-code",
+                    "--heads",
+                    "--",
+                    &tracking.remote,
+                    &reference,
+                ],
+                STATUS_TIMEOUT,
+            )
+            .await?;
+        if code == 125 {
+            status.state = State::Onroad;
+            status.error = output;
+            return Ok(status);
+        }
+        // Git can also emit warnings on the merged stderr pipe. Accept only an
+        // exact ref and a full object id. Never fall back to stale tracking refs.
+        let mut tips = output.lines().filter_map(|line| {
+            let (sha, name) = line.split_once('\t')?;
+            (name == reference
+                && sha.len() == head.len()
+                && matches!(sha.len(), 40 | 64)
+                && sha.bytes().all(|c| c.is_ascii_hexdigit()))
+            .then_some(sha)
+        });
+        let (0, Some(target), None) = (code, tips.next(), tips.next()) else {
+            status.state = State::FetchError;
+            status.error = if code != 0 && !output.is_empty() {
+                output
+            } else {
+                format!("Remote branch {} not found", status.upstream)
+            };
+            return Ok(status);
+        };
+        status.state = State::Ok;
+        status.available = true;
+        status.target_head = Some(target.into());
+        if head == target {
+            status.counts_known = true;
+            return Ok(status);
+        }
+        // Missing objects and disconnected shallow histories cannot yield
+        // meaningful counts. The local-only Git environment forbids lazy fetch.
+        if self.text(&["merge-base", &head, target]).await?.is_empty() {
+            return Ok(status);
+        }
+        let range = format!("{head}...{target}");
         let (code, counts) = self
             .git(
                 &["rev-list", "--left-right", "--count", &range],
                 GIT_TIMEOUT,
             )
             .await?;
-        if code != 0 {
-            let mut status = Status::error(
-                if counts.is_empty() {
-                    "failed to compare git refs"
-                } else {
-                    &counts
-                },
-                (self.service.now)(),
-            )?;
-            status.branch = branch;
-            status.upstream = tracking.upstream;
-            return Ok(status);
+        let mut counts = counts.split_whitespace().map(str::parse::<u64>);
+        if let (0, Some(Ok(ahead)), Some(Ok(behind))) = (code, counts.next(), counts.next()) {
+            status.counts_known = true;
+            status.ahead = ahead;
+            status.behind = behind;
         }
-        let mut counts = counts.split_whitespace();
-        let mut ahead = counts
-            .next()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let mut behind = counts
-            .next()
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let mut target = self.text(&["rev-parse", &tracking.upstream]).await?;
-        let mut prebuilt_pending = false;
-        if fetch_code == 0
-            && behind > 0
-            && super::is_prebuilt_runtime_repo(&self.service.repository.directory)
-        {
-            match super::commands::resolve_prebuilt(self, &head, &target, super::PREBUILT_TIMEOUT)
-                .await
-            {
-                Ok((code, output)) => match super::parse_prebuilt_resolution(code, &output) {
-                    Ok(Some(ready_sha)) => {
-                        if ready_sha != target {
-                            prebuilt_pending = true;
-                            let ready_range = format!("HEAD...{ready_sha}");
-                            let (rc, ready_counts) = self
-                                .git(
-                                    &["rev-list", "--left-right", "--count", &ready_range],
-                                    GIT_TIMEOUT,
-                                )
-                                .await?;
-                            if rc != 0 {
-                                let mut status = Status::error(
-                                    if ready_counts.is_empty() {
-                                        "failed to compare prebuilt git refs"
-                                    } else {
-                                        &ready_counts
-                                    },
-                                    (self.service.now)(),
-                                )?;
-                                status.branch = branch;
-                                status.upstream = tracking.upstream;
-                                return Ok(status);
-                            }
-                            let mut parts = ready_counts.split_whitespace();
-                            ahead = parts
-                                .next()
-                                .and_then(|s| s.parse::<u64>().ok())
-                                .unwrap_or(0);
-                            behind = parts
-                                .next()
-                                .and_then(|s| s.parse::<u64>().ok())
-                                .unwrap_or(0);
-                            target = ready_sha;
-                        }
-                    }
-                    Ok(None) => {
-                        prebuilt_pending = true;
-                        behind = 0;
-                        target = head.clone();
-                    }
-                    Err(message) => {
-                        let mut status = Status::error(&message, (self.service.now)())?;
-                        status.available = false;
-                        status.state = State::FetchError;
-                        status.ahead = ahead;
-                        status.behind = 0;
-                        status.branch = branch;
-                        status.head = Some(head);
-                        status.target_head = Some(target);
-                        status.upstream = tracking.upstream;
-                        status.remote = Some(tracking.remote);
-                        status.remote_branch = Some(tracking.branch);
-                        status.fetch_error = Some(message);
-                        status.prebuilt_pending = true;
-                        return Ok(status);
-                    }
-                },
-                Err(Failure::Cancelled) => return Err(Failure::Cancelled),
-                Err(error) => {
-                    let message = error.to_string();
-                    let mut status = Status::error(&message, (self.service.now)())?;
-                    status.available = false;
-                    status.state = State::FetchError;
-                    status.ahead = ahead;
-                    status.behind = 0;
-                    status.branch = branch;
-                    status.head = Some(head);
-                    status.target_head = Some(target);
-                    status.upstream = tracking.upstream;
-                    status.remote = Some(tracking.remote);
-                    status.remote_branch = Some(tracking.branch);
-                    status.fetch_error = Some(message);
-                    status.prebuilt_pending = true;
-                    return Ok(status);
-                }
-            }
-        }
-        let mut status = Status::error(
-            if fetch_code != 0 {
-                fetch_output
-            } else {
-                String::new()
-            },
-            (self.service.now)(),
-        )?;
-        status.available = fetch_code == 0;
-        status.state = if fetch_code == 0 {
-            State::Ok
-        } else {
-            State::FetchError
-        };
-        status.ahead = ahead;
-        status.behind = behind;
-        status.branch = branch;
-        status.head = Some(head);
-        status.target_head = Some(target);
-        status.upstream = tracking.upstream;
-        status.remote = Some(tracking.remote);
-        status.remote_branch = Some(tracking.branch);
-        status.prebuilt_pending = prebuilt_pending;
         Ok(status)
     }
 }
@@ -314,7 +223,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn prebuilt_resolution_filters_unbuilt_tip_and_exposes_ready_ancestor() {
+    async fn metadata_checks_do_not_fetch_or_resolve_prebuilt() {
         let launcher = launcher_path();
         assert!(
             launcher.is_file(),
@@ -337,7 +246,7 @@ mod tests {
         run_git(&work, &["config", "user.email", "test@example.com"]);
         run_git(&work, &["config", "commit.gpgsign", "false"]);
         fs::write(work.join("file.txt"), "v1\n").unwrap();
-        run_git(&work, &["add", "-A"]);
+        run_git(&work, &["add", "file.txt"]);
         run_git(&work, &["commit", "-m", "v1"]);
         run_git(&work, &["push", "-u", "origin", "ssikssik-rust"]);
         let c1 = run_git(&work, &["rev-parse", "HEAD"]);
@@ -355,12 +264,12 @@ mod tests {
 
         // Push c2 (prebuilt ready) and c3 (still building).
         fs::write(work.join("file.txt"), "v2\n").unwrap();
-        run_git(&work, &["add", "-A"]);
+        run_git(&work, &["add", "file.txt"]);
         run_git(&work, &["commit", "-m", "v2"]);
         let c2 = run_git(&work, &["rev-parse", "HEAD"]);
 
         fs::write(work.join("file.txt"), "v3\n").unwrap();
-        run_git(&work, &["add", "-A"]);
+        run_git(&work, &["add", "file.txt"]);
         run_git(&work, &["commit", "-m", "v3"]);
         run_git(&work, &["push", "origin", "ssikssik-rust"]);
         let c3 = run_git(&work, &["rev-parse", "HEAD"]);
@@ -374,41 +283,54 @@ mod tests {
             || 1_700_000_000.0,
         );
 
-        // 1. No prebuilt commit yet -> behind=0 (hides Git Pull in web UI), target_head=c1.
-        write_stub_installer(&device, "exit 0");
-        let status = service.get(true).await.unwrap();
-        assert!(matches!(status.state, State::Ok));
-        assert!(status.available);
-        assert_eq!(status.behind, 0);
-        assert_eq!(status.target_head.as_deref(), Some(c1.as_str()));
-        assert!(status.prebuilt_pending);
+        let marker = device.join("installer-called");
+        write_stub_installer(&device, &format!("touch '{}'; exit 1", marker.display()));
+        let fetch_head = device.join(".git/FETCH_HEAD");
+        fs::write(&fetch_head, b"unchanged").unwrap();
+        for force in [false, true] {
+            let status = service.get(force).await.unwrap();
+            assert!(matches!(status.state, State::Ok));
+            assert!(status.available);
+            assert!(!status.counts_known);
+            assert_eq!((status.ahead, status.behind), (0, 0));
+            assert_eq!(status.target_head.as_deref(), Some(c3.as_str()));
+            assert!(service
+                .pending_commits(&status, &0.into())
+                .await
+                .unwrap()
+                .is_empty());
+            assert_eq!(run_git(&device, &["rev-parse", "@{u}"]), c1);
+            assert_eq!(fs::read(&fetch_head).unwrap(), b"unchanged");
+            assert!(!marker.exists());
+        }
 
-        // 2. Tip c3 still building, earlier commit c2 prebuilt -> behind=1, target_head=c2.
-        write_stub_installer(&device, &format!("printf '%s\\n' '{c2}'"));
+        // Once a manual fetch has supplied the objects the preview is local.
+        run_git(&device, &["fetch", "origin"]);
         let status = service.get(true).await.unwrap();
-        assert!(matches!(status.state, State::Ok));
-        assert!(status.available);
-        assert_eq!(status.behind, 1);
-        assert_eq!(status.target_head.as_deref(), Some(c2.as_str()));
-        assert!(status.prebuilt_pending);
-        let commits = service.pending_commits(&status, &0.into()).await.unwrap();
-        assert_eq!(commits.len(), 1);
-        assert_eq!(commits[0].subject, "v2");
-
-        // 3. Tip c3 becomes prebuilt -> behind=2, target_head=c3.
-        write_stub_installer(&device, &format!("printf '%s\\n' '{c3}'"));
-        let status = service.get(true).await.unwrap();
-        assert!(matches!(status.state, State::Ok));
+        assert!(status.counts_known);
         assert_eq!(status.behind, 2);
-        assert_eq!(status.target_head.as_deref(), Some(c3.as_str()));
-        assert!(!status.prebuilt_pending);
-
-        // 4. Probe failure -> FetchError with behind=0 (never shows unverified commits).
-        write_stub_installer(&device, "echo 'network timeout' >&2; exit 1");
+        let commits = service.pending_commits(&status, &0.into()).await.unwrap();
+        assert_eq!(commits.len(), 2);
+        assert!(c2.starts_with(&commits[1].hash));
+        assert!(!marker.exists());
+        // A shallow boundary makes even locally present tips incomparable.
+        fs::write(device.join(".git/shallow"), format!("{c3}\n")).unwrap();
+        assert!(!service.get(true).await.unwrap().counts_known);
+        run_git(
+            &device,
+            &["remote", "set-url", "origin", "/missing-local-remote"],
+        );
         let status = service.get(true).await.unwrap();
         assert!(matches!(status.state, State::FetchError));
         assert!(!status.available);
-        assert_eq!(status.behind, 0);
-        assert!(status.error.contains("network timeout"));
+        assert!(status.target_head.is_none());
+        run_git(
+            &device,
+            &["remote", "set-url", "origin", remote.to_str().unwrap()],
+        );
+        assert!(matches!(
+            service.get(true).await.unwrap().state,
+            State::FetchError
+        ));
     }
 }

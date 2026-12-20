@@ -45,6 +45,9 @@ impl Context {
             .chain(args.iter().copied())
             .map(str::to_owned)
             .collect();
+        if args.first() == Some(&"ls-remote") {
+            return self.download(&argv, 15).await;
+        }
         let mut done = self
             .runner
             .sync(Command {
@@ -63,28 +66,11 @@ impl Context {
         Ok(done)
     }
 
-    /// Return the advertised list for shallow checkouts. The origin-only
-    /// reset menu uses short names; the all-remotes menu needs remote/name.
-    pub(super) async fn fetch_refs(
+    /// Branch menus list advertised names only, even in a full clone.
+    pub(super) async fn list_refs(
         &self,
         all: bool,
     ) -> Result<(Completed, Option<String>), Failure> {
-        let shallow = self
-            .query_refs(&["rev-parse", "--is-shallow-repository"])
-            .await?;
-        if shallow.code != 0 {
-            return Ok((shallow, None));
-        }
-        if shallow.output == "false" {
-            let fetch = if all {
-                self.git(&["fetch", "--all", "--prune", "--no-tags"], 180, true)
-                    .await?
-            } else {
-                self.git(&["fetch", "origin", "--prune"], 300, true).await?
-            };
-            return Ok((fetch, None));
-        }
-
         let remotes = if all {
             let names = self.query_refs(&["remote"]).await?;
             if names.code != 0 {
@@ -94,13 +80,7 @@ impl Context {
         } else {
             "origin".into()
         };
-        let upstreams = self.query_refs(UPSTREAMS).await?;
-        if upstreams.code != 0 {
-            return Ok((upstreams, None));
-        }
-        let mut logs = Vec::new();
         let mut listed = Vec::new();
-        let timeout = if all { 180 } else { 300 };
         for remote in remotes.lines() {
             let refs = self
                 .query_refs(&["ls-remote", "--heads", "--", remote])
@@ -108,44 +88,76 @@ impl Context {
             if refs.code != 0 {
                 return Ok((refs, None));
             }
-            let advertised = heads(&refs.output);
-            for name in advertised.keys() {
+            for name in heads(&refs.output).keys() {
                 listed.push(if all {
                     format!("{remote}/{name}")
                 } else {
                     name.to_string()
                 });
             }
-            // Include the upstream of every local branch, including renamed branches.
-            // Never pass an empty refspec list: it would fetch the configured wildcard.
-            let mut specs: Vec<String> = tracked(&upstreams.output, remote)
-                .filter(|name| advertised.contains_key(name))
-                .map(|name| format!("+refs/heads/{name}:refs/remotes/{remote}/{name}"))
-                .collect();
-            specs.sort_unstable();
-            specs.dedup();
-            if !specs.is_empty() {
-                let mut args = vec!["fetch", "--prune", "--no-tags", "--", remote];
-                args.extend(specs.iter().map(String::as_str));
-                let fetched = self.git(&args, timeout, true).await?;
-                if fetched.code != 0 {
-                    return Ok((fetched, None));
-                }
-                if !fetched.output.is_empty() {
-                    logs.push(fetched.output);
-                }
+        }
+        Ok((result(0, String::new()), Some(listed.join("\n"))))
+    }
+
+    /// The explicit sync command still updates the tracked branches.
+    pub(super) async fn sync_refs(&self) -> Result<Completed, Failure> {
+        let shallow = self
+            .query_refs(&["rev-parse", "--is-shallow-repository"])
+            .await?;
+        if shallow.code != 0 {
+            return Ok(shallow);
+        }
+        if shallow.output == "false" {
+            return self
+                .git(
+                    &["fetch", "--no-tags", "--prune", "--", "origin"],
+                    300,
+                    true,
+                )
+                .await;
+        }
+        let remote = "origin";
+        let upstreams = self.query_refs(UPSTREAMS).await?;
+        if upstreams.code != 0 {
+            return Ok(upstreams);
+        }
+        let refs = self
+            .query_refs(&["ls-remote", "--heads", "--", remote])
+            .await?;
+        if refs.code != 0 {
+            return Ok(refs);
+        }
+        let advertised = heads(&refs.output);
+        let mut logs = Vec::new();
+        // Include the upstream of every local branch, including renamed branches.
+        // Never pass an empty refspec list: it would fetch the configured wildcard.
+        let mut specs: Vec<String> = tracked(&upstreams.output, remote)
+            .filter(|name| advertised.contains_key(name))
+            .map(|name| format!("+refs/heads/{name}:refs/remotes/{remote}/{name}"))
+            .collect();
+        specs.sort_unstable();
+        specs.dedup();
+        if !specs.is_empty() {
+            let mut args = vec!["fetch", "--prune", "--no-tags", "--", remote];
+            args.extend(specs.iter().map(String::as_str));
+            let fetched = self.git(&args, 300, true).await?;
+            if fetched.code != 0 {
+                return Ok(fetched);
             }
-            let pruned = self
-                .git(&["remote", "prune", "--", remote], timeout, true)
-                .await?;
-            if pruned.code != 0 {
-                return Ok((pruned, None));
-            }
-            if !pruned.output.is_empty() {
-                logs.push(pruned.output);
+            if !fetched.output.is_empty() {
+                logs.push(fetched.output);
             }
         }
-        Ok((result(0, logs.join("\n")), Some(listed.join("\n"))))
+        let pruned = self
+            .git(&["remote", "prune", "--", remote], 300, true)
+            .await?;
+        if pruned.code != 0 {
+            return Ok(pruned);
+        }
+        if !pruned.output.is_empty() {
+            logs.push(pruned.output);
+        }
+        Ok(result(0, logs.join("\n")))
     }
 
     /// The native installer stages a remote-tracking ref, so refresh it even
@@ -154,21 +166,12 @@ impl Context {
         &self,
         remote: &str,
         name: &str,
-        explicit_remote: bool,
     ) -> Result<Completed, Failure> {
         let shallow = self
             .query_refs(&["rev-parse", "--is-shallow-repository"])
             .await?;
         if shallow.code != 0 {
             return Ok(shallow);
-        }
-        if shallow.output == "false" {
-            return if explicit_remote {
-                self.git(&["fetch", "--prune", "--", remote], 300, true)
-                    .await
-            } else {
-                self.git(&["fetch", "origin", "--prune"], 300, true).await
-            };
         }
         let source = format!("refs/heads/{name}");
         let valid = self.query_refs(&["check-ref-format", &source]).await?;
@@ -201,12 +204,23 @@ impl Context {
         let spec = format!("+{source}:{target}");
         let mut args = vec!["fetch", "--no-tags"];
         // Adding --depth=1 to a known commit cuts its existing ancestry.
-        if !tracked(&upstreams.output, remote).any(|branch| branch == name)
+        if shallow.output == "true"
+            && !tracked(&upstreams.output, remote).any(|branch| branch == name)
             && self.git(&["cat-file", "-e", tip], 15, false).await?.code != 0
         {
             args.push("--depth=1");
         }
         args.extend(["--", remote, &spec]);
-        self.git(&args, 300, true).await
+        let fetched = self.git(&args, 300, true).await?;
+        if fetched.code == 0 {
+            let updated = self.query_refs(&["rev-parse", "--verify", &target]).await?;
+            if updated.code != 0 || updated.output.trim() != tip {
+                return Ok(result(
+                    1,
+                    format!("Remote branch {remote}/{name} changed during fetch"),
+                ));
+            }
+        }
+        Ok(fetched)
     }
 }

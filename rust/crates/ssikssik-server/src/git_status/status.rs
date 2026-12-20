@@ -6,6 +6,7 @@ use serde::Serialize;
 pub enum State {
     Error,
     Busy,
+    Onroad,
     NoUpstream,
     Ok,
     FetchError,
@@ -31,8 +32,9 @@ pub struct Status {
     pub remote_branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fetch_error: Option<String>,
-    #[serde(skip)]
-    pub prebuilt_pending: bool,
+    pub counts_known: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<i64>,
 }
 
 impl Status {
@@ -51,7 +53,8 @@ impl Status {
             remote: None,
             remote_branch: None,
             fetch_error: None,
-            prebuilt_pending: false,
+            counts_known: false,
+            retry_at: None,
         })
     }
 }

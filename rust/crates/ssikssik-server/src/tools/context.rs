@@ -7,6 +7,17 @@ use super::{
 use crate::{json_fields::set, Error, Value};
 use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt, sync::Arc, time::Duration};
 
+/// Local reads must not bring in missing objects from a promisor remote.
+/// Git versions predating GIT_NO_LAZY_FETCH also honor GIT_ALLOW_PROTOCOL.
+pub(super) fn local_command(args: &[String]) -> Vec<String> {
+    let mut command = Vec::new();
+    if args.first().is_some_and(|arg| arg == "git") {
+        command.extend(["env", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1"].map(str::to_owned));
+    }
+    command.extend_from_slice(args);
+    command
+}
+
 pub struct Reply {
     pub status: u16,
     pub value: Value,
@@ -32,7 +43,7 @@ impl Context {
     pub fn streaming(&self) -> bool {
         self.id.is_some()
     }
-    pub async fn lock(&mut self) -> Result<(), Reply> {
+    pub async fn lock(&mut self, prepare: bool) -> Result<(), Reply> {
         let path = &self.config.paths.lock;
         let file = OpenOptions::new()
             .create(true)
@@ -54,6 +65,9 @@ impl Context {
         )?;
         let file = Arc::new(file);
         self.runner.lock = Some(Arc::clone(&file));
+        if !prepare {
+            return Ok(());
+        }
         let recovery = crate::repo_update::Recovery::new(crate::git_status::Repository {
             directory: self.config.paths.repository.clone(),
             lock: path.clone(),
@@ -135,8 +149,9 @@ impl Context {
         }
     }
     pub async fn bounded(&self, args: &[String], timeout: u64) -> Result<Completed, Failure> {
+        let argv = local_command(args);
         let command = runner::Command {
-            argv: args,
+            argv: &argv,
             cwd: Some(&self.config.paths.repository),
             timeout: Some(Duration::from_secs(timeout)),
         };
@@ -152,15 +167,18 @@ impl Context {
         timeout: u64,
         stream: bool,
     ) -> Result<Completed, Failure> {
-        self.command(
-            &std::iter::once("git")
-                .chain(args.iter().copied())
-                .map(str::to_owned)
-                .collect::<Vec<_>>(),
-            timeout,
-            stream,
-        )
-        .await
+        let argv = std::iter::once("git")
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if args.first() == Some(&"fetch") || args.starts_with(&["remote", "prune"]) {
+            let result = self.download(&argv, timeout).await?;
+            if stream {
+                self.append(&result.output)?;
+            }
+            return Ok(result);
+        }
+        self.command(&local_command(&argv), timeout, stream).await
     }
     pub fn result(
         &self,

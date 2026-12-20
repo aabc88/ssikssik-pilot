@@ -92,28 +92,43 @@ pub fn read_git_status(
     let Some((remote, remote_branch)) = tracking_branch(repo, branch, commands) else {
         return status(branch, State::Missing, "원격 설정 없음");
     };
-    match commands
-        .run(
-            repo,
-            &[
-                "ls-remote",
-                "--exit-code",
-                "--heads",
-                &remote,
-                &remote_branch,
-            ],
-            timeout,
-        )
-        .code
-    {
+    let reference = format!("refs/heads/{remote_branch}");
+    let remote_head = commands.run(
+        repo,
+        &[
+            "ls-remote",
+            "--exit-code",
+            "--heads",
+            "--",
+            &remote,
+            &reference,
+        ],
+        timeout,
+    );
+    match remote_head.code {
         0 => (),
         2 => return status(branch, State::Missing, "원격에서 삭제됨"),
         _ => return status(branch, State::Unknown, "원격 확인 실패"),
     }
-    match behind_count(repo, &remote, &remote_branch, commands, timeout) {
-        Some(count) if count > 0 => status(branch, State::Pull, format!("git pull 가능 +{count}")),
-        Some(_) => status(branch, State::Ok, ""),
-        None => status(branch, State::Unknown, "pull 확인 실패"),
+    let target = remote_head.stdout.lines().find_map(|line| {
+        let (id, name) = line.split_once('\t')?;
+        (name == reference && !id.is_empty()).then_some(id)
+    });
+    let Some(target) = target else {
+        return status(branch, State::Unknown, "원격 확인 실패");
+    };
+    // Reading a missing object in a partial clone can download it. Compare only IDs.
+    let local = commands.run(
+        repo,
+        &["rev-parse", "--verify", "HEAD"],
+        Duration::from_secs(1),
+    );
+    if local.code != 0 || trim(&local.stdout).is_empty() {
+        status(branch, State::Unknown, "현재 버전 확인 실패")
+    } else if target != trim(&local.stdout) {
+        status(branch, State::Pull, "원격 버전 다름")
+    } else {
+        status(branch, State::Ok, "")
     }
 }
 
@@ -167,51 +182,13 @@ fn tracking_branch(
     ))
 }
 
-fn behind_count(
-    repo: &Path,
-    remote: &str,
-    branch: &str,
-    commands: &mut impl GitCommands,
-    timeout: Duration,
-) -> Option<i64> {
-    let tracking = format!("refs/remotes/{remote}/{branch}");
-    if commands
-        .run(
-            repo,
-            &[
-                "fetch",
-                "--quiet",
-                "--prune",
-                remote,
-                &format!("+refs/heads/{branch}:{tracking}"),
-            ],
-            timeout,
-        )
-        .code
-        != 0
-    {
-        return None;
-    }
-    let result = commands.run(
-        repo,
-        &["rev-list", "--count", &format!("HEAD..{tracking}")],
-        Duration::from_secs(1),
-    );
-    if result.code != 0 {
-        return None;
-    }
-    trim(&result.stdout)
-        .parse::<i64>()
-        .ok()
-        .map(|count| count.max(0))
-}
-
 pub struct GitBranchStatusProvider {
     repo: Option<PathBuf>,
     interval: f64,
     timeout: Duration,
     remote_enabled: bool,
     next: f64,
+    retry: f64,
     status: Arc<Mutex<GitBranchStatus>>,
     closed: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -239,6 +216,7 @@ impl GitBranchStatusProvider {
             timeout: Duration::from_secs_f64(timeout.max(0.5)),
             remote_enabled,
             next: 0.0,
+            retry: interval.max(5.0),
             status: Arc::new(Mutex::new(status(branch, State::Unknown, detail))),
             closed: Arc::new(AtomicBool::new(false)),
             worker: None,
@@ -250,6 +228,17 @@ impl GitBranchStatusProvider {
     pub fn status(&mut self, now: f64) -> io::Result<GitBranchStatus> {
         if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
             self.join()?;
+            let state = self
+                .status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .state;
+            self.retry = if matches!(state, State::Unknown | State::Missing) {
+                (self.retry * 2.0).min(1800.0).max(self.interval)
+            } else {
+                self.interval
+            };
+            self.next = now + self.retry;
         }
         if self.remote_enabled
             && !self.closed.load(Ordering::Acquire)
@@ -306,5 +295,50 @@ impl GitBranchStatusProvider {
 impl Drop for GitBranchStatusProvider {
     fn drop(&mut self) {
         let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct OnlyMetadata(&'static str);
+
+    impl GitCommands for OnlyMetadata {
+        fn run(&mut self, _: &Path, args: &[&str], _: Duration) -> GitOutput {
+            let stdout = match args {
+                ["branch", "--show-current"] => "main",
+                ["remote"] => "origin",
+                ["for-each-ref", ..] => "origin/main",
+                ["ls-remote", "--exit-code", "--heads", "--", "origin", "refs/heads/main"] => {
+                    self.0
+                }
+                ["rev-parse", "--verify", "HEAD"] => "old",
+                _ => panic!("unexpected command {args:?}"),
+            };
+            GitOutput {
+                code: 0,
+                stdout: stdout.into(),
+            }
+        }
+    }
+
+    #[test]
+    fn cluster_compares_exact_branch_ids_without_fetching_objects() {
+        for (reply, state) in [
+            (
+                "old\trefs/heads/release/main\nnew\trefs/heads/main",
+                State::Pull,
+            ),
+            ("old\trefs/heads/main", State::Ok),
+            ("old\trefs/heads/release/main", State::Unknown),
+        ] {
+            let result = read_git_status(
+                Some(Path::new(".")),
+                &mut OnlyMetadata(reply),
+                Duration::from_secs(1),
+            );
+            assert_eq!(result.state, state);
+        }
     }
 }

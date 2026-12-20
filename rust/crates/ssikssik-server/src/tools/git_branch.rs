@@ -6,28 +6,24 @@ use super::{
 use crate::{json_fields::set, Value};
 
 pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
-    context.progress("fetch --all --prune --no-tags", 1, 2)?;
-    // The list reads branches only. Fetching the upstream carrot remote's new
-    // tags took 208 s on a device (2026-11-27), past the 180 s limit, and the
-    // whole list failed: tags are skipped, and a slow or failed fetch still
-    // lists the refs already fetched.
-    let (fetch, advertised) = match context.fetch_refs(true).await {
+    context.progress("ls-remote --heads", 1, 2)?;
+    let (fetch, advertised) = match context.list_refs(true).await {
         Ok((fetch, heads)) if fetch.code == 0 => (fetch, heads),
         Ok((fetch, _)) => {
             if context.streaming() {
-                context.append("\n(fetch failed: listing the branches already fetched)\n")?;
+                context.append("\n(lookup failed: listing cached branches)\n")?;
             }
             (fetch, None)
         }
         Err(Failure::Timeout) => {
             if context.streaming() {
-                context.append("\n(fetch timed out: listing the branches already fetched)\n")?;
+                context.append("\n(lookup timed out: listing cached branches)\n")?;
             }
             (
                 Completed {
                     streams: None,
                     code: 124,
-                    output: "fetch timed out".into(),
+                    output: "lookup timed out".into(),
                 },
                 None,
             )

@@ -185,19 +185,13 @@ impl<'a> Updater<'a> {
     pub fn check_for_update(&mut self) -> Result<(), Error> {
         report::info(self.context.logger, "checking for updates")?;
         let merged = self.context.paths.merged();
-        match self.context.commands.run(
-            &args(&["git", "ls-remote", "origin", "HEAD"]),
-            Some(&merged),
-        ) {
-            Ok(_) => self.has_internet = true,
-            Err(Error::Command { .. }) => self.has_internet = false,
-            Err(error) => return Err(error),
-        }
+        self.has_internet = false;
         self.setup_git_options(&merged)?;
-        let output = self
-            .context
-            .commands
-            .run(&args(&["git", "ls-remote", "--heads"]), Some(&merged))?;
+        let output = self.context.commands.run(
+            &args(&["git", "ls-remote", "--heads", "origin"]),
+            Some(&merged),
+        )?;
+        self.has_internet = true;
         self.branches.clear();
         self.default_none = true;
         for line in output.split('\n') {
@@ -685,7 +679,7 @@ mod tests {
                 if argv.iter().any(|a| a == "--check-prebuilt") {
                     return Ok(check_output.clone());
                 }
-                if argv == ["git", "ls-remote", "--heads"] {
+                if argv == ["git", "ls-remote", "--heads", "origin"] {
                     return Ok(format!("{c2_clone}\trefs/heads/ssikssik-rust\n"));
                 }
                 if argv == ["git", "rev-parse", "--abbrev-ref", "HEAD"] {

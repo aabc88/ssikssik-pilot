@@ -28,6 +28,7 @@ pub(super) async fn run(context: &Context, body: &Value) -> Result<Reply, Failur
     if let Some(value) = policy::shell(&argv) {
         return Ok(Reply { status: 403, value });
     }
+    let argv = super::context::local_command(&argv);
     context.progress(&command, 1, 1)?;
     context.append(&format!("$ {command}"))?;
     let result = if context.streaming() {

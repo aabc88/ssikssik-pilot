@@ -88,23 +88,17 @@ impl Update {
         self.set("failed", &error[start..]);
     }
     pub fn run_update(&self, backend: &mut impl Backend, automatic: bool) {
+        // A worker from a previous release may still pass --automatic.
+        if automatic {
+            self.set(
+                "waiting",
+                "Use the recovery screen or web interface to request an update.",
+            );
+            return;
+        }
         backend.disable_prompt();
         let result = backend.with_lock(|backend| {
-            let (target, changed) = backend.pull()?;
-            let retry = self
-                .0
-                .lock()
-                .expect("recovery state lock")
-                .pending_reboot
-                .as_ref()
-                == Some(&target);
-            if automatic && !changed && !retry {
-                self.set(
-                    "waiting",
-                    "No new commit. Waiting for a fix or network connection.",
-                );
-                return Ok(());
-            }
+            let (target, _) = backend.pull()?;
             self.0.lock().expect("recovery state lock").pending_reboot = Some(target.clone());
             self.set("rebooting", target.chars().take(10).collect::<String>());
             backend.reboot()
@@ -125,5 +119,48 @@ impl Update {
         if let Err(error) = result {
             self.failed(error);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct MockBackend {
+        pulled: bool,
+        rebooted: bool,
+    }
+
+    impl Backend for MockBackend {
+        fn disable_prompt(&mut self) {}
+        fn with_lock<T>(
+            &mut self,
+            run: impl FnOnce(&mut Self) -> Result<T, String>,
+        ) -> Result<T, String> {
+            run(self)
+        }
+        fn pull(&mut self) -> Result<(String, bool), String> {
+            self.pulled = true;
+            Ok(("a".repeat(40), true))
+        }
+        fn request_rebuild(&mut self) -> Result<(), String> {
+            unreachable!()
+        }
+        fn reboot(&mut self) -> Result<(), String> {
+            self.rebooted = true;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn old_automatic_request_is_inert_but_manual_update_still_works() {
+        let update = Update::default();
+        let mut backend = MockBackend {
+            pulled: false,
+            rebooted: false,
+        };
+        update.run_update(&mut backend, true);
+        assert!(!backend.pulled && !backend.rebooted);
+        update.run_update(&mut backend, false);
+        assert!(backend.pulled && backend.rebooted);
     }
 }

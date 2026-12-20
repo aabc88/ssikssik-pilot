@@ -14,12 +14,14 @@ impl Context {
     ) -> Result<Completed, Failure> {
         let config = Arc::clone(&self.config);
         let lock = self.runner.lock.clone();
+        let runner = self.runner.clone();
         let output = tokio::task::spawn_blocking(move || {
             crate::git_config::repair_git_config(
                 &crate::git_config::Repository {
                     directory: &config.paths.repository,
                     launcher: &config.paths.launcher,
                     lock: lock.as_ref().map(|file| file.as_fd()),
+                    manual: config.params.as_ref().map(|params| (&runner, params)),
                 },
                 remote.as_deref(),
                 upstream,
@@ -40,11 +42,13 @@ impl Context {
     pub async fn prepare_pull(&self) -> Result<(Completed, String), Failure> {
         let config = Arc::clone(&self.config);
         let lock = self.runner.lock.clone();
+        let runner = self.runner.clone();
         let (code, output, target) = tokio::task::spawn_blocking(move || {
             crate::git_config::prepare_git_pull(&crate::git_config::Repository {
                 directory: &config.paths.repository,
                 launcher: &config.paths.launcher,
                 lock: lock.as_ref().map(|file| file.as_fd()),
+                manual: config.params.as_ref().map(|params| (&runner, params)),
             })
         })
         .await
@@ -100,7 +104,7 @@ impl Context {
             "--target".into(),
             target.into(),
         ];
-        let output = self.bounded(&args, 30).await?;
+        let output = self.download(&args, 30).await?;
         Ok(crate::git_status::parse_prebuilt_resolution(
             output.code,
             &output.output,
@@ -134,7 +138,7 @@ impl Context {
         if ff_only {
             args.push("--ff-only".into());
         }
-        let output = self.bounded(&args, 900).await?;
+        let output = self.download(&args, 900).await?;
         self.append(&output.output)?;
         Ok(output)
     }

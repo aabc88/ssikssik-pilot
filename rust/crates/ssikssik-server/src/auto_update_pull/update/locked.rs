@@ -128,6 +128,7 @@ impl Update {
                 directory: &directory,
                 launcher: &launcher,
                 lock: Some(lock.as_fd()),
+                manual: None,
             })
         });
         tokio::select! {

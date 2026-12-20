@@ -169,6 +169,9 @@ mod tests {
         let state = temp.join("state");
         fs::create_dir_all(&state).unwrap();
         let history = state.join("tool_jobs.json");
+        let params = openpilot_params::Params::open(&temp.join("params"), "d").unwrap();
+        params.put_bool("IsOffroad", true).unwrap();
+        params.put_bool("IsOnroad", false).unwrap();
         let config = Arc::new(Config {
             paths: Paths {
                 repository: repo.to_path_buf(),
@@ -181,7 +184,7 @@ mod tests {
                 backup: temp.join("backup"),
                 history: history.clone(),
             },
-            params: None,
+            params: Some(params),
             git_status: None,
             auto_update: None,
         });
@@ -200,6 +203,38 @@ mod tests {
                 },
             },
         )
+    }
+
+    #[tokio::test]
+    async fn ignition_change_cancels_the_transfer_and_its_helpers() {
+        use std::time::Duration;
+        use tokio::time::{sleep, timeout};
+
+        let temp = tempfile::tempdir().unwrap();
+        let (_stop_tx, mut ctx) = make_context(temp.path(), temp.path(), &launcher_path());
+        let params = ctx.config.params.as_ref().unwrap().clone();
+        let argv = ["sh", "-c", "(sleep 1; touch leaked) & touch started; wait"].map(str::to_owned);
+        let ignition = async {
+            while !temp.path().join("started").exists() {
+                sleep(Duration::from_millis(10)).await;
+            }
+            params.put_bool("IsOnroad", true).unwrap();
+        };
+        let (result, _) = tokio::join!(
+            ctx.download(&argv, 5),
+            timeout(Duration::from_secs(4), ignition)
+        );
+        assert!(temp.path().join("started").exists());
+        assert_eq!(
+            result.unwrap().output,
+            super::super::download::OFFROAD_REQUIRED
+        );
+        sleep(Duration::from_millis(1100)).await;
+        assert!(!temp.path().join("leaked").exists());
+        let body = Value::object([("action", Value::text("git_pull"))]);
+        let reply = super::super::dispatch::run(&mut ctx, &body).await.unwrap();
+        assert_eq!(reply.status, 409);
+        assert!(!ctx.config.paths.lock.exists());
     }
 
     #[tokio::test]
@@ -232,10 +267,13 @@ mod tests {
         git(&["branch", "alias"]);
         let (_tx, ctx) = make_context(temp.path(), &device, &launcher_path());
 
-        let (fetch, refs) = ctx.fetch_refs(true).await.unwrap();
+        let (fetch, refs) = ctx.list_refs(true).await.unwrap();
         assert_eq!(fetch.code, 0, "{}", fetch.output);
         let listed = refs.unwrap();
         assert!(listed.lines().any(|name| name == "origin/feature/one"));
+        assert_ne!(local(&["rev-parse", "origin/main"]), latest);
+        assert!(!local(&["for-each-ref", "refs/remotes/origin/stale"]).is_empty());
+        assert_eq!(ctx.sync_refs().await.unwrap().code, 0);
         assert_eq!(local(&["rev-parse", "origin/main"]), latest);
         assert!(local(&["for-each-ref", "refs/remotes/origin/stale"]).is_empty());
         assert_ne!(
@@ -245,22 +283,13 @@ mod tests {
                 .code,
             0
         );
-        let (fetch, names) = ctx.fetch_refs(false).await.unwrap();
+        let (fetch, names) = ctx.list_refs(false).await.unwrap();
         assert_eq!(fetch.code, 0, "{}", fetch.output);
         assert!(names.unwrap().lines().any(|name| name == "feature/one"));
         // A new name for an already-present tip must not make that tip shallow.
-        assert_eq!(
-            ctx.fetch_branch("origin", "alias", true)
-                .await
-                .unwrap()
-                .code,
-            0
-        );
+        assert_eq!(ctx.fetch_branch("origin", "alias").await.unwrap().code, 0);
         assert_eq!(local(&["rev-list", "--count", "origin/alias"]), "2");
-        let selected = ctx
-            .fetch_branch("origin", "feature/one", true)
-            .await
-            .unwrap();
+        let selected = ctx.fetch_branch("origin", "feature/one").await.unwrap();
         assert_eq!(selected.code, 0, "{}", selected.output);
         assert_eq!(local(&["rev-list", "--count", "origin/feature/one"]), "1");
         assert_eq!(local(&["rev-parse", "origin/feature/one"]), feature);
@@ -268,7 +297,7 @@ mod tests {
         local(&["branch", "--track", "mine", "origin/feature/one"]);
         git(&["checkout", "feature/one"]);
         let updated = commit("updated");
-        assert_eq!(ctx.fetch_refs(false).await.unwrap().0.code, 0);
+        assert_eq!(ctx.sync_refs().await.unwrap().code, 0);
         assert_eq!(local(&["rev-parse", "origin/feature/one"]), updated);
         assert_eq!(
             local(&["merge-base", "mine", "origin/feature/one"]),
@@ -276,7 +305,7 @@ mod tests {
         );
         let reset_tip = commit("reset target");
         assert_eq!(
-            ctx.fetch_branch("origin", "feature/one", false)
+            ctx.fetch_branch("origin", "feature/one")
                 .await
                 .unwrap()
                 .code,
@@ -286,23 +315,23 @@ mod tests {
         // Never hand an obsolete branch to the runtime installer.
         git(&["branch", "-m", "feature/renamed"]);
         assert_ne!(
-            ctx.fetch_branch("origin", "feature/one", false)
+            ctx.fetch_branch("origin", "feature/one")
                 .await
                 .unwrap()
                 .code,
             0
         );
-        assert_ne!(ctx.fetch_branch("origin", "*", true).await.unwrap().code, 0);
+        assert_ne!(ctx.fetch_branch("origin", "*").await.unwrap().code, 0);
 
-        // Existing full clones still fetch every branch and list local refs.
+        // A full clone must not fetch any branch either.
         run_git(temp.path(), &["clone", &url, "full"]);
         let full = temp.path().join("full");
         let (_full_tx, full_ctx) = make_context(temp.path(), &full, &launcher_path());
         git(&["branch", "added"]);
-        let (fetch, refs) = full_ctx.fetch_refs(true).await.unwrap();
+        let (fetch, refs) = full_ctx.list_refs(true).await.unwrap();
         assert_eq!(fetch.code, 0, "{}", fetch.output);
-        assert!(refs.is_none());
-        assert_eq!(run_git(&full, &["rev-parse", "origin/added"]), reset_tip);
+        assert!(refs.unwrap().lines().any(|name| name == "origin/added"));
+        assert!(run_git(&full, &["for-each-ref", "refs/remotes/origin/added"]).is_empty());
     }
 
     #[tokio::test]
@@ -325,7 +354,7 @@ mod tests {
         run_git(&work, &["config", "user.email", "test@example.com"]);
         run_git(&work, &["config", "commit.gpgsign", "false"]);
         fs::write(work.join("file.txt"), "v1\n").unwrap();
-        run_git(&work, &["add", "-A"]);
+        run_git(&work, &["add", "file.txt"]);
         run_git(&work, &["commit", "-m", "v1"]);
         run_git(&work, &["push", "-u", "origin", "ssikssik-rust"]);
         let c1 = run_git(&work, &["rev-parse", "HEAD"]);
@@ -342,12 +371,12 @@ mod tests {
         );
 
         fs::write(work.join("file.txt"), "v2\n").unwrap();
-        run_git(&work, &["add", "-A"]);
+        run_git(&work, &["add", "file.txt"]);
         run_git(&work, &["commit", "-m", "v2"]);
         let c2 = run_git(&work, &["rev-parse", "HEAD"]);
 
         fs::write(work.join("file.txt"), "v3\n").unwrap();
-        run_git(&work, &["add", "-A"]);
+        run_git(&work, &["add", "file.txt"]);
         run_git(&work, &["commit", "-m", "v3"]);
         run_git(&work, &["push", "origin", "ssikssik-rust"]);
 

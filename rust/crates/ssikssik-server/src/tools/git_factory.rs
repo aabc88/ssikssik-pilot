@@ -5,14 +5,8 @@ use super::{
 use crate::Value;
 
 pub(super) async fn fetch(context: &Context) -> Result<Reply, Failure> {
-    context.progress("fetch branches from origin", 1, 2)?;
-    let configured = context
-        .git(&["remote", "set-branches", "origin", "*"], 15, false)
-        .await?;
-    if configured.code != 0 {
-        return context.result(configured, None);
-    }
-    let (fetched, advertised) = context.fetch_refs(false).await?;
+    context.progress("list origin branches", 1, 2)?;
+    let (fetched, advertised) = context.list_refs(false).await?;
     if fetched.code != 0 {
         return context.result(fetched, None);
     }

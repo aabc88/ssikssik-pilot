@@ -3,6 +3,4 @@
 pub mod logs;
 pub mod state;
 
-pub mod schedule;
-
 pub mod touch_log;

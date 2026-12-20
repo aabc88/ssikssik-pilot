@@ -63,6 +63,7 @@ fn payload(status: Status, commits: Option<Vec<Commit>>, store: &Store) -> Value
     let state = match status.state {
         State::Error => "error",
         State::Busy => "busy",
+        State::Onroad => "onroad",
         State::NoUpstream => "no_upstream",
         State::Ok => "ok",
         State::FetchError => "fetch_error",
@@ -71,6 +72,7 @@ fn payload(status: Status, commits: Option<Vec<Commit>>, store: &Store) -> Value
         ("ok", Value::Bool(true)),
         ("available", Value::Bool(status.available)),
         ("state", Value::text(state)),
+        ("counts_known", Value::Bool(status.counts_known)),
         ("behind", Value::integer(status.behind)),
         ("ahead", Value::integer(status.ahead)),
         ("branch", Value::text(&status.branch)),
@@ -90,6 +92,9 @@ fn payload(status: Status, commits: Option<Vec<Commit>>, store: &Store) -> Value
     }
     fields.push(("checked_at", Value::integer(status.checked_at)));
     fields.push(("error", Value::text(&status.error)));
+    if let Some(retry_at) = status.retry_at {
+        fields.push(("retry_at", Value::integer(retry_at)));
+    }
     if let Some(error) = status.fetch_error {
         fields.push(("fetch_error", Value::text(&error)));
     }

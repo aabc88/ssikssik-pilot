@@ -47,7 +47,7 @@ impl View {
         let mut chars = BTreeSet::from_iter(32..127);
         let labels = layout::labels(native_repair);
         for text in labels.iter().flat_map(|(_, ko, en)| [*ko, *en]).chain([
-            layout::automatic_label(native_repair),
+            layout::recovery_hint(native_repair),
             layout::BUTTON_KO,
             layout::repair_label(native_repair),
             layout::ERROR_KO,
@@ -67,11 +67,8 @@ impl View {
         } else {
             root.join("openpilot/selfdrive/assets/fonts/Pretendard-Medium.ttf")
         };
-        let font = renderer.raw_font(
-            &font_path,
-            (28.0 * scale).round_ties_even() as i32,
-            &points,
-        )?;
+        let font =
+            renderer.raw_font(&font_path, (28.0 * scale).round_ties_even() as i32, &points)?;
         let pages = layout::pages(
             error,
             scale,

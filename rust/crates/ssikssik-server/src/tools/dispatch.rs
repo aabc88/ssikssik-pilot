@@ -6,15 +6,36 @@ use super::{
 use crate::Value;
 
 pub(super) async fn run(context: &mut Context, body: &Value) -> Result<Reply, Failure> {
-    if policy::needs_repo_lock(body.get("action"), body)? {
-        if let Err(reply) = context.lock().await {
-            return Ok(reply);
-        }
-    }
     let action = match Action::parse(body.get("action")) {
         Ok(action) => action,
         Err(value) => return Ok(Reply { status: 400, value }),
     };
+    if matches!(
+        action,
+        Action::Pull
+            | Action::Branches
+            | Action::FactoryFetch
+            | Action::RemoteAdd
+            | Action::RemoteSet
+            | Action::Checkout
+            | Action::FactoryCheckout
+            | Action::Reset
+            | Action::Sync
+            | Action::Rebuild
+    ) && !context
+        .config
+        .params
+        .as_ref()
+        .is_some_and(crate::git_status::offroad)
+    {
+        return Ok(Reply::error(409, super::download::OFFROAD_REQUIRED));
+    }
+    if policy::needs_repo_lock(body.get("action"), body)? {
+        let prepare = !matches!(action, Action::Branches | Action::FactoryFetch);
+        if let Err(reply) = context.lock(prepare).await {
+            return Ok(reply);
+        }
+    }
     match action {
         Action::Branches => super::git_branch::list(context).await,
         Action::Checkout => super::git_checkout::checkout(context, body).await,

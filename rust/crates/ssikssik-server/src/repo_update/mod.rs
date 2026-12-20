@@ -13,6 +13,10 @@ use std::{
 };
 use tokio::sync::watch;
 
+pub(crate) fn git_running() -> bool {
+    processes::git_running(std::path::Path::new("/proc")).unwrap_or(true)
+}
+
 pub struct Inspection {
     pub proc_root: PathBuf,
     pub now: Arc<dyn Fn() -> f64 + Send + Sync>,

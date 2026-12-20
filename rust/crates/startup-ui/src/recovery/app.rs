@@ -10,7 +10,6 @@ use openpilot_ssikssik_recovery::{
 };
 use openpilot_startup_recovery::{
     logs,
-    schedule::Schedule,
     touch_log::{TouchLog, Value},
 };
 use std::{
@@ -194,7 +193,6 @@ pub struct App {
     pub worker: Worker,
     touch: Touch,
     log: TouchLog,
-    schedule: Schedule,
     comma: bool,
 }
 impl App {
@@ -251,23 +249,17 @@ impl App {
                 ("raw_touch", Value::Bool(touch.raw())),
             ],
         );
-        let schedule = Schedule::new(monotonic());
         wake_display(&options.paths.system);
         Ok(Self {
             view,
             worker,
             touch,
             log,
-            schedule,
             comma: backend == "comma",
         })
     }
     pub fn frame(&mut self, address: &str) -> Result<(), Error> {
         self.worker.poll()?;
-        self.schedule
-            .poll_with(self.worker.progress().state.busy(), monotonic, || {
-                self.worker.start(true, false).map(|_| ())
-            })?;
         let state = &self.worker.progress().state;
         let frame = self.view.frame(&state.status, &state.detail, address)?;
         self.view.renderer.raw_begin()?;
@@ -367,20 +359,9 @@ pub fn run() -> Result<(), Error> {
     for signal in [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM] {
         signal_hook::flag::register(signal, stopped.clone())?;
     }
+    // Older launchers can still invoke --headless after the display exits.
     if options.headless {
-        let mut config = Config::original()?;
-        config.repository = options.paths.repository.clone();
-        config.launcher = options
-            .paths
-            .repository
-            .join("rust/bin/openpilot-process-child");
-        let mut worker = Worker::new(config);
-        worker.start(true, false)?;
-        while worker.running() && !stopped.load(Ordering::Relaxed) {
-            worker.poll()?;
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        worker.stop()?;
+        eprintln!("Manual recovery is available on port 6999.");
         return Ok(());
     }
     let mut app = App::new(&options)?;

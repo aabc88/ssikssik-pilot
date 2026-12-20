@@ -76,6 +76,7 @@ fn run() -> Result<(), Error> {
     let wake = Arc::new(Wake::default());
     let _signals = Signals::install(Arc::clone(&wake), factory)?;
     let mut commands = NativeCommands {
+        params: Params::open(&paths.system_root)?,
         launcher,
         wake: Arc::clone(&wake),
     };

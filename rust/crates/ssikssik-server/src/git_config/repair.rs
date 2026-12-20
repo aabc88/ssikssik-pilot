@@ -1,5 +1,5 @@
 use super::{
-    commands::{git, Deadline, Options},
+    commands::{git, Options},
     text,
     upstream::{self, Selection},
     Failure, Repository,
@@ -61,14 +61,22 @@ pub(super) fn run(
         ));
     }
     messages.push(format!("Checking Git configuration for {selected}."));
-    let advertised = git(
-        repository,
-        &["ls-remote", "--heads", selected],
-        Options {
-            deadline: Deadline::Float(30),
-            ..Options::default()
-        },
-    )?;
+    let (runner, params) = repository.manual.ok_or_else(|| {
+        Failure::Caught("A manual update request in offroad mode is required.".into())
+    })?;
+    // Configuration repair runs in spawn_blocking. Supervise both remote
+    // commands so timeout or ignition also stops Git's transport helpers.
+    let transfer = |args: &[&str], timeout| {
+        let argv = args.iter().copied().map(str::to_owned).collect::<Vec<_>>();
+        let done = tokio::runtime::Handle::current()
+            .block_on(crate::tools::download::run(runner, params, &argv, timeout))
+            .map_err(|error| Failure::Caught(error.to_string()))?;
+        if done.code != 0 {
+            return Err(Failure::Caught(done.output));
+        }
+        Ok(done.output)
+    };
+    let advertised = transfer(&["git", "ls-remote", "--heads", "--", selected], 15)?;
     let mut heads = HashMap::new();
     for line in text::lines(&advertised) {
         let parts: Vec<_> = line
@@ -148,28 +156,35 @@ pub(super) fn run(
         )?;
         messages.push(format!("Enabled remote branch tracking for {selected}."));
     }
-    let mut fetch = vec!["fetch", "--prune", "--no-recurse-submodules", selected];
+    if !options.upstream {
+        messages.push("Git configuration verified.".into());
+        return Ok(None);
+    }
+    if prepared.target.is_empty() {
+        return Err(Failure::Caught(
+            "Select a branch before downloading updates.".into(),
+        ));
+    }
     let reference = format!(
         "+refs/heads/{}:refs/remotes/{selected}/{}",
         prepared.target, prepared.target
     );
-    if !prepared.target.is_empty() {
-        fetch.push(&reference);
-    }
-    let output = git(
-        repository,
-        &fetch,
-        Options {
-            deadline: Deadline::Float(180),
-            ..Options::default()
-        },
+    let output = transfer(
+        &[
+            "git",
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--",
+            selected,
+            &reference,
+        ],
+        180,
     )?;
     if !output.is_empty() {
         messages.push(output);
     }
-    if !prepared.target.is_empty() {
-        messages.push(upstream::finish(repository, &selection, &prepared)?);
-    }
+    messages.push(upstream::finish(repository, &selection, &prepared)?);
     messages.push("Git configuration verified.".into());
     Ok(None)
 }

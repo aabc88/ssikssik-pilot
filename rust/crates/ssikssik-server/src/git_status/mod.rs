@@ -10,21 +10,23 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{watch, Mutex as AsyncMutex};
 
 pub const CACHE_TTL: f64 = 600.0;
-pub const PREBUILT_PENDING_CACHE_TTL: f64 = 60.0;
+const MAX_BACKOFF: Duration = Duration::from_secs(1800);
 pub const POLL_INTERVAL: Duration = Duration::from_secs(60);
 pub const INITIAL_DELAY: Duration = Duration::from_secs(8);
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(8);
-pub const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
+pub const STATUS_TIMEOUT: Duration = Duration::from_secs(15);
 pub const PREBUILT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) fn is_prebuilt_runtime_repo(directory: &std::path::Path) -> bool {
     directory.join("rust/runtime-manifest.json").is_file()
-        && directory.join("rust/bin/openpilot-runtime-install").is_file()
+        && directory
+            .join("rust/bin/openpilot-runtime-install")
+            .is_file()
 }
 
 pub(crate) fn parse_prebuilt_resolution(code: i32, output: &str) -> Result<Option<String>, String> {
@@ -73,10 +75,58 @@ pub struct Repository {
     pub launcher: PathBuf,
 }
 
+#[derive(Default)]
+struct Cache {
+    status: Option<Status>,
+    failures: u32,
+    retry: Option<Instant>,
+}
+
+impl Cache {
+    fn remember(&mut self, mut status: Status, now: Instant) -> Status {
+        if matches!(status.state, State::Onroad) {
+            return status;
+        }
+        if matches!(status.state, State::Error | State::FetchError) {
+            self.failures = (self.failures + 1).min(5);
+            let delay = (POLL_INTERVAL * (1_u32 << self.failures)).min(MAX_BACKOFF);
+            self.retry = Some(now + delay);
+            status.retry_at = Some(
+                status
+                    .checked_at
+                    .saturating_add(delay.as_secs().try_into().unwrap_or(i64::MAX)),
+            );
+        } else {
+            self.failures = 0;
+            self.retry = None;
+        }
+        self.status = Some(status.clone());
+        status
+    }
+
+    fn fresh(&self, wall: f64, now: Instant, force: bool) -> Option<Status> {
+        let status = self.status.as_ref()?;
+        if let Some(retry) = self.retry {
+            return (now < retry).then(|| status.clone());
+        }
+        let age = wall - num_traits::ToPrimitive::to_f64(&status.checked_at)?;
+        (!force && (0.0..CACHE_TTL).contains(&age)).then(|| status.clone())
+    }
+}
+
+pub(crate) fn offroad(params: &openpilot_params::Params) -> bool {
+    // Bypass Params caching when deciding whether to start or continue a transfer.
+    let flag = |name: &str, value: u8| {
+        std::fs::read(params.directory().join(name)).is_ok_and(|raw| raw == [value])
+    };
+    flag("IsOffroad", b'1') && flag("IsOnroad", b'0')
+}
+
 pub struct Service {
     repository: Repository,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
-    cache: Mutex<Option<Status>>,
+    cache: Mutex<Cache>,
+    params: Option<openpilot_params::Params>,
     refresh: Arc<AsyncMutex<()>>,
 }
 
@@ -176,8 +226,8 @@ impl Service {
         })
     }
 
-    pub fn original(launcher: PathBuf) -> Arc<Self> {
-        Self::with_clock(
+    pub fn original(launcher: PathBuf, params: openpilot_params::Params) -> Arc<Self> {
+        Self::new(
             Repository {
                 directory: "/data/openpilot".into(),
                 lock: std::env::var_os("CARROT_REPO_LOCK_PATH")
@@ -185,6 +235,7 @@ impl Service {
                     .unwrap_or_else(|| "/tmp/carrot_repo_update.lock".into()),
                 launcher,
             },
+            Some(params),
             || {
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -198,35 +249,38 @@ impl Service {
         repository: Repository,
         now: impl Fn() -> f64 + Send + Sync + 'static,
     ) -> Arc<Self> {
+        Self::new(repository, None, now)
+    }
+
+    fn new(
+        repository: Repository,
+        params: Option<openpilot_params::Params>,
+        now: impl Fn() -> f64 + Send + Sync + 'static,
+    ) -> Arc<Self> {
         Arc::new(Self {
             repository,
+            params,
             now: Arc::new(now),
-            cache: Mutex::new(None),
+            cache: Mutex::default(),
             refresh: Arc::new(AsyncMutex::new(())),
         })
     }
 
-    fn fresh(&self) -> Result<Option<Status>, Failure> {
-        Ok(self
-            .cache
-            .lock()
-            .map_err(|_| Failure::Cache)?
-            .as_ref()
-            .filter(|status| {
-                let ttl = if status.prebuilt_pending {
-                    PREBUILT_PENDING_CACHE_TTL
-                } else {
-                    CACHE_TTL
-                };
-                (self.now)()
-                    - num_traits::ToPrimitive::to_f64(&status.checked_at).unwrap_or(f64::INFINITY)
-                    < ttl
-            })
-            .cloned())
+    fn fresh(&self, force: bool) -> Result<Option<Status>, Failure> {
+        if self.params.as_ref().is_some_and(|params| !offroad(params)) {
+            let mut status = Status::error("Git checks require offroad mode", (self.now)())?;
+            status.state = State::Onroad;
+            return Ok(Some(status));
+        }
+        Ok(self.cache.lock().map_err(|_| Failure::Cache)?.fresh(
+            (self.now)(),
+            Instant::now(),
+            force,
+        ))
     }
 
     pub fn clear_cache(&self) -> Result<(), Failure> {
-        *self.cache.lock().map_err(|_| Failure::Cache)? = None;
+        *self.cache.lock().map_err(|_| Failure::Cache)? = Cache::default();
         Ok(())
     }
 
@@ -243,16 +297,12 @@ impl Service {
         force: bool,
         completion: Option<Completion>,
     ) -> Result<Status, Failure> {
-        if !force {
-            if let Some(status) = self.fresh()? {
-                return Ok(status);
-            }
+        if let Some(status) = self.fresh(force)? {
+            return Ok(status);
         }
         let transaction = self.refresh.clone().lock_owned().await;
-        if !force {
-            if let Some(status) = self.fresh()? {
-                return Ok(status);
-            }
+        if let Some(status) = self.fresh(force)? {
+            return Ok(status);
         }
         let file = Arc::new(
             OpenOptions::new()
@@ -281,8 +331,14 @@ impl Service {
                 lock: Some(file),
                 stopped,
             };
-            let status = context.read().await?;
-            *service.cache.lock().map_err(|_| Failure::Cache)? = Some(status.clone());
+            let mut status = context.read().await?;
+            status.checked_at =
+                num_traits::ToPrimitive::to_i64(&(service.now)()).ok_or(Failure::Clock)?;
+            let status = service
+                .cache
+                .lock()
+                .map_err(|_| Failure::Cache)?
+                .remember(status, Instant::now());
             Ok::<_, Failure>(status)
         });
         let result = task.await?;
@@ -320,5 +376,61 @@ impl Service {
             }
             tokio::select! { _ = tokio::time::sleep(interval) => {}, _ = stopped.changed() => return Ok(()) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_back_off_even_for_forced_checks_and_success_resets() {
+        let mut cache = Cache::default();
+        let now = Instant::now();
+        for delay in [120, 240, 480, 960, 1800, 1800] {
+            let status = cache.remember(Status::error("offline", 100.).unwrap(), now);
+            assert_eq!(status.retry_at, Some(100 + delay));
+            let retry = now + Duration::from_secs(delay.try_into().unwrap());
+            for force in [true, false] {
+                assert!(cache
+                    .fresh(30000., retry - Duration::from_secs(1), force)
+                    .is_some());
+                assert!(cache.fresh(0., retry, force).is_none());
+            }
+        }
+        let mut ok = Status::error("", 100.).unwrap();
+        ok.state = State::Ok;
+        cache.remember(ok, now);
+        assert!(cache.fresh(101., now, true).is_none());
+        assert!(cache.fresh(101., now, false).is_some());
+        cache.remember(Status::error("offline", 100.).unwrap(), now);
+        assert!(cache
+            .fresh(220., now + Duration::from_secs(120), true)
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn unknown_or_onroad_state_skips_git_before_locking() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(&dir.path().join("params"), "d").unwrap();
+        let repo = Repository {
+            directory: dir.path().into(),
+            lock: dir.path().join("repo.lock"),
+            launcher: "not-run".into(),
+        };
+        let service = Service::new(repo, Some(params.clone()), || 0.);
+        assert!(matches!(
+            service.get(true).await.unwrap().state,
+            State::Onroad
+        ));
+        params.put_bool("IsOffroad", true).unwrap();
+        params.put_bool("IsOnroad", true).unwrap();
+        assert!(matches!(
+            service.get(false).await.unwrap().state,
+            State::Onroad
+        ));
+        assert!(!service.repository.lock.exists());
+        params.put_bool("IsOnroad", false).unwrap();
+        assert!(offroad(&params));
     }
 }

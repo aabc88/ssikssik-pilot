@@ -160,9 +160,32 @@ async fn run_program(
         argv,
     };
     let lock = context.lock.clone();
+    let mut env = vec![
+        ("GIT_NO_LAZY_FETCH".into(), "1".into()),
+        ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+    ];
+    let remote = request
+        .argv
+        .get(1)
+        .is_some_and(|subcommand| subcommand == "ls-remote");
+    let onroad = || {
+        remote
+            && context
+                .service
+                .params
+                .as_ref()
+                .is_some_and(|params| !super::offroad(params))
+    };
+    if onroad() {
+        return Ok((125, "Git checks require offroad".into()));
+    }
+    if request.argv.first().is_some_and(|program| program == "git") && !remote {
+        // This works for Git versions older than GIT_NO_LAZY_FETCH as well.
+        env.push(("GIT_ALLOW_PROTOCOL".into(), "".into()));
+    }
     let (child, pipe) = tokio::task::spawn_blocking(move || match &lock {
-        Some(lock) => request.spawn_session_merged_with_lock(&[], lock.as_fd()),
-        None => request.spawn_session_merged_with_env(&[]),
+        Some(lock) => request.spawn_session_merged_with_lock(&env, lock.as_fd()),
+        None => request.spawn_session_merged_with_env(&env),
     })
     .await??;
     let pid = i32::try_from(child.process.id())
@@ -186,6 +209,13 @@ async fn run_program(
             Ok::<_, Failure>(status)
         }) => Some(result),
         _ = stopped.changed() => None,
+        () = async {
+            while !onroad() {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }, if remote && context.service.params.is_some() => {
+            return Ok((125, "Git checks require offroad".into()));
+        }
     };
     match completed {
         None => {

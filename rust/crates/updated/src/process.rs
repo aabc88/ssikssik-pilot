@@ -1,4 +1,4 @@
-use crate::{signals::Wake, Error};
+use crate::{signals::Wake, Error, Params};
 use openpilot_process_supervision::{CapturedChild, CapturedCommand};
 use std::{
     ffi::OsString,
@@ -6,7 +6,7 @@ use std::{
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub trait Commands {
@@ -37,6 +37,7 @@ pub fn args(values: &[&str]) -> Vec<String> {
 }
 
 pub struct NativeCommands {
+    pub params: Params,
     pub launcher: PathBuf,
     pub wake: Arc<Wake>,
 }
@@ -67,6 +68,32 @@ impl Commands for NativeCommands {
         if self.wake.stopped() {
             return Err(Error::Interrupted);
         }
+        let guard_transfer = match argv {
+            [program, op, ..] if program == "git" => matches!(
+                op.as_str(),
+                "fetch" | "ls-remote" | "checkout" | "submodule" | "reset"
+            ),
+            [program, op, ..] if Path::new(program).ends_with("openpilot-runtime-install") => {
+                matches!(
+                    op.as_str(),
+                    "--stage-update" | "--resolve-prebuilt" | "--check-prebuilt"
+                )
+            }
+            _ => false,
+        };
+        let mut next_check = Instant::now();
+        let mut check_transfer = || -> Result<(), Error> {
+            if guard_transfer && Instant::now() >= next_check {
+                if !self.params.updates_allowed()? {
+                    return Err(Error::Contract(
+                        "updater stopped because updates are disabled or vehicle is not offroad",
+                    ));
+                }
+                next_check = Instant::now() + Duration::from_millis(500);
+            }
+            Ok(())
+        };
+        check_transfer()?;
         let count = match std::env::var("GIT_CONFIG_COUNT") {
             Ok(value) => value,
             Err(std::env::VarError::NotPresent) => "0".into(),
@@ -98,6 +125,7 @@ impl Commands for NativeCommands {
             if self.wake.stopped() {
                 return Err(Error::Interrupted);
             }
+            check_transfer()?;
             match pipe.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(count) => output.extend_from_slice(&buffer[..count]),
@@ -112,6 +140,7 @@ impl Commands for NativeCommands {
             if self.wake.stopped() {
                 return Err(Error::Interrupted);
             }
+            check_transfer()?;
             if let Some(status) = owned.child.process.try_wait()? {
                 break status;
             }
@@ -131,5 +160,40 @@ impl Commands for NativeCommands {
             });
         }
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installer_and_git_require_confirmed_offroad_before_launch() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut commands = NativeCommands {
+            params: Params::open(temp.path()).unwrap(),
+            launcher: temp.path().join("must-not-be-launched"),
+            wake: Arc::new(Wake::default()),
+        };
+        let installer = "/data/openpilot/rust/bin/openpilot-runtime-install";
+        commands.params.put_bool("IsOffroad", true).unwrap();
+        for onroad in [None, Some(true)] {
+            if let Some(onroad) = onroad {
+                commands.params.put_bool("IsOnroad", onroad).unwrap();
+            }
+            for cmd in [
+                ["git", "fetch"],
+                [installer, "--stage-update"],
+                [installer, "--resolve-prebuilt"],
+                [installer, "--check-prebuilt"],
+            ] {
+                assert!(
+                    matches!(commands.run(&args(&cmd), None), Err(Error::Contract(_))),
+                    "{cmd:?}"
+                );
+            }
+        }
+        commands.params.put_bool("IsOnroad", false).unwrap();
+        assert!(commands.params.updates_allowed().unwrap());
     }
 }

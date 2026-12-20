@@ -94,9 +94,8 @@ impl Runtime {
     }
 
     pub fn enabled(&self) -> bool {
-        self.settings
-            .read()
-            .is_ok_and(|settings| settings.get("auto_update_git_pull").truth())
+        // A saved preference is not an explicit request to download packages.
+        false
     }
 
     pub fn mode(&self) -> String {
@@ -276,9 +275,10 @@ mod tests {
         let catalog_path = config
             .web
             .join("src/features/drive/core/content_catalog.json");
-        let expected =
-            Catalog::validate(&Value::parse(&std::fs::read_to_string(&catalog_path).unwrap()).unwrap())
-                .unwrap();
+        let expected = Catalog::validate(
+            &Value::parse(&std::fs::read_to_string(&catalog_path).unwrap()).unwrap(),
+        )
+        .unwrap();
         let loaded = runtime.settings.catalog().value();
         assert_eq!(loaded, expected.value());
 
@@ -291,7 +291,13 @@ mod tests {
             .collect();
         assert!(ids.contains(&"drive_insights".to_owned()), "{ids:?}");
         assert!(ids.contains(&"traverse_live".to_owned()), "{ids:?}");
-        assert!(runtime.enabled());
+        assert!(runtime
+            .settings
+            .read()
+            .unwrap()
+            .get("auto_update_git_pull")
+            .truth());
+        assert!(!runtime.enabled());
         assert_eq!(runtime.mode(), "park");
 
         // Regression guard: a non-catalog config.settings file must never trigger fallback when

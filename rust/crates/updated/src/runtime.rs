@@ -33,10 +33,25 @@ impl Default for LoopState {
         }
     }
 }
+fn check_delay(failed_count: u64) -> u64 {
+    if failed_count == 0 {
+        return 5400;
+    }
+    (300_u64 << (failed_count - 1).min(5)).min(5400)
+}
 impl LoopState {
     pub fn cycle(&mut self, updater: &mut Updater<'_>, wake: &Wake) -> Result<Cycle, Error> {
         let request_snapshot = wake.take_cycle_request()?;
         let request = request_snapshot.request();
+        if !updater.params.updates_allowed()? {
+            // Never queue an onroad request for the next offroad transition.
+            wake.clear_request_if_unchanged(request_snapshot)?;
+            return Ok(Cycle {
+                wait_seconds: 60,
+                warmup: false,
+                failed_count: self.failed_count,
+            });
+        }
         let attempt = (|| -> Result<bool, Error> {
             updater.init_overlay()?;
             updater.set_params(false, self.failed_count, None)?;
@@ -48,45 +63,11 @@ impl LoopState {
                 self.first_run = false;
                 return Ok(true);
             }
-            self.failed_count = self
-                .failed_count
-                .checked_add(1)
-                .ok_or(Error::Contract("update failure counter overflow"))?;
             updater.params.put("UpdaterState", b"checking...")?;
             updater.check_for_update()?;
-            let timed_out = match updater.params.date("UpdaterLastFetchTime")? {
-                None => true,
-                Some(crate::ParamTime::Naive(last)) => {
-                    updater.context.now()?.naive_utc() - last > chrono::Duration::days(3)
-                }
-                Some(crate::ParamTime::Aware(_)) => {
-                    return Err(Error::Contract(
-                        "can't subtract offset-naive and offset-aware datetimes",
-                    ))
-                }
-            };
-            let user_fetch = request == UserRequest::Fetch;
-            if common::read_standalone_ready(&updater.context.paths.finalized()).is_some()
-                && !user_fetch
-            {
-                report::info(
-                    updater.context.logger,
-                    "preserving prepared update until an explicit download request",
-                )?;
-            } else if updater.params.boolean("IsOnroad")? && !user_fetch {
-                // The original runs updated only offroad. Here it stays up
-                // onroad for requests, but the automatic fetch copies the whole
-                // checkout into finalized (GBs) and on a small disk that makes
-                // the deleter remove the drive's logs.
-                report::info(
-                    updater.context.logger,
-                    "skipping fetch while onroad; a download request still runs",
-                )?;
-            } else if updater.params.boolean("NetworkMetered")? && !timed_out && !user_fetch {
-                report::info(updater.context.logger, "skipping fetch, connection metered")?;
-            } else if request == UserRequest::Check {
-                report::info(updater.context.logger, "skipping fetch, only checking")?;
-            } else {
+            // Periodic checks and SIGUSR1 are metadata only, regardless of
+            // network metering or the age of the last successful download.
+            if request == UserRequest::Fetch && updater.params.updates_allowed()? {
                 updater.fetch_update()?;
                 updater
                     .params
@@ -95,7 +76,6 @@ impl LoopState {
             self.failed_count = 0;
             Ok(false)
         })();
-        // Retrying every 5 min would fetch again just to meet the same full disk.
         let storage_short = matches!(attempt, Err(Error::Storage { .. }));
         let failure = match attempt {
             Ok(true) => {
@@ -106,8 +86,13 @@ impl LoopState {
                 })
             }
             Ok(false) => None,
-            Err(Error::Interrupted) => return Err(Error::Interrupted),
+            Err(Error::Interrupted) => {
+                // Discard incomplete packs when the disposable overlay is rebuilt.
+                common::unlink_missing_ok(&updater.context.paths.overlay_init())?;
+                return Err(Error::Interrupted);
+            }
             Err(error) => {
+                self.failed_count = self.failed_count.saturating_add(1);
                 let text = match &error {
                     Error::Command {
                         command,
@@ -158,10 +143,10 @@ impl LoopState {
         }
         wake.clear_request_if_unchanged(request_snapshot)?;
         Ok(Cycle {
-            wait_seconds: if self.failed_count > 0 && !storage_short {
-                300
-            } else {
+            wait_seconds: if storage_short {
                 5400
+            } else {
+                check_delay(self.failed_count)
             },
             warmup: false,
             failed_count: self.failed_count,
@@ -286,6 +271,8 @@ mod tests {
     fn startup_preserves_overlay_consistent_when_standalone_ready_is_valid() {
         let temp = tempfile::tempdir().unwrap();
         let (paths, params, mut logger) = test_env(temp.path());
+        params.put_bool("IsOffroad", true).unwrap();
+        params.put_bool("IsOnroad", false).unwrap();
         let old = "1".repeat(40);
         let new = "2".repeat(40);
         let finalized = paths.finalized();
@@ -338,6 +325,8 @@ mod tests {
         for corrupt_marker in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let (paths, params, mut logger) = test_env(temp.path());
+            params.put_bool("IsOffroad", true).unwrap();
+            params.put_bool("IsOnroad", false).unwrap();
             let finalized = paths.finalized();
             fs::create_dir_all(&finalized).unwrap();
             common::set_consistent_flag(&paths, &finalized, true).unwrap();
@@ -381,13 +370,21 @@ mod tests {
     }
 
     #[test]
+    fn failed_checks_back_off_to_the_normal_interval() {
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6, u64::MAX].map(check_delay),
+            [5400, 300, 600, 1200, 2400, 4800, 5400, 5400]
+        );
+    }
+
+    #[test]
     fn cycle_preserves_mid_cycle_sighup_and_fetches_on_next_cycle() {
         let temp = tempfile::tempdir().unwrap();
         let (paths, params, mut logger) = test_env(temp.path());
+        params.put_bool("IsOffroad", true).unwrap();
+        params.put_bool("IsOnroad", false).unwrap();
         fs::create_dir_all(paths.base.join("rust")).unwrap();
         fs::write(paths.base.join("rust/runtime-manifest.json"), b"{}").unwrap();
-        // Onroad skips automatic periodic fetches but honors explicit SIGHUP (Fetch).
-        params.put_bool("IsOnroad", true).unwrap();
 
         let old = "1".repeat(40);
         let new = "2".repeat(40);
@@ -400,7 +397,7 @@ mod tests {
         let old_clone = old.clone();
         let new_clone = new.clone();
         let mut commands = FakeCommands::new(move |argv, _| match argv {
-            [g, l, h] if g == "git" && l == "ls-remote" && h == "--heads" => {
+            [g, l, h, o] if g == "git" && l == "ls-remote" && h == "--heads" && o == "origin" => {
                 if !sent_flag.swap(true, Ordering::SeqCst) {
                     wake_for_cmd.send(UserRequest::Fetch).unwrap();
                 }
@@ -446,7 +443,7 @@ mod tests {
             failed_count: 0,
         };
 
-        // First cycle snapshots UserRequest::None, skips fetch while onroad,
+        // First cycle snapshots UserRequest::None, skips fetch even offroad,
         // and must NOT wipe the mid-cycle UserRequest::Fetch.
         let first = state.cycle(&mut updater, &wake).unwrap();
         assert!(!first.warmup);
@@ -464,6 +461,34 @@ mod tests {
         assert_eq!(second.failed_count, 0);
         assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
         assert_eq!(wake.request().unwrap(), UserRequest::None);
+        updater.params.remove("UpdaterLastFetchTime").unwrap();
+        updater.params.remove("IsOnroad").unwrap();
+        wake.send(UserRequest::Fetch).unwrap();
+        state.cycle(&mut updater, &wake).unwrap();
+        assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
+        assert_eq!(wake.request().unwrap(), UserRequest::None);
+        for (offroad, onroad, disabled, request) in [
+            (true, false, false, UserRequest::None),
+            (true, false, false, UserRequest::Check),
+            (false, false, false, UserRequest::Fetch),
+            (true, true, false, UserRequest::Fetch),
+            (true, false, true, UserRequest::Fetch),
+            (true, false, false, UserRequest::None),
+        ] {
+            updater.params.put_bool("IsOffroad", offroad).unwrap();
+            updater.params.put_bool("IsOnroad", onroad).unwrap();
+            updater.params.put_bool("DisableUpdates", disabled).unwrap();
+            wake.send(request).unwrap();
+            let result = state.cycle(&mut updater, &wake).unwrap();
+            assert_eq!(result.failed_count, 0);
+            assert_eq!(fetch_count.load(Ordering::SeqCst), 1);
+            assert_eq!(wake.request().unwrap(), UserRequest::None);
+            assert!(updater
+                .params
+                .date("UpdaterLastFetchTime")
+                .unwrap()
+                .is_none());
+        }
         drop(updater);
         assert!(commands
             .calls

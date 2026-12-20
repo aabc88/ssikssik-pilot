@@ -31,6 +31,11 @@ impl Params {
     pub fn boolean(&self, key: &str) -> Result<bool, Error> {
         Ok(self.get(key)?.as_deref() == Some(b"1"))
     }
+    pub fn updates_allowed(&self) -> Result<bool, Error> {
+        Ok(self.boolean("IsOffroad")?
+            && self.get("IsOnroad")?.as_deref() == Some(b"0")
+            && !self.boolean("DisableUpdates")?)
+    }
     pub fn put_bool(&self, key: &str, value: bool) -> Result<(), Error> {
         self.put(key, if value { b"1" } else { b"0" })
     }

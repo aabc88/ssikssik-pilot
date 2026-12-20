@@ -11,7 +11,13 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
         return Ok(context.invalid("missing branch", ""));
     }
     let local = branch.strip_prefix("origin/").unwrap_or(&branch);
-    let fetched = context.fetch_branch("origin", local, false).await?;
+    let configured = context
+        .git(&["remote", "set-branches", "origin", "*"], 15, false)
+        .await?;
+    if configured.code != 0 {
+        return context.result(configured, None);
+    }
+    let fetched = context.fetch_branch("origin", local).await?;
     if fetched.code != 0 {
         return context.result(fetched, None);
     }

@@ -24,7 +24,7 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
         if configured.code != 0 {
             return context.result(configured, None);
         }
-        let fetched = context.fetch_branch(remote, local, true).await?;
+        let fetched = context.fetch_branch(remote, local).await?;
         if fetched.code != 0 {
             return context.result(fetched, None);
         }
@@ -45,7 +45,7 @@ pub(super) async fn checkout(context: &Context, body: &Value) -> Result<Reply, F
         if exists.code == 0 {
             local.into()
         } else {
-            let fetched = context.fetch_branch("origin", local, false).await?;
+            let fetched = context.fetch_branch("origin", local).await?;
             if fetched.code != 0 {
                 return context.result(fetched, None);
             }

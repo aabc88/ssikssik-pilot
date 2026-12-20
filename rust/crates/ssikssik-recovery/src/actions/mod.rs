@@ -71,57 +71,68 @@ fn failure(error: &str) -> Value {
 }
 
 fn branches(config: &Config) -> Result<Value, Error> {
-    let fetched = match repo_update::capture(config, &["git", "fetch", "--all", "--prune"], 180) {
-        Ok(result) => result,
-        Err(repo_update::Failure::Busy(message)) => return Ok(failure(&format!("{message}\n"))),
-        Err(repo_update::Failure::Runtime(error)) => return Err(error),
-    };
-    if fetched.code != 0 {
-        return Ok(failure(&fetched.combined()));
+    branches_with(|args, timeout| process::run(config, args, timeout, None))
+}
+
+fn branches_with(
+    mut run: impl FnMut(&[&str], u64) -> Result<process::Completed, Error>,
+) -> Result<Value, Error> {
+    let current = run(&["git", "branch", "--show-current"], 15)?;
+    if current.code != 0 {
+        return Ok(failure(&current.combined()));
     }
-    let current = process::run(config, &["git", "branch", "--show-current"], 15, None)?.combined();
-    let listed = process::run(
-        config,
+    let listed = run(
         &[
             "git",
             "for-each-ref",
-            "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
+            "--format=%(refname:strip=2)\t%(upstream:short)",
             "refs/heads/",
-            "refs/remotes/",
         ],
         30,
-        None,
     )?;
     if listed.code != 0 {
         return Ok(failure(&listed.combined()));
     }
     let mut branches = Vec::new();
-    for line in git_config::text::lines(&listed.combined()) {
-        let parts: Vec<_> = line.split('\t').collect();
-        let [name, full, ..] = parts.as_slice() else {
-            continue;
-        };
-        if name.ends_with("/HEAD") {
-            continue;
+    for line in listed.stdout.lines() {
+        let (name, tracking) = line.split_once('\t').unwrap_or((line, ""));
+        if !name.is_empty() && !name.ends_with("/HEAD") {
+            branches.push(Value::object([
+                ("name", Value::text(name)),
+                ("kind", Value::text("local")),
+                ("tracking", Value::text(tracking)),
+            ]));
         }
-        let kind = if full.starts_with("refs/heads/") {
-            "local"
-        } else if full.starts_with("refs/remotes/") {
-            "remote"
-        } else {
-            continue;
-        };
-        branches.push(Value::object([
-            ("name", Value::text(name)),
-            ("kind", Value::text(kind)),
-            ("tracking", Value::text(parts.get(2).copied().unwrap_or(""))),
-        ]));
+    }
+
+    // Read advertised heads without fetching packs, updating refs or touching index.lock.
+    let remotes = run(&["git", "remote"], 15)?;
+    if remotes.code != 0 {
+        return Ok(failure(&remotes.combined()));
+    }
+    for remote in remotes.stdout.lines() {
+        let heads = run(&["git", "ls-remote", "--heads", "--", remote], 30)?;
+        if heads.code != 0 {
+            return Ok(failure(&heads.combined()));
+        }
+        for line in heads.stdout.lines() {
+            let Some((_, branch)) = line.split_once("\trefs/heads/") else {
+                continue;
+            };
+            if !branch.is_empty() && branch != "HEAD" && !branch.ends_with("/HEAD") {
+                branches.push(Value::object([
+                    ("name", Value::text(&format!("{remote}/{branch}"))),
+                    ("kind", Value::text("remote")),
+                    ("tracking", Value::text("")),
+                ]));
+            }
+        }
     }
     Ok(Value::object([
         ("ok", Value::Bool(true)),
         (
             "current",
-            Value::text(current.trim_matches(git_config::text::whitespace)),
+            Value::text(current.stdout.trim_matches(git_config::text::whitespace)),
         ),
         ("branches", Value::Array(branches)),
     ]))
@@ -237,4 +248,40 @@ pub fn internal_command(arguments: &[OsString]) -> Result<Option<i32>, Error> {
 
 pub fn shutdown() -> Result<(), Error> {
     reboot::shutdown()
+}
+
+#[cfg(test)]
+mod branch_tests {
+    use super::*;
+
+    #[test]
+    fn lists_all_remotes_without_fetching_or_using_stale_refs() {
+        let result = branches_with(|args, _| {
+            let stdout = match args {
+                ["git", "branch", "--show-current"] => "main\n",
+                ["git", "for-each-ref", _, "refs/heads/"] => "main\torigin/main\n",
+                ["git", "remote"] => "origin\nupstream\n",
+                ["git", "ls-remote", "--heads", "--", "origin"] => {
+                    "abc\trefs/heads/topic/new\nabc\trefs/tags/test\n"
+                }
+                ["git", "ls-remote", "--heads", "--", "upstream"] => "def\trefs/heads/main\n",
+                _ => panic!("unexpected command: {args:?}"),
+            };
+            Ok(process::Completed {
+                code: 0,
+                stdout: stdout.into(),
+                stderr: "warning\n".into(),
+            })
+        })
+        .unwrap();
+        assert_eq!(result.get("current"), &Value::text("main"));
+        let Value::Array(branches) = result.get("branches") else {
+            panic!("missing branches")
+        };
+        assert_eq!(branches.len(), 3);
+        assert_eq!(branches[0].get("tracking"), &Value::text("origin/main"));
+        assert_eq!(branches[1].get("name"), &Value::text("origin/topic/new"));
+        assert_eq!(branches[2].get("name"), &Value::text("upstream/main"));
+        assert_eq!(branches[2].get("kind"), &Value::text("remote"));
+    }
 }

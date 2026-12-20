@@ -157,18 +157,6 @@ fn acquire(config: &Config) -> Result<File, Failure> {
     }
     Ok(lock)
 }
-pub(super) fn capture(
-    config: &Config,
-    argv: &[&str],
-    timeout: u64,
-) -> Result<process::Completed, Failure> {
-    let lock = acquire(config)?;
-    Ok(process::capture(
-        &process::request(config, argv, &config.repository),
-        timeout,
-        Some(lock.as_fd()),
-    )?)
-}
 fn status(status: std::process::ExitStatus) -> i32 {
     status
         .code()
