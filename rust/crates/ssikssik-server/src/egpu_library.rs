@@ -83,6 +83,9 @@ pub fn ensure_default_app_pick(repository: &Path) {
 
 fn write_pick(library: &Library, key: &str, at: f64) -> Result<(), String> {
     let catalog = library.catalog().map_err(|e| e.to_string())?;
+    if catalog.get(key).is_some_and(|entry| entry["egpu_only"] == true) {
+        return Ok(());
+    }
     let spec = library.model_spec(key).map_err(|e| e.to_string())?;
     let spec = openpilot_jetlink::model_spec::ModelSpec::parse(
         &serde_json::to_vec(&spec).map_err(|e| e.to_string())?,
@@ -457,7 +460,7 @@ fn handle_action_with(
     let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
     status["internal_model"] = internal_status(repository, params_opt);
     orin_status_with(&mut status, params_opt, parked, &catalog_path);
-    if app_pick.is_ok() {
+    if app_pick.is_ok() && available[key]["egpu_only"] != true {
         status["app_pick"] = serde_json::json!({"model": key});
     }
     Ok(serde_json::json!({"ok": true, "library": status, "app_pick_error": app_pick.err()}))
@@ -552,6 +555,26 @@ mod tests {
             std::fs::write(library.binaries.join(directory).join(marker), "{}").unwrap();
         }
         (dir, library, repo)
+    }
+
+    #[test]
+    fn chestnut_only_selection_skips_app_pick() {
+        let (_dir, library, repo) = test_library();
+        for id in ["cinque-v3", "mdm-retrained", "md-v3-egpu"] {
+            let request = serde_json::json!({"action": "select", "model": id}).to_string();
+            let reply = handle_action_with(
+                &library,
+                &repo,
+                Err("no params"),
+                request.as_bytes(),
+                false,
+                &_dir.path().join("park-request"),
+            )
+            .unwrap();
+            assert_eq!(reply["library"]["selected"], id);
+            assert!(reply["app_pick_error"].is_null());
+            assert!(reply["library"]["app_pick"].is_null());
+        }
     }
 
     #[test]

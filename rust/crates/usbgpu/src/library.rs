@@ -140,10 +140,42 @@ impl Library {
 
     pub fn catalog(&self) -> Result<Map<String, Value>, Error> {
         let value: Value = serde_json::from_slice(&fs::read(self.directory.join("catalog.json"))?)?;
-        value
+        let mut entries = value
             .as_object()
             .cloned()
-            .ok_or(Error::Invalid("catalog must be an object"))
+            .ok_or(Error::Invalid("catalog must be an object"))?;
+        // These PKLs have native Chestnut bindings only. The retired md-v3
+        // JetLink alias and its historical selection must stay retired.
+        use crate::model_delivery as delivery;
+        for (key, name, url, manifest) in [
+            (
+                "cinque-v3",
+                "Cinque Terre V3",
+                delivery::LEGACY_MANIFEST_URL,
+                delivery::legacy_manifest(),
+            ),
+            (
+                "mdm-retrained",
+                "Mountain Dew (retrained)",
+                delivery::RETRAINED_MANIFEST_URL,
+                delivery::retrained_manifest(),
+            ),
+            (
+                "md-v3-egpu",
+                "Mountain Dew V3 (eGPU)",
+                delivery::DEFAULT_MANIFEST_URL,
+                delivery::pinned_manifest(),
+            ),
+        ] {
+            if entries.contains_key(key) {
+                return Err(Error::Invalid("duplicate Chestnut catalog key"));
+            }
+            entries.insert(
+                key.into(),
+                json!({"name":name,"manifest_url":url,"egpu":manifest,"egpu_only":true}),
+            );
+        }
+        Ok(entries)
     }
 
     /// Curator-owned choices; retired metadata stays for safe cache cleanup.
@@ -223,7 +255,10 @@ impl Library {
             .get("sha256")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())?;
-        let nbytes = spec.get("nbytes").and_then(Value::as_u64).filter(|&n| n > 0)?;
+        let nbytes = spec
+            .get("nbytes")
+            .and_then(Value::as_u64)
+            .filter(|&n| n > 0)?;
         if model.get("sha256").and_then(Value::as_str) == Some(sha)
             && model.get("size").and_then(Value::as_u64) == Some(nbytes)
         {
@@ -429,8 +464,19 @@ impl Library {
         Ok(format!("{base}/big_driving_supercombo.onnx"))
     }
 
+    pub fn egpu_only(&self, key: &str) -> Result<bool, Error> {
+        Ok(self
+            .catalog()?
+            .get(key)
+            .ok_or(Error::Invalid("unknown model"))?["egpu_only"]
+            == true)
+    }
+
     /// The model takes the navigation map and route inputs.
     pub fn noo(&self, key: &str) -> Result<bool, Error> {
+        if self.egpu_only(key)? {
+            return Ok(false);
+        }
         let inputs = &self.model_spec(key)?["input_shapes"];
         Ok(inputs["nav_map"] == json!([1, 1, 256, 256]) && inputs["navigation"] == json!([1, 47]))
     }
@@ -561,6 +607,9 @@ impl Library {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .remove(key);
+            if self.egpu_only(key)? {
+                return Ok(());
+            }
             let queue_path = self.storage.join("jetson-delete.json");
             let mut keys: BTreeSet<String> = read_json(&queue_path)
                 .get("models")
@@ -585,7 +634,20 @@ impl Library {
         let Ok(catalog) = self.catalog() else {
             return removed;
         };
-        for (key, entry) in catalog {
+        // Cache names are content-addressed. A retired alias can share
+        // its PKL with a current eGPU-only entry.
+        let live: BTreeSet<_> = catalog
+            .values()
+            .filter(|e| e["retired"] != true)
+            .filter_map(|e| e["egpu"]["sha256"].as_str())
+            .collect();
+        for (key, entry) in &catalog {
+            if entry["egpu"]["sha256"]
+                .as_str()
+                .is_some_and(|sha| live.contains(sha))
+            {
+                continue;
+            }
             if entry.get("retired") != Some(&Value::Bool(true)) {
                 continue;
             }
@@ -593,8 +655,8 @@ impl Library {
                 break;
             }
             // Running/selected/active or delivery busy: retry after transition.
-            if self.remove_cache(&key, offroad).is_ok() {
-                removed.push(key);
+            if self.remove_cache(key, offroad).is_ok() {
+                removed.push(key.clone());
             }
         }
         removed
@@ -622,13 +684,17 @@ impl Library {
             .unwrap_or_default();
         let mut rows = Vec::new();
         for (key, entry) in self.available()? {
-            let spec = self.model_spec(&key)?;
-            let sha = spec["sha256"].clone();
+            let only = entry["egpu_only"] == true;
+            let sha = if only {
+                Value::Null
+            } else {
+                self.model_spec(&key)?["sha256"].clone()
+            };
             rows.push(json!({
                 "id": key, "name": entry["name"], "noo": self.noo(&key)?,
                 "protected": protected.contains(&key), "egpu_bytes": self.cached_bytes(&key)?,
-                "download_bytes": entry["egpu"]["size"], "jetson_sha256": sha,
-                "jetson_bytes": if host_fresh { host.get("models").and_then(|m| m.get(sha.as_str().unwrap_or_default())).cloned().unwrap_or(Value::Null) } else { Value::Null },
+                "egpu_only":only, "download_bytes": entry["egpu"]["size"], "jetson_sha256": sha,
+                "jetson_bytes": if host_fresh && !only { host.get("models").and_then(|m| m.get(sha.as_str().unwrap_or_default())).cloned().unwrap_or(Value::Null) } else { Value::Null },
                 "delete_pending": queue.contains(&key),
             }));
         }
@@ -700,6 +766,40 @@ mod tests {
             fs::write(lib.binaries.join(directory).join(marker), "{}").unwrap();
         }
         lib
+    }
+
+    #[test]
+    fn chestnut_only_models_are_selectable_without_jetlink_or_retired_cache_cleanup() {
+        let lib = library();
+        let rows = lib.status(0.).unwrap();
+        for key in ["cinque-v3", "mdm-retrained", "md-v3-egpu"] {
+            let row = rows["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == key)
+                .unwrap();
+            assert_eq!(row["egpu_only"], true);
+            assert!(row["jetson_sha256"].is_null());
+            assert_eq!(row["noo"], false);
+            assert!(lib.onnx_url(key).is_err());
+            lib.select(key).unwrap();
+            fs::write(&lib.boot_id_path, key).unwrap();
+            assert_eq!(lib.freeze_boot().unwrap(), key);
+            let manifest = lib
+                .catalog_manifest(&lib.selected_manifest_url().unwrap())
+                .unwrap();
+            assert!(manifest.validate());
+            assert_eq!(manifest.sha256, lib.selected().unwrap()["egpu"]["sha256"]);
+        }
+        lib.select(DEFAULT).unwrap();
+        fs::write(&lib.boot_id_path, "next").unwrap();
+        lib.freeze_boot().unwrap();
+        let p = lib.paths("md-v3-egpu").unwrap();
+        fs::write(&p[0], b"cached").unwrap();
+        lib.reconcile_retired(&|| true);
+        assert!(p[0].is_file());
+        assert!(lib.select("md-v3").is_err());
     }
 
     #[test]

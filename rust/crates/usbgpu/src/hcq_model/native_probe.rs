@@ -60,31 +60,26 @@ impl Device for Mock {
 #[ignore = "requires a staged asset tree and original precompiled models"]
 fn native_dispatch_without_python() {
     let p = std::path::PathBuf::from(std::env::var_os("SSIKSSIK_NATIVE_PROBE").unwrap());
-    let mut count = 0;
-    for dir in std::fs::read_dir(p.join("precompiled")).unwrap() {
-        count += 1;
-        let path = dir.unwrap().path().join("model.pkl");
-        let digest = path
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap();
-        let manifest = crate::model::Manifest {
-            model_id: digest.into(),
-            filename: "model.pkl".into(),
-            url: "https://nas.example/models/model.pkl".into(),
-            size: path.metadata().unwrap().len(),
-            sha256: digest.into(),
-        };
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let library = crate::library::Library::for_runtime(&repo);
+    let models = library.available().unwrap();
+    assert!(!models.is_empty());
+    for (key, entry) in models {
+        let manifest: crate::model::Manifest =
+            serde_json::from_value(entry["egpu"].clone()).unwrap();
+        let path = p
+            .join("precompiled")
+            .join(&manifest.sha256)
+            .join("model.pkl");
+        println!("Checking {key} ({})", manifest.sha256);
+        assert!(manifest.validate());
+        assert_eq!(path.metadata().unwrap().len(), manifest.size);
         assert_eq!(
             crate::model_delivery::precompiled::installed(&manifest, &p, &p.join("assets"))
                 .unwrap()
                 .as_ref(),
             Some(&path)
         );
-        println!("{}", path.display());
         let b = crate::worker_artifact::bind(&path, &p.join("assets")).unwrap();
         assert!(!b.is_python_fallback());
         let a = crate::worker_artifact::prepare(
@@ -105,5 +100,4 @@ fn native_dispatch_without_python() {
             a.info.output_count * 4
         );
     }
-    assert!(count > 0);
 }

@@ -291,3 +291,25 @@ test('internal models missing from this version are marked and cannot be chosen'
     Object.assign(globalThis, old);
   }
 });
+
+test('Chestnut-only choices submit eGPU ids with no Jetson metadata', async t => {
+  const old = { document: globalThis.document, postJson: globalThis.postJson };
+  t.after(() => Object.assign(globalThis, old));
+  const { editor } = setupDocument();
+  const ids = ['cinque-v3', 'mdm-retrained', 'md-v3-egpu'];
+  const models = [...data.models, ...ids.map(id => ({id, name: id, egpu_only: true, jetson_sha256: null, noo: false}))];
+  const calls = [];
+  globalThis.postJson = async (url, body) => {
+    calls.push([url, body.action, body.model]);
+    return {library: {...data, models, selected: body.model}};
+  };
+  renderLibrary({...data, models}, true);
+  for (const id of ids) {
+    const select = editor.querySelector('select');
+    assert.ok(select.children.some(option => option.value === id));
+    select.value = id;
+    await select.events.change();
+    assert.equal(editor.querySelector('select').value, id);
+  }
+  assert.deepEqual(calls, ids.map(id => ['/api/egpu/model/library', 'select', id]));
+});

@@ -242,7 +242,11 @@ mod tests {
         for (key, entry) in library.available().unwrap() {
             let model: Manifest = serde_json::from_value(entry["egpu"].clone()).unwrap();
             assert!(native_model(&model.sha256), "{key}");
-            let root = if model.sha256 == SPRINGBOCK_SHA256 {
+            let root = if repo
+                .join("rust/ci/runtime/usbgpu-models")
+                .join(&model.sha256)
+                .is_dir()
+            {
                 repo.join("rust/ci/runtime/usbgpu-models")
                     .join(&model.sha256)
             } else {
@@ -275,8 +279,8 @@ mod tests {
             validated += 1;
         }
         assert!(
-            validated >= 5,
-            "expected at least 5 shipped eGPU model descriptors, validated {validated}"
+            validated >= 8,
+            "expected at least 8 shipped eGPU model descriptors, validated {validated}"
         );
     }
 

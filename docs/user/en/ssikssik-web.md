@@ -266,11 +266,11 @@ In **Tools → Change model**, choose Scarab (1.0), CD210, Cheddar or DTR6 as th
 
 DTR6 is bundled and needs no separate download. The CD210 traffic light comparison stays off with DTR6. The internal driving model runs when no external model is active and serves as a fallback after an external model failure.
 
-Jetson and eGPU choices are independent of the internal selection. A Jetson choice queued during a drive applies on the next drive. A new Jetson model may need time to download and prepare its engine. The eGPU choices are N16 Nav (default), Flip Flop, Light speed, Light speed 2 and Springbok, and the eGPU downloads the official precompiled PKL without recompiling the driving model itself.
+Jetson and eGPU choices are independent of the internal selection. A Jetson choice queued during a drive applies on the next drive. A new Jetson model may need time to download and prepare its engine. The Rust runtime offers N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbok, Cinque Terre V3, Mountain Dew (retrained) and Mountain Dew V3 (eGPU). The last three choices apply only to Chestnut and leave the JetLink selection unchanged. The next boot checks the selected precompiled PKL and downloads it if missing.
 
 `NOO supported` identifies models accepting route images and navigation inputs. Currently
 only N16 Nav supports these inputs. This label does not establish current
-route validity or driving performance. MD v3 has been retired from the list. Flip Flop uses
+route validity or driving performance. The retired MD v3 selection stays disabled. Mountain Dew V3 (eGPU) uses a separately pinned PKL. Flip Flop uses
 the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
 
 The list is maintained by
