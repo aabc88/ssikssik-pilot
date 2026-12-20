@@ -408,7 +408,7 @@ def pack_release_from_stage(
     "schema": 1,
     "source_commit": commit,
     "agnos_version": "20.8",
-    "files": entries,
+    "files": runtime.boot_check_order(stage, entries),
   }
   manifest_bytes = (json.dumps(manifest_obj, separators=(",", ":")) + "\n").encode("utf-8")
   manifest_path = output_dir / "runtime-manifest.json"

@@ -26,6 +26,8 @@ pub struct Manifest {
     pub files: Vec<Artifact>,
 }
 
+const BOOT_READ_BYTES: usize = 256 * 1024;
+
 impl Manifest {
     pub fn verify_identity(&self, root: &Path) -> Result<(), Error> {
         if root.join(".git").exists()
@@ -175,12 +177,16 @@ impl Manifest {
         // Claim files dynamically: small metadata files and large models are interleaved.
         // The counter only assigns indices. Results are synchronized by joining every reader.
         let next = AtomicUsize::new(0);
-        let check = || loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let artifact = self.files.get(index)?;
-            if let Err(error) = artifact.verify(root) {
-                next.store(self.files.len(), Ordering::Relaxed);
-                return Some((index, error));
+        let check = || {
+            // Reuse one buffer per reader across all files, including tiny metadata.
+            let mut buffer = vec![0; BOOT_READ_BYTES];
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let artifact = self.files.get(index)?;
+                if let Err(error) = artifact.verify_buffered(root, &mut buffer) {
+                    next.store(self.files.len(), Ordering::Relaxed);
+                    return Some((index, error));
+                }
             }
         };
         std::thread::scope(|scope| {
@@ -236,6 +242,13 @@ impl Manifest {
 impl Artifact {
     /// `root` must already be canonical.
     fn verify(&self, root: &Path) -> Result<(), Error> {
+        self.verify_buffered(root, &mut [0; 65536])
+    }
+
+    fn verify_buffered(&self, root: &Path, buffer: &mut [u8]) -> Result<(), Error> {
+        if buffer.is_empty() {
+            return Err(Error::Configuration("empty verification buffer".into()));
+        }
         if self.path.as_os_str().is_empty()
             || !self
                 .path
@@ -263,9 +276,8 @@ impl Artifact {
         }
         let mut file = File::open(&path)?;
         let mut digest = Sha256::new();
-        let mut buffer = [0; 65536];
         loop {
-            let count = file.read(&mut buffer)?;
+            let count = file.read(buffer)?;
             if count == 0 {
                 break;
             }
@@ -333,7 +345,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::create_dir_all(root.join("rust/bin")).unwrap();
-        let data = vec![7u8; 65537];
+        let data = vec![7u8; BOOT_READ_BYTES + 1];
         let hash = format!("{:x}", Sha256::digest(&data));
         let mut manifest = Manifest {
             schema: 1,

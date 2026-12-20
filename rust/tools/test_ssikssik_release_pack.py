@@ -14,6 +14,27 @@ from rust.tools import ssikssik_release_pack as pack
 
 
 class ReleasePackTests(unittest.TestCase):
+  def test_boot_manifest_prioritizes_large_files_without_changing_entries(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      stage = self._build_stage(root)
+      large = ["rust/bin/usbgpu-assets/" + name for name in ("z.bin", "a.bin", "b.bin")]
+      for name, mib in zip(large, (17, 16, 16), strict=True):
+        with (stage / name).open("wb") as stream:
+          stream.truncate(mib * 1024 * 1024)
+      original = pack.build_manifest_entries(stage)
+      expected = large + [item["path"] for item in original if item["path"] not in large]
+      out = root / "out"
+      release = pack.pack_release_from_stage(stage, "a" * 40, {"openpilot-launch", "jetlinkd-rs"}, out)
+      manifest = out / "runtime-manifest.json"
+      self.assertEqual(release["manifest_sha256"], pack.sha256_file(manifest))
+      files = json.loads(manifest.read_bytes())["files"]
+      self.assertEqual([item["path"] for item in files], expected)
+      self.assertCountEqual(files, original)
+      pack.runtime.manifest(stage.resolve(), "a" * 40)
+      standalone = json.loads((stage / "rust/runtime-manifest.json").read_bytes())
+      self.assertEqual([item["path"] for item in standalone["files"]], expected)
+
   def test_large_companion_split_index_and_legacy_archive(self):
     with tempfile.TemporaryDirectory() as tmp:
       root = Path(tmp)

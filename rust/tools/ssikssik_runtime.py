@@ -309,6 +309,16 @@ def metadata(root, commit):
   (root / "build.json").write_text(json.dumps({"channel": git("branch", "--show-current") or "detached", "openpilot": details}) + "\n")
 
 
+def boot_check_order(root: Path, entries: list[dict]) -> list[dict]:
+  """Start large hashes early. Keep path locality for the many small files."""
+  def priority(entry):
+    size = (root / entry["path"]).stat().st_size
+    return -size if size >= 16 * 1024 * 1024 else 0
+
+  # Stable sort on a copy: bundle fingerprints still use the original path order.
+  return sorted(entries, key=priority)
+
+
 def manifest(root, commit):
   artifacts = []
   for path in sorted(root.rglob("*")):
@@ -316,7 +326,7 @@ def manifest(root, commit):
       raise ValueError(f"invalid runtime link: {path}")
     if path.is_file():
       artifacts.append({"path": str(path.relative_to(root)), "sha256": digest(path), "executable": bool(path.stat().st_mode & 0o111)})
-  data = {"schema": 1, "source_commit": commit, "agnos_version": "20.8", "files": artifacts}
+  data = {"schema": 1, "source_commit": commit, "agnos_version": "20.8", "files": boot_check_order(root, artifacts)}
   output = root / "rust/runtime-manifest.json"
   output.write_text(json.dumps(data, separators=(",", ":")) + "\n")
   return digest(output)
