@@ -227,7 +227,7 @@ impl Longitudinal {
                 config.start_accel
             }
             State::Pid => {
-                let relief = if should_stop || !a_target.is_finite() || !v_target.is_finite() {
+                let relief = if parallax.is_some() || should_stop || !a_target.is_finite() || !v_target.is_finite() {
                     0.
                 } else {
                     eligible_relief(config.openpilot_long, input, limits[1])

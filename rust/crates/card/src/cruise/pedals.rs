@@ -570,6 +570,8 @@ pub(super) mod tests {
         let root = std::env::temp_dir().join(format!("card-cruise-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         CruiseCarrot {
+            parallax: Default::default(),
+            auto_state: 0,
             s: CruiseState::new(0, false, false),
             ev4_lateral_lock: None,
             params: openpilot_params::Params::open(&root, "d").unwrap(),

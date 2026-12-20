@@ -298,7 +298,7 @@ class Controls:
 
     if self.narrow_curve is not None and not CC.latActive:
       self.narrow_curve.reset()
-    parallax_lat = parallax is not None and parallax.parallaxMode == 2
+    parallax_lat = parallax is not None and parallax.parallaxMode in (2, 3)
     self.parallax_lat_active = parallax_lat
     if not CC.latActive:
       new_desired_curvature = self.curvature

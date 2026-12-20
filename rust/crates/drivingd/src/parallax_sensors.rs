@@ -1,0 +1,144 @@
+//! V4.0.4 side strips. Mirror parallax/vision/side.py, including half-size
+//! coordinates, limited-range Y conversion and black padding outside the sensor.
+const SIZE: usize = 80;
+const PIXELS: usize = SIZE * SIZE * 2;
+type Corners = [(usize, f64); 4];
+
+#[derive(Default)]
+pub struct SideStrips {
+    key: Option<([f64; 3], usize, usize, usize)>,
+    grid: Vec<Corners>,
+}
+
+impl SideStrips {
+    fn calibrate(&mut self, rpy: [f64; 3], w: usize, h: usize, stride: usize) -> Option<()> {
+        if self.key == Some((rpy, w, h, stride)) {
+            return Some(());
+        }
+        let focal = match (w, h) {
+            (1928, 1208) => 567.,
+            (1344, 760) => 425.25,
+            _ => return None,
+        };
+        if !rpy.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let [(sr, cr), (sp, cp), (sy, cy)] = rpy.map(f64::sin_cos);
+        let fl = 40. / 15f64.to_radians().tan();
+        self.grid.clear();
+        for side in [-43f64, 43.] {
+            let (sn, cs) = side.to_radians().sin_cos();
+            for row in 0..SIZE {
+                let z = (row as f64 - 48.) / fl;
+                for col in 0..SIZE {
+                    let u = (col as f64 - 40.) / fl;
+                    let (x, y) = (cs - sn * u, sn + cs * u);
+                    let (y, z) = (cr * y - sr * z, sr * y + cr * z);
+                    let (x, z) = (cp * x + sp * z, -sp * x + cp * z);
+                    let (x, y) = (cy * x - sy * y, sy * x + cy * y);
+                    if !x.is_finite() || x <= 0. {
+                        return None;
+                    }
+                    let px = (w as f64 * 0.5 + focal * y / x) * 0.5;
+                    let py = (h as f64 * 0.5 + focal * z / x) * 0.5;
+                    let (fx, fy) = (px - px.floor(), py - py.floor());
+                    let corners = [
+                        (0., 0., (1. - fx) * (1. - fy)),
+                        (1., 0., fx * (1. - fy)),
+                        (0., 1., (1. - fx) * fy),
+                        (1., 1., fx * fy),
+                    ];
+                    self.grid.push(corners.map(|(dx, dy, weight)| {
+                        let (ix, iy) = (px.floor() + dx, py.floor() + dy);
+                        if (0.0..(w / 2) as f64).contains(&ix)
+                            && (0.0..(h / 2) as f64).contains(&iy)
+                        {
+                            (2 * (iy as usize * stride + ix as usize), weight)
+                        } else {
+                            (0, 0.)
+                        }
+                    }));
+                }
+            }
+        }
+        self.key = Some((rpy, w, h, stride));
+        Some(())
+    }
+
+    pub fn fill(
+        &mut self,
+        sample: &mut [f32],
+        luma: &[u8],
+        shape: [usize; 3],
+        rpy: [f64; 3],
+    ) -> Option<()> {
+        let [w, h, stride] = shape;
+        if stride < w || luma.len() < h.checked_mul(stride)? || sample.len() < 11 + PIXELS / 2 {
+            return None;
+        }
+        if self.calibrate(rpy, w, h, stride).is_none() {
+            self.key = None;
+            return None;
+        }
+        static HALF: std::sync::OnceLock<[u8; 1021]> = std::sync::OnceLock::new();
+        let levels = HALF.get_or_init(|| {
+            std::array::from_fn(|i| ((i as f64 * 0.25 - 16.) * 255. / 219.).round_ties_even() as u8)
+        });
+        let pixel = |corners: &Corners| {
+            let mut value = 0.5;
+            for &(i, weight) in corners {
+                let sum = luma[i] as usize
+                    + luma[i + 1] as usize
+                    + luma[i + stride] as usize
+                    + luma[i + stride + 1] as usize;
+                value += f64::from(levels[sum]) * weight;
+            }
+            value as u8
+        };
+        for (dest, pair) in sample[11..].iter_mut().zip(self.grid.chunks_exact(2)) {
+            *dest = f32::from(u16::from_le_bytes([pixel(&pair[0]), pixel(&pair[1])]));
+        }
+        sample[10] = 1.;
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn python_side_fixture_padded_stride_and_wire_order() {
+        let mut strips = SideStrips::default();
+        let mut sample = vec![0.; 8475];
+        for (w, h, total, weighted) in [
+            (1928, 1208, 1627581, 10395386745u64),
+            (1344, 760, 1571801, 9879905274),
+        ] {
+            let stride = w + 16;
+            let bytes: Vec<u8> = (0..stride * h).map(|i| (i % 251) as u8).collect();
+            let rpy = [0.012f32, -0.023, 0.031].map(f64::from);
+            strips
+                .fill(&mut sample, &bytes, [w, h, stride], rpy)
+                .unwrap();
+            let pixels: Vec<u64> = sample[11..6411]
+                .iter()
+                .flat_map(|&v| (v as u16).to_le_bytes())
+                .map(u64::from)
+                .collect();
+            assert_eq!(pixels.iter().sum::<u64>(), total);
+            assert_eq!(
+                pixels
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| i as u64 * p)
+                    .sum::<u64>(),
+                weighted
+            );
+            assert_eq!(sample[10], 1.);
+            assert_eq!(sample[6411], 0.);
+            assert!(strips
+                .fill(&mut sample, &bytes[..10], [w, h, stride], rpy)
+                .is_none());
+        }
+    }
+}

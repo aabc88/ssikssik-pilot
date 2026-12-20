@@ -51,7 +51,7 @@ impl ModelSpec {
     pub fn navigation(&self) -> bool {
         self.input_shapes.contains_key("nav_map") || self.input_shapes.contains_key("navigation")
     }
-    /// The pinned Big + Parallax Personal v3.10.2 camera graph.
+    /// The pinned Big + Parallax V4.0.4 camera graph.
     pub fn is_parallax(&self) -> bool {
         self.sha256 == crate::parallax::PARALLAX_SHA
     }
@@ -358,9 +358,9 @@ mod navigation_tests {
             crate::parallax::REPLY_FLOATS
         );
         assert_eq!(spec.wire_packed_count(Version::V3).unwrap(), 12);
-        assert_eq!(spec.wire_packed_count(Version::V2).unwrap(), 22);
-        assert_eq!(spec.local_packed_count(Version::V3).unwrap(), 22);
-        assert_eq!(spec.local_packed_count(Version::V2).unwrap(), 22);
+        assert_eq!(spec.wire_packed_count(Version::V2).unwrap(), 8487);
+        assert_eq!(spec.local_packed_count(Version::V3).unwrap(), 8487);
+        assert_eq!(spec.local_packed_count(Version::V2).unwrap(), 8487);
         assert!(!crate::jetson_pick::server_fetch(&spec.sha256));
 
         // Modifying a slice (e.g. pad) or size must fail pinned spec validation.

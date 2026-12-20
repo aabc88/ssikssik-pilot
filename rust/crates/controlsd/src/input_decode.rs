@@ -245,6 +245,9 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         gas: car.get_gas_pressed(),
         soft_hold: car.get_soft_hold_active() > 0,
         carrot_cruise: car.get_carrot_cruise() > 0,
+        parallax_section: car.get_parallax_auto_state() == 1
+            && !car.get_cruise_cancel_state()
+            && car.get_activate_cruise() >= 0,
         cruise_enabled: cruise.get_enabled(),
         cruise_standstill: cruise.get_standstill(),
         cruise: f64::from(car.get_v_cruise()),

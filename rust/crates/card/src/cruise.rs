@@ -4,6 +4,7 @@ mod buttons;
 mod integer;
 mod number;
 mod pedals;
+mod parallax_auto;
 mod state;
 pub mod toyota_pcm;
 use crate::{
@@ -141,6 +142,8 @@ impl Ev4LateralLock {
 
 pub struct CruiseCarrot {
     s: state::CruiseState,
+    parallax: parallax_auto::Selector,
+    auto_state: u8,
     ev4_lateral_lock: Option<Ev4LateralLock>,
     params: Params,
     pcm_cruise: bool,
@@ -169,6 +172,8 @@ impl CruiseCarrot {
         let ev4_alt2 = is_ev4_alt2(cp)?;
         Ok(Self {
             s,
+            parallax: Default::default(),
+            auto_state: 0,
             ev4_lateral_lock: ev4_alt2.then_some(Ev4LateralLock {
                 keep_on_gas: cp.get_alternative_experience() & 1 != 0,
                 ..Ev4LateralLock::default()
@@ -239,9 +244,17 @@ impl CruiseCarrot {
         self.s._cruise_speed_unit_basic = self.int("CruiseSpeedUnitBasic")?;
         self.s._paddle_mode = self.int("PaddleMode")?;
         self.s._cruise_button_mode = 0;
-        self.s._carrot_cruise_mode = self.int("CarrotCruiseMode")?;
+        let mode = self.int("CarrotCruiseMode")?;
+        if (self.s._carrot_cruise_mode == 3) != (mode == 3) {
+            self.parallax = Default::default();
+            self.s.carrot_cruise_active = false;
+        }
+        self.s._carrot_cruise_mode = mode;
         self.s._cancel_button_mode = self.int("CancelButtonMode")?;
         self.s._lfa_button_mode = self.int("LfaButtonMode")?;
+        if mode == 3 && self.s._lfa_button_mode != 2 {
+            self.parallax = Default::default();
+        }
         self.s.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")?;
         self.s.auto_road_speed_limit_offset = self.int("AutoRoadSpeedLimitOffset")?;
         self.s.auto_road_speed_on_engage = self.params.get_bool("AutoRoadSpeedOnEngage")?;
@@ -386,6 +399,10 @@ impl CruiseCarrot {
                 self.s.v_cruise_kph.value
             };
         }
+        self.auto_state = if self.s._carrot_cruise_mode == 3 {
+            self.parallax.state(cs, sm, now, self.s._soft_hold_active != 0
+                || self.s._cruise_cancel_state || self.s._activate_cruise < 0)
+        } else { 0 };
         let gap = self.int("LongitudinalPersonality").ok().map(|p| p + 1);
         self.assistant_speed
             .finish(now, self.s.v_cruise_kph.value, gap);
@@ -502,6 +519,7 @@ impl CruiseCarrot {
         cs.set_activate_cruise(self.s._activate_cruise);
         cs.set_lat_enabled(self.s._lat_enabled);
         cs.set_use_lane_line_speed(0.);
+        cs.set_parallax_auto_state(self.auto_state);
         cs.set_carrot_cruise(i16::from(self.s.carrot_cruise_active));
         cs.set_paddle_stop_active(self.s._paddle_decel_active || self.s._paddle_resume_kph > 0.);
         Ok(())

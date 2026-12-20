@@ -473,7 +473,11 @@ impl CruiseCarrot {
                                 "Lateral disabled"
                             });
                         }
-                        2 => self.s.carrot_cruise_active = true,
+                        2 => match self.s._carrot_cruise_mode {
+                            3 => self.parallax.toggle(),
+                            1 | 2 => self.s.carrot_cruise_active = !self.s.carrot_cruise_active,
+                            _ => self.s.carrot_cruise_active = true,
+                        },
                         _ => self.s._paddle_decel_active = true,
                     };
                     self.prints.push("lfaButton".to_owned());
@@ -573,6 +577,9 @@ impl CruiseCarrot {
                 false,
                 false,
             );
+        }
+        if self.s._carrot_cruise_mode == 3 {
+            self.s.carrot_cruise_active = false;
         }
         let updated = self.update_cruise_state(cs, enabled, speed)?;
         if ![Button::SetCruise, Button::ResumeCruise].contains(&button) {
@@ -863,6 +870,29 @@ mod tests {
     }
 
     #[test]
+    fn short_lfa_toggles_selection_without_legacy_deceleration_in_auto_mode() {
+        for mode in 0..=3 {
+            let mut c = super::super::pedals::tests::cruise();
+            c.s._carrot_cruise_mode = mode;
+            c.s._lfa_button_mode = 2;
+            c.s._cruise_button_long_delay = 25;
+            c.s._cruise_available = true;
+            let sm = super::super::State::new(&crate::core::SERVICES, Default::default()).unwrap();
+            for press in 0..2 {
+                for down in [true, false] {
+                    let msg = cs_with_button(Some((Button::LfaButton, down)));
+                    let car = msg.get_root_as_reader().unwrap();
+                    c.update_buttons(car, false, Number::int(80.), 1. + f64::from(press)).unwrap();
+                    if !down && mode == 3 {
+                        assert_eq!(c.parallax.state(car, &sm, 2., false), if press == 0 {6} else {2});
+                    }
+                }
+                assert_eq!(c.s.carrot_cruise_active, mode == 0 || (mode != 3 && press == 0));
+            }
+        }
+    }
+
+    #[test]
     fn parallax_speed_adjustment_preserves_only_an_active_session() {
         for mode in [0, 1, 2, 3] {
             let parallax = matches!(mode, 1 | 2);
@@ -872,14 +902,14 @@ mod tests {
                     true,
                     true,
                     false,
-                    if parallax { 81. } else { 80. },
+                    if parallax || mode == 3 { 81. } else { 80. },
                 ),
                 (Button::DecelCruise, true, true, false, 79.),
                 (Button::SetCruise, true, true, false, 70.),
                 (Button::ResumeCruise, true, true, false, 95.),
-                (Button::AccelCruise, false, true, false, 80.),
+                (Button::AccelCruise, false, true, false, if mode == 3 {95.} else {80.}),
                 (Button::AccelCruise, true, false, false, 81.),
-                (Button::AccelCruise, true, true, true, 80.),
+                (Button::AccelCruise, true, true, true, if mode == 3 {95.} else {80.}),
             ] {
                 let mut c = super::super::pedals::tests::cruise();
                 c.s.is_metric = true;
@@ -887,6 +917,7 @@ mod tests {
                 c.s._cruise_button_long_delay = 25;
                 c.s._cruise_available = true;
                 c.s._carrot_cruise_mode = mode;
+                let active = active && mode != 3;
                 c.s.carrot_cruise_active = active;
                 c.s.v_ego_kph_set = 70.;
                 c.s._v_cruise_kph_at_brake = Number::int(95.);

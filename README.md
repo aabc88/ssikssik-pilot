@@ -8,6 +8,8 @@
 > **씩씩파일럿은 콤마 4(C4)를 기준으로 개발하고 테스트합니다.**
 > 콤마 3(C3), 3X(C3X), 3X Lite 등 C3 계열에서는 설치나 부팅에 문제가 생길 수 있습니다. 화면 표시, 블루투스, 젯링크 등 일부 기능도 정상적으로 작동하지 않을 수 있습니다.
 
+[원본 주요 업데이트](CHANGELOG.md)
+
 ## 지원 기기와 버전
 
 `main`의 [앱 버전](openpilot/common/version.h)은 **`1.0-ssikssik`**입니다. EV4 조향, 가감속 플래너, vNAVI는 [carrot-ssikssik](https://github.com/ssikssik/openpilot/tree/carrot-ssikssik)을 따릅니다. 기본 주행 모델 Scarab, 운전자 모니터링 모델과 C4용 AGNOS 20.8은 [openpilot 0.11.3 소스](https://github.com/commaai/openpilot/tree/825e2ae257c71c006870175b6ad510b2e501dfe2)에서 가져왔습니다. [공식 1.0과의 차이](https://github.com/commaai/openpilot/compare/825e2ae257c71c006870175b6ad510b2e501dfe2...v1.0)는 버전 번호와 릴리스 제목뿐입니다. 두 모델의 파일 해시도 공식 1.0과 일치합니다.

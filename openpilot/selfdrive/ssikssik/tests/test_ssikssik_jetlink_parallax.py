@@ -1,4 +1,4 @@
-"""Tests for Jetson Parallax Personal v3.10.2 on ssikssik JetLink V3."""
+"""Tests for Jetson Parallax V4.0.4 on ssikssik JetLink V3."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -22,6 +22,8 @@ from openpilot import jetlink_adapter as bridge, jetlink_catalog as catalog, jet
 from openpilot.cereal import car, log
 from openpilot.selfdrive.modeld.parallax import policy
 from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
+from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
+from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 
 REPO = Path(__file__).resolve().parents[4]
@@ -106,12 +108,12 @@ def test_drive_model_selection_parallax_lifecycle(monkeypatch):
     assert models.choose_model(p, models.SPRINGBOCK)
   assert park_state["requests"] == before + 1
 
-  # Offroad without NEXT_MODEL_KEY: toggling mode 1 -> 0 -> 2 demotes and promotes cleanly.
+  # Offroad without NEXT_MODEL_KEY: toggling mode 1 -> 0 -> 3 demotes and promotes cleanly.
   p.remove(bridge.NEXT_MODEL_KEY)
   p.put_int("CarrotCruiseMode", 0)
   session.update(p, False)
   assert models.selected_sha(p) == models.SPRINGBOCK
-  p.put_int("CarrotCruiseMode", 2)
+  p.put_int("CarrotCruiseMode", 3)
   session.update(p, False)
   assert models.selected_sha(p) == PARALLAX_SHA
 
@@ -169,12 +171,12 @@ def test_driving_models_fetches_parallax_by_usb():
   selected = dm.selected_model()
   assert selected == {
     "oid": PARALLAX_SHA,
-    "name": "Springbok + Parallax Personal v3.10.2",
+    "name": "Springbok + Parallax V4.0.4",
     "size": PARALLAX_BYTES,
     "ref": None,
     "server_fetch": False,
   }
-  assert dm.name_for(PARALLAX_SHA) == "Springbok + Parallax Personal v3.10.2"
+  assert dm.name_for(PARALLAX_SHA) == "Springbok + Parallax V4.0.4"
   release = json.loads((REPO / "openpilot/selfdrive/modeld/model_catalog/parallax-release.json").read_text())
   assert release["model"] == {"sha256": PARALLAX_SHA, "size": PARALLAX_BYTES, "url": models.PARALLAX_URL}
   assert models.PARALLAX_URL.endswith("/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx")
@@ -268,12 +270,13 @@ def _make_model_state(px_spec: ModelSpec):
   return state, client, tx, logger
 
 
-@pytest.mark.parametrize("mode,rhd", [(0, False), (1, False), (2, False), (2, True)])
+@pytest.mark.parametrize("mode,rhd", [(0, False), (1, False), (2, False), (2, True), (3, False)])
 def test_model_state_parallax_v3_end_to_end(monkeypatch, mode, rhd):
   px_spec = make_parallax_spec()
   state, client, tx, _ = _make_model_state(px_spec)
   sm = make_sm()
-  reference = ParallaxRunner()
+  reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
+  sm["carState"].parallaxAutoState = 1
   reference.context.rhd = rhd
   rng = np.random.default_rng(19)
   traffic = np.array([0., 1.], dtype=np.float32) if rhd else np.array([1., 0.], dtype=np.float32)
@@ -314,10 +317,10 @@ def test_model_state_parallax_v3_end_to_end(monkeypatch, mode, rhd):
     action = log.ModelDataV2.Action(desiredCurvature=0.001, desiredAcceleration=0.5)
     policy.publish(outputs, action, mode, sm, meta, meta, True, now - 0.035)
     assert action.desiredAcceleration == 0.5 and action.desiredCurvature == pytest.approx(0.001)
-    if mode in (1, 2) and i >= 30:
+    if mode in (1, 2, 3) and i >= 30:
       assert action.parallaxMode == mode
       assert action.parallaxAcceleration == pytest.approx(pred.acceleration)
-      assert action.parallaxCurvature == pytest.approx(pred.curvature if mode == 2 else 0.0)
+      assert action.parallaxCurvature == pytest.approx(pred.curvature if mode in (2, 3) else 0.0)
       assert action.parallaxShouldStop == pred.should_stop
       if mode == 2:
         assert action.parallaxCurvature != 0.0
@@ -326,13 +329,45 @@ def test_model_state_parallax_v3_end_to_end(monkeypatch, mode, rhd):
       assert action.parallaxMode == 0
 
 
+def test_parallax_v3_side_and_masked_audio_match_v4_local_runner():
+  state, _, _, _ = _make_model_state(make_parallax_spec())
+  reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
+  from openpilot.selfdrive.modeld.parallax.sensors import Sensors
+  sensors = Sensors.__new__(Sensors)
+  rng = np.random.default_rng(404)
+  sm = make_sm()
+  for i in range(33):
+    ts = 20_000_000_000 + i * 50_000_000
+    now = ts * 1e-9 + .06
+    sm.tick(now)
+    meta = NS(frame_id=i, timestamp_eof=ts, timestamp_sof=ts)
+    sm["carState"].parallaxAutoState = int(i >= 31)
+    req = policy.sample(3, sm, meta, meta, True, now, [1., 0.])
+    assert req[0] == (2 if i >= 31 else 0)
+    row = rng.normal(0., .1, PARALLAX_OUTPUTS).astype(np.float32)
+    strips = rng.integers(0, 256, size=(2, 80, 80), dtype=np.uint8)
+    mask = np.arange(16) % 2 == 0
+    mel = rng.normal(size=(16, 128)).astype(np.float32)
+    audio = (mel * mask[:, None], mask)
+    sensors.strips = Mock(return_value=strips)
+    local = sensors.local(req, None, None, None, (mel, mask))
+    np.testing.assert_array_equal(local[-1][0], audio[0])
+    reference.prepare_side(i, strips)
+    pred = reference.step_output(i, ts, 13., 0., False, False, row.copy(), audio=audio, history_only=i < 31)
+    result = state._step_parallax(row, local)
+    if i < 31:
+      assert result is None
+    else:
+      np.testing.assert_allclose(result, [2., pred.acceleration, pred.curvature, pred.should_stop], atol=1e-6)
+
+
 @pytest.mark.parametrize("blocked", ["gasPressed", "brakePressed", "softHoldActive", "carrotCruise"])
 def test_parallax_passive_context_updates_without_action_and_resumes_immediately(blocked):
   state, _, _, _ = _make_model_state(make_parallax_spec())
   sm = make_sm()
   cs = sm["carState"]
   cs.vEgo, cs.standstill, cs.vEgoRaw = -.0011, True, 0.
-  reference = ParallaxRunner()
+  reference = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
   rng = np.random.default_rng(39)
   for i in range(36):
     passive = i < 32 or i == 34
@@ -388,8 +423,8 @@ def test_parallax_residue_boundary_uses_serialized_car_speed_precision():
 
 
 @pytest.mark.parametrize("speed,weight", [(0., 1.), (3., 1.), (4., .5), (5., 0.), (13., 0.)])
-def test_personal3102_low_speed_curvature_transition(speed, weight):
-  runner = ParallaxRunner()
+def test_v404_low_speed_curvature_transition(speed, weight):
+  runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
   row = np.zeros(PARALLAX_OUTPUTS, np.float32)
   for i in range(31):
     pred = runner.step_output(i, 20_000_000_000 + i * 50_000_000, speed, 0., False, False, row)
@@ -523,7 +558,7 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   lib = feature.jetson_library()
   shas = [row[0] for row in lib["orin_models"]]
   assert shas[shas.index(models.SPRINGBOCK) + 1] == PARALLAX_SHA
-  assert [PARALLAX_SHA, "Springbok + Parallax Personal v3.10.2", PARALLAX_SHA] in lib["orin_models"]
+  assert [PARALLAX_SHA, "Springbok + Parallax V4.0.4", PARALLAX_SHA] in lib["orin_models"]
   assert lib["orin_model"] == PARALLAX_SHA and lib["orin_next_model"] is None
 
   # 3. Active == SPRINGBOCK, requested is None, Mode 1 (toggled mid-drive) -> next_model is PARALLAX_SHA.
@@ -544,12 +579,12 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   # 5. Remote catalog compatibility: baseline without Parallax passes; matching Parallax row is ignored without duplication.
   base = [{"sha": sha, "size": row[1]} for sha, row in models.MODELS.items()]
   assert catalog.parse(json.dumps(base).encode()) == {}
-  with_px = base + [{"sha": PARALLAX_SHA, "size": PARALLAX_BYTES, "name": "Springbok + Parallax Personal v3.10.2", "jetlink": "standard-v1"}]
+  with_px = base + [{"sha": PARALLAX_SHA, "size": PARALLAX_BYTES, "name": "Springbok + Parallax V4.0.4", "jetlink": "standard-v1"}]
   assert catalog.parse(json.dumps(with_px).encode()) == {}
   for bad_row in (
     {"sha": PARALLAX_SHA, "size": PARALLAX_BYTES - 1},
     {"sha": PARALLAX_SHA[:16] + "0" * 48, "size": 123, "name": "Collide", "jetlink": "standard-v1"},
-    {"sha": "f" * 64, "size": 123, "name": "Springbok + Parallax Personal v3.10.2", "jetlink": "standard-v1"},
+    {"sha": "f" * 64, "size": 123, "name": "Springbok + Parallax V4.0.4", "jetlink": "standard-v1"},
   ):
     with pytest.raises(ValueError):
       catalog.parse(json.dumps(base + [bad_row]).encode())

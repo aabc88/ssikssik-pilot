@@ -1,0 +1,263 @@
+//! V4.0.4 side-strip encoder and geometry, matching heads/edge.py and heads/v4.py.
+use super::npz::{load_npz, NpyData};
+use std::sync::OnceLock;
+
+struct Layer {
+    weights: Vec<f32>,
+    bias: Vec<f32>,
+}
+
+struct Encoder {
+    layers: Vec<Layer>,
+    position: Vec<f32>,
+    projection: Vec<f32>,
+    bias: Vec<f32>,
+    slots: Vec<f32>,
+}
+
+impl Encoder {
+    fn load() -> Result<Self, String> {
+        let mut archive = load_npz(super::head::WEIGHTS_BYTES, super::head::WEIGHTS_SHA256)?;
+        let mut read = |key: &str, shape: &[usize]| {
+            if let Some(array) = archive.remove(key) {
+                if let NpyData::F32(data) = array.data {
+                    if array.shape == shape && data.iter().all(|v| v.is_finite()) {
+                        return Ok(data);
+                    }
+                }
+            }
+            Err(format!("invalid Parallax side tensor: {key}"))
+        };
+        let mut layers = vec![];
+        for (index, cin, cout, k) in [
+            (0, 2, 16, 5),
+            (2, 16, 32, 3),
+            (4, 32, 32, 3),
+            (6, 32, 32, 3),
+        ] {
+            let key = format!("side_enc.body.{index}");
+            let source = read(&format!("{key}.weight"), &[1, cout, cin, k, k])?;
+            // Reorder PyTorch OIHW to HWIO for contiguous output-channel accumulation.
+            let mut weights = Vec::with_capacity(source.len());
+            for pixel in 0..k * k {
+                for c in 0..cin {
+                    for out in 0..cout {
+                        weights.push(source[(out * cin + c) * k * k + pixel]);
+                    }
+                }
+            }
+            layers.push(Layer {
+                weights,
+                bias: read(&format!("{key}.bias"), &[1, cout])?,
+            });
+        }
+        Ok(Self {
+            layers,
+            position: read("side_enc.position", &[1, 1, 50, 32])?,
+            projection: read("side_cell.weight", &[1, 28, 32])?,
+            bias: read("side_cell.bias", &[1, 28])?,
+            slots: read("side_slot", &[1, 1, 8, 1, 28])?,
+        })
+    }
+}
+
+fn encoder() -> Result<&'static Encoder, String> {
+    static MODEL: OnceLock<Result<Encoder, String>> = OnceLock::new();
+    MODEL
+        .get_or_init(Encoder::load)
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn conv<const IN: usize, const OUT: usize, const K: usize>(
+    input: &[f32],
+    size: usize,
+    layer: &Layer,
+    activate: bool,
+) -> Vec<f32> {
+    let width = size / 2;
+    let mut result = Vec::with_capacity(2 * width * width * OUT);
+    for side in 0..2 {
+        for y in 0..width {
+            for x in 0..width {
+                let mut acc = [0.0f32; OUT];
+                for ky in 0..K {
+                    let iy = (2 * y + ky).wrapping_sub(K / 2);
+                    if iy >= size {
+                        continue;
+                    }
+                    for kx in 0..K {
+                        let ix = (2 * x + kx).wrapping_sub(K / 2);
+                        if ix >= size {
+                            continue;
+                        }
+                        let start = ((side * size + iy) * size + ix) * IN;
+                        for c in 0..IN {
+                            let v = input[start + c];
+                            let w = ((ky * K + kx) * IN + c) * OUT;
+                            let weights = &layer.weights[w..w + OUT];
+                            for j in 0..OUT {
+                                acc[j] += v * weights[j];
+                            }
+                        }
+                    }
+                }
+                for (v, b) in acc.into_iter().zip(&layer.bias) {
+                    let v = v + b;
+                    result.push(if activate {
+                        v * ((v * 0.5).tanh() + 1.) * 0.5
+                    } else {
+                        v
+                    });
+                }
+            }
+        }
+    }
+    result
+}
+
+pub fn encode(now: &[u8], previous: &[u8]) -> Result<Vec<f32>, String> {
+    if now.len() != 12800 || previous.len() != 12800 {
+        return Err("invalid side strip size".into());
+    }
+    let model = encoder()?;
+    let mut input = vec![0f32; 25600];
+    for (t, frame) in [now, previous].into_iter().enumerate() {
+        for (side, pixels) in frame.chunks_exact(6400).enumerate() {
+            let mean = pixels.iter().map(|&x| u32::from(x)).sum::<u32>() as f32 / 6400.;
+            let variance = pixels
+                .iter()
+                .map(|&v| f64::from(f32::from(v) - mean).powi(2))
+                .sum::<f64>() as f32
+                / 6399.;
+            let scale = variance.sqrt() + 4.;
+            for (i, &v) in pixels.iter().enumerate() {
+                let col = if side == 0 { 79 - i % 80 } else { i % 80 };
+                input[2 * (side * 6400 + i / 80 * 80 + col) + t] = (f32::from(v) - mean) / scale;
+            }
+        }
+    }
+    let a = conv::<2, 16, 5>(&input, 80, &model.layers[0], true);
+    let b = conv::<16, 32, 3>(&a, 40, &model.layers[1], true);
+    let c = conv::<32, 32, 3>(&b, 20, &model.layers[2], true);
+    let mut tokens = conv::<32, 32, 3>(&c, 10, &model.layers[3], false);
+    for (v, b) in tokens.iter_mut().zip(&model.position) {
+        *v += b;
+    }
+    Ok(tokens)
+}
+
+pub fn cells(tokens: &[f32], slot: usize, delta: [f64; 4]) -> Result<Vec<[f32; 36]>, String> {
+    if tokens.len() != 1600
+        || slot >= 8
+        || !tokens.iter().all(|v| v.is_finite())
+        || !delta.iter().all(|v| v.is_finite())
+    {
+        return Err("invalid side cells".into());
+    }
+    let model = encoder()?;
+    let [dx, dy, yaw, age] = delta;
+    let mut result = vec![[0f32; 36]; 50];
+    for (i, (row, token)) in result.iter_mut().zip(tokens.chunks_exact(32)).enumerate() {
+        for (j, w) in model.projection.chunks_exact(32).enumerate() {
+            row[j] = w.iter().zip(token).map(|(x, y)| x * y).sum::<f32>()
+                + model.bias[j]
+                + model.slots[slot * 28 + j];
+        }
+        let angle = (31. + 6. * (i % 5) as f64).to_radians();
+        let bearing = yaw + if i < 25 { -angle } else { angle };
+        row[28..].copy_from_slice(
+            &[
+                dx / 40.,
+                dy / 15.,
+                (i / 5 % 5) as f64 / 2. - 1.,
+                bearing.sin() * 3.5,
+                bearing.cos(),
+                age.max(0.).ln_1p() / 3.,
+                yaw.sin(),
+                yaw.cos() - 1.,
+            ]
+            .map(|v| v as f32),
+        );
+        if !row.iter().all(|v| v.is_finite()) {
+            return Err("non-finite side cells".into());
+        }
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn side_tokens_and_cells_match_numpy_v404() {
+        let frames: Vec<u8> = (0..25600)
+            .map(|i| ((i * 13 + i / 23 + 17 * (i / 6400)) % 256) as u8)
+            .collect();
+        let (now, previous) = frames.split_at(12800);
+        let tokens = encode(now, previous).unwrap();
+        let delta = [3., -2., 0.3, 1.25];
+        let rows = cells(&tokens, 3, delta).unwrap();
+        // Encoder.tokens and V4Head.side_cells, both sides and all four corners.
+        for (i, t, c) in [
+            (
+                0,
+                [-0.6217244, 0.71830165, 0.67140436],
+                [
+                    -0.21901746,
+                    -0.17494622,
+                    -0.3100452,
+                    -1.,
+                    -0.8355354,
+                    0.97108734,
+                ],
+            ),
+            (
+                24,
+                [-1.1198311, -2.1911538, -3.571604],
+                [
+                    -0.48376578,
+                    -0.09473862,
+                    -0.87586176,
+                    1.,
+                    -2.1457183,
+                    0.7900345,
+                ],
+            ),
+            (
+                25,
+                [0.05205916, -0.8005252, -1.2806906],
+                [
+                    -0.18856578,
+                    -0.10109434,
+                    -0.45205924,
+                    -1.,
+                    2.6087072,
+                    0.666679,
+                ],
+            ),
+            (
+                49,
+                [0.80153805, 0.8726329, -0.47792396],
+                [
+                    -0.42450354,
+                    -0.12966202,
+                    -0.871909,
+                    1.,
+                    3.3322425,
+                    0.3058825,
+                ],
+            ),
+        ] {
+            for (j, v) in [0, 16, 31].into_iter().zip(t) {
+                assert!((tokens[i * 32 + j] - v).abs() < 2e-4);
+            }
+            for (j, v) in [0, 15, 27, 30, 31, 32].into_iter().zip(c) {
+                assert!((rows[i][j] - v).abs() < 2e-4);
+            }
+        }
+        assert!(encode(now, &[]).is_err());
+        assert!(cells(&tokens, 8, delta).is_err());
+        assert!(cells(&tokens, 0, [f64::NAN; 4]).is_err());
+    }
+}

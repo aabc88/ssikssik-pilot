@@ -98,7 +98,7 @@ pub struct Client<T: Transport> {
     ncm_active: bool,
     /// Injectable base directory for `server-version.json` (defaults to AGNOS model root or cache).
     server_version_dir: Option<std::path::PathBuf>,
-    /// V2 peer negotiated `carrot_parallax_v3102` and runs Parallax server-side (22->2070).
+    /// V2 peer negotiated `carrot_parallax_v404` and runs Parallax server-side (8487->2070).
     parallax_v2: bool,
     /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2070).
     parallax_host: Option<crate::parallax::HostPolicy>,
@@ -941,7 +941,7 @@ impl<T: Transport> Client<T> {
             && self.transport.version() == wire::Version::V2
             && !parallax_v2
         {
-            return Err(Error::Contract("Jetson Parallax v3.10.2 unavailable"));
+            return Err(Error::Contract("Jetson Parallax V4.0.4 unavailable"));
         }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
@@ -1047,7 +1047,7 @@ impl<T: Transport> Client<T> {
         if session.spec.is_parallax() {
             if self.transport.version() == wire::Version::V2 {
                 if !parallax_v2 {
-                    return Err(Error::Contract("Jetson Parallax v3.10.2 unavailable"));
+                    return Err(Error::Contract("Jetson Parallax V4.0.4 unavailable"));
                 }
                 self.parallax_v2 = true;
                 self.parallax_host = None;
@@ -1433,7 +1433,7 @@ impl<T: Transport> Client<T> {
                 .parallax_host
                 .as_mut()
                 .ok_or(Error::Contract("Parallax host missing"))?;
-            let reply = host.reply(&raw_row, &packed[12..22], &packed[8..10]);
+            let reply = host.reply(&raw_row, &packed[12..], &packed[8..10]);
             let output = reply.to_vec();
             self.session_contract().check_output(&output)?;
             output
@@ -3442,14 +3442,14 @@ mod tests {
         assert!(!client.parallax_v2);
         assert!(client.parallax_host.is_some());
         assert!(client.omitted_hidden().is_none());
-        assert_eq!(client.session_contract().packed_count(), 22);
+        assert_eq!(client.session_contract().packed_count(), 8487);
         assert_eq!(client.session_contract().wire_packed_count().unwrap(), 12);
         assert_eq!(
             client.session_contract().local_output_count().unwrap(),
             2070
         );
 
-        // V3 HELLO must NOT advertise carrot_parallax_v3102.
+        // V3 HELLO must NOT advertise carrot_parallax_v404.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V3,
@@ -3462,7 +3462,7 @@ mod tests {
             .get(crate::parallax::CAPABILITY)
             .is_none());
 
-        // Check first warmup INFER_REQ: WANT_HIDDEN (4) set and wire payload has 12 floats (48 B), not 22.
+        // Check first warmup INFER_REQ: WANT_HIDDEN (4) set and wire payload has 12 floats (48 B), not 8487.
         let h_inf = Header::decode_version(
             client.transport.sent[2][..32].try_into().unwrap(),
             wire::Version::V3,
@@ -3486,9 +3486,9 @@ mod tests {
                 .push_back(reply(seq, i, 0, &raw_row));
             let ts = 20_000_000_000_u64 + u64::from(i) * 50_000_000;
             let motion = crate::parallax::encode_motion(2, 13.0, 0.0, false, false, i, ts);
-            let mut packed = [0.0_f32; 22];
+            let mut packed = [0.0_f32; 8487];
             packed[8] = 1.0; // LHD
-            packed[12..22].copy_from_slice(&motion);
+            packed[12..].copy_from_slice(&motion);
             let out = client
                 .infer_inner(
                     i,
@@ -3534,9 +3534,9 @@ mod tests {
             .is_none());
 
         // Non-finite V3 reply fails and resets parallax_host.
-        let mut packed = [0.0_f32; 22];
+        let mut packed = [0.0_f32; 8487];
         packed[8] = 1.0;
-        packed[12..22].copy_from_slice(&crate::parallax::encode_motion(
+        packed[12..].copy_from_slice(&crate::parallax::encode_motion(
             2,
             13.0,
             0.0,
@@ -3596,13 +3596,13 @@ mod tests {
     }
 
     #[test]
-    fn v2_carrot_parallax_negotiates_capability_sends_22_and_decodes_2070() {
+    fn v2_carrot_parallax_negotiates_capability_sends_8487_and_decodes_2070() {
         let root = tempfile::tempdir().unwrap();
         let cache = root.path().join("cache");
         crate::jetson_pick::save(&cache, crate::parallax::PARALLAX_SHA).unwrap();
         let spec_val: Value = serde_json::from_slice(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
 
-        // Older hosts share the graph SHA but cannot serve the v3.10.2 policy.
+        // Older hosts share the graph SHA but cannot serve the V4.0.4 policy.
         let mut bad_replies = VecDeque::new();
         bad_replies.push_back(json_reply(
             2,
@@ -3632,10 +3632,10 @@ mod tests {
         }
         assert!(matches!(
             bad_client.connect(),
-            Err(Error::Contract("Jetson Parallax v3.10.2 unavailable"))
+            Err(Error::Contract("Jetson Parallax V4.0.4 unavailable"))
         ));
 
-        // V2 server WITH carrot_parallax_v3102 connects, sends 22 floats, and decodes 2070 directly.
+        // V2 server WITH carrot_parallax_v404 connects, sends 8487 floats, and decodes 2070 directly.
         let mut replies = VecDeque::new();
         replies.push_back(json_reply(
             2,
@@ -3679,14 +3679,14 @@ mod tests {
         client.connect().unwrap();
         assert!(client.parallax_v2);
         assert!(client.parallax_host.is_none());
-        assert_eq!(client.session_contract().packed_count(), 22);
-        assert_eq!(client.session_contract().wire_packed_count().unwrap(), 22);
+        assert_eq!(client.session_contract().packed_count(), 8487);
+        assert_eq!(client.session_contract().wire_packed_count().unwrap(), 8487);
         assert_eq!(
             client.session_contract().local_output_count().unwrap(),
             2070
         );
 
-        // V2 HELLO advertised carrot_parallax_v3102 == PARALLAX_SPEC_SHA.
+        // V2 HELLO advertised carrot_parallax_v404 == PARALLAX_SPEC_SHA.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -3696,11 +3696,11 @@ mod tests {
             serde_json::from_slice(&client.transport.sent[0][32..32 + h_hello.length as usize])
                 .unwrap();
         assert_eq!(
-            hello_json["client"]["carrot_parallax_v3102"],
+            hello_json["client"]["carrot_parallax_v404"],
             crate::parallax::PARALLAX_SPEC_SHA
         );
 
-        // Real V2 frame sends all 22 floats (88 B) and receives 2,070 floats directly.
+        // Real V2 frame sends all 8487 floats (33948 B) and receives 2,070 floats directly.
         let mut expected = vec![0.05_f32; crate::parallax::REPLY_FLOATS];
         expected[crate::parallax::PREFIX_FLOATS..].copy_from_slice(&[2.0, -0.35, 0.004, 0.0]);
         let seq = client.sequence + 1;
@@ -3709,9 +3709,9 @@ mod tests {
             .replies
             .push_back(reply(seq, 100, 0, &expected));
         let warped = vec![0_u8; contract::WARPED_BYTES];
-        let mut packed = [0.0_f32; 22];
+        let mut packed = [0.0_f32; 8487];
         packed[8] = 1.0;
-        packed[12..22].copy_from_slice(&crate::parallax::encode_motion(
+        packed[12..].copy_from_slice(&crate::parallax::encode_motion(
             2,
             15.0,
             0.002,
@@ -3736,7 +3736,7 @@ mod tests {
             wire::Version::V2,
         )
         .unwrap();
-        assert_eq!(h_inf.length as usize, 8 + contract::WARPED_BYTES + 22 * 4);
+        assert_eq!(h_inf.length as usize, 8 + contract::WARPED_BYTES + 8487 * 4);
     }
 
     #[test]
@@ -3759,7 +3759,7 @@ mod tests {
                 _deadline: Deadline,
                 _reset: bool,
             ) -> Result<Vec<f32>, Error> {
-                assert_eq!(packed.len(), 22);
+                assert_eq!(packed.len(), 8487);
                 let mut out = vec![0.0_f32; crate::parallax::REPLY_FLOATS];
                 out[crate::parallax::PREFIX_FLOATS] = packed[12];
                 out[crate::parallax::PREFIX_FLOATS + 1] = -0.25;
@@ -3791,11 +3791,11 @@ mod tests {
 
         let mut proxy = rpc::ProxyClient::connect(&sock).unwrap();
         assert!(proxy.session.spec.is_parallax());
-        assert_eq!(proxy.session.packed_count(), 22);
+        assert_eq!(proxy.session.packed_count(), 8487);
         let warped = vec![1_u8; contract::WARPED_BYTES];
-        let mut packed = [0.0_f32; 22];
+        let mut packed = [0.0_f32; 8487];
         packed[8] = 1.0;
-        packed[12..22].copy_from_slice(&crate::parallax::encode_motion(
+        packed[12..].copy_from_slice(&crate::parallax::encode_motion(
             2,
             12.0,
             0.0,
@@ -3821,7 +3821,7 @@ mod tests {
         proxy.close();
         server.stop(Duration::from_secs(2)).unwrap();
 
-        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v3102`.
+        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v404`.
         let (mut server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
         let handle = std::thread::spawn(move || {
             let dl = Deadline::after(Duration::from_secs(2)).unwrap();

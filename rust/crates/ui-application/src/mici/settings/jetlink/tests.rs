@@ -1894,7 +1894,7 @@ fn parallax_models_lookup_selection_detail_and_catalog_parity() {
         .unwrap();
     assert_eq!(selected_sha_with(context.params.as_ref(), &[]), PARALLAX_SHA);
 
-    // effective_sha promotes Springbok to Parallax only when CarrotCruiseMode is 1 or 2.
+    // effective_sha promotes Springbok to Parallax only when CarrotCruiseMode is 1, 2 or 3.
     context.params.put("CarrotCruiseMode", b"0").unwrap();
     assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), SPRINGBOCK);
     let park_requests = Cell::new(0usize);
@@ -1908,6 +1908,8 @@ fn parallax_models_lookup_selection_detail_and_catalog_parity() {
     .unwrap());
     assert_eq!(park_requests.get(), 0);
 
+    context.params.put("CarrotCruiseMode", b"3").unwrap();
+    assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), PARALLAX_SHA);
     context.params.put("CarrotCruiseMode", b"2").unwrap();
     assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), PARALLAX_SHA);
     assert!(choose_model_with(

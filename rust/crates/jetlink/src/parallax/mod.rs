@@ -1,6 +1,7 @@
-//! Pure-Rust Parallax Personal v3.10.2 engine and wire contract.
+//! Pure-Rust Parallax V4.0.4 engine and wire contract.
 #![forbid(unsafe_code)]
 
+mod audio;
 pub mod bank;
 pub mod context;
 pub mod f16;
@@ -8,6 +9,7 @@ pub mod geometry;
 pub mod head;
 pub mod npz;
 pub mod runner;
+mod side;
 
 use crate::{model_spec::ModelSpec, Error};
 use sha2::{Digest, Sha256};
@@ -23,8 +25,8 @@ pub use openpilot_ssikssik::catalog::{
 };
 pub const PARALLAX_SPEC_SHA: &str =
     "50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900";
-pub const CAPABILITY: &str = "carrot_parallax_v3102";
-pub const MOTION_FLOATS: usize = 10;
+pub const CAPABILITY: &str = "carrot_parallax_v404";
+pub const MOTION_FLOATS: usize = 8475;
 pub const PREFIX_FLOATS: usize = 2066;
 pub const REPLY_FLOATS: usize = PREFIX_FLOATS + 4;
 pub const STOCK_OUTPUTS: usize = 18456;
@@ -44,7 +46,8 @@ pub fn encode_motion(
     frame_id: u32,
     eof: u64,
 ) -> [f32; MOTION_FLOATS] {
-    [
+    let mut packet = [0.0; MOTION_FLOATS];
+    packet[..10].copy_from_slice(&[
         f32::from(mode),
         speed,
         curvature,
@@ -55,7 +58,8 @@ pub fn encode_motion(
         ((eof >> 32) & 0xffff) as f32,
         ((eof >> 16) & 0xffff) as f32,
         (eof & 0xffff) as f32,
-    ]
+    ]);
+    packet
 }
 
 fn canonical_spec_json(spec: &ModelSpec) -> Result<String, Error> {
@@ -196,49 +200,82 @@ mod tests {
         }
     }
 
-    // test_parallax310_head.py, seed 43.
+    // test_parallax_v4.py inputs(), V4Head.predict and V4Head.path(8.5).
     const REFERENCE: [[f32; 6]; 3] = [
         [
-            -0.4680998, -3.074551, -0.4323991, -0.7771747, 0.1121921, -1.394106,
+            -0.54829472,
+            0.76233298,
+            -0.021220177,
+            0.5701021,
+            -0.76073438,
+            0.97486842,
         ],
         [
-            -1.173434, -2.443316, -0.9337908, -0.3985158, -3.051142, -6.092759,
+            -1.5486861,
+            -0.21057719,
+            -0.2560865,
+            0.090628117,
+            -3.1860321,
+            -1.4815304,
         ],
         [
-            -0.5950452, 2.142611, 1.370091, 0.0597399, -0.2687856, 2.811952,
+            -0.74623442,
+            -0.044633094,
+            -0.012263488,
+            0.013365179,
+            -1.075353,
+            -0.62406838,
         ],
     ];
     const HORIZONS: [f32; 8] = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0];
     const PLAN_REFERENCE: [[[f32; 5]; 8]; 3] = [
         [
-            [2.1091, -0.0101, 8.3712, -0.5433, -0.6768],
-            [4.1896, -0.0508, 8.2199, -0.2892, -1.4401],
-            [8.3256, -0.2376, 8.1507, 0.1447, -3.5386],
-            [12.4878, -0.5135, 8.329, 0.4737, -4.1404],
-            [16.7435, -0.9306, 8.7134, 0.4972, -4.4219],
-            [25.6854, -1.7247, 8.9837, 0.3904, -3.6203],
-            [34.7963, -2.0963, 9.201, 0.1686, -0.994],
-            [54.1188, -2.0783, 9.2863, -0.3763, 4.7933],
+            [2.0941734, 0.022667862, 8.2918119, -0.66814363, 0.17535529],
+            [4.1428847, 0.079116821, 8.1171398, -0.67592287, 0.24189225],
+            [8.11549, 0.24489841, 7.8069081, -0.51993006, 0.31978658],
+            [11.951089, 0.45293358, 7.6239247, -0.30084386, 0.78202552],
+            [15.721522, 0.70558274, 7.5626645, -0.16672586, 1.5341532],
+            [23.148573, 1.4387319, 7.4216809, -0.17540115, 3.5235322],
+            [30.436916, 2.4237397, 7.272347, -0.17748897, 3.7625997],
+            [45.178192, 4.6402178, 7.2599392, -0.046623714, 2.498173],
         ],
         [
-            [2.0832, 0.0022, 8.1866, -1.2984, -0.327],
-            [4.0855, -0.0076, 7.822, -1.2359, -0.7864],
-            [7.8636, -0.0575, 7.1698, -1.3213, -3.124],
-            [11.3048, -0.1802, 6.4837, -1.3073, -4.8053],
-            [14.3038, -0.367, 5.8187, -1.292, -5.7773],
-            [19.7788, -0.6107, 4.6779, -0.9421, -7.0569],
-            [24.158, -0.9137, 4.2171, -0.4176, -2.9444],
-            [31.9189, -0.1493, 4.1787, 0.6258, -4.7114],
+            [
+                2.0475323,
+                -0.00061041582,
+                7.9758401,
+                -1.7564967,
+                -0.13344605,
+            ],
+            [3.9816077, -0.0037314431, 7.5118828, -1.8641721, -0.20083603],
+            [7.4992762, -0.019770062, 6.5829616, -1.7584393, -0.22755405],
+            [10.565516, -0.030426763, 5.7927914, -1.4822562, 0.12512422],
+            [13.24741, -0.018847583, 5.1833801, -1.2244684, 0.34751222],
+            [17.82222, 0.080159679, 4.1468005, -1.0751947, 0.38279486],
+            [21.604259, -0.092337847, 3.2020373, -0.97348124, -1.1347932],
+            [26.729742, -1.1447512, 1.7039099, -0.60204548, -4.7718134],
         ],
         [
-            [2.0929, -0.0025, 8.2175, -1.1424, 0.6949],
-            [4.1184, 0.0028, 7.9678, -0.7062, 1.4181],
-            [8.0628, 0.0387, 7.8149, 0.2582, 2.7991],
-            [12.0483, 0.1175, 8.2247, 1.1737, 3.4224],
-            [16.3929, 0.2692, 9.0068, 1.4874, 3.682],
-            [25.929, 0.8227, 10.6423, 1.4534, 2.0408],
-            [37.3401, 1.0329, 11.799, 1.2805, -1.5282],
-            [62.7244, 2.4473, 14.4942, 1.0053, -17.8127],
+            [
+                2.087455,
+                0.00070870109,
+                8.2426453,
+                -0.80894083,
+                -0.0086249523,
+            ],
+            [4.1235957, 0.0036612963, 8.0534163, -0.714935, 0.011194058],
+            [8.0707922, 0.014839084, 7.7528768, -0.48790345, 0.021283127],
+            [11.888802, 0.030598734, 7.5815692, -0.26236302, 0.051439799],
+            [
+                15.652615,
+                0.047276698,
+                7.5217829,
+                -0.087529987,
+                -0.029712901,
+            ],
+            [23.135439, 0.062169775, 7.5296111, -0.031444654, -0.67622203],
+            [30.590719, -0.029717863, 7.5018034, -0.043695718, -1.6947143],
+            [45.42382, -0.76491416, 7.6314745, 0.076630443, -3.6499953],
         ],
     ];
 
@@ -478,16 +515,16 @@ mod tests {
     }
 
     #[test]
-    fn passive_motion_warms_history_without_control_and_matches_python_v3102() {
+    fn passive_motion_warms_history_without_control_and_matches_python_v404() {
         // NumPy ParallaxRunner.step_output, RandomState(19), right blinker, 20 Hz.
         // Only frames 30..=34 and 210 request controls. The last frame uses long-term history.
         let expected = [
-            (30, -0.027239539, 0.0018844819, 1.0),
-            (31, 2.0, -0.00382379, 0.0),
-            (32, 2.0, -0.0015597534, 0.0),
-            (33, 2.0, 0.0009279611, 0.0),
-            (34, 2.0, -0.00019266813, 0.0),
-            (210, -0.54323673, 0.00010999998, 0.0),
+            (30, -0.030721478, -0.0015664801, 1.0),
+            (31, 2.0, 0.0096769137, 0.0),
+            (32, 2.0, 0.0061814189, 0.0),
+            (33, 2.0, 0.0014855246, 0.0),
+            (34, 2.0, 0.00046477927, 0.0),
+            (210, -0.08306592, 0.0012619963, 0.0),
         ];
         let mut rng = Mt19937::new(19);
         let mut host = HostPolicy::new().unwrap();
@@ -536,6 +573,12 @@ mod tests {
             rows.push(row);
         }
 
+        // Independent NumPy V4Context + V4Head reference, RandomState(19).
+        let expected = [
+            (30, -0.070280135, 0.00045853734, 0.0),
+            (31, -0.070969366, 0.00046508806, 0.0),
+            (32, -0.07144627, 0.00045564745, 0.0),
+        ];
         // Modes 0, 1, 2 across 33 consecutive frames: HostPolicy matches ParallaxRunner.
         for mode in [0_u8, 1, 2] {
             let mut reference = ParallaxRunner::new(1).unwrap();
@@ -554,6 +597,11 @@ mod tests {
                 assert_eq!(&reply[..PREFIX_FLOATS], &row[..PREFIX_FLOATS]);
                 if mode != 0 && i >= 30 {
                     let pred = pred.expect("forecast ready at frame 30");
+                    let (index, accel, curvature, stop) = expected[i - 30];
+                    assert_eq!(i, index);
+                    assert!((pred.acceleration - accel).abs() < 2e-4);
+                    assert!((pred.curvature - curvature).abs() < 2e-6);
+                    assert_eq!(pred.should_stop, stop != 0.0);
                     assert_eq!(reply[PREFIX_FLOATS], f32::from(mode));
                     assert!((reply[PREFIX_FLOATS + 1] - pred.acceleration as f32).abs() < 1e-6);
                     let expected_curv = if mode == 2 {
@@ -625,5 +673,51 @@ mod tests {
             &[0.0; 4]
         );
         assert!(host.runner.context.last_frame_id.is_none());
+    }
+
+    #[test]
+    fn host_33_frames_with_side_and_masked_audio_matches_python_v404() {
+        // parallax_wire.HostPolicy.reply, RandomState(19), px.add_sensors.
+        let expected = [
+            (-0.051504452, 0.0016129145),
+            (-0.051898915, 0.001610104),
+            (-0.0522477, 0.0015971566),
+        ];
+        let mut host = HostPolicy::new().unwrap();
+        let mut rng = Mt19937::new(19);
+        let mut row = vec![0.0; FULL_OUTPUTS];
+        for i in 0..33_usize {
+            for v in &mut row {
+                *v = rng.next_unit() * 0.1;
+            }
+            let ts = 20_000_000_000 + i as u64 * 50_000_000;
+            let mode = if i < 30 { 0 } else { 2 };
+            let mut sample = encode_motion(mode, 13.0, 0.001, false, true, i as u32, ts);
+            sample[10] = 1.0;
+            let pixel = |x: usize| ((x * 13 + x / 23 + 17 * (x / 6400) + 7 * i) % 256) as u8;
+            for (j, pair) in sample[11..6411].iter_mut().enumerate() {
+                *pair = f32::from(u16::from_le_bytes([pixel(2 * j), pixel(2 * j + 1)]));
+            }
+            for step in 0..16 {
+                if step % 3 != 0 {
+                    sample[8459 + step] = 1.0;
+                    for k in step * 128..(step + 1) * 128 {
+                        sample[6411 + k] = ((k + i) % 29) as f32 / 4.0 - 9.0;
+                    }
+                }
+            }
+            let reply = host.reply(&row, &sample, &[1.0, 0.0]);
+            assert_eq!(&reply[..PREFIX_FLOATS], &row[..PREFIX_FLOATS]);
+            let out = &reply[PREFIX_FLOATS..];
+            if i < 30 {
+                assert_eq!(out, &[0.0; 4]);
+            } else {
+                let (accel, curvature) = expected[i - 30];
+                assert_eq!(out[0], 2.0);
+                assert!((out[1] - accel).abs() < 2e-4, "frame {i}: {out:?}");
+                assert!((out[2] - curvature).abs() < 2e-6, "frame {i}: {out:?}");
+                assert_eq!(out[3], 0.0);
+            }
+        }
     }
 }

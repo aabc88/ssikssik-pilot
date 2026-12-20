@@ -141,7 +141,11 @@ impl Publication {
         let event::ModelV2(data) = model.get_root::<event::Builder>()?.which()? else {
             return Err(Error::Contract("model output event"));
         };
-        wire::apply_desire(data?, &self.desire)?;
+        let mut data = data?;
+        if action.parallax_mode != 0 {
+            data.set_parallax_head("V4.0.4");
+        }
+        wire::apply_desire(data, &self.desire)?;
         let driving = derived_wire::driving(
             model.get_root_as_reader::<event::Reader>()?,
             output.timing.log_mono_time,

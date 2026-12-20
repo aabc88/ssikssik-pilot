@@ -27,8 +27,13 @@ pub struct PublishContext<'a> {
     pub started: f64,
 }
 
-fn engaged(car: car_state::Reader<'_>) -> bool {
-    car.get_carrot_cruise() > 0
+fn engaged(mode: i32, car: car_state::Reader<'_>) -> bool {
+    let selected = if mode == 3 {
+        car.get_parallax_auto_state() == 1
+    } else {
+        car.get_carrot_cruise() > 0
+    };
+    selected
         && !car.get_gas_pressed()
         && !car.get_brake_pressed()
         && car.get_soft_hold_active() == 0
@@ -53,7 +58,7 @@ fn valid_motion(
     calibrated: bool,
     now: f64,
 ) -> Option<(f32, f32)> {
-    if !matches!(mode, 1 | 2) || !calibrated {
+    if !matches!(mode, 1..=3) || !calibrated {
         return None;
     }
     if !state
@@ -89,7 +94,7 @@ pub fn eligible(
     calibrated: bool,
     now: f64,
 ) -> bool {
-    engaged(car) && valid_motion(mode, state, car, frame, calibrated, now).is_some()
+    engaged(mode, car) && valid_motion(mode, state, car, frame, calibrated, now).is_some()
 }
 
 #[must_use]
@@ -103,7 +108,7 @@ pub fn request(
 ) -> Option<[f32; MOTION_FLOATS]> {
     let (speed, curvature) = valid_motion(mode, state, car, frame, calibrated, now)?;
     Some(encode_motion(
-        if engaged(car) { mode as u8 } else { 0 },
+        if engaged(mode, car) { mode.min(2) as u8 } else { 0 },
         speed,
         curvature,
         car.get_left_blinker(),
@@ -123,7 +128,7 @@ pub fn publish(result: Option<[f32; 4]>, action: &mut Action, ctx: &PublishConte
     {
         return;
     }
-    if actual != ctx.mode as f32
+    if actual != ctx.mode.min(2) as f32
         || !(-3.5..=2.0).contains(&accel)
         || !curvature.is_finite()
         || (stop != 0.0 && stop != 1.0)
@@ -133,7 +138,7 @@ pub fn publish(result: Option<[f32; 4]>, action: &mut Action, ctx: &PublishConte
     }
     action.parallax_acceleration = f64::from(accel);
     action.parallax_should_stop = stop != 0.0;
-    if ctx.mode == 2 {
+    if matches!(ctx.mode, 2 | 3) {
         action.parallax_curvature = f64::from(curvature);
     }
     action.parallax_mode = ctx.mode as u8;
@@ -230,7 +235,23 @@ mod tests {
         };
 
         assert!(request(0, &state, car, frame, true, now).is_none());
-        assert!(request(3, &state, car, frame, true, now).is_none());
+        assert_eq!(request(3, &state, car, frame, true, now).unwrap()[0], 0.);
+        let mut msg = capnp::message::Builder::new_default();
+        let mut selected = msg.init_root::<car_state::Builder>();
+        selected.set_gear_shifter(car_state::GearShifter::Drive);
+        selected.set_v_ego(13.);
+        selected.set_parallax_auto_state(1);
+        let selected = selected.into_reader();
+        assert_eq!(request(3, &state, selected, frame, true, now).unwrap()[0], 2.);
+        let ctx3 = PublishContext {
+            mode: 3, state: &state, car: selected, frame, calibrated: true, started: 19.965,
+        };
+        let mut auto = Action::default();
+        publish(Some([3., -0.4, 0.003, 0.]), &mut auto, &ctx3, now);
+        assert_eq!(auto.parallax_mode, 0);
+        publish(Some([2., -0.4, 0.003, 0.]), &mut auto, &ctx3, now);
+        assert_eq!(auto.parallax_mode, 3);
+        assert_eq!(auto.parallax_curvature, f64::from(0.003f32));
         let req2 = request(2, &state, car, frame, true, now).unwrap();
         assert_eq!(req2[0], 2.0);
         assert_eq!(req2[1], 13.0);

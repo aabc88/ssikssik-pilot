@@ -167,6 +167,8 @@ pub fn run(
     );
     state.settings.jetlink_join_driving = parameters::jetlink_join_driving(&params)?;
     let mut calibration = DrivingCalibration::default();
+    let mut px_mic = None;
+    let mut px_strips = openpilot_driving_modeld::parallax_sensors::SideStrips::default();
     let mut next_wide_fov_poll = 0.0_f64;
     let mut drops = DropTracker::default();
     let fingerprint = car_params
@@ -429,7 +431,7 @@ pub fn run(
             main_sof: frame.metadata.timestamp_sof,
             extra_sof: extra_frame.metadata.timestamp_sof,
         };
-        let parallax_motion = if px_selected {
+        let mut parallax_motion = if px_selected {
             parallax::request(
                 px_mode,
                 &subscribers.state,
@@ -438,9 +440,30 @@ pub fn run(
                 px_calibrated,
                 inference_started,
             )
+            .and_then(|mut sample| {
+                let mut angles = rpy?;
+                angles[2] = (angles[2] - state.settings.camera_yaw_trim.to_radians()) as f32 as f64;
+                let layout = &extra_frame.buffer.layout;
+                px_strips.fill(
+                    &mut sample,
+                    extra_frame.buffer.bytes(),
+                    [layout.width, layout.height, layout.stride],
+                    angles,
+                )?;
+                Some(sample)
+            })
         } else {
             None
         };
+        if px_selected && matches!(px_mode, 1..=3) {
+            if let Some(mic) = px_mic.get_or_insert_with(
+                openpilot_driving_modeld::parallax_audio::Microphone::open,
+            ) {
+                mic.update(parallax_motion.as_mut().map(|m| m.as_mut_slice()));
+            }
+        } else {
+            px_mic = None;
+        }
         external.begin(
             openpilot_jetlink::runtime::FrameInput {
                 drop_ratio: dropped.ratio,

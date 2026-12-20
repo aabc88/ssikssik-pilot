@@ -97,6 +97,7 @@ pub fn decode_plan(row: &[f32]) -> Result<([f64; 4], [[f64; 5]; 2]), String> {
 pub struct ParallaxRunner {
     pub context: Context,
     pub heads: Head,
+    audio: Vec<f32>,
 }
 
 impl ParallaxRunner {
@@ -104,10 +105,12 @@ impl ParallaxRunner {
         Ok(Self {
             context: Context::new(max_bridge)?,
             heads: Head::new()?,
+            audio: Vec::new(),
         })
     }
 
     pub fn reset(&mut self) {
+        self.audio.clear();
         self.context.reset();
     }
 
@@ -152,7 +155,7 @@ impl ParallaxRunner {
             if history_only {
                 return Ok(None);
             }
-            let (prediction, plan) = self.heads.predict_with_plan(
+            let (prediction, plan) = self.heads.predict_sensors(
                 &HeadInputs {
                     x: &inputs.x,
                     valid: &inputs.valid,
@@ -165,6 +168,8 @@ impl ParallaxRunner {
                     history: &inputs.history,
                 },
                 speed as f32,
+                &inputs.edges,
+                &self.audio,
             )?;
             if !prediction.iter().all(|v| v.is_finite()) {
                 return Err("Invalid prediction".to_owned());
@@ -308,6 +313,29 @@ impl HostPolicy {
                 | ((sample[7] as u64) << 32)
                 | ((sample[8] as u64) << 16)
                 | (sample[9] as u64);
+            let pixels = &sample[11..6411];
+            let mel = &sample[6411..8459];
+            let mask = &sample[8459..];
+            if !matches!(sample[10], 0.0 | 1.0)
+                || pixels
+                    .iter()
+                    .any(|&x| !valid_limb(x) || (sample[10] == 0. && x != 0.))
+                || mask.iter().zip(mel.chunks_exact(128)).any(|(&ok, row)| {
+                    !matches!(ok, 0. | 1.) || (ok == 0. && row.iter().any(|&x| x != 0.))
+                })
+            {
+                return Err("Invalid Parallax sensor packet".into());
+            }
+            if self.runner.context.discontinuous(frame_id, eof)? {
+                self.runner.reset();
+            }
+            if sample[10] == 1. {
+                self.runner.context.add_strips(frame_id, pixels)?;
+            }
+            self.runner.audio.clear();
+            if mask.contains(&1.) {
+                self.runner.audio.extend_from_slice(&sample[6411..]);
+            }
             let bl = blinkers as u32;
             let pred = self.runner.step_output(
                 frame_id,

@@ -1,13 +1,13 @@
-//! Port of `openpilot/selfdrive/modeld/parallax/heads/head.py` (Personal v3.10.2, seed 43).
+//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.0.4).
 use super::npz::{load_npz, NpyArray, NpyData};
 use std::{collections::HashMap, sync::OnceLock};
 
-pub const WEIGHTS_BYTES: &[u8] =
+const GEOMETRY_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
-pub const WEIGHTS_SHA256: &str = "9b9df612e080f8a1c812e13210a41178d00ef115c276891951e453c8846141ab";
-pub const SIGNATURE: &str = "49e13af19baccc08c7271d7e552497c5560d314b68b649547b4c8b9035b2f666";
-pub const EXPECTED_STEP: i32 = 950;
-pub const EXPECTED_SEED: i32 = 43;
+const GEOMETRY_SHA: &str = "45b9986ce9d3df0a8e7a30869aa7e43d773edf1fc9d20ad4bc8162df7f0adbf2";
+pub const WEIGHTS_SHA256: &str = "3d158844411ed763a7afa8aba3df868b3f2edcb22576ed11f4a4563ee90d832b";
+pub const WEIGHTS_BYTES: &[u8] =
+    include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v4.npz");
 pub const EXPECTED_SCALE: [f32; 6] = [1.0, 5.0, 1.0, 2.0, 2.0, 10.0];
 
 const MOTION_DIM: usize = 96;
@@ -25,7 +25,7 @@ pub struct Linear {
 }
 
 impl Linear {
-    fn apply_vec(&self, input: &[f32], out: &mut [f32]) {
+    pub(super) fn apply_vec(&self, input: &[f32], out: &mut [f32]) {
         debug_assert_eq!(input.len(), self.in_dim);
         debug_assert_eq!(out.len(), self.out_dim);
         for (o, dst) in out.iter_mut().enumerate() {
@@ -60,7 +60,7 @@ pub struct LayerNorm {
 }
 
 impl LayerNorm {
-    fn apply_vec(&self, input: &[f32], out: &mut [f32]) {
+    pub(super) fn apply_vec(&self, input: &[f32], out: &mut [f32]) {
         debug_assert_eq!(input.len(), self.dim);
         debug_assert_eq!(out.len(), self.dim);
         let n = self.dim as f32;
@@ -138,7 +138,7 @@ pub struct Weights {
     pub occ: OccWeights,
 }
 
-fn take_f32(
+pub(super) fn take_f32(
     map: &HashMap<String, NpyArray>,
     name: &str,
     expected_shape: &[usize],
@@ -167,7 +167,7 @@ fn take_fixed<const N: usize>(
         .map_err(|_| format!("invalid length for {name}"))
 }
 
-fn take_linear(
+pub(super) fn take_linear(
     map: &HashMap<String, NpyArray>,
     name: &str,
     out_dim: usize,
@@ -215,37 +215,10 @@ fn take_recent(
 }
 
 pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
-    let mut map = load_npz(bytes, WEIGHTS_SHA256)?;
-
-    let identity = map
-        .remove("identity")
-        .ok_or_else(|| "missing Parallax identity".to_owned())?;
-    let identity_hex = match identity.data {
-        NpyData::U8(b) => b.iter().map(|v| format!("{v:02x}")).collect::<String>(),
-        _ => return Err("invalid Parallax identity dtype".to_owned()),
-    };
-    let step = match map
-        .remove("step")
-        .ok_or_else(|| "missing Parallax step".to_owned())?
-        .data
-    {
-        NpyData::I32(v) if v.len() == 1 => v[0],
-        _ => return Err("invalid Parallax step".to_owned()),
-    };
-    let seeds = match map
-        .remove("seeds")
-        .ok_or_else(|| "missing Parallax seeds".to_owned())?
-        .data
-    {
-        NpyData::I32(v) => v,
-        _ => return Err("invalid Parallax seeds".to_owned()),
-    };
+    let map = load_npz(bytes, WEIGHTS_SHA256)?;
+    let geometry = load_npz(GEOMETRY_BYTES, GEOMETRY_SHA)?;
     let scale = take_fixed::<6>(&map, "scale")?;
-    if identity_hex != SIGNATURE
-        || step != EXPECTED_STEP
-        || seeds != [EXPECTED_SEED]
-        || scale != EXPECTED_SCALE
-    {
+    if scale != EXPECTED_SCALE {
         return Err("Unexpected Parallax model identity".to_owned());
     }
     for (name, arr) in &map {
@@ -261,12 +234,12 @@ pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
         signal: take_recent(&map, "signal", 5, 16, 2)?,
         summary_1: take_linear(&map, "summary.1", MOTION_DIM, 64, false)?,
         request_0: take_norm(&map, "request.0", FEATURES)?,
-        request_1: take_linear(&map, "request.1", 16, FEATURES, true)?,
-        content: take_linear(&map, "content", 1024, 16, false)?,
-        position: take_linear(&map, "position", 64, 16, true)?,
-        spatial_1: take_linear(&map, "spatial.1", 16, 512, false)?,
-        gridout: take_linear(&map, "gridout", MOTION_DIM, 32, false)?,
-        memoryk: take_linear(&map, "memoryk", 16, 72, true)?,
+        request_1: take_linear(&map, "request.1", 32, FEATURES, true)?,
+        content: take_linear(&map, "content", 4096, 32, false)?,
+        position: take_linear(&map, "position", 256, 32, true)?,
+        spatial_1: take_linear(&map, "spatial.1", 32, 512, false)?,
+        gridout: take_linear(&map, "gridout", MOTION_DIM, 256, false)?,
+        memoryk: take_linear(&map, "memoryk", 32, 72, true)?,
         memoryv: take_linear(&map, "memoryv", 24, 72, true)?,
         memoryout: take_linear(&map, "memoryout", MOTION_DIM, 24, false)?,
         intent_0: take_linear(&map, "intent.0", 64, FEATURES, true)?,
@@ -280,26 +253,26 @@ pub(crate) fn load_weights_from(bytes: &[u8]) -> Result<Weights, String> {
         query_0: take_norm(&map, "query.0", FEATURES)?,
         query_1: take_linear(&map, "query.1", QUERY_DIM, FEATURES, true)?,
         path: take_linear(&map, "path", QUERY_DIM, 6, false)?,
-        look: take_linear(&map, "look", 72, QUERY_DIM, true)?,
-        mix_1: take_linear(&map, "mix.1", MOTION_DIM, 72, false)?,
+        look: take_linear(&map, "look", 144, QUERY_DIM, true)?,
+        mix_1: take_linear(&map, "mix.1", MOTION_DIM, 144, false)?,
         plan_norm: take_norm(&map, "plan_head.0", FEATURES)?,
-        plan_hidden: take_linear(&map, "plan_head.1", BRANCH_DIM, FEATURES, true)?,
-        plan_out: take_linear(&map, "plan_head.3", 40, BRANCH_DIM, true)?,
+        plan_hidden: take_linear(&map, "plan_head.1", 256, FEATURES, true)?,
+        plan_out: take_linear(&map, "plan_head.3", 40, 256, true)?,
         plan_horizons: take_fixed::<8>(&map, "plan_horizons")?,
         plan_mean: take_fixed::<40>(&map, "plan_mean")?,
         plan_std: take_fixed::<40>(&map, "plan_std")?,
         occ: OccWeights {
-            mean: take_fixed::<4>(&map, "occ.mean")?,
-            std: take_fixed::<4>(&map, "occ.std")?,
-            center: take_fixed::<512>(&map, "occ.center")?,
-            scale: take_fixed::<512>(&map, "occ.scale")?,
-            w1: take_f32(&map, "occ.w1", &[512, 24])?,
-            b1: take_fixed::<24>(&map, "occ.b1")?,
-            position: take_f32(&map, "occ.position", &[32, 24])?,
-            w2: take_f32(&map, "occ.w2", &[24, 11])?,
-            b2: take_fixed::<11>(&map, "occ.b2")?,
-            bias: take_f32(&map, "occ.bias", &[32, 9])?,
-            bins: take_fixed::<9>(&map, "occ.bins")?,
+            mean: take_fixed::<4>(&geometry, "occ.mean")?,
+            std: take_fixed::<4>(&geometry, "occ.std")?,
+            center: take_fixed::<512>(&geometry, "occ.center")?,
+            scale: take_fixed::<512>(&geometry, "occ.scale")?,
+            w1: take_f32(&geometry, "occ.w1", &[512, 24])?,
+            b1: take_fixed::<24>(&geometry, "occ.b1")?,
+            position: take_f32(&geometry, "occ.position", &[32, 24])?,
+            w2: take_f32(&geometry, "occ.w2", &[24, 11])?,
+            b2: take_fixed::<11>(&geometry, "occ.b2")?,
+            bias: take_f32(&geometry, "occ.bias", &[32, 9])?,
+            bins: take_fixed::<9>(&geometry, "occ.bins")?,
         },
     })
 }
@@ -313,11 +286,11 @@ pub(crate) fn weights() -> Result<&'static Weights, String> {
 }
 
 #[inline]
-fn silu(x: f32) -> f32 {
+pub(super) fn silu(x: f32) -> f32 {
     x / (1.0 + (-x).exp())
 }
 
-fn softmax_in_place(values: &mut [f32]) {
+pub(super) fn softmax_in_place(values: &mut [f32]) {
     let mut max = f32::NEG_INFINITY;
     for &v in values.iter() {
         if v > max {
@@ -477,6 +450,16 @@ impl Head {
         inputs: &HeadInputs<'_>,
         speed: f32,
     ) -> Result<([f32; 6], Plan), String> {
+        self.predict_sensors(inputs, speed, &std::array::from_fn(|_| Vec::new()), &[])
+    }
+
+    pub(super) fn predict_sensors(
+        &self,
+        inputs: &HeadInputs<'_>,
+        speed: f32,
+        edges: &[Vec<[f32; 36]>; 8],
+        audio: &[f32],
+    ) -> Result<([f32; 6], Plan), String> {
         if !inputs.valid[0] || !inputs.history[0] {
             return Err("Current motion and visual slots are required".to_owned());
         }
@@ -497,7 +480,11 @@ impl Head {
 
         let mut x_flat = [0.0_f32; 4 * 40];
         for (t, row) in inputs.x.iter().enumerate() {
-            x_flat[t * 40..(t + 1) * 40].copy_from_slice(row);
+            let dst = &mut x_flat[t * 40..(t + 1) * 40];
+            dst.copy_from_slice(row);
+            // V4 excludes the Big plan and lane columns.
+            dst[3..19].fill(0.);
+            dst[23..39].fill(0.);
         }
         let motion_recent = Self::recent(&self.w.motion, &x_flat, inputs.valid);
         let mut summary_proj = [0.0_f32; MOTION_DIM];
@@ -522,20 +509,20 @@ impl Head {
         ms[MOTION_DIM..].copy_from_slice(&signal);
         let mut request = [0.0_f32; FEATURES];
         self.w.request_0.apply_vec(&ms, &mut request);
-        let mut ask = [0.0_f32; 16];
+        let mut ask = [0.0_f32; 32];
         self.w.request_1.apply_vec(&request, &mut ask);
         for v in &mut ask {
             *v = silu(*v);
         }
 
-        let mut content = [0.0_f32; 1024];
+        let mut content = [0.0_f32; 4096];
         self.w.content.apply_vec(&ask, &mut content);
-        let mut pos_scores = [0.0_f32; 64];
+        let mut pos_scores = [0.0_f32; 256];
         self.w.position.apply_vec(&ask, &mut pos_scores);
 
         let inv_sqrt_512 = 1.0_f32 / (512.0_f32).sqrt();
-        let mut attended_grid = [0.0_f32; 2 * 512];
-        for head in 0..2 {
+        let mut attended_grid = [0.0_f32; 8 * 512];
+        for head in 0..8 {
             let c_row = &content[head * 512..(head + 1) * 512];
             let p_row = &pos_scores[head * 32..(head + 1) * 32];
             let mut scores = [0.0_f32; 32];
@@ -555,10 +542,10 @@ impl Head {
                 }
             }
         }
-        let mut spatial_out = [0.0_f32; 32];
+        let mut spatial_out = [0.0_f32; 256];
         self.w
             .spatial_1
-            .apply_rows(2, &attended_grid, &mut spatial_out);
+            .apply_rows(8, &attended_grid, &mut spatial_out);
         let mut image = [0.0_f32; MOTION_DIM];
         self.w.gridout.apply_vec(&spatial_out, &mut image);
 
@@ -567,7 +554,7 @@ impl Head {
         for (i, row) in inputs.older.iter().enumerate() {
             older_flat[i * 72..(i + 1) * 72].copy_from_slice(row);
         }
-        let mut mem_k = [0.0_f32; 6 * 16];
+        let mut mem_k = [0.0_f32; 6 * 32];
         self.w.memoryk.apply_rows(6, &older_flat, &mut mem_k);
         let mut mem_scores = [0.0_f32; 7];
         for i in 0..6 {
@@ -575,12 +562,12 @@ impl Head {
                 mem_scores[i] = f32::NEG_INFINITY;
                 continue;
             }
-            let k_row = &mem_k[i * 16..(i + 1) * 16];
+            let k_row = &mem_k[i * 32..(i + 1) * 32];
             let mut dot = 0.0_f32;
             for (&av, &kv) in ask.iter().zip(k_row) {
                 dot += av * kv;
             }
-            mem_scores[i] = dot / 4.0;
+            mem_scores[i] = dot / 32.0_f32.sqrt();
         }
         softmax_in_place(&mut mem_scores);
         let mut mem_v = [0.0_f32; 6 * 24];
@@ -604,8 +591,24 @@ impl Head {
             root[i] = motion[i] + 0.12 * image[i] + 0.10 * remote[i];
         }
 
+        if !audio.is_empty() {
+            let sound = super::audio::read(&ask, audio)?;
+            for (value, sample) in root.iter_mut().zip(sound) {
+                *value += 0.10 * sample;
+            }
+        }
         let (mut features, mut out) = self.decode(&root, &signal);
-        let mut scores = [0.0_f32; 1024];
+        // Omit masked cells entirely. The softmax denominator then contains
+        // precisely the available Big and side-view cells.
+        let spatial: Vec<_> = inputs
+            .cells
+            .iter()
+            .zip(edges)
+            .zip(inputs.history)
+            .filter(|(_, valid)| **valid)
+            .flat_map(|((main, extra), _)| main.iter().chain(extra))
+            .collect();
+        let mut scores = vec![0.0_f32; spatial.len()];
         for _ in 0..2 {
             let mut q_norm = [0.0_f32; FEATURES];
             self.w.query_0.apply_vec(&features, &mut q_norm);
@@ -617,40 +620,20 @@ impl Head {
             for i in 0..QUERY_DIM {
                 query[i] = silu(q1[i]) + p_out[i];
             }
-            let mut rays = [0.0_f32; 72];
+            let mut rays = [0.0_f32; 144];
             self.w.look.apply_vec(&query, &mut rays);
 
-            let mut view = [0.0_f32; 72];
-            for r in 0..2 {
+            let mut view = [0.0_f32; 144];
+            for r in 0..4 {
                 let ray = &rays[r * 36..(r + 1) * 36];
-                for s in 0..8 {
-                    let base = s * 128;
-                    if !inputs.history[s] {
-                        scores[base..base + 128].fill(f32::NEG_INFINITY);
-                        continue;
-                    }
-                    for c in 0..128 {
-                        let cell = &inputs.cells[s][c];
-                        let mut dot = 0.0_f32;
-                        for (&rv, &cv) in ray.iter().zip(cell) {
-                            dot += rv * cv;
-                        }
-                        scores[base + c] = dot / 6.0;
-                    }
+                for (score, &cell) in scores.iter_mut().zip(&spatial) {
+                    *score = ray.iter().zip(cell).map(|(a, b)| a * b).sum::<f32>() / 6.;
                 }
                 softmax_in_place(&mut scores);
                 let dst = &mut view[r * 36..(r + 1) * 36];
-                for s in 0..8 {
-                    if !inputs.history[s] {
-                        continue;
-                    }
-                    let base = s * 128;
-                    for c in 0..128 {
-                        let a = scores[base + c];
-                        let cell = &inputs.cells[s][c];
-                        for (d, &cv) in dst.iter_mut().zip(cell) {
-                            *d += a * cv;
-                        }
+                for (&a, &cell) in scores.iter().zip(&spatial) {
+                    for (d, &cv) in dst.iter_mut().zip(cell) {
+                        *d += a * cv;
                     }
                 }
             }
@@ -673,7 +656,7 @@ impl Head {
         // The plan reads the final latent state, independently of the control targets.
         let mut normalized = [0.0; FEATURES];
         self.w.plan_norm.apply_vec(&features, &mut normalized);
-        let mut hidden = [0.0; BRANCH_DIM];
+        let mut hidden = [0.0; 256];
         self.w.plan_hidden.apply_vec(&normalized, &mut hidden);
         let mut path = [0.0; 40];
         self.w.plan_out.apply_vec(&hidden.map(silu), &mut path);

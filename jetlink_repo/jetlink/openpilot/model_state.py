@@ -422,20 +422,25 @@ class JetlinkModelState:
       self._parallax_reset = False
       return None
     try:
-      mode, speed, curvature, left, right, frame_id, timestamp_eof, rhd = req
+      if len(req) == 8:
+        req = (*req, None, None)
+      mode, speed, curvature, left, right, frame_id, timestamp_eof, rhd, strips, audio = req
       if mode not in (0, 1, 2):
         raise ValueError(f"invalid Parallax mode {mode!r}")
       if self._parallax_runner is None:
-        from openpilot.selfdrive.modeld.parallax.context.runtime import Context
+        from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
+        from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
         from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
-        self._parallax_runner = ParallaxRunner(context=Context(max_bridge=1))
+        self._parallax_runner = ParallaxRunner(context=V4Context(max_bridge=1), heads=V4Head())
       runner = self._parallax_runner
       if self._parallax_reset:
         runner.reset()
         self._parallax_reset = False
       runner.context.rhd = bool(rhd)
+      if strips is not None:
+        runner.prepare_side(frame_id, strips)
       pred = runner.step_output(frame_id, timestamp_eof, speed, curvature, left, right, model_output,
-                                history_only=mode == 0)
+                                audio=audio, history_only=mode == 0)
       if mode == 0 or pred is None:
         return None
       return np.array([float(mode), float(pred.acceleration),

@@ -10,6 +10,7 @@ from openpilot.selfdrive.ssikssik.bluetooth.model import BLUETOOTH_CANCEL, Comma
 from openpilot.selfdrive.ssikssik.assistant_speed import AssistantSpeed
 from openpilot.selfdrive.car.toyota_pcm_speed import ToyotaPcmSetSpeedSync
 from openpilot.selfdrive.ssikssik.signal_road_policy import signal_detection_suspended
+from openpilot.selfdrive.car.parallax_auto import ParallaxAuto
 
 from opendbc.car import structs
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
@@ -239,6 +240,7 @@ class VCruiseSsikssik:
     self._gas_tap_unit = 10
     self._cruise_speed_unit_basic = 1
     self._carrot_cruise_mode = 0
+    self.parallax_auto = ParallaxAuto()
     self._cancel_button_mode = 0
     self._lfa_button_mode = 0
     self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
@@ -341,9 +343,15 @@ class VCruiseSsikssik:
       self._cruise_button_long_delay = self.params.get_int("CruiseButtonLongDelay")
       self._cruise_speed_unit_basic = self.params.get_int("CruiseSpeedUnitBasic")
       self._paddle_mode = self.params.get_int("PaddleMode")
-      self._carrot_cruise_mode = self.params.get_int("CarrotCruiseMode")
+      mode = self.params.get_int("CarrotCruiseMode")
+      if mode != self._carrot_cruise_mode and 3 in (mode, self._carrot_cruise_mode):
+        self.parallax_auto = ParallaxAuto()
+        self.ssikssik_cruise_active = False
+      self._carrot_cruise_mode = mode
       self._cancel_button_mode = self.params.get_int("CancelButtonMode")
       self._lfa_button_mode = self.params.get_int("LfaButtonMode")
+      if mode == 3 and self._lfa_button_mode != 2 and not self.parallax_auto.paused:
+        self.parallax_auto = ParallaxAuto()
       self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
       self.autoRoadSpeedLimitOffset = self.params.get_int("AutoRoadSpeedLimitOffset")
       self.autoRoadSpeedOnEngage = self.params.get_bool("AutoRoadSpeedOnEngage")
@@ -812,7 +820,13 @@ class VCruiseSsikssik:
           self._lat_enabled = not self._lat_enabled
           self._add_log("Lateral " + "enabled" if self._lat_enabled else "disabled")
         elif self._lfa_button_mode == 2:
-          self.ssikssik_cruise_active = True
+          # Let the driver deselect Parallax even while the model is unavailable.
+          if self._carrot_cruise_mode == 3:
+            self.parallax_auto.toggle_pause()
+          elif self._carrot_cruise_mode in (1, 2):
+            self.ssikssik_cruise_active = not self.ssikssik_cruise_active
+          else:
+            self.ssikssik_cruise_active = True
         else:
           if False: #CC.enabled and self._paddle_decel_active:  # 수정필요...
             self._paddle_decel_active = False
@@ -868,6 +882,9 @@ class VCruiseSsikssik:
       if not CC.enabled:
         self._cruise_control(1, -1, "Cruise on (paddle decel)")
 
+    if self._carrot_cruise_mode == 3:
+      # The legacy flag also selects fixed deceleration on some cars.
+      self.ssikssik_cruise_active = False
     updated_speed = self._update_cruise_state(CS, CC, v_cruise_kph)
     # Keep automatic engagement/disengagement checks, but let an explicit SET/RES
     # own the speed selected on this frame (e.g. simultaneous pedal release).

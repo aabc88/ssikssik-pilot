@@ -18,9 +18,13 @@ pub fn candidate(
 ) -> Result<Option<ParallaxAction>, Error> {
     let cs = &input.car;
     let action = input.model.parallax;
+    let selected = match action.mode {
+        1 | 2 => cs.carrot_cruise,
+        3 => cs.parallax_section && !cs.steering_pressed && cs.drive && cs.can_valid,
+        _ => false,
+    };
     if !enabled
-        || !cs.carrot_cruise
-        || !matches!(action.mode, 1 | 2)
+        || !selected
         || cs.brake
         || cs.gas
         || cs.soft_hold
@@ -99,6 +103,24 @@ mod tests {
             should_stop: false,
         };
         input
+    }
+
+    #[test]
+    fn auto_needs_a_valid_section_and_no_driver_override() {
+        let mut input = ready_input();
+        let mut params = ModeParams {mode: 3, reads: 0};
+        input.model.parallax.mode = 3;
+        input.car.carrot_cruise = false;
+        input.car.drive = true;
+        input.car.can_valid = true;
+        assert!(candidate(&input, true, &mut params).unwrap().is_none());
+        input.car.parallax_section = true;
+        assert!(candidate(&input, true, &mut params).unwrap().is_some());
+        input.car.steering_pressed = true;
+        assert!(candidate(&input, true, &mut params).unwrap().is_none());
+        input.car.steering_pressed = false;
+        input.car.can_valid = false;
+        assert!(candidate(&input, true, &mut params).unwrap().is_none());
     }
 
     #[test]

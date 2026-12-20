@@ -172,7 +172,7 @@ fn step_lateral_path(
     parallax: Option<crate::carrot_cruise::ParallaxAction>,
 ) -> Result<(f64, bool, f64), Error> {
     let cs = &input.car;
-    let parallax_lat = parallax.filter(|action| action.mode == 2);
+    let parallax_lat = parallax.filter(|action| matches!(action.mode, 2 | 3));
     let finite_target = parallax_lat
         .map(|action| action.curvature)
         .unwrap_or(input.model.desired_curvature)
@@ -565,7 +565,7 @@ impl Controls {
             limits,
             parallax,
         )?;
-        self.parallax_lat_active = parallax.is_some_and(|action| action.mode == 2);
+        self.parallax_lat_active = parallax.is_some_and(|action| matches!(action.mode, 2 | 3));
         let model_current = current_model(input);
         let service = input.startup.services.lane;
         let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);

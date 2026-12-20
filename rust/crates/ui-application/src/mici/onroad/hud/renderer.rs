@@ -57,6 +57,24 @@ fn fresh_topic(topic: &Topic, started_frame: i64) -> bool {
     topic.valid && topic.alive && topic.receive_frame >= started_frame
 }
 
+fn section_label(state: u8, active: bool, korean: bool) -> Option<(&'static str, [u8; 3])> {
+    match state {
+        2 => Some((if korean { "PX 꺼짐" } else { "PX OFF" }, [255, 165, 0])),
+        1 if active => Some((if korean { "PX 작동" } else { "PX AUTO" }, [0, 255, 0])),
+        1 | 6 => Some((if korean { "PX 레디" } else { "PX READY" }, [100, 220, 255])),
+        _ => None,
+    }
+}
+
+#[test]
+fn section_label_needs_actual_actuator_use() {
+    assert!(section_label(0, true, true).is_none());
+    assert_eq!(section_label(1, false, true).unwrap().0, "PX 레디");
+    assert_eq!(section_label(6, true, false).unwrap().0, "PX READY");
+    assert_eq!(section_label(1, true, false).unwrap().0, "PX AUTO");
+    assert_eq!(section_label(2, true, true).unwrap().0, "PX 꺼짐");
+}
+
 pub struct Hud {
     state: WidgetState,
     context: Context,
@@ -372,6 +390,36 @@ impl Hud {
         )
     }
 
+    fn parallax_status(&self, draw: &mut dyn Draw, rect: Rect) -> Result<(), Error> {
+        use crate::onroad::hud::style::{self, Anchor, Text};
+        let ui = self.context.ui.borrow();
+        if self.critical || !ui.started { return Ok(()); }
+        let messages = self.context.messages.borrow();
+        let sm = &messages.state;
+        if !fresh_topic(sm.topic("carState").map_err(crate::Error::from)?, ui.started_frame) {
+            return Ok(());
+        }
+        let section = messages::car_state(sm)?.get_parallax_auto_state();
+        if section == 0 { return Ok(()); }
+        let active = section == 1
+            && fresh_topic(sm.topic("carControl").map_err(crate::Error::from)?, ui.started_frame)
+            && messages::car_control(sm)?.get_actuators().map_err(crate::Error::from)?.get_parallax_active();
+        let Some((value, [r, g, b])) = section_label(section, active, crate::mici::korean(&self.context)) else {
+            return Ok(());
+        };
+        style::text(draw, Text {
+            value,
+            position: [f64::from(rect.x + rect.width * 0.5), f64::from(rect.y + 30.)],
+            size: 21.,
+            color: color(r, g, b, 230),
+            font: Font::Display,
+            anchor: Anchor::Center,
+            border: 1.,
+            shadow: 4.,
+            y_offset: 0.,
+        })
+    }
+
     /// `_draw_egpu_badge`; returns where it went.
     fn egpu(&self, draw: &mut dyn Draw) -> Result<Option<Rect>, Error> {
         let Some((text, state)) = badges::egpu(&self.context.ui.borrow().slow) else {
@@ -555,6 +603,7 @@ impl Widget for Hud {
         }
         if self.top_icons && !self.status_timer_visible {
             let model = self.egpu(draw)?;
+            self.parallax_status(draw, rect)?;
             // Rust-only: the NOO badge beside (under) the eGPU badge.
             self.noo.refresh(&self.context);
             self.noo.paint(draw, rect, model, false)?;

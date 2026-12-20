@@ -10,6 +10,8 @@ from openpilot.selfdrive.ui.signal_status import draw_signal_pause, signal_detec
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
+from openpilot.system.ui.lib.multilang import multilang
+from openpilot.selfdrive.car.parallax_auto import OFF, READY, SECTION
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.text_draw import draw_text_ui_style
 from openpilot.system.ui.widgets import Widget
@@ -285,6 +287,27 @@ class HudRenderer(Widget):
       self._draw_traffic_light_info(int(rect.x + 212), int(rect.y + 40))
     if self._can_draw_top_icons and not self._status_timer_visible:
       self._draw_egpu_badge(rect)
+      self._draw_parallax_status(rect)
+
+  def _draw_parallax_status(self, rect: rl.Rectangle) -> None:
+    sm = ui_state.sm
+    if self._show_wheel_critical or not ui_state.started or not (
+        sm.valid['carState'] and sm.alive['carState'] and sm.recv_frame['carState'] >= ui_state.started_frame):
+      return
+    section = getattr(sm['carState'], 'parallaxAutoState', 0)
+    korean = multilang.language == 'ko'
+    if section == OFF:
+      text, color = ("PX 꺼짐" if korean else "PX OFF"), rl.Color(255, 165, 0, 230)
+    elif section in (READY, SECTION):
+      if (section == SECTION and sm.valid['carControl'] and sm.alive['carControl'] and
+          sm.recv_frame['carControl'] >= ui_state.started_frame and sm['carControl'].actuators.parallaxActive):
+        text, color = ("PX 작동" if korean else "PX AUTO"), rl.Color(0, 255, 0, 230)
+      else:
+        text, color = ("PX 레디" if korean else "PX READY"), rl.Color(100, 220, 255, 230)
+    else:
+      return
+    draw_text_ui_style(text, rect.x + rect.width * 0.5, rect.y + 30, 21, color,
+                       font=self._font_display, border_width=1.0, shadow_offset=4.0, align="center", y_offset=0.0)
 
   def set_status_timer_visible(self, visible: bool):
     self._status_timer_visible = visible

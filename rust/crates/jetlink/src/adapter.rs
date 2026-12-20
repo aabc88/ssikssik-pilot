@@ -12,7 +12,7 @@ pub struct Adapter {
     previous_features: Vec<f32>,
     /// A navigation graph (N16): `navigation` follows the 12 scalars.
     navigation: bool,
-    /// Pinned Parallax Personal v3.10.2 graph: 10 motion floats follow the 12 scalars
+    /// Pinned Parallax V4.0.4 graph: 8,475 motion and sensor floats follow the 12 scalars
     /// and 4 forecast floats follow the 2,066 driving outputs.
     parallax: bool,
 }
@@ -262,7 +262,7 @@ mod n16_tests {
     }
 
     #[test]
-    fn parallax_adapter_packs_22_floats_and_parses_2070_outputs() {
+    fn parallax_adapter_packs_8487_floats_and_parses_2070_outputs() {
         let spec =
             crate::model_spec::ModelSpec::parse(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
         let mut adapter = Adapter::for_spec(&spec).unwrap();
@@ -292,17 +292,17 @@ mod n16_tests {
                 [0.2, 0.3],
                 &nav,
                 Some(motion),
-                22,
+                8487,
             )
             .unwrap();
-        assert_eq!(packed.len(), 22);
-        assert_eq!(&packed[12..22], &motion);
+        assert_eq!(packed.len(), 8487);
+        assert_eq!(&packed[12..8487], &motion);
 
         // Absent motion packs 10 zeros.
         let zero_packed = adapter
-            .prepare_session(&warped, [0.; 8], [1., 0.], [0.2, 0.3], &nav, None, 22)
+            .prepare_session(&warped, [0.; 8], [1., 0.], [0.2, 0.3], &nav, None, 8487)
             .unwrap();
-        assert_eq!(&zero_packed[12..22], &[0.0; 10]);
+        assert_eq!(&zero_packed[12..8487], &[0.0; crate::parallax::MOTION_FLOATS]);
 
         let deadline = crate::Deadline(crate::now_ns() + 1_000_000_000);
         for bad_len in [2066_usize, 22040, 2069, 2071] {

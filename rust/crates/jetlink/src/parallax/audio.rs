@@ -1,0 +1,165 @@
+//! Parallax V4.0.4 masked acoustic attention (parallax/audio.py::read).
+use super::head::{
+    silu, softmax_in_place, take_f32, take_linear, Linear, WEIGHTS_BYTES, WEIGHTS_SHA256,
+};
+use super::npz::load_npz;
+use std::sync::OnceLock;
+
+struct Audio {
+    mean: Vec<f32>,
+    sd: Vec<f32>,
+    embed: Linear,
+    conv: Vec<f32>,
+    bias: Vec<f32>,
+    position: Vec<f32>,
+    key: Linear,
+    value: Linear,
+    out: Linear,
+}
+
+impl Audio {
+    fn load() -> Result<Self, String> {
+        let map = load_npz(WEIGHTS_BYTES, WEIGHTS_SHA256)?;
+        Ok(Self {
+            mean: take_f32(&map, "audio.mu", &[1, 128])?,
+            sd: take_f32(&map, "audio.sd", &[1, 128])?,
+            embed: take_linear(&map, "audio.embed", 32, 128, true)?,
+            conv: take_f32(&map, "audio.conv.weight", &[1, 32, 32, 3])?,
+            bias: take_f32(&map, "audio.conv.bias", &[1, 32])?,
+            position: take_f32(&map, "audio.position", &[1, 1, 16, 32])?,
+            key: take_linear(&map, "audio.key", 32, 32, true)?,
+            value: take_linear(&map, "audio.value", 24, 32, true)?,
+            out: take_linear(&map, "audio.out", 96, 24, false)?,
+        })
+    }
+}
+
+/// 16 log-mel steps followed by 16 binary validity flags. The caller applies gain 0.10.
+pub fn read(ask: &[f32; 32], audio: &[f32]) -> Result<[f32; 96], String> {
+    static MODEL: OnceLock<Result<Audio, String>> = OnceLock::new();
+    if audio.len() != 2064 || !audio.iter().chain(ask).all(|v| v.is_finite()) {
+        return Err("invalid Parallax audio input".into());
+    }
+    let (mel, mask) = audio.split_at(2048);
+    if !mask.iter().all(|&m| m == 0. || m == 1.) {
+        return Err("invalid Parallax audio mask".into());
+    }
+    if !mask.contains(&1.) {
+        return Ok([0.; 96]);
+    }
+    let model = MODEL
+        .get_or_init(Audio::load)
+        .as_ref()
+        .map_err(Clone::clone)?;
+    // Zero masked samples before convolution to avoid leaking them into adjacent valid steps.
+    let mut padded = [[0f32; 32]; 18];
+    for step in 0..16 {
+        let x: [f32; 128] = std::array::from_fn(|i| {
+            (mel[step * 128 + i] * mask[step] - model.mean[i]) / model.sd[i]
+        });
+        let mut row = [0f32; 32];
+        model.embed.apply_vec(&x, &mut row);
+        padded[step + 1] = row.map(silu);
+    }
+    // The final, zero-scored null key has no value vector.
+    let mut scores = [0f32; 17];
+    let mut values = [[0f32; 24]; 16];
+    for step in 0..16 {
+        if mask[step] == 0. {
+            scores[step] = f32::NEG_INFINITY;
+            continue;
+        }
+        let mut z = padded[step + 1];
+        for (out, v) in z.iter_mut().enumerate() {
+            let mut sum = 0f32;
+            for tap in 0..3 {
+                let mut dot = 0f32;
+                for channel in 0..32 {
+                    dot += padded[step + tap][channel] * model.conv[(out * 32 + channel) * 3 + tap];
+                }
+                sum += dot;
+            }
+            *v += silu(sum + model.bias[out]);
+            *v += model.position[step * 32 + out];
+        }
+        let mut key = [0f32; 32];
+        model.key.apply_vec(&z, &mut key);
+        model.value.apply_vec(&z, &mut values[step]);
+        scores[step] = ask.iter().zip(key).map(|(a, b)| a * b).sum::<f32>() / 32f32.sqrt();
+    }
+    softmax_in_place(&mut scores);
+    let mut weighted = [0f32; 24];
+    for (value, score) in values.iter().zip(scores) {
+        for (x, v) in weighted.iter_mut().zip(value) {
+            *x += score * v;
+        }
+    }
+    let mut result = [0f32; 96];
+    model.out.apply_vec(&weighted, &mut result);
+    if !result.iter().all(|v| v.is_finite()) {
+        return Err("non-finite Parallax audio result".into());
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn audio_matches_numpy_v404_with_mask_and_null_key() {
+        let ask = std::array::from_fn(|i| (i as f32 - 16.) / 8.);
+        let mut input = [0f32; 2064];
+        for (i, v) in input[..2048].iter_mut().enumerate() {
+            *v = (i % 29) as f32 / 4. - 9.;
+        }
+        assert_eq!(read(&ask, &input).unwrap(), [0.; 96]);
+        for (masked, expected) in [
+            (
+                false,
+                [
+                    -0.55442667,
+                    0.3946914,
+                    -2.0505452,
+                    -1.2335931,
+                    -0.277092,
+                    -1.0960784,
+                    0.02103261,
+                    -0.4967977,
+                    0.3207343,
+                    0.0011314452,
+                    0.27791443,
+                ],
+            ),
+            (
+                true,
+                [
+                    0.60307646,
+                    0.7597813,
+                    -4.0866427,
+                    -0.719378,
+                    -2.2062228,
+                    0.8396105,
+                    0.3118064,
+                    -0.58939075,
+                    -0.92367166,
+                    -0.19093008,
+                    -1.9565182,
+                ],
+            ),
+        ] {
+            for i in 0..16 {
+                input[2048 + i] = if masked && i % 3 == 0 { 0. } else { 1. };
+            }
+            let actual = read(&ask, &input).unwrap();
+            for (v, reference) in actual.iter().step_by(9).zip(expected) {
+                assert!((v - reference).abs() < 2e-4);
+            }
+        }
+        input[2048] = 0.5;
+        assert!(read(&ask, &input).is_err());
+        assert!(read(&ask, &input[..2048]).is_err());
+        input[0] = f32::NAN;
+        input[2048] = 1.;
+        assert!(read(&ask, &input).is_err());
+    }
+}

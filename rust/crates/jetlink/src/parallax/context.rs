@@ -10,9 +10,7 @@ use std::{
     sync::OnceLock,
 };
 
-pub const STATS_BYTES: &[u8] =
-    include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/context/stats.npz");
-pub const STATS_SHA256: &str = "3b064a8db6e4f3130898155fdf47e7bbff0eda4968f5f50141498613b0cf8d0e";
+use super::head::{WEIGHTS_BYTES as STATS_BYTES, WEIGHTS_SHA256 as STATS_SHA256};
 
 const SLOTS_S: [f64; 3] = [3.0, 8.0, 20.0];
 const SLOTS_M: [f64; 3] = [15.0, 40.0, 80.0];
@@ -21,6 +19,8 @@ const RATE: f64 = 20.0;
 const PATH_TIMES: [f64; 4] = [1.0, 2.0, 3.0, 5.0];
 
 struct Stats {
+    mass_mean: Vec<f64>,
+    mass_std: Vec<f64>,
     center: [f64; 24],
     scale: [f64; 24],
     diffmean: [[f64; 24]; 4],
@@ -44,7 +44,9 @@ fn take_f64(
         return Err(format!("unexpected shape for stats {name}"));
     }
     match &arr.data {
-        NpyData::F64(v) if v.iter().all(|x| x.is_finite()) => Ok(v.clone()),
+        NpyData::F32(v) if v.iter().all(|x| x.is_finite()) => {
+            Ok(v.iter().copied().map(f64::from).collect())
+        }
         _ => Err(format!("invalid float64 stats tensor {name}")),
     }
 }
@@ -67,7 +69,10 @@ fn take_f32(
 }
 
 fn load_stats_from(bytes: &[u8]) -> Result<Stats, String> {
-    let map = load_npz(bytes, STATS_SHA256)?;
+    let map = load_npz(bytes, STATS_SHA256)?
+        .into_iter()
+        .filter_map(|(name, array)| Some((name.strip_prefix("ctx.")?.to_owned(), array)))
+        .collect();
     let center: [f64; 24] = take_f64(&map, "center", &[24])?
         .try_into()
         .map_err(|_| "stats center len".to_owned())?;
@@ -96,6 +101,8 @@ fn load_stats_from(bytes: &[u8]) -> Result<Stats, String> {
         .try_into()
         .map_err(|_| "stats grid_std len".to_owned())?;
     Ok(Stats {
+        mass_mean: take_f64(&map, "mass_mean", &[4])?,
+        mass_std: take_f64(&map, "mass_std", &[4])?,
         center,
         scale,
         diffmean,
@@ -241,6 +248,7 @@ pub struct ContextOutput {
     pub available: [bool; 6],
     pub cells: Box<[[[f32; 36]; 128]; 8]>,
     pub history: [bool; 8],
+    pub edges: [Vec<[f32; 36]>; 8],
 }
 
 struct View {
@@ -275,6 +283,9 @@ pub struct Context {
     history: History,
     snap: PoseBank,
     frames: HashMap<i64, PreparedSlot>,
+    strips: HashMap<u64, Vec<u8>>,
+    edge_tokens: std::collections::BTreeMap<u64, Vec<f32>>,
+    tick_frame: HashMap<i64, u64>,
     views: VecDeque<View>,
     motion: VecDeque<[f64; 2]>,
     tokens: VecDeque<[f64; 24]>,
@@ -299,6 +310,9 @@ impl Context {
             history: History::new(),
             snap: PoseBank::training(TTL),
             frames: HashMap::new(),
+            strips: HashMap::new(),
+            edge_tokens: Default::default(),
+            tick_frame: HashMap::new(),
             views: VecDeque::with_capacity(4),
             motion: VecDeque::with_capacity(27),
             tokens: VecDeque::with_capacity(31),
@@ -318,6 +332,9 @@ impl Context {
         self.history = History::new();
         self.snap = PoseBank::training(TTL);
         self.frames.clear();
+        self.strips.clear();
+        self.edge_tokens.clear();
+        self.tick_frame.clear();
         self.views.clear();
         self.motion.clear();
         self.tokens.clear();
@@ -431,6 +448,26 @@ impl Context {
         self.tokens.push_back(token);
     }
 
+    pub(super) fn add_strips(&mut self, frame: u64, pixels: &[f32]) -> Result<(), String> {
+        let data = pixels
+            .iter()
+            .flat_map(|&v| (v as u16).to_le_bytes())
+            .collect();
+        self.strips.insert(frame, data);
+        self.strips.retain(|&id, _| id >= frame.saturating_sub(24));
+        if let Some(source) = frame.checked_sub(3) {
+            if let Some(now) = self.strips.get(&source) {
+                let previous = source
+                    .checked_sub(10)
+                    .and_then(|id| self.strips.get(&id))
+                    .unwrap_or(now);
+                self.edge_tokens
+                    .insert(source, super::side::encode(now, previous)?);
+            }
+        }
+        Ok(())
+    }
+
     fn build_inputs(&mut self) -> Result<ContextOutput, String> {
         let states = [
             self.tokens[30],
@@ -500,9 +537,35 @@ impl Context {
             slot_refs[6],
             slot_refs[7],
         ];
-        let cells = cells_from_slots(slots, &view.delta)?;
+        let mut cells = cells_from_slots(slots, &view.delta)?;
+        let shared = &super::head::weights()?.occ;
+        for cell in cells.iter_mut().flatten() {
+            for i in 0..4 {
+                let mass = f64::from(cell[24 + i]) * f64::from(shared.std[i].max(1e-6))
+                    + f64::from(shared.mean[i]);
+                cell[24 + i] =
+                    ((mass - s.mass_mean[i]) / s.mass_std[i].max(1e-6)).clamp(-6., 6.) as f32;
+            }
+        }
         let history = view.mask;
+        let mut edges = std::array::from_fn(|_| Vec::new());
+        for (slot, &tick) in view.indices.iter().enumerate() {
+            if !history[slot] {
+                continue;
+            }
+            if let Some(&id) = self.tick_frame.get(&i64::from(tick)) {
+                if let Some((_, tokens)) = self
+                    .edge_tokens
+                    .range(id.saturating_sub(4)..=id)
+                    .next_back()
+                {
+                    edges[slot] =
+                        super::side::cells(tokens, slot, view.delta[slot].map(f64::from))?;
+                }
+            }
+        }
         Ok(ContextOutput {
+            edges,
             x,
             valid: [true; 4],
             sig,
@@ -546,6 +609,16 @@ impl Context {
         let occ = from_grid(&grid)?;
         let slot = prepare_slot(&stage, &occ)?;
         self.frames.insert(i, slot);
+        self.tick_frame.insert(i, frame_id);
+        if let Some(old) = self.tick_frame.remove(&(i - (TTL * RATE) as i64 - 6)) {
+            while self
+                .edge_tokens
+                .first_key_value()
+                .is_some_and(|(&id, _)| id < old.saturating_sub(24))
+            {
+                self.edge_tokens.pop_first();
+            }
+        }
         self.frames.remove(&(i - (TTL * RATE) as i64 - 6));
 
         let view_grid = grid.clone();
@@ -664,6 +737,12 @@ impl Context {
                         false,
                     )?;
                 }
+            }
+        }
+        let mut off_summary = [0.0; 512];
+        for row in visual.iter() {
+            for (mean, &x) in off_summary.iter_mut().zip(row) {
+                *mean += x / 32.;
             }
         }
         self.advance(

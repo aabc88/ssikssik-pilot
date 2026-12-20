@@ -512,7 +512,7 @@ pub fn parallax_requested(params: &impl Read) -> bool {
     std::str::from_utf8(bytes.trim_ascii())
         .ok()
         .and_then(|text| text.parse::<i32>().ok())
-        .is_some_and(|mode| matches!(mode, 1 | 2))
+        .is_some_and(|mode| matches!(mode, 1..=3))
 }
 
 pub fn base_sha(sha: &str) -> &str {

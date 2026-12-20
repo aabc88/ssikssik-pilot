@@ -26,6 +26,7 @@ pub struct CarState {
     pub gas: bool,
     pub soft_hold: bool,
     pub carrot_cruise: bool,
+    pub parallax_section: bool,
     pub cruise_enabled: bool,
     pub cruise_standstill: bool,
     pub cruise: f64,

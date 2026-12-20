@@ -248,7 +248,7 @@ impl Library {
         std::str::from_utf8(bytes.trim_ascii())
             .ok()
             .and_then(|s| s.parse::<i32>().ok())
-            .is_some_and(|mode| matches!(mode, 1 | 2))
+            .is_some_and(|mode| matches!(mode, 1..=3))
     }
 
     /// Match a committed signed Parallax release pin in `model_catalog/`.

@@ -1107,6 +1107,7 @@ struct ModelDataV2 {
   jetlinkBig @27 :Bool;
   jetlinkState @28 :Text;
   jetlink @29 :JetlinkFrameStatus;
+  parallaxHead @30 :Text; # accepted candidate version
 
   lateralPlannerSolutionDEPRECATED @25: Deprecated.LateralPlannerSolution;
 
