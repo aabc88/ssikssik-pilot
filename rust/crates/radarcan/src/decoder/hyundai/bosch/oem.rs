@@ -43,7 +43,7 @@ impl Intent {
         if values.len() < 3 {
             return None;
         }
-        values.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        values.sort_by(f64::total_cmp);
         Some(values[values.len() / 2])
     }
 }
@@ -292,5 +292,20 @@ pub(crate) fn float_value(value: f64) -> Value {
         json!("Infinity")
     } else {
         json!("-Infinity")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn median_uses_total_cmp_without_panicking_on_nan() {
+        let mut intent = Intent::default();
+        intent.samples.push_back((100_000_000, f64::NAN));
+        intent.samples.push_back((110_000_000, -0.5));
+        intent.samples.push_back((120_000_000, 0.2));
+        intent.last_ns = 120_000_000;
+        assert!(intent.median(120_000_000).is_some());
     }
 }

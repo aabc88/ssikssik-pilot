@@ -325,6 +325,22 @@ class TestGmCameraLongitudinalSafety(GmLongitudinalBase, TestGmCameraSafetyBase)
     self.safety.set_safety_hooks(CarParams.SafetyModel.gm, GMSafetyFlags.HW_CAM | GMSafetyFlags.HW_CAM_LONG)
     self.safety.init_tests()
 
+  def test_cc_long_overrides_cam_long_across_init(self):
+    # First enable HW_CAM_LONG so stale global state would leak if gm_init reads gm_cc_long too late.
+    self.safety.set_safety_hooks(CarParams.SafetyModel.gm, GMSafetyFlags.HW_CAM | GMSafetyFlags.HW_CAM_LONG)
+    self.safety.init_tests()
+    self.assertTrue(self._tx(self._gas_msg(0)))
+
+    # With CC_LONG also set, gm_cam_long must be cleared and longitudinal TX messages rejected.
+    self.safety.set_safety_hooks(
+      CarParams.SafetyModel.gm,
+      GMSafetyFlags.HW_CAM | GMSafetyFlags.HW_CAM_LONG | GMSafetyFlags.CC_LONG,
+    )
+    self.safety.init_tests()
+    self.assertFalse(self._tx(self._gas_msg(0)))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, 0x2CB))
+
+
 
 if __name__ == "__main__":
   unittest.main()

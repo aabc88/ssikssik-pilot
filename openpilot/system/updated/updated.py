@@ -48,23 +48,42 @@ class UserRequest:
 class WaitTimeHelper:
   def __init__(self):
     self.ready_event = threading.Event()
-    self.requests: deque[int] = deque(maxlen=1)
+    # Keep FETCH and CHECK in separate bounded slots so a SIGUSR1 arriving right
+    # after SIGHUP cannot evict a pending download request.
+    self._fetch_requests: deque[bool] = deque(maxlen=1)
+    self._check_requests: deque[bool] = deque(maxlen=1)
     signal.signal(signal.SIGHUP, self.update_now)
     signal.signal(signal.SIGUSR1, self.check_now)
 
   def update_now(self, signum: int, frame) -> None:
     cloudlog.info("caught SIGHUP, attempting to downloading update")
-    self.requests.append(UserRequest.FETCH)
+    self._fetch_requests.append(True)
     self.ready_event.set()
 
   def check_now(self, signum: int, frame) -> None:
     cloudlog.info("caught SIGUSR1, checking for updates")
-    self.requests.append(UserRequest.CHECK)
+    self._check_requests.append(True)
     self.ready_event.set()
 
   def take_request(self) -> int:
     # Consume each request once. A signal received during a check belongs to the next cycle.
-    return self.requests.pop() if self.requests else UserRequest.NONE
+    has_fetch = False
+    try:
+      self._fetch_requests.popleft()
+      has_fetch = True
+    except IndexError:
+      pass
+    has_check = False
+    try:
+      self._check_requests.popleft()
+      has_check = True
+    except IndexError:
+      pass
+    if has_fetch:
+      return UserRequest.FETCH
+    if has_check:
+      return UserRequest.CHECK
+    return UserRequest.NONE
 
   def sleep(self, t: float) -> None:
     self.ready_event.wait(timeout=t)
@@ -278,7 +297,10 @@ class Updater:
   def update_ready(self) -> bool:
     consistent_file = Path(os.path.join(FINALIZED, ".overlay_consistent"))
     if consistent_file.is_file():
-      hash_mismatch = self.get_commit_hash(BASEDIR) != self.branches[self.target_branch]
+      remote_commit = self.branches.get(self.target_branch)
+      if not remote_commit:
+        return False
+      hash_mismatch = self.get_commit_hash(BASEDIR) != remote_commit
       branch_mismatch = self.get_branch(BASEDIR) != self.target_branch
       on_target_branch = self.get_branch(FINALIZED) == self.target_branch
       return ((hash_mismatch or branch_mismatch) and on_target_branch)
@@ -287,7 +309,10 @@ class Updater:
   @property
   def update_available(self) -> bool:
     if os.path.isdir(OVERLAY_MERGED) and len(self.branches) > 0:
-      hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != self.branches[self.target_branch]
+      remote_commit = self.branches.get(self.target_branch)
+      if not remote_commit:
+        return False
+      hash_mismatch = self.get_commit_hash(OVERLAY_MERGED) != remote_commit
       branch_mismatch = self.get_branch(OVERLAY_MERGED) != self.target_branch
       return hash_mismatch or branch_mismatch
     return False
@@ -395,8 +420,10 @@ class Updater:
     cur_branch = self.get_branch(OVERLAY_MERGED)
     cur_commit = self.get_commit_hash(OVERLAY_MERGED)
     new_branch = self.target_branch
-    new_commit = self.branches[new_branch]
-    if (cur_branch, cur_commit) != (new_branch, new_commit):
+    new_commit = self.branches.get(new_branch)
+    if not new_commit:
+      cloudlog.warning(f"remote branch {new_branch} not found on origin")
+    elif (cur_branch, cur_commit) != (new_branch, new_commit):
       cloudlog.info(f"update available, {cur_branch} ({str(cur_commit)[:7]}) -> {new_branch} ({str(new_commit)[:7]})")
     else:
       cloudlog.info(f"up to date on {cur_branch} ({str(cur_commit)[:7]})")
@@ -470,7 +497,11 @@ def main() -> None:
       params.put("InstallDate", t)
 
     updater = Updater()
-    update_failed_count = 0 # TODO: Load from param?
+    raw_failed = params.get("UpdateFailedCount")
+    try:
+      update_failed_count = max(0, int(raw_failed)) if raw_failed is not None else 0
+    except (TypeError, ValueError):
+      update_failed_count = 0
     wait_helper = WaitTimeHelper()
 
     # invalidate old finalized update

@@ -211,3 +211,48 @@ impl Reader<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_nested_values_special_floats_and_preserves_key_order() {
+        let value = decode(r#"{"z": -0, "a": [null, true, false, NaN, Infinity, -Infinity, 1.5e2]}"#)
+            .unwrap();
+        let Value::Object(fields) = value else {
+            panic!("expected object");
+        };
+        let keys: Vec<&[u8]> = fields.keys().map(Vec::as_slice).collect();
+        assert_eq!(keys, vec![b"z".as_slice(), b"a".as_slice()]);
+        assert!(matches!(fields.get(b"z".as_slice()), Some(Value::Integer(v)) if v == "0"));
+        let Some(Value::Array(items)) = fields.get(b"a".as_slice()) else {
+            panic!("expected array");
+        };
+        assert_eq!(items.len(), 7);
+        assert!(matches!(items[0], Value::Null));
+        assert!(matches!(items[1], Value::Bool(true)));
+        assert!(matches!(items[2], Value::Bool(false)));
+        assert!(matches!(items[3], Value::Float(v) if v.is_nan()));
+        assert!(matches!(items[4], Value::Float(v) if v.is_infinite() && v.is_sign_positive()));
+        assert!(matches!(items[5], Value::Float(v) if v.is_infinite() && v.is_sign_negative()));
+        assert!(matches!(items[6], Value::Float(v) if v == 150.0));
+    }
+
+    #[test]
+    fn enforces_python_integer_digit_limit_and_json_syntax() {
+        let max_digits = "9".repeat(4300);
+        assert!(matches!(decode(&max_digits), Ok(Value::Integer(_))));
+        let too_many = "9".repeat(4301);
+        assert!(matches!(decode(&too_many), Err(Error::IntegerLimit)));
+        for bad in [
+            "{\"a\": 1} trailing",
+            "\"raw\nnewline\"",
+            "{1: 2}",
+            "{\"a\" 1}",
+            "[1 2]",
+        ] {
+            assert!(matches!(decode(bad), Err(Error::Syntax { .. })), "input={bad:?}");
+        }
+    }
+}

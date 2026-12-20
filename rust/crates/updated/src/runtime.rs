@@ -67,8 +67,10 @@ impl LoopState {
             updater.check_for_update()?;
             // Periodic checks and SIGUSR1 are metadata only, regardless of
             // network metering or the age of the last successful download.
-            if request == UserRequest::Fetch && updater.params.updates_allowed()? {
-                updater.fetch_update()?;
+            if request == UserRequest::Fetch
+                && updater.params.updates_allowed()?
+                && updater.fetch_update()?
+            {
                 updater
                     .params
                     .put_date("UpdaterLastFetchTime", updater.context.now()?)?;
@@ -87,9 +89,22 @@ impl LoopState {
             }
             Ok(false) => None,
             Err(Error::Interrupted) => {
-                // Discard incomplete packs when the disposable overlay is rebuilt.
-                common::unlink_missing_ok(&updater.context.paths.overlay_init())?;
-                return Err(Error::Interrupted);
+                if wake.stopped() {
+                    // Discard incomplete packs when the disposable overlay is rebuilt.
+                    common::unlink_missing_ok(&updater.context.paths.overlay_init())?;
+                    return Err(Error::Interrupted);
+                }
+                // Offroad -> onroad (or DisableUpdates) interrupted the transfer;
+                // stay alive without incrementing failure count, deleting .overlay_init,
+                // reporting an exception, or triggering backoff.
+                let _ = updater.params.put("UpdaterState", b"idle");
+                let _ = updater.set_params(false, self.failed_count, None);
+                wake.clear_request_if_unchanged(request_snapshot)?;
+                return Ok(Cycle {
+                    wait_seconds: 60,
+                    warmup: false,
+                    failed_count: self.failed_count,
+                });
             }
             Err(error) => {
                 self.failed_count = self.failed_count.saturating_add(1);
@@ -494,5 +509,138 @@ mod tests {
             .calls
             .iter()
             .any(|(argv, _)| argv.iter().any(|arg| arg == "--stage-update")));
+    }
+
+    #[test]
+    fn onroad_interrupt_preserves_overlay_and_skips_failure_backoff_and_fetch_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, params, mut logger) = test_env(temp.path());
+        params.put_bool("IsOffroad", true).unwrap();
+        params.put_bool("IsOnroad", false).unwrap();
+        fs::create_dir_all(&paths.base).unwrap();
+        let overlay_init = paths.overlay_init();
+        fs::write(&overlay_init, b"init").unwrap();
+
+        let wake = Wake::default();
+        wake.send(UserRequest::Fetch).unwrap();
+        let mut commands = FakeCommands::new(|argv, _| match argv {
+            [g, l, ..] if g == "git" && l == "ls-remote" => Err(Error::Interrupted),
+            [g, r, h] if g == "git" && r == "rev-parse" && h == "HEAD" => {
+                Ok(format!("{}\n", "1".repeat(40)))
+            }
+            [g, r, a, h]
+                if g == "git" && r == "rev-parse" && a == "--abbrev-ref" && h == "HEAD" =>
+            {
+                Ok("main\n".into())
+            }
+            [g, s, ..] if g == "git" && s == "show" => Ok("1770000000\n".into()),
+            _ => Ok(String::new()),
+        });
+        let hardware = FakeHardware::new("mici", Some("20.8"));
+        let clock = FakeClock::default();
+        let mut agnos = FakeAgnos::default();
+        let mut updater = Updater::new(
+            params,
+            Context {
+                paths: &paths,
+                commands: &mut commands,
+                hardware: &hardware,
+                agnos: &mut agnos,
+                clock: &clock,
+                logger: &mut logger,
+                is_agnos: false,
+            },
+        );
+        let mut state = LoopState {
+            first_run: false,
+            failed_count: 0,
+        };
+        let cycle = state.cycle(&mut updater, &wake).unwrap();
+        assert_eq!(cycle.wait_seconds, 60);
+        assert_eq!(cycle.failed_count, 0);
+        assert_eq!(state.failed_count, 0);
+        assert!(overlay_init.is_file());
+        assert!(updater
+            .params
+            .text("LastUpdateException", updater.context.logger)
+            .unwrap()
+            .is_none());
+        assert!(updater
+            .params
+            .date("UpdaterLastFetchTime")
+            .unwrap()
+            .is_none());
+        assert_eq!(wake.request().unwrap(), UserRequest::None);
+    }
+
+    #[test]
+    fn skipped_prebuilt_fetch_does_not_bump_last_fetch_time() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, params, mut logger) = test_env(temp.path());
+        params.put_bool("IsOffroad", true).unwrap();
+        params.put_bool("IsOnroad", false).unwrap();
+        fs::create_dir_all(paths.base.join("rust/bin")).unwrap();
+        fs::write(paths.base.join("rust/runtime-manifest.json"), b"{}\n").unwrap();
+        fs::write(paths.base.join("rust/bin/openpilot-runtime-install"), b"").unwrap();
+        fs::create_dir_all(paths.merged()).unwrap();
+
+        let c1 = "1".repeat(40);
+        let c2 = "2".repeat(40);
+        let c1_clone = c1.clone();
+        let c2_clone = c2.clone();
+        let mut commands = FakeCommands::new(move |argv, _| {
+            if argv.iter().any(|a| a == "--resolve-prebuilt") {
+                return Ok(String::new());
+            }
+            if argv.iter().any(|a| a == "--check-prebuilt") {
+                return Ok(format!("{c2_clone}\n"));
+            }
+            if argv == ["git", "ls-remote", "--heads", "origin"] {
+                return Ok(format!("{c2_clone}\trefs/heads/main\n"));
+            }
+            if argv == ["git", "rev-parse", "--abbrev-ref", "HEAD"] {
+                return Ok("main\n".into());
+            }
+            if argv == ["git", "rev-parse", "HEAD"] {
+                return Ok(format!("{c1_clone}\n"));
+            }
+            if argv == ["git", "rev-parse", "--verify", "FETCH_HEAD^{commit}"] {
+                return Ok(format!("{c2_clone}\n"));
+            }
+            if argv.first().map(String::as_str) == Some("git")
+                && argv.get(1).map(String::as_str) == Some("show")
+            {
+                return Ok("1770000000\n".into());
+            }
+            Ok(String::new())
+        });
+        let hardware = FakeHardware::new("mici", Some("20.8"));
+        let clock = FakeClock::default();
+        let mut agnos = FakeAgnos::default();
+        let wake = Wake::default();
+        wake.send(UserRequest::Fetch).unwrap();
+        let mut updater = Updater::new(
+            params,
+            Context {
+                paths: &paths,
+                commands: &mut commands,
+                hardware: &hardware,
+                agnos: &mut agnos,
+                clock: &clock,
+                logger: &mut logger,
+                is_agnos: false,
+            },
+        );
+        let mut state = LoopState {
+            first_run: false,
+            failed_count: 0,
+        };
+        let cycle = state.cycle(&mut updater, &wake).unwrap();
+        assert_eq!(cycle.failed_count, 0);
+        assert!(updater
+            .params
+            .date("UpdaterLastFetchTime")
+            .unwrap()
+            .is_none());
     }
 }

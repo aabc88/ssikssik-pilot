@@ -1,13 +1,14 @@
 //! V4.0.4 side-strip encoder and geometry, matching heads/edge.py and heads/v4.py.
-use super::npz::{load_npz, NpyData};
-use std::sync::OnceLock;
+use super::head::take_f32;
+use super::npz::NpyArray;
+use std::collections::HashMap;
 
 struct Layer {
     weights: Vec<f32>,
     bias: Vec<f32>,
 }
 
-struct Encoder {
+pub(super) struct Encoder {
     layers: Vec<Layer>,
     position: Vec<f32>,
     projection: Vec<f32>,
@@ -15,18 +16,23 @@ struct Encoder {
     slots: Vec<f32>,
 }
 
+#[derive(Default)]
+pub(super) struct Scratch {
+    input: Vec<f32>,
+    a: Vec<f32>,
+    b: Vec<f32>,
+    c: Vec<f32>,
+}
+
 impl Encoder {
-    fn load() -> Result<Self, String> {
-        let mut archive = load_npz(super::head::WEIGHTS_BYTES, super::head::WEIGHTS_SHA256)?;
-        let mut read = |key: &str, shape: &[usize]| {
-            if let Some(array) = archive.remove(key) {
-                if let NpyData::F32(data) = array.data {
-                    if array.shape == shape && data.iter().all(|v| v.is_finite()) {
-                        return Ok(data);
-                    }
-                }
+    pub(super) fn load_from_map(archive: &HashMap<String, NpyArray>) -> Result<Self, String> {
+        let read = |key: &str, shape: &[usize]| -> Result<Vec<f32>, String> {
+            let data = take_f32(archive, key, shape)?;
+            if data.iter().all(|v| v.is_finite()) {
+                Ok(data)
+            } else {
+                Err(format!("invalid Parallax side tensor: {key}"))
             }
-            Err(format!("invalid Parallax side tensor: {key}"))
         };
         let mut layers = vec![];
         for (index, cin, cout, k) in [
@@ -61,22 +67,21 @@ impl Encoder {
     }
 }
 
-fn encoder() -> Result<&'static Encoder, String> {
-    static MODEL: OnceLock<Result<Encoder, String>> = OnceLock::new();
-    MODEL
-        .get_or_init(Encoder::load)
-        .as_ref()
-        .map_err(Clone::clone)
+pub(super) fn encoder() -> Result<&'static Encoder, String> {
+    super::assets().map(|assets| &assets.side)
 }
 
-fn conv<const IN: usize, const OUT: usize, const K: usize>(
+fn conv_into<const IN: usize, const OUT: usize, const K: usize>(
     input: &[f32],
     size: usize,
     layer: &Layer,
     activate: bool,
-) -> Vec<f32> {
+    result: &mut Vec<f32>,
+) {
     let width = size / 2;
-    let mut result = Vec::with_capacity(2 * width * width * OUT);
+    let need = 2 * width * width * OUT;
+    result.clear();
+    result.reserve(need);
     for side in 0..2 {
         for y in 0..width {
             for x in 0..width {
@@ -113,15 +118,19 @@ fn conv<const IN: usize, const OUT: usize, const K: usize>(
             }
         }
     }
-    result
 }
 
-pub fn encode(now: &[u8], previous: &[u8]) -> Result<Vec<f32>, String> {
+pub(super) fn encode_into(
+    now: &[u8],
+    previous: &[u8],
+    scratch: &mut Scratch,
+) -> Result<Vec<f32>, String> {
     if now.len() != 12800 || previous.len() != 12800 {
         return Err("invalid side strip size".into());
     }
     let model = encoder()?;
-    let mut input = vec![0f32; 25600];
+    scratch.input.clear();
+    scratch.input.resize(25600, 0.0);
     for (t, frame) in [now, previous].into_iter().enumerate() {
         for (side, pixels) in frame.chunks_exact(6400).enumerate() {
             let mean = pixels.iter().map(|&x| u32::from(x)).sum::<u32>() as f32 / 6400.;
@@ -133,18 +142,25 @@ pub fn encode(now: &[u8], previous: &[u8]) -> Result<Vec<f32>, String> {
             let scale = variance.sqrt() + 4.;
             for (i, &v) in pixels.iter().enumerate() {
                 let col = if side == 0 { 79 - i % 80 } else { i % 80 };
-                input[2 * (side * 6400 + i / 80 * 80 + col) + t] = (f32::from(v) - mean) / scale;
+                scratch.input[2 * (side * 6400 + i / 80 * 80 + col) + t] =
+                    (f32::from(v) - mean) / scale;
             }
         }
     }
-    let a = conv::<2, 16, 5>(&input, 80, &model.layers[0], true);
-    let b = conv::<16, 32, 3>(&a, 40, &model.layers[1], true);
-    let c = conv::<32, 32, 3>(&b, 20, &model.layers[2], true);
-    let mut tokens = conv::<32, 32, 3>(&c, 10, &model.layers[3], false);
+    conv_into::<2, 16, 5>(&scratch.input, 80, &model.layers[0], true, &mut scratch.a);
+    conv_into::<16, 32, 3>(&scratch.a, 40, &model.layers[1], true, &mut scratch.b);
+    conv_into::<32, 32, 3>(&scratch.b, 20, &model.layers[2], true, &mut scratch.c);
+    let mut tokens = Vec::new();
+    conv_into::<32, 32, 3>(&scratch.c, 10, &model.layers[3], false, &mut tokens);
     for (v, b) in tokens.iter_mut().zip(&model.position) {
         *v += b;
     }
     Ok(tokens)
+}
+
+#[cfg(test)]
+pub fn encode(now: &[u8], previous: &[u8]) -> Result<Vec<f32>, String> {
+    encode_into(now, previous, &mut Scratch::default())
 }
 
 pub fn cells(tokens: &[f32], slot: usize, delta: [f64; 4]) -> Result<Vec<[f32; 36]>, String> {

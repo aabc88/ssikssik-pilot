@@ -38,7 +38,7 @@ jobs:
       RELEASE_OUT: /tmp/ssikssik-release-out
       BINS_POOLS_JSON: /tmp/ssikssik-bins-pools.json
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -55,12 +55,12 @@ jobs:
             libdrm-dev libgbm-dev libegl-dev libgles-dev libsdl2-dev \
             libssl-dev libsqlite3-dev libzmq3-dev zlib1g-dev \
             gcc-arm-none-eabi scons python3-pip
-          python3 -m pip install --break-system-packages --no-cache-dir pycryptodome
+          python3 -m pip install --break-system-packages --no-cache-dir pycryptodome==3.23.0
           python3 -c "from Crypto.PublicKey import RSA; print('Crypto.PublicKey OK')"
           dpkg-query -W -f='${Package}=${Version}\n' gcc-13 g++-13 libc6-dev binutils libx264-164 gcc-arm-none-eabi scons
 
       - name: Cache Rust SDK, upstream companion assets, Adreno local models and Scarab
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             /tmp/ssikssik-store/sdk
@@ -71,7 +71,7 @@ jobs:
           key: ssikssik-rust-sdk-v1-${{ hashFiles('rust/ci/runtime/ssikssik-assets.sha256', 'rust/ci/runtime/ssikssik-local-models.sha256', 'rust/ci/runtime/ssikssik-scarab.sha256', 'rust/ci/runtime/ssikssik-k-model.sha256', 'rust/ci/runtime/egpu-test.sha256', 'rust/tools/ssikssik_build.sh') }}
 
       - name: Cache Cargo ARM64 release target and host build scripts
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             /tmp/ssikssik-target/release
@@ -99,6 +99,9 @@ jobs:
           python3 rust/tools/ssikssik_release_prune.py collect-pools \
             --repo "${{ github.repository }}" \
             --output "$BINS_POOLS_JSON"
+
+      - name: Verify Orin catalog before building
+        run: python3 rust/tools/ssikssik_catalog.py --check
 
       - name: Build 92 ARM64 binaries, verify, and pack schema-3 CAS release
         run: |

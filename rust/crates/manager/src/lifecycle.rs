@@ -165,18 +165,32 @@ pub fn run(
     if env.prepare_only {
         return Ok(());
     }
+    let mut capture_error = None;
     let manager_error = match manager_thread(params, runtime, env) {
         Ok(()) => None,
         Err(Error::Interrupted) => Some(Error::Interrupted),
         Err(error) => {
-            runtime.capture_exception(&error)?;
+            if let Err(err) = runtime.capture_exception(&error) {
+                eprintln!("manager capture_exception failed: {err}");
+                capture_error = Some(err);
+            }
             Some(error)
         }
     };
     // Source cleanup is two complete ordered passes, including disabled entries.
-    runtime.stop(false)?;
-    runtime.stop(true)?;
-    runtime.cleanup_finished()?;
+    let mut cleanup_error = None;
+    for result in [
+        runtime.stop(false),
+        runtime.stop(true),
+        runtime.cleanup_finished(),
+    ] {
+        if let Err(err) = result {
+            eprintln!("manager cleanup failed: {err}");
+            if cleanup_error.is_none() {
+                cleanup_error = Some(err);
+            }
+        }
+    }
     if matches!(manager_error, Some(Error::Interrupted)) {
         return Err(Error::Interrupted);
     }
@@ -193,7 +207,7 @@ pub fn run(
         runtime.exit(action)?;
         return Ok(());
     }
-    if let Some(error) = manager_error {
+    if let Some(error) = manager_error.or(cleanup_error).or(capture_error) {
         return Err(error);
     }
     Ok(())
@@ -411,5 +425,91 @@ mod tests {
         assert_eq!(runtime.stops, vec![false, true]);
         assert!(runtime.cleaned);
         assert!(!runtime.exited);
+    }
+
+    #[test]
+    fn capture_exception_and_stop_failures_do_not_skip_cleanup() {
+        struct FailingCleanupRuntime {
+            memory_root: PathBuf,
+            stops: Vec<bool>,
+            cleaned: bool,
+            fail_capture: bool,
+            fail_first_stop: bool,
+        }
+        impl Runtime for FailingCleanupRuntime {
+            fn start(&mut self) -> Result<(), Error> {
+                Err(Error::Unavailable("pandad".into()))
+            }
+            fn cleanup_finished(&mut self) -> Result<(), Error> {
+                self.cleaned = true;
+                Ok(())
+            }
+            fn poll(&mut self) -> Result<Input, Error> {
+                unreachable!()
+            }
+            fn initial_not_car(&self) -> Result<bool, Error> {
+                Ok(false)
+            }
+            fn stop_monitoring(&mut self) -> Result<(), Error> {
+                Ok(())
+            }
+            fn memory_params_root(&self) -> &std::path::Path {
+                &self.memory_root
+            }
+            fn xiaoge_ready(&mut self, _: bool, _: bool) -> Result<bool, Error> {
+                Ok(false)
+            }
+            fn ensure_running(&mut self, _: bool, _: bool, _: &[String]) -> Result<(), Error> {
+                Ok(())
+            }
+            fn states(&mut self) -> Result<Vec<ProcessState>, Error> {
+                Ok(Vec::new())
+            }
+            fn publish(&mut self, _: &[ProcessState]) -> Result<(), Error> {
+                Ok(())
+            }
+            fn watchdog(&mut self) -> Result<(), Error> {
+                Ok(())
+            }
+            fn timestamp(&mut self) -> String {
+                "2026-12-20 00:00:00.000000".into()
+            }
+            fn log_running(&mut self, _: &[ProcessState], _: bool) -> Result<(), Error> {
+                Ok(())
+            }
+            fn warning(&mut self, _: &str) -> Result<(), Error> {
+                Ok(())
+            }
+            fn stop(&mut self, block: bool) -> Result<(), Error> {
+                self.stops.push(block);
+                if !block && self.fail_first_stop {
+                    return Err(Error::Contract("stop(false) failed"));
+                }
+                Ok(())
+            }
+            fn capture_exception(&mut self, _: &Error) -> Result<(), Error> {
+                if self.fail_capture {
+                    return Err(Error::Contract("capture failed"));
+                }
+                Ok(())
+            }
+            fn exit(&mut self, _: ExitAction) -> Result<(), Error> {
+                Ok(())
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(&root.path().join("params"), "d").unwrap();
+        let mut runtime = FailingCleanupRuntime {
+            memory_root: root.path().join("memory_params"),
+            stops: Vec::new(),
+            cleaned: false,
+            fail_capture: true,
+            fail_first_stop: true,
+        };
+        let err = run(&params, &mut runtime, &Environment::default()).unwrap_err();
+        assert!(matches!(err, Error::Unavailable(ref name) if name == "pandad"));
+        assert_eq!(runtime.stops, vec![false, true]);
+        assert!(runtime.cleaned);
     }
 }

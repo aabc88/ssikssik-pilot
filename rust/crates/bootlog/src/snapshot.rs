@@ -151,17 +151,24 @@ fn is_skippable_entry_error(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-    )
+    ) || rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::LOOP)
 }
 
 fn copy_tree(source: &Path, destination: &Path, failures: &mut Vec<(PathBuf, String)>) {
     let mut operation = || -> io::Result<()> {
+        let dir_meta = fs::symlink_metadata(source)?;
+        if !dir_meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Params copy source is not a real directory",
+            ));
+        }
         let entries = fs::read_dir(source)?.collect::<io::Result<Vec<_>>>()?;
         fs::create_dir_all(destination)?;
         for entry in entries {
             let source = entry.path();
             let target = destination.join(entry.file_name());
-            let metadata = match fs::metadata(&source) {
+            let metadata = match fs::symlink_metadata(&source) {
                 Ok(metadata) => metadata,
                 Err(error) if is_skippable_entry_error(&error) => {
                     eprintln!(
@@ -175,6 +182,13 @@ fn copy_tree(source: &Path, destination: &Path, failures: &mut Vec<(PathBuf, Str
                     continue;
                 }
             };
+            if metadata.file_type().is_symlink() {
+                eprintln!(
+                    "WARNING: save_bootlog skipped symlink param {}",
+                    source.display()
+                );
+                continue;
+            }
             if metadata.is_dir() {
                 copy_tree(&source, &target, failures);
             } else {
@@ -185,7 +199,7 @@ fn copy_tree(source: &Path, destination: &Path, failures: &mut Vec<(PathBuf, Str
                     ))
                 } else {
                     copy_file(&source, &target)
-                        .and_then(|_| copy_stat(&source, &target, &fs::metadata(&source)?))
+                        .and_then(|file_meta| copy_stat(&source, &target, &file_meta))
                 };
                 if let Err(error) = result {
                     if is_skippable_entry_error(&error) {
@@ -200,20 +214,40 @@ fn copy_tree(source: &Path, destination: &Path, failures: &mut Vec<(PathBuf, Str
                 }
             }
         }
-        copy_stat(source, destination, &fs::metadata(source)?)
+        copy_stat(source, destination, &dir_meta)
     };
     if let Err(error) = operation() {
         failures.push((source.to_owned(), error.to_string()));
     }
 }
 
-fn copy_file(source: &Path, destination: &Path) -> io::Result<()> {
-    let mut input = File::open(source)?;
+fn copy_file(source: &Path, destination: &Path) -> io::Result<Metadata> {
+    use rustix::fs::{open, Mode, OFlags};
+    let fd = open(
+        source,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let mut input = File::from(fd);
+    let metadata = match input.metadata() {
+        Ok(metadata) if metadata.is_file() => metadata,
+        Ok(_) => {
+            let _ = nix::unistd::close(input);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "non-regular file in Params copy",
+            ));
+        }
+        Err(error) => {
+            let _ = nix::unistd::close(input);
+            return Err(error);
+        }
+    };
     let result = (|| {
         let mut output = File::create(destination)?;
         let copied = io::copy(&mut input, &mut output);
         nix::unistd::close(output)?;
-        copied.map(|_| ())
+        copied.map(|_| metadata)
     })();
     nix::unistd::close(input)?;
     result
@@ -328,5 +362,34 @@ mod tests {
             }
             Err(other) => panic!("unexpected error: {other}"),
         }
+    }
+
+    #[test]
+    fn capture_skips_symlink_files_and_directories() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let params_dir = root.path().join("params/d");
+        let temp_root = root.path().join("tmp");
+        let outside = root.path().join("outside");
+        fs::create_dir_all(&params_dir).unwrap();
+        fs::create_dir_all(&temp_root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let secret = outside.join("secret");
+        fs::write(&secret, b"TOP_SECRET").unwrap();
+
+        fs::write(params_dir.join("GitBranch"), b"ssikssik-rust").unwrap();
+        symlink(&secret, params_dir.join("SecretLink")).unwrap();
+        symlink(&outside, params_dir.join("OutsideDir")).unwrap();
+
+        let snapshot = Snapshot::capture(&params_dir, &temp_root).unwrap();
+        let copied = snapshot.path().join("d");
+        assert_eq!(
+            fs::read_to_string(copied.join("GitBranch")).unwrap(),
+            "ssikssik-rust"
+        );
+        assert!(!copied.join("SecretLink").exists());
+        assert!(!copied.join("OutsideDir").exists());
+        fs::remove_dir_all(snapshot.path()).unwrap();
     }
 }

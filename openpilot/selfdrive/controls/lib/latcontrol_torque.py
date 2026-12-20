@@ -1,5 +1,6 @@
 from collections import deque
 
+import copy
 import math
 import numpy as np
 
@@ -82,6 +83,10 @@ class LatControlTorque(LatControl):
     self.latAccelFactor_default = self.torque_params.latAccelFactor
     self.latAccelOffset_default = self.torque_params.latAccelOffset
     self.friction_default = self.torque_params.friction
+    self.kp_default = copy.deepcopy(self.pid._k_p)
+    self.ki_default = copy.deepcopy(self.pid._k_i)
+    self.kf_default = self.pid.k_f
+    self.kd_default = copy.deepcopy(self.pid._k_d)
 
     # Twilsonco's Lateral Neural Network Feedforward
     self.use_nnff = CI.use_nnff
@@ -173,10 +178,14 @@ class LatControlTorque(LatControl):
         self.pid.k_f = lateralTorqueKf
         self.pid._k_d = [[0], [lateralTorqueKd]]
         self.torque_params.latAccelOffset = self.latAccelOffset_default
-      elif self.lateralTorqueCustom > 1:  # 1 -> 0, reset to default
+      elif self.lateralTorqueCustom > 0:  # 1 -> 0, reset to default
         self.torque_params.latAccelFactor = self.latAccelFactor_default
         self.torque_params.friction = self.friction_default
         self.torque_params.latAccelOffset = self.latAccelOffset_default
+        self.pid._k_p = copy.deepcopy(self.kp_default)
+        self.pid._k_i = copy.deepcopy(self.ki_default)
+        self.pid.k_f = self.kf_default
+        self.pid._k_d = copy.deepcopy(self.kd_default)
       self.lateralTorqueCustom = lateralTorqueCustom
 
     pid_log = log.ControlsState.LateralTorqueState.new_message()
@@ -199,10 +208,10 @@ class LatControlTorque(LatControl):
           actual_curvature_rate = -VM.calc_curvature(math.radians(CS.steeringRateDeg), CS.vEgo, 0.0)
           actual_lateral_jerk = actual_curvature_rate * CS.vEgo ** 2
       else:
-        if len(CC.angularVelocity) >= 3:
+        if len(CC.angularVelocity) >= 3 and abs(CS.vEgo) > 0.1:
           actual_curvature_llk = CC.angularVelocity[2] / CS.vEgo #llk.angularVelocityCalibrated.value[2] / CS.vEgo
         else:
-          actual_curvature_llk = 0
+          actual_curvature_llk = 0.0
         actual_curvature = np.interp(CS.vEgo, [2.0, 5.0], [actual_curvature_vm, actual_curvature_llk])
         curvature_deadzone = 0.0
       desired_lateral_accel = desired_curvature * CS.vEgo ** 2

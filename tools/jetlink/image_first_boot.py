@@ -1,4 +1,4 @@
-"""Provision a ssikssik SD image from its local CARROTSETUP partition.
+"""Provision a Carrot SD image from its local CARROTSETUP partition.
 
 No default password, personal key, network secret or device identity is shipped.
 This service never downloads software or builds an inference engine.
@@ -66,7 +66,7 @@ def nm_escape(text):
 
 def main():
   if os.geteuid() != 0 or not Path('/etc/carrot-jetlink-image.json').is_file():
-    raise RuntimeError('Only installed ssikssik SD images are supported')
+    raise RuntimeError('Only installed Carrot SD images are supported')
   STATE.mkdir(parents=True, exist_ok=True)
   if (STATE/'provisioned.json').exists():
     return

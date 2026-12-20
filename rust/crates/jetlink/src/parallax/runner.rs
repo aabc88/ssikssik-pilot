@@ -135,7 +135,7 @@ impl ParallaxRunner {
             if !speed.is_finite() || !curvature.is_finite() || speed < 0.0 {
                 return Err("Invalid measured speed or curvature".to_owned());
             }
-            let Some(inputs) = self.context.step(
+            let Some(inputs) = self.context.step_with_output(
                 frame_id,
                 timestamp_ns,
                 speed,
@@ -148,6 +148,7 @@ impl ParallaxRunner {
                 early,
                 off_summary,
                 prefix,
+                !history_only,
             )?
             else {
                 return Ok(None);
@@ -333,7 +334,7 @@ impl HostPolicy {
                 self.runner.context.add_strips(frame_id, pixels)?;
             }
             self.runner.audio.clear();
-            if mask.contains(&1.) {
+            if mode != 0.0 && mask.contains(&1.) {
                 self.runner.audio.extend_from_slice(&sample[6411..]);
             }
             let bl = blinkers as u32;

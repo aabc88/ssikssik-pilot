@@ -96,6 +96,10 @@ impl Damper {
         *low += DT / (0.03 + DT) * (torque - *low);
         let high = torque - *low;
         self.energy += DT / (0.10 + DT) * (high * high - self.energy);
+        if !low.is_finite() || !self.energy.is_finite() {
+            *self = Self::default();
+            return Err(Error::Numeric);
+        }
         let sign = if high > 12. {
             1
         } else if high < -12. {

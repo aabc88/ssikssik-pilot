@@ -13,6 +13,9 @@ use std::{
 };
 
 pub use crate::casync_index::{dictionary, parse, parse_bytes, Chunk};
+
+const MAX_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_COMPRESSED_CHUNK_BYTES: u64 = MAX_CHUNK_BYTES + 1024 * 1024;
 enum Reader {
     File(File),
     Remote {
@@ -25,7 +28,10 @@ struct Source {
     reader: Reader,
     chunks: std::collections::HashMap<[u8; 32], Chunk>,
 }
-fn decompress(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
+fn decompress(bytes: Vec<u8>, max_bytes: u64) -> Result<Vec<u8>, Error> {
+    if max_bytes > MAX_CHUNK_BYTES {
+        return Err(Error::Contract("casync chunk exceeds maximum size".into()));
+    }
     let mut source = Decompressor::from_source(Box::new(Cursor::new(bytes)), None)?;
     let mut out = Vec::new();
     loop {
@@ -33,12 +39,23 @@ fn decompress(bytes: Vec<u8>) -> Result<Vec<u8>, Error> {
         if data.is_empty() {
             break;
         }
+        let next_len = (out.len() as u64)
+            .checked_add(data.len() as u64)
+            .ok_or_else(|| Error::Contract("decompressed chunk size overflow".into()))?;
+        if next_len > max_bytes {
+            return Err(Error::Contract(
+                "decompressed chunk exceeds expected size".into(),
+            ));
+        }
         out.extend(data);
     }
     Ok(out)
 }
 impl Reader {
     fn read(&mut self, chunk: &Chunk, observer: &mut dyn Observer) -> Result<Vec<u8>, Error> {
+        if chunk.length > MAX_CHUNK_BYTES {
+            return Err(Error::Contract("casync chunk exceeds maximum size".into()));
+        }
         match self {
             Self::File(file) => {
                 file.seek(SeekFrom::Start(chunk.offset))?;
@@ -56,6 +73,11 @@ impl Reader {
                     .join(&sha[..4])
                     .join(format!("{sha}.cacnk"));
                 let bytes = if path.is_file() {
+                    if std::fs::metadata(&path)?.len() > MAX_COMPRESSED_CHUNK_BYTES {
+                        return Err(Error::Contract(
+                            "compressed casync chunk exceeds maximum size".into(),
+                        ));
+                    }
                     std::fs::read(path)?
                 } else {
                     let url = path
@@ -63,7 +85,7 @@ impl Reader {
                         .ok_or_else(|| Error::Contract("chunk URL is not UTF-8".into()))?;
                     let mut response = None;
                     for attempt in 0..3 {
-                        match transport::all(agent, url) {
+                        match transport::all_bounded(agent, url, MAX_COMPRESSED_CHUNK_BYTES) {
                             Ok(value) => {
                                 response = Some(value);
                                 break;
@@ -81,7 +103,7 @@ impl Reader {
                     transport::check_status(status)?;
                     bytes
                 };
-                decompress(bytes)
+                decompress(bytes, chunk.length)
             }
         }
     }
@@ -104,6 +126,11 @@ fn reconstruct(
     let mut done = 0;
     let mut last = 0;
     for chunk in target {
+        if chunk.length > MAX_CHUNK_BYTES {
+            return Err(Error::Contract(
+                "casync target chunk exceeds maximum size".into(),
+            ));
+        }
         let mut found = false;
         for source in &mut *sources {
             if let Some(stored) = source.chunks.get(&chunk.sha) {
@@ -235,4 +262,40 @@ pub fn extract_image(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xz2::write::XzEncoder;
+
+    struct NoopObserver;
+    impl Observer for NoopObserver {
+        fn log(&mut self, _: &str, _: &str) {}
+        fn progress(&mut self, _: &str, _: i64) {}
+        fn sleep(&mut self, _: u64) {}
+    }
+
+    #[test]
+    fn decompress_and_reader_enforce_chunk_bounds() {
+        let mut encoder = XzEncoder::new(Vec::new(), 1);
+        encoder.write_all(b"0123456789abcdef").unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        assert_eq!(
+            decompress(compressed.clone(), 16).unwrap(),
+            b"0123456789abcdef"
+        );
+        assert!(decompress(compressed.clone(), 8).is_err());
+        assert!(decompress(compressed, MAX_CHUNK_BYTES + 1).is_err());
+
+        let file = tempfile::tempfile().unwrap();
+        let mut reader = Reader::File(file);
+        let oversized = Chunk {
+            sha: [0; 32],
+            offset: 0,
+            length: MAX_CHUNK_BYTES + 1,
+        };
+        assert!(reader.read(&oversized, &mut NoopObserver).is_err());
+    }
 }

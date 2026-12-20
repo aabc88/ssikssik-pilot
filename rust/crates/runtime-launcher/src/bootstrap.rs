@@ -104,22 +104,43 @@ const SPINNER_ARTIFACTS: [&str; 2] = [
 /// The spinner's own files, and every library the loader may pick from
 /// `rust/bin/lib` (searched first), must already match the manifest.
 fn spinner_files_verified(repository: &std::path::Path, manifest: &Manifest) -> bool {
-    let registered = fs::read_dir(repository.join("rust/bin/lib")).is_ok_and(|mut entries| {
-        entries.all(|entry| {
-            entry.is_ok_and(|entry| {
-                entry.path().strip_prefix(repository).is_ok_and(|relative| {
-                    manifest
-                        .files
-                        .iter()
-                        .any(|artifact| artifact.path == relative)
-                })
-            })
-        })
-    });
-    registered
-        && manifest
-            .verify_artifacts(repository, &SPINNER_ARTIFACTS)
-            .is_ok()
+    let mut paths: Vec<String> = SPINNER_ARTIFACTS.iter().map(|s| (*s).to_owned()).collect();
+    let Ok(entries) = fs::read_dir(repository.join("rust/bin/lib")) else {
+        return false;
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let Ok(file_type) = entry.file_type() else {
+            return false;
+        };
+        if file_type.is_dir() {
+            return false;
+        }
+        let Ok(relative) = entry
+            .path()
+            .strip_prefix(repository)
+            .map(std::path::Path::to_path_buf)
+        else {
+            return false;
+        };
+        let Some(relative_str) = relative.to_str() else {
+            return false;
+        };
+        if !manifest
+            .files
+            .iter()
+            .any(|artifact| artifact.path == relative)
+        {
+            return false;
+        }
+        if !paths.iter().any(|existing| existing == relative_str) {
+            paths.push(relative_str.to_owned());
+        }
+    }
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    manifest.verify_artifacts(repository, &refs).is_ok()
 }
 
 /// Normal-boot package check. It hashes every packaged file (about 2.4 GB), which
@@ -323,7 +344,13 @@ fn handoff_launcher(
         .arg(temporary.path())
         .env_remove("AGNOS_VERSION")
         .current_dir(&paths.repository);
-    handoff::run_locked_with_signals(command, lock, stopped, signals)?;
+    let status = handoff::run_locked_with_signals(command, lock, stopped, signals)?;
+    if !status.success() && !stopped.load(Ordering::Relaxed) {
+        eprintln!("runtime launcher: handed-off launcher exited with {status}");
+        return Err(Error::Configuration(format!(
+            "handed-off runtime launcher failed: {status}"
+        )));
+    }
     Ok(())
 }
 
@@ -601,6 +628,45 @@ mod tests {
         close(hidden);
         assert!(!log.exists());
         fs::remove_file(&stray).unwrap();
+
+        // A manifest-listed library in rust/bin/lib with tampered bytes must also keep the spinner hidden.
+        let extra_lib = repo.join("rust/bin/lib/libextra.so");
+        fs::write(&extra_lib, "original").unwrap();
+        let extra_manifest = Manifest {
+            schema: 1,
+            source_commit: "a".repeat(40),
+            agnos_version: "20.8".into(),
+            files: vec![
+                Artifact {
+                    path: SPINNER_ARTIFACTS[0].into(),
+                    sha256: format!("{spinner_sha:x}"),
+                    executable: true,
+                },
+                Artifact {
+                    path: SPINNER_ARTIFACTS[1].into(),
+                    sha256: format!("{:x}", sha2::Sha256::digest(b"raylib")),
+                    executable: false,
+                },
+                Artifact {
+                    path: "rust/bin/lib/libextra.so".into(),
+                    sha256: format!("{:x}", sha2::Sha256::digest(b"original")),
+                    executable: false,
+                },
+            ],
+        };
+        fs::write(
+            repo.join("rust/runtime-manifest.json"),
+            serde_json::to_vec(&extra_manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(&extra_lib, "tampered").unwrap();
+        let mut hidden = spinner();
+        assert!(verify_with_progress(&paths, &mut hidden).is_err());
+        assert!(hidden.pid().is_none());
+        close(hidden);
+        assert!(!log.exists());
+        fs::remove_file(&extra_lib).unwrap();
+        manifest(format!("{spinner_sha:x}"));
 
         // A matching spinner shows progress, but a failed check never claims startup.
         let mut failed = spinner();

@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - carrot-wip
+      - main
     paths:
       - "openpilot/selfdrive/ssikssik_settings.json"
       - "tools/docs/wiki_settings/**"

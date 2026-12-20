@@ -13,8 +13,9 @@ FAILED_STATE = Path("rust/.pull/failed.json")
 
 
 class RustUpdate:
-  def __init__(self, repo: Path):
+  def __init__(self, repo: Path, params=None):
     self.repo = repo
+    self.params = params
     self.job: subprocess.Popen | None = None
     self.target: str | None = None
     self.done: str | None = None
@@ -153,9 +154,26 @@ class RustUpdate:
         pass
     self.job = None
 
+  def _updates_disabled(self) -> bool:
+    if self.params is not None:
+      return bool(self.params.get_bool("DisableUpdates"))
+    params_root = Path(os.getenv("PARAMS_ROOT", "/data/params"))
+    flag = params_root / "d" / "DisableUpdates"
+    try:
+      if any(p.is_symlink() for p in (params_root, params_root / "d", flag)) or not flag.is_file():
+        return False
+      return flag.read_bytes().strip() == b"1"
+    except OSError:
+      return False
+
   def update(self, sm, head: str | None, now: float):
     mode = os.getenv("SSIKSSIK_RUST", "")
     if not mode or (self.job is None and self.done == head == self.target and head is not None):
+      return
+    if self._updates_disabled():
+      self.stop()
+      self.target = None
+      self.since = now
       return
     now_ns = int(now * 1_000_000_000)
     parked = (head and all(sm.valid[k] and 0 <= now_ns - sm.logMonoTime[k] < 2_000_000_000 for k in ("deviceState", "pandaStates"))

@@ -101,15 +101,16 @@ class MapInput:
       if mode != 2:
         self.unmapped.reset()
       if mode == 1:
+        traveled = max(0., speed) * (now - sm.recv_time['navInstructionCarrot'])
         if k_nav:
           ni = sm['navInstructionCarrot']
           result['k_navigation'] = encode_nav_instruction(
-            ni.maneuverType, ni.maneuverModifier, float(ni.maneuverDistance),
+            ni.maneuverType, ni.maneuverModifier, float(ni.maneuverDistance) - traveled,
             distance_mode='log1p', include_destination=True,
           )
         result['navigation'] = self.nav_tracker.update(
           sm['navInstructionCarrot'].allManeuvers,
-          max(0., speed) * (now - sm.recv_time['navInstructionCarrot']),
+          traveled,
           now,
           speed,
           nav_map_valid=nav_map_valid,

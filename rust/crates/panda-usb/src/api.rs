@@ -37,7 +37,7 @@ const _: () = assert!(std::mem::offset_of!(Descriptor, vendor) == 8);
 const _: () = assert!(std::mem::offset_of!(Descriptor, serial) == 16);
 
 pub struct Api {
-    _library: Library,
+    pub(crate) _library: Library,
     pub(crate) initialize: unsafe extern "C" fn(*mut Pointer) -> c_int,
     pub(crate) option: unsafe extern "C" fn(Pointer, c_int, ...) -> c_int,
     pub(crate) exit: Unary,

@@ -4,6 +4,8 @@ import time
 
 import numpy as np
 
+from openpilot.common.time_helpers import boottime_ns
+
 
 class Sensors:
   def __init__(self, messaging, log):
@@ -29,7 +31,7 @@ class Sensors:
           if self.audio.total:
             self.audio.reset()
           return None
-        return self.audio.step(frames, alerts, time.monotonic_ns(), self.log.error)
+        return self.audio.step(frames, alerts, boottime_ns(), self.log.error)
       except Exception:
         self.audio.reset()
     return None

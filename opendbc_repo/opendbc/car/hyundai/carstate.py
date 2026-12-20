@@ -16,7 +16,7 @@ from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
-from opendbc.car.hyundai.rear_gap import ev4_rear_targets, tbt_bsd_inputs
+from opendbc.car.hyundai.rear_gap import _fresh as rear_input_fresh, ev4_rear_targets, tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import (
   SteeringRateSign, ev4_drive_power_estimate, ev4_lane_position, ev4_mainline_lane_count, ev4_stop_motion, fresh_values, front_bsd,
 )
@@ -3967,16 +3967,24 @@ class CarState(CarStateBase):
           self.cp_bsm = cp_cam
           print("######## BSM in CAM")
       else:
-        bsm_info = self.cp_bsm.vl["BLINDSPOTS_REAR_CORNERS"]
-        ret.leftBlindspot = (bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]) > 0
-        ret.rightBlindspot = (bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]) > 0
+        if rear_input_fresh(self.cp_bsm, "BLINDSPOTS_REAR_CORNERS", 0x1BA, 24, now):
+          bsm_info = self.cp_bsm.vl["BLINDSPOTS_REAR_CORNERS"]
+          ret.leftBlindspot = (bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]) > 0
+          ret.rightBlindspot = (bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]) > 0
+        else:
+          ret.leftBlindspot = True
+          ret.rightBlindspot = True
       front = front_bsd(self.cp_bsm_front, now)
       if front is not None:
         ret.leftBlindspot |= front[0]
         ret.rightBlindspot |= front[1]
       if self.adrv_0x161 is not None:
-        ret.leftBlindspot |= bool(self.adrv_0x161.get("BCA_LEFT", 0) > 0)
-        ret.rightBlindspot |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)
+        if rear_input_fresh(cp_cam, "ADRV_0x161", 0x161, 32, now):
+          ret.leftBlindspot |= bool(self.adrv_0x161.get("BCA_LEFT", 0) > 0)
+          ret.rightBlindspot |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)
+        else:
+          ret.leftBlindspot = True
+          ret.rightBlindspot = True
 
     prev_main_buttons = self.main_buttons[-1]
     if self.cruise_buttons_alt2 is not None:
@@ -4035,7 +4043,10 @@ class CarState(CarStateBase):
       ret.tbtRearInputsAvailable, ret.tbtRightRearBlocked = tbt_bsd_inputs(
         self.cp_bsm, now, self.cp_bsm_front)
       if ret.tbtRearInputsAvailable and self.adrv_0x161 is not None:
-        ret.tbtRightRearBlocked |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)
+        if rear_input_fresh(cp_cam, "ADRV_0x161", 0x161, 32, now):
+          ret.tbtRightRearBlocked |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)
+        else:
+          ret.tbtRightRearBlocked = True
 
     speed_limit_cam = False
     corner = False

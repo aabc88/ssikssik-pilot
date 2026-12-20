@@ -88,3 +88,51 @@ pub fn packet(entry: &Entry, monotonic_ns: u64) -> Vec<u8> {
     log.set_message(entry.message.as_str());
     capnp::serialize::write_message_to_words(&message)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_line_handles_blank_valid_and_invalid_entries() {
+        assert!(parse_line("  \t\u{1c}\n").unwrap().is_none());
+        assert!(matches!(parse_line("[1, 2]"), Err(Error::Root)));
+        assert!(matches!(
+            parse_line(r#"{"SYSLOG_IDENTIFIER": 42}"#),
+            Err(Error::Field("SYSLOG_IDENTIFIER"))
+        ));
+        assert!(matches!(
+            parse_line(r#"{"__REALTIME_TIMESTAMP": "-1"}"#),
+            Err(Error::Field("__REALTIME_TIMESTAMP"))
+        ));
+
+        let entry = parse_line(
+            r#"{"__REALTIME_TIMESTAMP":"1700000000123456","_PID":"99","PRIORITY":"6","SYSLOG_IDENTIFIER":"systemd"}"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(entry.timestamp, 1_700_000_000_123_456);
+        assert_eq!(entry.pid, 99);
+        assert_eq!(entry.priority, 6);
+        assert_eq!(entry.tag.as_deref(), Some("systemd"));
+        assert!(decode::decode(&entry.message).is_ok());
+
+        let bytes = packet(&entry, 987);
+        let msg = capnp::serialize::read_message(
+            bytes.as_slice(),
+            capnp::message::ReaderOptions::new(),
+        )
+        .unwrap();
+        let root = msg.get_root::<event::Reader>().unwrap();
+        assert!(!root.get_valid());
+        assert_eq!(root.get_log_mono_time(), 987);
+        let event::Which::AndroidLog(Ok(log)) = root.which().unwrap() else {
+            panic!("expected androidLog");
+        };
+        assert_eq!(log.get_ts(), entry.timestamp);
+        assert_eq!(log.get_pid(), 99);
+        assert_eq!(log.get_priority(), 6);
+        assert_eq!(log.get_tag().unwrap().to_str().unwrap(), "systemd");
+        assert_eq!(log.get_message().unwrap().to_str().unwrap(), entry.message);
+    }
+}

@@ -1,11 +1,9 @@
 //! Parallax V4.0.4 masked acoustic attention (parallax/audio.py::read).
-use super::head::{
-    silu, softmax_in_place, take_f32, take_linear, Linear, WEIGHTS_BYTES, WEIGHTS_SHA256,
-};
-use super::npz::load_npz;
-use std::sync::OnceLock;
+use super::head::{silu, softmax_in_place, take_f32, take_linear, Linear};
+use super::npz::NpyArray;
+use std::collections::HashMap;
 
-struct Audio {
+pub(super) struct Audio {
     mean: Vec<f32>,
     sd: Vec<f32>,
     embed: Linear,
@@ -18,25 +16,27 @@ struct Audio {
 }
 
 impl Audio {
-    fn load() -> Result<Self, String> {
-        let map = load_npz(WEIGHTS_BYTES, WEIGHTS_SHA256)?;
+    pub(super) fn load_from_map(map: &HashMap<String, NpyArray>) -> Result<Self, String> {
         Ok(Self {
-            mean: take_f32(&map, "audio.mu", &[1, 128])?,
-            sd: take_f32(&map, "audio.sd", &[1, 128])?,
-            embed: take_linear(&map, "audio.embed", 32, 128, true)?,
-            conv: take_f32(&map, "audio.conv.weight", &[1, 32, 32, 3])?,
-            bias: take_f32(&map, "audio.conv.bias", &[1, 32])?,
-            position: take_f32(&map, "audio.position", &[1, 1, 16, 32])?,
-            key: take_linear(&map, "audio.key", 32, 32, true)?,
-            value: take_linear(&map, "audio.value", 24, 32, true)?,
-            out: take_linear(&map, "audio.out", 96, 24, false)?,
+            mean: take_f32(map, "audio.mu", &[1, 128])?,
+            sd: take_f32(map, "audio.sd", &[1, 128])?,
+            embed: take_linear(map, "audio.embed", 32, 128, true)?,
+            conv: take_f32(map, "audio.conv.weight", &[1, 32, 32, 3])?,
+            bias: take_f32(map, "audio.conv.bias", &[1, 32])?,
+            position: take_f32(map, "audio.position", &[1, 1, 16, 32])?,
+            key: take_linear(map, "audio.key", 32, 32, true)?,
+            value: take_linear(map, "audio.value", 24, 32, true)?,
+            out: take_linear(map, "audio.out", 96, 24, false)?,
         })
     }
 }
 
+pub(super) fn model() -> Result<&'static Audio, String> {
+    super::assets().map(|assets| &assets.audio)
+}
+
 /// 16 log-mel steps followed by 16 binary validity flags. The caller applies gain 0.10.
 pub fn read(ask: &[f32; 32], audio: &[f32]) -> Result<[f32; 96], String> {
-    static MODEL: OnceLock<Result<Audio, String>> = OnceLock::new();
     if audio.len() != 2064 || !audio.iter().chain(ask).all(|v| v.is_finite()) {
         return Err("invalid Parallax audio input".into());
     }
@@ -47,10 +47,7 @@ pub fn read(ask: &[f32; 32], audio: &[f32]) -> Result<[f32; 96], String> {
     if !mask.contains(&1.) {
         return Ok([0.; 96]);
     }
-    let model = MODEL
-        .get_or_init(Audio::load)
-        .as_ref()
-        .map_err(Clone::clone)?;
+    let model = model()?;
     // Zero masked samples before convolution to avoid leaking them into adjacent valid steps.
     let mut padded = [[0f32; 32]; 18];
     for step in 0..16 {

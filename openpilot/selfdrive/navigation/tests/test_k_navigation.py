@@ -84,3 +84,34 @@ def test_k_navigation_keeps_camera_only_mode_and_distance_scale(monkeypatch):
   assert result['navigation'][10] == result['k_navigation'][0, 10] == 1.
   assert result['navigation'][-1] == pytest.approx(.1)
   assert result['k_navigation'][0, -1] == pytest.approx(np.log1p(.1))
+
+
+def test_k_navigation_mode1_subtracts_elapsed_travel_distance(monkeypatch):
+  from openpilot.selfdrive.navigation import map_client
+  monkeypatch.setattr(map_client.time, 'monotonic', lambda: 10.5)
+  client = MapInput(nav_command_enabled=True)
+  client.client = NS(is_connected=lambda: True, recv=lambda _: None)
+  client.image, client.image_time, client.route_time = np.ones((256, 256), np.uint8), 10.3, 123
+
+  class SM(dict):
+    pass
+
+  step = NS(type='turn', modifier='right', distance=100.)
+  sm = SM(navInstructionCarrot=NS(maneuverType='turn', maneuverModifier='right', maneuverDistance=100., allManeuvers=[step]),
+          navRoute=NS(carrotRouteId=123))
+  sm.valid = {'navInstructionCarrot': True, 'navRoute': True}
+  sm.recv_time = {'navInstructionCarrot': 10.0}
+  model = NS(k_navigation=True, views={'nav_map': None})
+  result = client.update(model, sm, 10.)
+  # 10 m/s * 0.5 s = 5 m traveled -> 95 m remaining for both vectors.
+  assert result['navigation'][10] == result['k_navigation'][0, 10] == 1.
+  assert result['navigation'][-1] == pytest.approx(0.95)
+  assert result['k_navigation'][0, -1] == pytest.approx(np.log1p(0.95))
+
+  # Passing zero during message latency clamps at 0 m without dropping the command.
+  sm['navInstructionCarrot'] = NS(maneuverType='turn', maneuverModifier='right', maneuverDistance=3., allManeuvers=[
+    NS(type='turn', modifier='right', distance=3.)
+  ])
+  clamped = client.update(model, sm, 10.)
+  assert clamped['k_navigation'][0, 10] == 1.
+  assert clamped['k_navigation'][0, -1] == pytest.approx(0.)
