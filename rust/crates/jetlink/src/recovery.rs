@@ -114,6 +114,7 @@ pub struct Recovery {
     settled: bool,
     retried: bool,
     woke_for_jetson: bool,
+    stale_hold_pending: bool,
     restarted: bool,
     unplugged: bool,
     asks: u8,
@@ -173,6 +174,12 @@ impl Recovery {
                 }
             }
         }
+        // A working session separates two Jetson boots even when CC never
+        // stays detached for the full unplug interval.
+        if c.role == Role::Sink && c.configured && c.busy {
+            self.woke_for_jetson = false;
+            self.stale_hold_pending = false;
+        }
         // If the link dropped while charging the phone, hand the source role back.
         if self.charging && !c.configured && c.role == Role::SourceUfp {
             self.charging = false;
@@ -187,6 +194,7 @@ impl Recovery {
             Role::Empty if self.held && elapsed >= 5. => {
                 if apply(Action::Release) {
                     self.held = false;
+                    self.stale_hold_pending = false;
                     self.since = now;
                 }
             }
@@ -201,6 +209,22 @@ impl Recovery {
                     unplugged: true,
                     ..Self::default()
                 };
+            }
+            // A role hold can outlive a brief disconnect. Release only our
+            // own vote after a stable, positively identified reverse boot.
+            // A new sample is required for the subsequent ordinary retry.
+            Role::Source if self.held && self.stale_hold_pending => {
+                if !c.parked || !c.jetson || c.egpu || c.configured {
+                    self.jetson_since = None;
+                } else if now - *self.jetson_since.get_or_insert(now) >= 3. {
+                    self.stale_hold_pending = false;
+                    self.jetson_since = None;
+                    if apply(Action::Off) {
+                        self.held = false;
+                        self.settled = true;
+                        self.next_probe = now + RETRY_AFTER;
+                    }
+                }
             }
             Role::Source if !self.held && elapsed >= 3. => {
                 // The probe is rate limited, but every observation can break
@@ -281,9 +305,9 @@ impl Recovery {
     }
 
     /// A late boot can leave the comma hosting the Jetson after the gadget
-    /// has gone dormant. Wake at most once per plug, without changing roles.
+    /// has gone dormant. Wake once per connection, without changing roles.
     pub fn take_jetson_wake(&mut self, observe: impl FnOnce() -> Cable) -> bool {
-        if self.woke_for_jetson || self.held || !self.settled {
+        if self.woke_for_jetson || self.role != Role::Source {
             return false;
         }
         let c = observe();
@@ -291,6 +315,7 @@ impl Recovery {
             return false;
         }
         self.woke_for_jetson = true;
+        self.stale_hold_pending = self.held;
         true
     }
 
@@ -566,7 +591,96 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_parked_reverse_jetson_can_wake_once_per_plug() {
+    fn late_boot_jetson_can_wake_despite_a_stale_hold() {
+        let mut r = Recovery::default();
+        let source = Cable {
+            role: Role::Source,
+            parked: true,
+            ..Default::default()
+        };
+        for t in [0., 3.] {
+            r.step(t, source, |a| a == Action::Hold);
+        }
+        assert!(r.held());
+        let jetson = Cable {
+            jetson: true,
+            ..source
+        };
+        assert!(!r.take_jetson_wake(|| source));
+        assert!(!r.take_jetson_wake(|| Cable {
+            busy: true,
+            ..jetson
+        }));
+        assert!(r.take_jetson_wake(|| jetson));
+        r.on_wake();
+        let mut actions = Vec::new();
+        for t in [10., 11., 12., 14., 16., 18., 20., 22., 24., 28.] {
+            r.step(t, jetson, |a| {
+                actions.push(a);
+                a == Action::Off
+            });
+        }
+        assert_eq!(actions, [Action::Off, Action::Retry]);
+        assert!(!r.take_jetson_wake(|| jetson));
+    }
+
+    #[test]
+    fn dormant_and_unverified_peers_cannot_release_a_stale_hold() {
+        let mut r = Recovery::default();
+        let c = Cable { role: Role::Source, parked: true, jetson: true, ..Default::default() };
+        for t in [0., 3.] {
+            r.step(t, c, |_| true);
+        }
+        assert!(r.take_jetson_wake(|| c));
+        r.on_wake();
+        let mut now = 4.;
+        for blocked in [
+            Cable { parked: false, ..c },
+            Cable { busy: true, ..c },
+            Cable { egpu: true, ..c },
+            Cable { configured: true, ..c },
+            Cable { jetson: false, ..c },
+        ] {
+            r.step(now, c, |_| panic!("premature release"));
+            r.step(now + 4., blocked, |_| panic!("unsafe release"));
+            now += 5.;
+        }
+        assert!(r.held());
+    }
+
+    #[test]
+    fn successful_connection_allows_the_next_reboot_without_unplugging() {
+        let mut r = Recovery::default();
+        let c = Cable {
+            role: Role::Source,
+            parked: true,
+            jetson: true,
+            ..Default::default()
+        };
+        for t in [0., 3.] {
+            r.step(t, c, |_| false);
+        }
+        assert!(r.take_jetson_wake(|| c));
+        r.on_wake();
+        r.step(
+            40.,
+            Cable {
+                role: Role::Sink,
+                busy: true,
+                configured: true,
+                ..Default::default()
+            },
+            |_| false,
+        );
+        for t in [350., 354.] {
+            r.step(t, c, |_| false);
+        }
+        assert!(r.take_jetson_wake(|| c));
+        assert!(!r.take_jetson_wake(|| c));
+    }
+
+    #[test]
+    fn only_parked_reverse_jetson_can_wake_once_per_connection() {
         let mut r = Recovery::default();
         let c = Cable {
             role: Role::Source,
