@@ -1,0 +1,126 @@
+"""Bounded, offroad-only remote Git commands under the checkout lock."""
+from __future__ import annotations
+
+import asyncio
+from contextvars import ContextVar
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+from threading import Event
+import time
+
+from openpilot.common.async_process import process_group_kwargs
+from openpilot.common.repo_update import git_process_running
+
+PARAMS_DIR = Path("/data/params/d")
+_cancel: ContextVar[Event | None] = ContextVar("git_transfer_cancel", default=None)
+
+
+def local_git(*args: str) -> list[str]:
+  # Partial clones can fetch missing objects even during log or rev-list.
+  # Block transports, including on versions predating GIT_NO_LAZY_FETCH.
+  if os.name == "nt":
+    return ["git", "-c", "protocol.allow=never", *args]
+  return ["env", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "git", *args]
+
+
+def git_offroad() -> bool:
+  """Require both manager flags. Boot and contradictory values are not offroad."""
+  try:
+    return (PARAMS_DIR / "IsOffroad").read_bytes() == b"1" and (PARAMS_DIR / "IsOnroad").read_bytes() == b"0"
+  except OSError:
+    return False
+
+
+async def transfer_thread(function, *args, **kwargs):
+  """Signal cancellation to the worker and wait for all Git children before unlocking."""
+  cancelled = Event()
+  token = _cancel.set(cancelled)
+  try:
+    task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+    try:
+      return await asyncio.shield(task)
+    except asyncio.CancelledError:
+      cancelled.set()
+      await asyncio.shield(task)
+      raise
+  finally:
+    _cancel.reset(token)
+
+
+def _pack_snapshot(directory: Path) -> set[str] | None:
+  try:
+    if any(path.is_symlink() for path in (directory, directory.parent, directory.parent.parent)):
+      return None
+    return set(os.listdir(directory))
+  except OSError:
+    return None
+
+
+def _cleanup_failed_pack(directory: Path, before: set[str] | None) -> None:
+  # This device checkout has a real .git directory. Leave worktrees, symlinks,
+  # ambiguous concurrent writers and anything that predates this fetch alone.
+  if before is None:
+    return
+  names = [name for name in (_pack_snapshot(directory) or set()) - before if re.fullmatch(r"tmp_pack_[a-zA-Z0-9]{6}", name)]
+  if len(names) != 1 or git_process_running():
+    return
+  path = directory / names[0]
+  try:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+      return
+    time.sleep(0.1)
+    after = path.lstat()
+    if (info == after and info.st_mtime_ns == after.st_mtime_ns and not git_process_running()):
+      path.unlink()
+  except OSError:
+    pass
+
+
+def run_transfer(repo_dir: str, argv: list[str], timeout: float) -> tuple[int, str]:
+  """Run only remote commands. Stop the whole transport group on timeout or ignition."""
+  cancelled = _cancel.get()
+
+  def stopped():
+    # During manual startup recovery the manager has not written these flags.
+    # Every web operation uses transfer_thread, which supplies the guard.
+    return cancelled is not None and (cancelled.is_set() or not git_offroad())
+
+  if stopped():
+    return 125, "Git transfer requires offroad"
+  packs = Path(repo_dir) / ".git/objects/pack"
+  before = _pack_snapshot(packs) if argv[:2] == ["git", "fetch"] else None
+  deadline = time.monotonic() + timeout
+  with subprocess.Popen(argv, cwd=repo_dir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, **process_group_kwargs()) as proc:
+    while True:
+      try:
+        output, _ = proc.communicate(timeout=0.25)
+        rc = proc.returncode
+        message = output.decode("utf-8", "replace").strip()
+        if not rc and stopped():
+          rc, message = 125, "Git transfer requires offroad"
+        break
+      except subprocess.TimeoutExpired:
+        if stopped():
+          rc, message = 125, "Git transfer interrupted"
+        elif time.monotonic() >= deadline:
+          rc, message = 124, "Git transfer timeout"
+        else:
+          continue
+        try:
+          if os.name == "nt":
+            proc.kill()
+          else:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+          pass
+        proc.communicate()
+        break
+  if rc:
+    _cleanup_failed_pack(packs, before)
+  return rc, message

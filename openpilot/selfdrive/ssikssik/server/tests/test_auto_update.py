@@ -1,5 +1,4 @@
 import asyncio
-from contextlib import nullcontext
 import subprocess
 import sys
 import types
@@ -48,48 +47,6 @@ def test_manager_monitor_retries_when_messaging_is_not_built_yet(monkeypatch):
     clock = float(tick)
     ready = monitor.ready()
   assert ready
-
-
-@pytest.mark.parametrize("phase", ["building", "restarting", "busy", "ready"])
-def test_update_waits_for_manager_and_checkout_lock(monkeypatch, phase):
-  from openpilot.common.repo_update import RepoBusyError
-  readiness = iter([False] if phase == "building" else [True, False] if phase == "restarting" else [True] * 5)
-  monitor = type("Monitor", (), {"ready": lambda self: next(readiness)})()
-  calls = []
-
-  async def status():
-    calls.append("status")
-    return {"available": True, "state": "ok", "behind": 1, "target_head": "new", "head": "old", "branch": "carrot-wip"}
-
-  def lock():
-    if phase == "busy":
-      raise RepoBusyError("another operation")
-    return nullcontext()
-
-  async def prepare(repo):
-    calls.append("prepare")
-
-  async def git(args, timeout):
-    return 0, "carrot-wip" if args[0] == "branch" else "old"
-
-  async def pull(target):
-    calls.append("pull")
-    return True, True, target
-
-  monkeypatch.setattr(auto_update, "get_git_status", status)
-  monkeypatch.setattr(auto_update, "repo_lock", lock)
-  monkeypatch.setattr(auto_update, "prepare_repo", prepare)
-  monkeypatch.setattr(auto_update, "prepare_git_pull", lambda repo: (0, "verified", "new"))
-  monkeypatch.setattr(auto_update, "_git", git)
-  monkeypatch.setattr(auto_update, "_run_git_pull", pull)
-  monkeypatch.setattr(auto_update, "_last_pull_at", float("-inf"))
-  monkeypatch.setattr(auto_update, "read_auto_update_state", dict)
-  monkeypatch.setattr(auto_update, "write_auto_update_event", lambda *args, **kwargs: {})
-  result = asyncio.run(auto_update._attempt_update(monitor))
-  assert ("pull" in calls) == (phase == "ready")
-  assert result[1] == (phase == "ready")
-  if phase == "building":
-    assert not calls
 
 
 def test_manual_pull_clears_verified_lock_error_and_preserves_receipt(tmp_path, monkeypatch):

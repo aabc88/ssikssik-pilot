@@ -187,6 +187,10 @@ When driver camera recording has produced a file, select `dcamera` in the segmen
 
 ### Git Commands
 
+Update checks read the remote branch ID. When that version is missing locally, **Remote version changed** appears without a commit count or preview.
+Park and turn off the ignition, then select **Get** to download and apply the update. You can choose when to reboot.
+Previous automatic download and reboot preferences are inactive. Repeated failures increase the wait between background checks.
+
 - `git pull`: fetch and integrate new commits for the current branch.
 - `git sync`: synchronize with the remote branch; local work may be cleaned up.
 - `git reset`: move or reset code changes to a selected reference.

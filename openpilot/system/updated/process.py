@@ -2,6 +2,7 @@
 import os
 import signal
 import subprocess
+from collections.abc import Callable
 
 
 def command_env() -> dict[str, str]:
@@ -17,13 +18,23 @@ def command_env() -> dict[str, str]:
   return env
 
 
-def run(cmd: list[str], cwd: str | None = None) -> str:
+def run(cmd: list[str], cwd: str | None = None, *, allowed: Callable[[], bool] | None = None) -> str:
+  def check_allowed() -> None:
+    if allowed is not None and not allowed():
+      raise RuntimeError("updater stopped because updates are disabled or vehicle is not offroad")
+
+  check_allowed()
   # check_output kills only its direct child on KeyboardInterrupt. A gc child
   # can already have spawned repack/pack-objects, which would survive as orphans.
   proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           encoding="utf8", env=command_env(), start_new_session=(os.name != "nt"))
   try:
-    output, _ = proc.communicate()
+    while True:
+      try:
+        output, _ = proc.communicate(timeout=0.5 if allowed else None)
+        break
+      except subprocess.TimeoutExpired:
+        check_allowed()
     if proc.returncode:
       raise subprocess.CalledProcessError(proc.returncode, cmd, output=output)
     return output

@@ -6,20 +6,14 @@ import re
 import subprocess
 import time
 
-from openpilot.common.async_process import prepare_repo, run_locked_thread, run_process
-from openpilot.common.repo_update import RepoBusyError, repo_lock
-from .git_config import prepare_git_pull
+from openpilot.common.async_process import run_process
+from openpilot.common.repo_update import RepoBusyError
 from .git_state import read_auto_update_state, write_auto_update_event, write_git_pull_time
-from .git_status import REPO_DIR, clear_git_status_cache, get_git_status
+from .git_status import REPO_DIR
 from .web_settings import read_web_settings
 
-# Device-side auto update. Runs inside ssikssik_server (always_run), so it works
-# whenever the device is on — no browser/web tab needed. Mirrors the manual
-# "git pull" tool (hard reset + pull). An optional reboot is armed only when
-# the pull actually changes HEAD, then waits for the configured condition.
-AUTO_UPDATE_POLL_INTERVAL = 60.0
-AUTO_UPDATE_COOLDOWN = 300.0       # min seconds between pulls
-AUTO_UPDATE_INITIAL_DELAY = 0.0
+# Legacy state and recovery helpers. The web server only schedules metadata
+# checks. Saved automatic pull / reboot preferences cannot start a download.
 AUTO_UPDATE_READY_DELAY = 10.0
 AUTO_REBOOT_POLL_INTERVAL = 0.1
 AUTO_REBOOT_DISENGAGED_DELAY = 1.0
@@ -35,8 +29,6 @@ AUTO_REBOOT_PARK = "park"
 AUTO_REBOOT_DISENGAGED = "disengaged"
 AUTO_REBOOT_MODES = {AUTO_REBOOT_OFF, AUTO_REBOOT_PARK, AUTO_REBOOT_DISENGAGED}
 
-_last_pull_at = float("-inf")
-
 
 async def _git(args: list[str], timeout: float) -> tuple[int, str]:
   try:
@@ -45,13 +37,6 @@ async def _git(args: list[str], timeout: float) -> tuple[int, str]:
     return 124, "timeout"
   except Exception as exc:
     return 1, str(exc)
-
-
-def _auto_update_enabled() -> bool:
-  try:
-    return bool(read_web_settings().get("auto_update_git_pull"))
-  except Exception:
-    return False
 
 
 def _auto_reboot_mode() -> str:
@@ -213,46 +198,6 @@ class ManagerMonitor:
     while True:
       self.ready()
       await asyncio.sleep(1.0)
-
-
-async def _attempt_update(monitor) -> tuple[bool, bool, str]:
-  """Do not hold the checkout lock while waiting for manager initialization."""
-  global _last_pull_at
-  if not monitor.ready():
-    return False, False, ""
-  status = await get_git_status()
-  behind, target_head = _verified_update_target(status)
-  if not behind or time.monotonic() - _last_pull_at < AUTO_UPDATE_COOLDOWN:
-    return False, False, ""
-  try:
-    with repo_lock():
-      if not monitor.ready():
-        return False, False, ""
-      await prepare_repo(REPO_DIR)
-      # Fetch/lock acquisition may have taken time or a manual checkout may have
-      # changed branches. Verify the observed checkout before modifying it.
-      rc, branch = await _git(["branch", "--show-current"], GIT_INFO_TIMEOUT)
-      if rc or branch != status.get("branch") or not monitor.ready():
-        return False, False, ""
-      rc, head = await _git(["rev-parse", "HEAD"], GIT_INFO_TIMEOUT)
-      if rc or head != status.get("head") or not monitor.ready():
-        return False, False, ""
-      rc, output, target_head = await run_locked_thread(prepare_git_pull, REPO_DIR)
-      if rc:
-        _record_error("pull_failed", output)
-        return False, False, ""
-      if not monitor.ready():
-        return False, False, ""
-      _last_pull_at = time.monotonic()
-      return await _run_git_pull(target_head)
-  except RepoBusyError as exc:
-    # Contention is a retry condition, not an update failure/offroad alert.
-    if read_auto_update_state().get("status") == "pulling":
-      write_auto_update_event("waiting", error_code="git_busy", error=str(exc))
-    print(f"[auto_update] waiting: {exc}", flush=True)
-    return False, False, ""
-  finally:
-    clear_git_status_cache()
 
 
 async def _wait_for_auto_reboot(initial_mode: str, updated_head: str) -> None:
@@ -531,45 +476,3 @@ async def _run_git_pull(target_head: str) -> tuple[bool, bool, str]:
   except Exception as exc:
     print(f"[auto_update] notify skipped: {exc}", flush=True)
   return True, True, new_head
-
-
-async def auto_update_loop(
-  interval: float = AUTO_UPDATE_POLL_INTERVAL,
-  initial_delay: float = AUTO_UPDATE_INITIAL_DELAY,
-) -> None:
-  monitor = ManagerMonitor()
-  async with asyncio.TaskGroup() as group:
-    group.create_task(monitor.observe())
-    await _auto_update_loop(monitor, interval, initial_delay)
-
-
-async def _auto_update_loop(monitor, interval: float, initial_delay: float) -> None:
-  next_check = 0.0
-  if initial_delay > 0:
-    await asyncio.sleep(initial_delay)
-
-  while True:
-    try:
-      if _auto_update_enabled() and monitor.ready() and time.monotonic() >= next_check:
-        ok, updated, new_head = await _attempt_update(monitor)
-        next_check = time.monotonic() + interval
-        mode = _auto_reboot_mode()
-        if updated and mode != AUTO_REBOOT_OFF:
-          try:
-            await _wait_for_auto_reboot(mode, new_head)
-          except asyncio.CancelledError:
-            raise
-          except Exception as exc:
-            _record_error(
-              "reboot_monitor_failed",
-              str(exc),
-              new_head=new_head,
-              target_head=new_head,
-              reboot_mode=mode,
-            )
-            print(f"[auto_update] reboot monitor error: {exc}", flush=True)
-    except asyncio.CancelledError:
-      raise
-    except Exception as exc:
-      print(f"[auto_update] loop error: {exc}")
-    await asyncio.sleep(1.0)

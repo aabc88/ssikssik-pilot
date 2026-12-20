@@ -660,8 +660,7 @@ function show_startup_failure {
   start_ssikssik_recovery
   while true; do
     python3 "$DIR/openpilot/system/ui/startup_recovery.py" --reason "$reason" --log /tmp/carrot_startup_failure.log
-    echo "Recovery display stopped; checking for a fix without graphics. Web recovery remains on port 6999."
-    python3 -m openpilot.common.startup_recovery --repo "$DIR"
+    echo "Recovery display stopped. Use web recovery on port 6999 or wait for the display to restart."
     sleep 30
   done
 }

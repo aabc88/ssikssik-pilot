@@ -300,28 +300,36 @@ function renderGitPullStatus(status = {}) {
 
   const behind = Math.max(0, Number(status.behind || 0));
   const state = String(status.state || "");
-  const autoUpdate = status.auto_update || {};
+  // Only legacy servers run the automatic updater. Saved events may be stale.
+  const autoUpdate = status.counts_known === undefined ? status.auto_update || {} : {};
   const autoUpdateStatus = String(autoUpdate.status || "");
   const hasAutoUpdateError = ["error", "reboot_blocked"].includes(autoUpdateStatus);
   const waiting = (state === "busy" || autoUpdateStatus === "waiting") && !hasAutoUpdateError;
-  const hasError = Boolean(state && !["ok", "busy"].includes(state)) || hasAutoUpdateError;
-  const hasUpdates = behind > 0 && !hasError && !waiting;
-  const label = waiting ? "…" : (hasUpdates ? (behind > 99 ? "99+" : String(behind)) : (hasError ? "X" : "✓"));
+  const onroad = state === "onroad";
+  const hasError = !onroad && (Boolean(state && !["ok", "busy"].includes(state)) || hasAutoUpdateError);
+  const remoteChanged = status.counts_known === false && status.target_head && status.head !== status.target_head;
+  const hasUpdates = Boolean(behind > 0 || remoteChanged) && !onroad && !hasError && !waiting;
+  const label = onroad || waiting ? "…" : hasError ? "X" : remoteChanged ? "↑" : behind > 99 ? "99+" : behind ? String(behind) : "✓";
   button.classList.toggle("has-updates", hasUpdates);
-  button.classList.toggle("is-current", !hasUpdates && !hasError && !waiting);
+  button.classList.toggle("is-current", !hasUpdates && !onroad && !hasError && !waiting);
   button.classList.toggle("has-git-error", !hasUpdates && hasError);
   badge.hidden = false;
-  badge.textContent = hasUpdates ? getUIText("tools_commit_count", "{count}", { count: label }) : label;
+  badge.textContent = hasUpdates && !remoteChanged ? getUIText("tools_commit_count", "{count}", { count: label }) : label;
   const leadLabel = document.getElementById("btnGitPullLabel");
   if (leadLabel) {
-    leadLabel.textContent = waiting
-      ? getUIText("tools_update_checking", "Checking for updates")
-      : (hasUpdates ? getUIText("tools_new_commits", "New commits")
-        : (hasError ? getUIText("tools_update_error", "Update check failed") : getUIText("tools_update_current", "Up to date")));
+    if (onroad) leadLabel.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
+    else if (waiting) leadLabel.textContent = getUIText("tools_update_checking", "Checking for updates");
+    else if (hasError) leadLabel.textContent = getUIText("tools_update_error", "Update check failed");
+    else if (remoteChanged) leadLabel.textContent = getUIText("tools_remote_changed", "Remote version changed");
+    else if (hasUpdates) leadLabel.textContent = getUIText("tools_new_commits", "New commits");
+    else leadLabel.textContent = getUIText("tools_update_current", "Up to date");
   }
   const leadAction = document.getElementById("btnGitPullAction");
-  if (leadAction) leadAction.textContent = getUIText("tools_pull_action", "Get");
-  badge.dataset.state = waiting ? "waiting" : (hasUpdates ? "updates" : (hasError ? "error" : "current"));
+  if (leadAction) {
+    leadAction.textContent = getUIText("tools_pull_action", "Get");
+    leadAction.disabled = onroad || leadAction.dataset.pulling === "1";
+  }
+  badge.dataset.state = onroad ? "onroad" : waiting ? "waiting" : hasError ? "error" : remoteChanged ? "changed" : hasUpdates ? "updates" : "current";
 
   renderGitPullNotes(hasUpdates ? status.notes : null);
 
@@ -331,7 +339,9 @@ function renderGitPullStatus(status = {}) {
     else navButton.removeAttribute("data-git-behind");
   }
 
-  if (waiting) {
+  if (onroad || (remoteChanged && hasUpdates)) {
+    button.title = leadLabel?.textContent || "";
+  } else if (waiting) {
     button.title = getUIText("web_auto_update_waiting", "Waiting for startup or another update to finish.");
   } else if (hasUpdates) {
     const upstream = String(status.upstream || "").trim();
@@ -423,12 +433,12 @@ async function refreshGitPullStatus(options = {}) {
       lastGitStatus = status;
       gitPullStatusLoadedAt = Date.now();
       renderGitPullStatus(status);
-      if (typeof handleWebAutoUpdateStatus === "function") handleWebAutoUpdateStatus(status);
+      if (status.counts_known === undefined && typeof handleWebAutoUpdateStatus === "function") handleWebAutoUpdateStatus(status);
       return status;
     })
     .catch((error) => {
       console.log("[GitStatus] check failed:", error);
-      renderGitPullStatus({ behind: 0 });
+      renderGitPullStatus({ state: "error" });
       return null;
     })
     .finally(() => {
@@ -1369,6 +1379,7 @@ function initToolsPage() {
   });
   bindOnce("btnGitPullAction", async () => {
     if (pullAction.disabled) return;
+    pullAction.dataset.pulling = "1";
     pullAction.disabled = true;
     try {
       if (!await pullUpdate()) return;
@@ -1380,7 +1391,8 @@ function initToolsPage() {
     } catch (e) {
       showError("git_pull", e);
     } finally {
-      pullAction.disabled = false;
+      delete pullAction.dataset.pulling;
+      pullAction.disabled = document.getElementById("gitPullBadge")?.dataset.state === "onroad";
     }
   });
 

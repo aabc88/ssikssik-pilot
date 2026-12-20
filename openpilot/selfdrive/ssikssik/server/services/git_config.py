@@ -5,6 +5,7 @@ import subprocess
 from collections.abc import Iterator
 
 from openpilot.common.repo_update import child_lock_kwargs
+from .git_transfer import run_transfer
 
 
 class GitConfigError(Exception):
@@ -21,6 +22,11 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
   messages: list[str] = []
 
   def git(*args: str, allowed: tuple[int, ...] = (0,), timeout: float = 15.0) -> str:
+    if args[0] in ("ls-remote", "fetch"):
+      rc, output = run_transfer(repo_dir, ["git", *args], timeout)
+      if rc:
+        raise GitConfigError(output or f"git {args[0]} failed ({rc})")
+      return output
     proc = subprocess.run(
       ["git", *args], cwd=repo_dir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, **child_lock_kwargs(),
     )
@@ -92,11 +98,11 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
       git("config", "--local", "--add", key, wildcard)
       messages.append(f"Enabled remote branch tracking for {selected_remote}.")
 
-    fetch_refs = [f"+refs/heads/{target}:refs/remotes/{selected_remote}/{target}"] if target else []
-    output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=180.0)
-    if output:
-      messages.append(output)
     if target:
+      refspec = f"+refs/heads/{target}:refs/remotes/{selected_remote}/{target}"
+      output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, refspec, timeout=180.0)
+      if output:
+        messages.append(output)
       upstream = f"{selected_remote}/{target}"
       fetched_head = git("rev-parse", "--verify", f"refs/remotes/{upstream}")
       if fetched_head != heads[target]:
@@ -139,6 +145,11 @@ def prepare_git_pull(repo_dir: str) -> tuple[int, str, str]:
 
 def _git(repo_dir: str, *args: str, stdin: str | None = None) -> str:
   try:
+    if args[0] == "ls-remote":
+      rc, output = run_transfer(repo_dir, ["git", *args], 30)
+      if rc:
+        raise GitConfigError(output or "git ls-remote failed")
+      return output
     proc = subprocess.run(
       ["git", *args], cwd=repo_dir, input=stdin, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
       **child_lock_kwargs(),
@@ -157,8 +168,9 @@ def _is_shallow(repo_dir: str) -> bool:
 def _remote_heads(repo_dir: str, remote: str, *patterns: str) -> dict[str, str]:
   heads = {}
   for line in _git(repo_dir, "ls-remote", "--heads", remote, *patterns).splitlines():
-    sha, ref = line.split("\t", 1)
-    heads[ref.removeprefix("refs/heads/")] = sha
+    sha, _, ref = line.partition("\t")
+    if ref.startswith("refs/heads/"):
+      heads[ref.removeprefix("refs/heads/")] = sha
   return heads
 
 
@@ -169,7 +181,7 @@ def fetch_all_commands(repo_dir: str, command: list[str]) -> Iterator[list[str]]
   Only the upstreams of all local branches are fetched, without depth so each
   stays connected to its branch (`merge --ff-only` keeps working, also after
   switching away and back); with --prune, `git remote prune` then drops stale
-  remote-tracking refs without a download. Listing uses shallow_remote_refs and
+  remote-tracking refs without a download. Listing uses list_remote_refs and
   a checkout fetches its one branch with fetch_branch_commands. A generator so
   callers run the git queries off the event loop and stop at the first failure.
   Raises GitConfigError when Git cannot be queried.
@@ -197,15 +209,42 @@ def fetch_all_commands(repo_dir: str, command: list[str]) -> Iterator[list[str]]
       yield ["git", "remote", "prune", remote]
 
 
-def shallow_remote_refs(repo_dir: str) -> tuple[int, str] | None:
-  """Shallow clone: (rc, output) listing every head of every remote from ls-remote, formatted like
-  `for-each-ref --format=%(refname:short) refs/remotes` ("origin/<name>"), so the branch list downloads nothing.
-  None on a full clone (its refs/remotes are complete after fetch-all)."""
+RESET_REMOTE_URL = "https://github.com/ajouatom/openpilot.git"
+
+
+def list_remote_refs(repo_dir: str, *, factory: bool = False) -> tuple[int, str]:
+  """Read live branch names without updating refs, remotes or objects."""
   try:
-    if not _is_shallow(repo_dir):
-      return None
+    if factory:
+      return 0, "\n".join(sorted(_remote_heads(repo_dir, RESET_REMOTE_URL)))
     return 0, "\n".join(f"{remote}/{name}" for remote in _git(repo_dir, "remote").split() for name in _remote_heads(repo_dir, remote))
   except GitConfigError as exc:
+    return 1, str(exc)
+
+
+def prepare_factory_branch(repo_dir: str, branch: str) -> tuple[int, str]:
+  """Change the remote only after the user selects a specific branch."""
+  try:
+    _git(repo_dir, "check-ref-format", "--branch", branch)
+    ref = f"refs/heads/{branch}"
+    target = _remote_heads(repo_dir, RESET_REMOTE_URL, ref).get(branch)
+    if not target:
+      return 1, "Remote branch missing"
+    remotes = _git(repo_dir, "remote").splitlines()
+    _git(repo_dir, "remote", "set-url" if "origin" in remotes else "add", "origin", RESET_REMOTE_URL)
+    _git(repo_dir, "remote", "set-branches", "origin", "*")
+    tracking = f"refs/remotes/origin/{branch}"
+    depth = []
+    if _is_shallow(repo_dir) and _git(repo_dir, "cat-file", "--batch-check", stdin=f"{target}\n").endswith(" missing"):
+      depth = ["--depth=1"]
+    rc, output = run_transfer(repo_dir, ["git", "fetch", "--no-recurse-submodules", *depth, "origin", f"+{ref}:{tracking}"], 180)
+    if rc or _git(repo_dir, "rev-parse", "--verify", tracking) != target:
+      return rc or 1, output or "Remote branch changed"
+    for remote in remotes:
+      if remote != "origin":
+        _git(repo_dir, "remote", "remove", remote)
+    return 0, output
+  except (OSError, GitConfigError) as exc:
     return 1, str(exc)
 
 

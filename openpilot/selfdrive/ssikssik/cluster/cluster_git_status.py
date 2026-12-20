@@ -81,6 +81,7 @@ class GitBranchStatusProvider:
             initial_detail = "저장소 없음"
         self._status = GitBranchStatus(initial_branch or "git", "unknown", initial_detail)
         self._next_refresh = 0.0
+        self._retry_s = self.refresh_interval_s
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
 
@@ -101,6 +102,9 @@ class GitBranchStatusProvider:
         status = self._read_status()
         with self._lock:
             self._status = status
+            failed = status.state in ("unknown", "missing")
+            self._retry_s = min(1800.0, self._retry_s * 2) if failed else self.refresh_interval_s
+            self._next_refresh = time.monotonic() + max(self.refresh_interval_s, self._retry_s)
 
     def _read_status(self) -> GitBranchStatus:
         if self.repo_path is None:
@@ -114,17 +118,21 @@ class GitBranchStatusProvider:
         if remote_name is None or remote_branch is None:
             return GitBranchStatus(branch, "missing", "원격 설정 없음")
 
-        remote_exists = self._remote_branch_exists(remote_name, remote_branch)
-        if remote_exists is False:
+        ref = f"refs/heads/{remote_branch}"
+        result = self._git("ls-remote", "--exit-code", "--heads", "--", remote_name, ref, timeout_s=self.command_timeout_s)
+        if result.returncode == 2:
             return GitBranchStatus(branch, "missing", "원격에서 삭제됨")
-        if remote_exists is None:
+        target = next((row[0] for line in result.stdout.splitlines()
+                       if len(row := line.split()) == 2 and row[1] == ref), "")
+        if result.returncode != 0 or not target:
             return GitBranchStatus(branch, "unknown", "원격 확인 실패")
 
-        behind_count = self._behind_count(remote_name, remote_branch)
-        if behind_count is None:
-            return GitBranchStatus(branch, "unknown", "pull 확인 실패")
-        if behind_count > 0:
-            return GitBranchStatus(branch, "pull", f"git pull 가능 +{behind_count}")
+        # Compare IDs only. Even a read of an absent object can fetch it in a partial clone.
+        local = self._git("rev-parse", "--verify", "HEAD", timeout_s=1.0)
+        if local.returncode != 0 or not local.stdout.strip():
+            return GitBranchStatus(branch, "unknown", "현재 버전 확인 실패")
+        if target != local.stdout.strip():
+            return GitBranchStatus(branch, "pull", "원격 버전 다름")
         return GitBranchStatus(branch, "ok")
 
     def _current_branch(self) -> str | None:
@@ -158,42 +166,6 @@ class GitBranchStatusProvider:
         if remotes_result.returncode != 0:
             return []
         return [line.strip() for line in remotes_result.stdout.splitlines() if line.strip()]
-
-    def _remote_branch_exists(self, remote_name: str, remote_branch: str) -> bool | None:
-        result = self._git(
-            "ls-remote",
-            "--exit-code",
-            "--heads",
-            remote_name,
-            remote_branch,
-            timeout_s=self.command_timeout_s,
-        )
-        if result.returncode == 0:
-            return True
-        if result.returncode == 2:
-            return False
-        return None
-
-    def _behind_count(self, remote_name: str, remote_branch: str) -> int | None:
-        tracking_ref = f"refs/remotes/{remote_name}/{remote_branch}"
-        fetch_result = self._git(
-            "fetch",
-            "--quiet",
-            "--prune",
-            remote_name,
-            f"+refs/heads/{remote_branch}:{tracking_ref}",
-            timeout_s=self.command_timeout_s,
-        )
-        if fetch_result.returncode != 0:
-            return None
-
-        result = self._git("rev-list", "--count", f"HEAD..{tracking_ref}", timeout_s=1.0)
-        if result.returncode != 0:
-            return None
-        try:
-            return max(0, int(result.stdout.strip()))
-        except ValueError:
-            return None
 
     def _git(self, *args: str, timeout_s: float) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()

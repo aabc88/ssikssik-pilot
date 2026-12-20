@@ -28,7 +28,7 @@ LABELS = {
   'cleaning': ('빌드 정리 중 · 전원을 유지하세요', 'Cleaning build · keep power connected'),
   'rebuild_rebooting': ('재부팅 후 다시 빌드합니다', 'Rebooting to rebuild'),
 }
-AUTO_KO = '30초마다 수정본 확인 · 리빌드는 재부팅 후 수 분 소요'
+MANUAL_KO = '버튼을 눌러 업데이트 · 리빌드는 재부팅 후 수 분 소요'
 BUTTON_KO = 'Git pull 후 재부팅'
 REBUILD_KO = '리빌드 · 재부팅'
 ERROR_KO = '시작 오류 · 누르면 다음 내용'
@@ -146,8 +146,8 @@ def draw_screen(font, width, height, state, reason, address, pages, page=0):
     line(text, 81 + i * 15, 12)
   # Update status never replaces the original startup error.
   line(detail or en, 145, 11, rl.LIGHTGRAY)
-  line(AUTO_KO, 160, 11, rl.LIGHTGRAY)
-  line('Auto-check every 30s · reboot only after a new update', 173, 10, rl.LIGHTGRAY)
+  line(MANUAL_KO, 160, 11, rl.LIGHTGRAY)
+  line('Tap Update to download and reboot', 173, 10, rl.LIGHTGRAY)
   buttons = []
   busy = status in BUSY_STATES
   for left, ko, en in ((16, REBUILD_KO, 'Clean build & reboot'), (274, BUTTON_KO, 'Git pull & reboot')):
@@ -185,7 +185,7 @@ def main():
   rl.init_window(width, height, 'Startup recovery')
   rl.set_target_fps(20)
   rl.set_exit_key(0)
-  characters = ''.join(ko + en for ko, en in LABELS.values()) + AUTO_KO + BUTTON_KO + REBUILD_KO + ERROR_KO + reason + error
+  characters = ''.join(ko + en for ko, en in LABELS.values()) + MANUAL_KO + BUTTON_KO + REBUILD_KO + ERROR_KO + reason + error
   codepoints = sorted(set(range(32, 127)) | {ord(c) for c in characters if ord(c) >= 32})
   glyph_buffer = rl.ffi.new('int[]', codepoints)
   font = rl.load_font_ex(str(ROOT / 'openpilot/selfdrive/assets/fonts/Pretendard-Medium.ttf'),
@@ -216,19 +216,10 @@ def main():
 
   update = RecoveryUpdate(ROOT, reboot=logged_reboot)
   touch_log.record('start', sync=True, backend=RAYLIB_BACKEND, width=width, height=height, raw_touch=touch.fd is not None)
-  next_check = time.monotonic() + 5
-  was_busy = False
   wake_display()
   start_ip_monitor()
   try:
     while not rl.window_should_close():
-      busy = update.state[0] in BUSY_STATES
-      if was_busy and not busy:
-        next_check = time.monotonic() + 30
-      was_busy = busy
-      if not busy and time.monotonic() >= next_check:
-        update.start(automatic=True)
-        next_check = time.monotonic() + 30
       rl.begin_drawing()
       rebuild_button, update_button, error_area = draw_screen(font, width, height, update.state, reason, label_with_port(6999), pages, page)
       rl.end_drawing()

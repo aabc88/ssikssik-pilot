@@ -102,19 +102,17 @@ def test_repeated_taps_do_not_start_concurrent_updates(monkeypatch, tmp_path):
   assert len(calls) == 1
 
 
-def test_automatic_recovery_never_reboots_the_same_failed_revision(checkouts):
+def test_automatic_recovery_never_fetches_or_reboots(checkouts):
   device, target = checkouts
   reboots = []
-  first = startup_recovery.RecoveryUpdate(device, reboot=lambda: reboots.append(True))
-  first._run(automatic=True)
-  assert first.state == ('rebooting', target[:10]) and reboots == [True]
-  # Simulate rebooting into that commit and failing the build again.
-  after_reboot = startup_recovery.RecoveryUpdate(device, reboot=lambda: reboots.append(True))
-  after_reboot._run(automatic=True)
-  assert after_reboot.state[0] == 'waiting' and reboots == [True]
-  # Manual action may explicitly retry the existing revision.
-  after_reboot._run()
-  assert reboots == [True, True]
+  update = startup_recovery.RecoveryUpdate(device, reboot=lambda: reboots.append(True))
+  assert not update.start(automatic=True)
+  update._run(automatic=True)
+  assert update.state[0] == 'waiting' and not reboots
+  assert git(device, 'rev-parse', 'HEAD') != target
+  assert not (device / '.git/FETCH_HEAD').exists()
+  update._run()
+  assert update.state == ('rebooting', target[:10]) and reboots == [True]
 
 
 def test_reboot_command_failure_can_retry_after_successful_pull(checkouts):
@@ -124,12 +122,12 @@ def test_reboot_command_failure_can_retry_after_successful_pull(checkouts):
     raise OSError('reboot failed')
 
   update = startup_recovery.RecoveryUpdate(device, reboot=fail_reboot)
-  update._run(automatic=True)
+  update._run()
   assert update.state[0] == 'failed'
   assert git(device, 'rev-parse', 'HEAD') == target
   calls = []
   update.reboot = lambda: calls.append(True)
-  update._run(automatic=True)
+  update._run()
   assert update.state[0] == 'rebooting' and calls == [True]
 
 
@@ -139,10 +137,10 @@ def test_network_restoration_applies_the_pending_fix(checkouts):
   git(device, 'remote', 'set-url', 'origin', str(device / 'offline'))
   calls = []
   update = startup_recovery.RecoveryUpdate(device, reboot=lambda: calls.append(True))
-  update._run(automatic=True)
+  update._run()
   assert update.state[0] == 'failed' and not calls
   git(device, 'remote', 'set-url', 'origin', remote)
-  update._run(automatic=True)
+  update._run()
   assert update.state == ('rebooting', target[:10]) and calls == [True]
 
 
@@ -171,7 +169,7 @@ def test_launcher_captures_failed_command_and_releases_lock_before_recovery(tmp_
   assert recovery.index('exec 9>&-') < recovery.index('startup_recovery.py')
   assert 'unset CARROT_BOOT_LOCK_FD' in recovery
   assert 'while true; do' in recovery  # a crashed display is relaunched, never a silent wait
-  assert 'python3 -m openpilot.common.startup_recovery --repo "$DIR"' in recovery
+  assert 'python3 -m openpilot.common.startup_recovery --repo "$DIR"' not in recovery
   assert 'CARROT_STARTUP_RECOVERY' in (root / 'openpilot/system/manager/build.py').read_text()
   assert 'CARROT_STARTUP_RECOVERY' in (root / 'openpilot/system/manager/manager.py').read_text()
   bash = 'C:/Program Files/Git/bin/bash.exe' if os.name == 'nt' else 'bash'

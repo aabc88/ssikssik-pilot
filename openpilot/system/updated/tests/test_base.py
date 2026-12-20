@@ -63,6 +63,9 @@ class TestBaseUpdate:
     self.mock_update_path = pathlib.Path(self.tmpdir)
 
     self.params = Params()
+    # processes_context starts updated directly, without manager's onroad transition.
+    self.params.put_bool("IsOffroad", True)
+    self.params.put_bool("IsOnroad", False)
 
     self.basedir = self.mock_update_path / "openpilot"
     self.basedir.mkdir()

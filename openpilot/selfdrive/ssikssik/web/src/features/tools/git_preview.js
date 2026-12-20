@@ -66,6 +66,12 @@ export function openGitPreview(pullUpdate, reboot, showError) {
       const data = await getJson(`/api/tools/git_status?preview=1&offset=${offset}`);
       // Ignore responses left over from a previous opening of this dialog.
       if (!dialog.open || more.onclick !== load) return;
+      if (data.state === "onroad") {
+        list.replaceChildren();
+        status.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
+        more.hidden = true;
+        return;
+      }
       if (data.state !== "ok") throw new Error("Git status unavailable");
       const next = [data.branch, data.head, data.target_head].join(":");
       if (offset && revision !== next) {
@@ -73,6 +79,14 @@ export function openGitPreview(pullUpdate, reboot, showError) {
         return load();
       }
       revision = next;
+      if (data.counts_known === false && data.target_head && data.head !== data.target_head) {
+        list.replaceChildren();
+        status.textContent = [data.branch, data.target_head.slice(0, 10),
+          getUIText("tools_remote_preview", "Select Get to download and apply this version.")].filter(Boolean).join(" · ");
+        more.hidden = true;
+        pull.disabled = false;
+        return;
+      }
       if (!data.behind) {
         status.textContent = getUIText("tools_update_current", "Up to date");
         more.hidden = true;

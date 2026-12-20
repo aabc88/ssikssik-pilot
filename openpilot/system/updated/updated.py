@@ -9,7 +9,7 @@ import signal
 import fcntl
 import time
 import threading
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
 
 from openpilot.common.basedir import BASEDIR
@@ -48,22 +48,36 @@ class UserRequest:
 class WaitTimeHelper:
   def __init__(self):
     self.ready_event = threading.Event()
-    self.user_request = UserRequest.NONE
+    self.requests: deque[int] = deque(maxlen=1)
     signal.signal(signal.SIGHUP, self.update_now)
     signal.signal(signal.SIGUSR1, self.check_now)
 
   def update_now(self, signum: int, frame) -> None:
     cloudlog.info("caught SIGHUP, attempting to downloading update")
-    self.user_request = UserRequest.FETCH
+    self.requests.append(UserRequest.FETCH)
     self.ready_event.set()
 
   def check_now(self, signum: int, frame) -> None:
     cloudlog.info("caught SIGUSR1, checking for updates")
-    self.user_request = UserRequest.CHECK
+    self.requests.append(UserRequest.CHECK)
     self.ready_event.set()
+
+  def take_request(self) -> int:
+    # Consume each request once. A signal received during a check belongs to the next cycle.
+    return self.requests.pop() if self.requests else UserRequest.NONE
 
   def sleep(self, t: float) -> None:
     self.ready_event.wait(timeout=t)
+
+def updates_allowed(params: Params) -> bool:
+  return params.get_bool("IsOffroad") and params.get("IsOnroad") is False and not params.get_bool("DisableUpdates")
+
+
+def check_delay(failed_count: int) -> int:
+  if not failed_count:
+    return 90 * 60
+  return min(90 * 60, 5 * 60 * 2 ** min(failed_count - 1, 5))
+
 
 def write_time_to_param(params, param) -> None:
   t = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
@@ -366,14 +380,10 @@ class Updater:
 
     excluded_branches = ('release2', 'release2-staging')
 
-    try:
-      run(["git", "ls-remote", "origin", "HEAD"], OVERLAY_MERGED)
-      self._has_internet = True
-    except subprocess.CalledProcessError:
-      self._has_internet = False
-
+    self._has_internet = False
     setup_git_options(OVERLAY_MERGED)
-    output = run(["git", "ls-remote", "--heads"], OVERLAY_MERGED)
+    output = run(["git", "ls-remote", "--heads", "origin"], OVERLAY_MERGED, allowed=lambda: updates_allowed(self.params))
+    self._has_internet = True
 
     self.branches = defaultdict(lambda: None)
     for line in output.split('\n'):
@@ -405,7 +415,7 @@ class Updater:
     run(["git", "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], OVERLAY_MERGED)
 
     branch = self.target_branch
-    git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
+    git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED, allowed=lambda: updates_allowed(self.params))
     cloudlog.info("git fetch success: %s", git_fetch_output)
 
     cloudlog.info("git reset in progress")
@@ -418,7 +428,7 @@ class Updater:
       ["git", "submodule", "update", "--init", "--recursive"],
       ["git", "submodule", "foreach", "--recursive", "git", "reset", "--hard"],
     ]
-    r = [run(cmd, OVERLAY_MERGED) for cmd in cmds]
+    r = [run(cmd, OVERLAY_MERGED, allowed=lambda: updates_allowed(self.params)) for cmd in cmds]
     cloudlog.info("git reset success: %s", '\n'.join(r))
 
     # TODO: show agnos download progress
@@ -473,39 +483,40 @@ def main() -> None:
     first_run = True
     while True:
       wait_helper.ready_event.clear()
+      if not updates_allowed(params):
+        wait_helper.take_request()
+        wait_helper.sleep(60)
+        continue
 
       # Attempt an update
       exception = None
       try:
+        warming_up = first_run or not system_time_valid()
+        request = UserRequest.NONE if warming_up else wait_helper.take_request()
         # TODO: reuse overlay from previous updated instance if it looks clean
         init_overlay()
 
         # ensure we have some params written soon after startup
         updater.set_params(False, update_failed_count, exception)
 
-        if not system_time_valid() or first_run:
+        if warming_up:
           first_run = False
           wait_helper.sleep(60)
           continue
 
-        update_failed_count += 1
-
-        # check for update
         params.put("UpdaterState", "checking...")
         updater.check_for_update()
 
-        # download update
-        last_fetch = params.get("UpdaterLastFetchTime")
-        timed_out = last_fetch is None or (datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - last_fetch > datetime.timedelta(days=3))
-        user_requested_fetch = wait_helper.user_request == UserRequest.FETCH
-        if params.get_bool("NetworkMetered") and not timed_out and not user_requested_fetch:
-          cloudlog.info("skipping fetch, connection metered")
-        elif wait_helper.user_request == UserRequest.CHECK:
-          cloudlog.info("skipping fetch, only checking")
-        else:
+        # Periodic checks and SIGUSR1 read remote refs only, even on unmetered
+        # networks or when no successful fetch has ever been recorded.
+        if request == UserRequest.FETCH and updates_allowed(params):
           updater.fetch_update()
           write_time_to_param(params, "UpdaterLastFetchTime")
         update_failed_count = 0
+      except KeyboardInterrupt:
+        # The next overlay initialization must discard any interrupted pack.
+        OVERLAY_INIT.unlink(missing_ok=True)
+        raise
       except subprocess.CalledProcessError as e:
         cloudlog.event(
           "update process failed",
@@ -513,10 +524,12 @@ def main() -> None:
           output=e.output,
           returncode=e.returncode
         )
+        update_failed_count += 1
         exception = f"command failed: {e.cmd}\n{e.output}"
         OVERLAY_INIT.unlink(missing_ok=True)
       except Exception as e:
         cloudlog.exception("uncaught updated exception, shouldn't happen")
+        update_failed_count += 1
         exception = str(e)
         OVERLAY_INIT.unlink(missing_ok=True)
 
@@ -527,9 +540,7 @@ def main() -> None:
       except Exception:
         cloudlog.exception("uncaught updated exception while setting params, shouldn't happen")
 
-      # infrequent attempts if we successfully updated recently
-      wait_helper.user_request = UserRequest.NONE
-      wait_helper.sleep(5*60 if update_failed_count > 0 else 1.5*60*60)
+      wait_helper.sleep(check_delay(update_failed_count))
 
 
 if __name__ == "__main__":

@@ -85,7 +85,6 @@ class RecoveryUpdate:
     self.reboot = reboot
     self._lock = threading.Lock()
     self._state = ('idle', '')
-    self._pending_reboot = None
 
   @property
   def state(self):
@@ -97,6 +96,8 @@ class RecoveryUpdate:
       self._state = (state, detail)
 
   def start(self, automatic=False):
+    if automatic:
+      return False
     with self._lock:
       if self._state[0] in BUSY_STATES:
         return False
@@ -126,15 +127,14 @@ class RecoveryUpdate:
       self._set('failed', str(exc)[-2000:])
 
   def _run(self, automatic=False):
+    if automatic:
+      self._set('waiting', 'Use the recovery screen or web interface to request an update.')
+      return
     try:
       # No credential prompts or detached Git maintenance on an error screen.
       os.environ['GIT_TERMINAL_PROMPT'] = '0'
       with repo_lock():
-        target, changed = pull_current_branch(self.repo)
-        if automatic and not changed and target != self._pending_reboot:
-          self._set('waiting', 'No new commit. Waiting for a fix or network connection.')
-          return
-        self._pending_reboot = target
+        target, _ = pull_current_branch(self.repo)
         self._set('rebooting', target[:10])
         self.reboot()
     except Exception as exc:
@@ -143,8 +143,7 @@ class RecoveryUpdate:
 
 
 if __name__ == '__main__':
-  # The launcher calls this standard-library-only fallback if even Raylib/the
-  # display is unavailable. It never needs to import a graphics dependency.
+  # Keep --repo harmless for an older launcher that still invokes it headlessly.
   import argparse
   import sys
   parser = argparse.ArgumentParser()

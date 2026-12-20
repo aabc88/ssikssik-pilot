@@ -572,42 +572,36 @@ def _run_exec(args: list[str], timeout: float = TIMEOUT_SEC) -> tuple[int, str]:
     args, cwd=str(REPO_ROOT), capture_output=True, timeout=timeout, check=False,
     encoding="utf-8", errors="replace",
   )
-  return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+  # Git warnings are not remote names or refs.
+  return proc.returncode, (proc.stdout or "") + ((proc.stderr or "") if proc.returncode else "")
 
 
 def _git_branches() -> dict:
-  rc, out = _run_exec([
-    "python3", str(REPO_ROOT / "common/repo_update.py"), "--repo", str(REPO_ROOT.parent),
-    "git", "fetch", "--all", "--prune",
-  ], 180)
+  rc, current = _run_exec(["git", "branch", "--show-current"], 15)
   if rc:
-    return {"ok": False, "error": out}
-  current = (_run_exec(["git", "branch", "--show-current"], 15)[1] or "").strip()
-  rc, out = _run_exec(
-    ["git", "for-each-ref",
-     "--format=%(refname:short)\t%(refname)\t%(upstream:short)",
-     "refs/heads/", "refs/remotes/"],
-    30,
-  )
-  if rc != 0:
+    return {"ok": False, "error": current}
+  current = current.strip()
+  rc, out = _run_exec(["git", "for-each-ref", "--format=%(refname:strip=2)\t%(upstream:short)", "refs/heads/"], 30)
+  if rc:
     return {"ok": False, "error": out}
   branches: list[dict] = []
   for line in out.splitlines():
-    parts = line.split("\t")
-    if len(parts) < 2:
-      continue
-    name = parts[0]
-    fullref = parts[1]
-    tracking = parts[2] if len(parts) > 2 else ""
-    if name.endswith("/HEAD"):
-      continue
-    if fullref.startswith("refs/heads/"):
-      kind = "local"
-    elif fullref.startswith("refs/remotes/"):
-      kind = "remote"
-    else:
-      continue
-    branches.append({"name": name, "kind": kind, "tracking": tracking})
+    name, _, tracking = line.partition("\t")
+    if name and not name.endswith("/HEAD"):
+      branches.append({"name": name, "kind": "local", "tracking": tracking})
+
+  # Listing must not fetch objects, update tracking refs or take a write lock.
+  rc, remotes = _run_exec(["git", "remote"], 15)
+  if rc:
+    return {"ok": False, "error": remotes}
+  for remote in remotes.splitlines():
+    rc, out = _run_exec(["git", "ls-remote", "--heads", "--", remote], 30)
+    if rc:
+      return {"ok": False, "error": out}
+    for line in out.splitlines():
+      _, _, branch = line.partition("\trefs/heads/")
+      if branch and branch != "HEAD" and not branch.endswith("/HEAD"):
+        branches.append({"name": f"{remote}/{branch}", "kind": "remote", "tracking": ""})
   return {"ok": True, "current": current, "branches": branches}
 
 

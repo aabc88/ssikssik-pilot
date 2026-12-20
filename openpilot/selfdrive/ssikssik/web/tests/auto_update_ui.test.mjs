@@ -14,14 +14,10 @@ const toolsRuntimeSource = await readFile(
   "utf8",
 );
 
-test("auto update reboot exposes off, Park, and one-second disengage or offroad choices", () => {
-  const generalItems = WEB_SETTINGS_GROUPS.find((group) => group.id === "general")?.items || [];
-  const reboot = generalItems.find((item) => item.id === "auto_update_reboot");
-
-  assert.ok(reboot);
-  assert.deepEqual(reboot.options.map((option) => option.value), ["off", "park", "disengaged"]);
-  assert.equal(reboot.options[1].labelKey, "web_auto_update_reboot_park");
-  assert.equal(reboot.options[2].labelKey, "web_auto_update_reboot_disengaged_or_offroad");
+test("retired automatic download and reboot switches are not offered", () => {
+  const ids = WEB_SETTINGS_GROUPS.flatMap(group => group.items.map(item => item.id));
+  assert.ok(ids.includes("start_page"));
+  assert.ok(!ids.includes("auto_update_git_pull") && !ids.includes("auto_update_reboot"));
 });
 
 test("persistent automatic update failures surface once in Web and override stale update counts", () => {
@@ -29,7 +25,6 @@ test("persistent automatic update failures surface once in Web and override stal
   assert.match(autoUpdateControllerSource, /lastAutoUpdateErrorEventId/);
   assert.match(autoUpdateControllerSource, /showAppToast/);
   assert.match(toolsRuntimeSource, /status\.auto_update/);
-  assert.match(toolsRuntimeSource, /const hasUpdates = behind > 0 && !hasError/);
 });
 
 test("Git contention shows waiting without a false error or up-to-date badge", () => {
@@ -43,7 +38,15 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   const start = toolsRuntimeSource.indexOf("function renderGitPullStatus(");
   const end = toolsRuntimeSource.indexOf("async function refreshGitPullStatus(", start);
   const render = new Function("document", "getUIText", `${toolsRuntimeSource.slice(start, end)}; return renderGitPullStatus;`)(document, (_, fallback) => fallback);
+  render({ state: "ok", head: "old", target_head: "new", counts_known: false, behind: 0, auto_update: { status: "error" } });
+  assert.equal(elements.get("gitPullBadge").dataset.state, "changed");
+  assert.equal(elements.get("gitPullBadge").textContent, "↑");
+  assert.equal(elements.get("btnGitPullLabel").textContent, "Remote version changed");
+  render({ state: "onroad" });
+  assert.equal(elements.get("gitPullBadge").dataset.state, "onroad");
+  assert.equal(elements.get("btnGitPullAction").disabled, true);
   render({ state: "busy", behind: 3 });
+  assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("gitPullBadge").dataset.state, "waiting");
   assert.equal(elements.get("gitPullBadge").textContent, "…");
   render({ state: "busy", auto_update: { status: "error", error: "previous failure" } });
@@ -56,7 +59,7 @@ test("only the commit label previews updates, and both Get actions run the same 
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
   assert.match(html, /<button id="btnGitPull"[^>]*aria-controls="gitPreview"[^>]*>[\s\S]*?<\/button>\s*<button id="btnGitPullAction"/);
   const buttons = new Map();
-  const action = { disabled: false };
+  const action = { disabled: false, dataset: {} };
   const calls = [];
   let confirmPull;
   const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
@@ -150,4 +153,22 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   assert.equal(get("gitPreviewMessage").textContent, "Up to date");
   assert.ok(dialog.open && pull.hidden);
   assert.equal(reboots, 2);
+  cancel.onclick();
+
+  globalThis.getJson = async () => ({ state: "onroad" });
+  await open();
+  await pull.onclick();
+  assert.equal(pulls, 3);
+  assert.ok(pull.disabled);
+  cancel.onclick();
+
+  globalThis.getJson = async () => ({ state: "ok", head: "old", target_head: "abcdef123456", counts_known: false, behind: 0 });
+  await open();
+  assert.match(get("gitPreviewStatus").textContent, /abcdef1234.*Select Get/);
+  assert.equal(pulls, 3);
+  assert.ok(!pull.disabled && get("gitPreviewMore").hidden);
+  const requested = pull.onclick();
+  assert.equal(pulls, 4);
+  finish(false);
+  await requested;
 });

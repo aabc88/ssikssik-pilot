@@ -64,11 +64,6 @@ function bindWebSettingsDialogEvents() {
     if (input) {
       input.addEventListener("change", () => {
         setWebSettingValue(item, input.checked)
-          .then(() => {
-            if (item.id === "auto_update_git_pull" && input.checked) {
-              globalThis.SsikssikToolsRuntime?.refreshGitPullStatus?.({ force: true, ttlMs: 0 }).catch(() => {});
-            }
-          })
           .catch((err) => {
             input.checked = Boolean(getWebSettingValue(item));
             if (typeof showAppToast === "function") {
@@ -120,9 +115,7 @@ async function openWebSettingsDialog() {
 }
 
 function handleWebAutoUpdateStatus(status = {}) {
-  // Auto update now runs device-side in ssikssik_server (services/auto_update.py),
-  // so it works without the web open and won't double-pull. Surface persistent
-  // device-side failures once per event when a browser is available again.
+  // Older servers may still report a pending automatic update failure.
   const update = status?.auto_update || {};
   const updateStatus = String(update.status || "");
   if (!["error", "reboot_blocked"].includes(updateStatus)) return;

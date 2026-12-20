@@ -1,21 +1,26 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Any
 
 from openpilot.common.async_process import run_process
 from openpilot.common.repo_update import RepoBusyError, repo_lock
+from .git_transfer import git_offroad, local_git, run_transfer, transfer_thread
 
 
 REPO_DIR = "/data/openpilot"
 GIT_STATUS_TTL = 600.0
 GIT_STATUS_POLL_INTERVAL = 60.0
-FETCH_TIMEOUT = 25.0
+STATUS_TIMEOUT = 15.0
+MAX_RETRY = 1800.0
 GIT_TIMEOUT = 8.0
 
 _cache: dict[str, Any] | None = None
 _lock: asyncio.Lock | None = None
+_retry_at = 0.0
+_failures = 0
 
 
 def _now() -> float:
@@ -32,6 +37,7 @@ def _lock_for_loop() -> asyncio.Lock:
 def _error_state(message: str, **extra: Any) -> dict[str, Any]:
   return {
     "available": False,
+    "counts_known": False,
     "state": "error",
     "behind": 0,
     "ahead": 0,
@@ -45,7 +51,9 @@ def _error_state(message: str, **extra: Any) -> dict[str, Any]:
 
 async def _git(args: list[str], timeout: float = GIT_TIMEOUT) -> tuple[int, str]:
   try:
-    return await run_process(["git", *args], cwd=REPO_DIR, timeout=timeout)
+    if args[0] == "ls-remote":
+      return await transfer_thread(run_transfer, REPO_DIR, ["git", *args], timeout)
+    return await run_process(local_git(*args), cwd=REPO_DIR, timeout=timeout)
   except asyncio.TimeoutError:
     return 124, "timeout"
   except Exception as exc:
@@ -106,68 +114,66 @@ async def _read_status() -> dict[str, Any]:
   remote_branch = tracking["remote_branch"]
   upstream = tracking["upstream"]
 
-  fetch_rc = 0
-  fetch_out = ""
-  if remote and remote_branch:
-    refspec = f"+refs/heads/{remote_branch}:refs/remotes/{remote}/{remote_branch}"
-    fetch_rc, fetch_out = await _git(["fetch", "--quiet", remote, refspec], timeout=FETCH_TIMEOUT)
+  identity = {"branch": branch, "head": head, "target_head": "", "upstream": upstream,
+              "remote": remote, "remote_branch": remote_branch}
+  if not upstream or not remote or not remote_branch:
+    return _error_state("no upstream branch", state="no_upstream", **identity)
+  if not git_offroad():
+    return _error_state("Git checks require offroad", state="onroad")
 
-  if not upstream:
-    return {
-      "available": False,
-      "state": "no_upstream",
-      "behind": 0,
-      "ahead": 0,
-      "branch": branch,
-      "head": head,
-      "target_head": "",
-      "upstream": "",
-      "remote": remote,
-      "remote_branch": remote_branch,
-      "checked_at": int(_now()),
-      "error": "no upstream branch",
-      "fetch_error": fetch_out if fetch_rc != 0 else "",
-    }
+  ref = f"refs/heads/{remote_branch}"
+  rc, output = await _git(["ls-remote", "--exit-code", "--heads", "--", remote, ref], timeout=STATUS_TIMEOUT)
+  if rc == 125:
+    return _error_state("Git checks require offroad", state="onroad")
+  tips = [fields[0] for fields in map(str.split, output.splitlines()) if fields[1:] == [ref]]
+  if rc or len(tips) != 1 or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tips[0]):
+    return _error_state((output if rc else "") or "invalid remote branch response", state="fetch_error", **identity)
 
-  rc, counts = await _git(["rev-list", "--left-right", "--count", f"HEAD...{upstream}"])
-  if rc != 0:
-    return _error_state(counts or "failed to compare git refs", branch=branch, upstream=upstream)
-
-  parts = counts.split()
-  ahead = int(parts[0]) if len(parts) > 0 and parts[0].isdigit() else 0
-  behind = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
-  target_head = await _git_text(["rev-parse", upstream])
+  target = tips[0]
+  identity["target_head"] = target
+  # Do not compare with the stale remote-tracking ref. With no connected history
+  # (missing tip or shallow boundary) only the difference in revisions is known.
+  ahead = behind = 0
+  known = target == head
+  if not known and await _git_text(["merge-base", head, target]):
+    counts = (await _git_text(["rev-list", "--left-right", "--count", f"{head}...{target}"])).split()
+    if len(counts) == 2 and all(count.isdigit() for count in counts):
+      ahead, behind = map(int, counts)
+      known = True
 
   return {
-    "available": fetch_rc == 0,
-    "state": "ok" if fetch_rc == 0 else "fetch_error",
-    "behind": behind,
-    "ahead": ahead,
-    "branch": branch,
-    "head": head,
-    "target_head": target_head,
-    "upstream": upstream,
-    "remote": remote,
-    "remote_branch": remote_branch,
-    "checked_at": int(_now()),
-    "error": fetch_out if fetch_rc != 0 else "",
+    **identity, "available": True, "state": "ok", "checked_at": int(_now()), "error": "",
+    "behind": behind, "ahead": ahead, "counts_known": known,
   }
 
 
 async def get_git_status(force: bool = False) -> dict[str, Any]:
-  global _cache
-  if _cache and not force and (_now() - float(_cache.get("checked_at", 0))) < GIT_STATUS_TTL:
-    return dict(_cache)
-
+  global _cache, _retry_at, _failures
   async with _lock_for_loop():
-    if _cache and not force and (_now() - float(_cache.get("checked_at", 0))) < GIT_STATUS_TTL:
-      return dict(_cache)
+    if not git_offroad():
+      return _error_state("Git checks require offroad", state="onroad")
+    if _cache:
+      if _retry_at > time.monotonic():
+        return dict(_cache)
+      if not _failures and not force and 0 <= _now() - float(_cache["checked_at"]) < GIT_STATUS_TTL:
+        return dict(_cache)
     try:
       with repo_lock():
-        _cache = await _read_status()
+        status = await _read_status()
     except RepoBusyError:
-      return {**_error_state("Build or another Git operation is running"), "state": "busy"}
-    return dict(_cache)
+      return _error_state("Build or another Git operation is running", state="busy")
+    if status["state"] == "onroad":
+      return status
+    if status["state"] in ("error", "fetch_error"):
+      _failures = min(_failures + 1, 5)
+      delay = min(MAX_RETRY, GIT_STATUS_POLL_INTERVAL * 2 ** _failures)
+      _retry_at = time.monotonic() + delay
+      status["retry_at"] = int(_now() + delay)
+    else:
+      _failures = 0
+      _retry_at = 0.0
+    _cache = status
+    return dict(status)
 
 
 async def pending_commits(status: dict[str, Any], offset: int = 0) -> list[dict[str, str]]:
@@ -199,8 +205,10 @@ async def _commit_messages(revisions: str, count: int, offset: int = 0) -> list[
 
 
 def clear_git_status_cache() -> None:
-  global _cache
+  global _cache, _failures, _retry_at
   _cache = None
+  _failures = 0
+  _retry_at = 0.0
 
 
 async def git_status_loop(interval: float = GIT_STATUS_POLL_INTERVAL, initial_delay: float = 8.0) -> None:

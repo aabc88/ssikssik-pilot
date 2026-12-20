@@ -372,6 +372,33 @@ def test_git_status_remote_disabled_never_starts_git_worker(tmp_path, monkeypatc
   assert provider._worker is None
 
 
+def test_git_status_only_compares_exact_remote_head_and_backs_off(tmp_path, monkeypatch):
+  from subprocess import CompletedProcess
+  import cluster_git_status
+
+  (tmp_path / ".git").mkdir()
+  provider = GitBranchStatusProvider(tmp_path)
+  monkeypatch.setattr(cluster_git_status.time, "monotonic", lambda: 100)
+  monkeypatch.setattr(cluster_git_status, "drop_git_worker_realtime_priority", lambda: None)
+  monkeypatch.setattr(provider, "_current_branch", lambda: "main")
+  monkeypatch.setattr(provider, "_tracking_branch", lambda _: ("origin", "main"))
+  responses = {
+    ("ls-remote", "--exit-code", "--heads", "--", "origin", "refs/heads/main"): "old\trefs/heads/release/main\nnew\trefs/heads/main",
+    ("rev-parse", "--verify", "HEAD"): "old",
+  }
+  monkeypatch.setattr(provider, "_git", lambda *args, **kw: CompletedProcess(args, 0, stdout=responses[args]))
+  provider._refresh()
+  assert provider._status.state == "pull"
+  responses[next(iter(responses))] = ""
+  provider._refresh()
+  assert provider._status.state == "unknown" and provider._next_refresh == 220
+  provider._refresh()
+  assert provider._next_refresh == 340
+  responses[next(iter(responses))] = "old\trefs/heads/main"
+  provider._refresh()
+  assert provider._status.state == "ok" and provider._next_refresh == 160
+
+
 def test_git_status_remote_enabled_starts_background_refresh(tmp_path, monkeypatch):
   git_dir = tmp_path / ".git"
   git_dir.mkdir()
