@@ -41,6 +41,8 @@ pub enum Error {
 )]
 mod bridge;
 #[cfg(feature = "native")]
+mod display_calibration;
+#[cfg(feature = "native")]
 #[expect(
     unsafe_code,
     reason = "checked camera-plane CXX adapter to external raylib"

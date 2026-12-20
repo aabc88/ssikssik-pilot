@@ -1,9 +1,12 @@
+use crate::display_calibration::display_calibrated;
+
 // SAFETY: CXX owns all opaque resources; the C++ adapter checks indices, copies
 // borrowed strings/slices, never retains Rust pointers, and releases raylib objects once.
 #[cxx::bridge(namespace = "startup_ui")]
 pub mod ffi {
     extern "Rust" {
         fn trace_log(level: i32, message: &[u8]);
+        fn display_calibrated() -> bool;
     }
     #[derive(Clone, Copy, Debug, Default)]
     struct Point {

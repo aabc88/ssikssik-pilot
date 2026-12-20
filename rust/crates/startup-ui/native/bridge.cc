@@ -5,6 +5,7 @@
 #include <clocale>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -124,7 +125,19 @@ Surface::Surface(int32_t width, int32_t height, rust::Str title,
   SetTraceLogLevel(level);
   SetTraceLogCallback(log_callback);
   if(apply_flags)SetConfigFlags(flags);
-  InitWindow(width, height, std::string(title).c_str());
+  {
+    // post103 reads the environment during InitWindow. Respect explicit
+    // settings, and restore our temporary override even on a loader error.
+    struct CalibrationOverride {
+      bool installed = !std::getenv("DISABLE_COLOR_CORRECTION") &&
+                       !std::getenv("COLOR_CORRECTION_PATH") && display_calibrated() &&
+                       setenv("DISABLE_COLOR_CORRECTION", "1", 0) == 0;
+      ~CalibrationOverride() {
+        if (installed) unsetenv("DISABLE_COLOR_CORRECTION");
+      }
+    } calibration;
+    InitWindow(width, height, std::string(title).c_str());
+  }
   if (!IsWindowReady())
     throw std::runtime_error("raylib window initialization failed");
   try {openpilot_active_framebuffer();} catch (...) {CloseWindow();throw;}
