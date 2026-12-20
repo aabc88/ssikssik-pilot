@@ -673,7 +673,9 @@ vm_restore() {
       failed=1
     fi
   done < "$SYSCTL_PREV"
-  rm -f "$SYSCTL_PREV" 2>/dev/null || true
+  if [[ $failed -eq 0 ]]; then
+    rm -f "$SYSCTL_PREV" 2>/dev/null || true
+  fi
   return $failed
 }
 

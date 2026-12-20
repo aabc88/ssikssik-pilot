@@ -165,12 +165,13 @@ impl Recovery {
             };
             if !hot {
                 self.charge_asked = true;
-                if self.held {
+                if self.held && apply(Action::Off) {
                     self.held = false;
-                    apply(Action::Off);
+                    self.stale_hold_pending = false;
                 }
                 if apply(Action::PowerSource) {
                     self.charging = true;
+                    self.stale_hold_pending = false;
                 }
             }
         }
@@ -217,10 +218,10 @@ impl Recovery {
                 if !c.parked || !c.jetson || c.egpu || c.configured {
                     self.jetson_since = None;
                 } else if now - *self.jetson_since.get_or_insert(now) >= 3. {
-                    self.stale_hold_pending = false;
                     self.jetson_since = None;
                     if apply(Action::Off) {
                         self.held = false;
+                        self.stale_hold_pending = false;
                         self.settled = true;
                         self.next_probe = now + RETRY_AFTER;
                     }
@@ -1372,5 +1373,77 @@ mod tests {
         fs::write(z2.join("type"), "battery\n").unwrap();
         fs::write(z2.join("temp"), "120000\n").unwrap();
         assert_eq!(hottest_temp_c(dir.path()), Some(84.2));
+    }
+
+    #[test]
+    fn stale_hold_pending_waits_for_off_success_and_clears_on_power_source() {
+        let mut r = Recovery::default();
+        let jetson = Cable {
+            role: Role::Source,
+            parked: true,
+            jetson: true,
+            ..Default::default()
+        };
+        r.step(0., jetson, |a| a == Action::Hold);
+        r.step(3., jetson, |a| a == Action::Hold);
+        assert!(r.held());
+        assert!(r.take_jetson_wake(|| jetson));
+        r.on_wake();
+
+        // First Action::Off fails: held and stale_hold_pending must remain set so it retries.
+        let mut actions = Vec::new();
+        r.step(10., jetson, |a| {
+            actions.push((10., a));
+            false
+        });
+        r.step(13., jetson, |a| {
+            actions.push((13., a));
+            false
+        });
+        assert_eq!(actions, [(13., Action::Off)]);
+        assert!(r.held());
+        assert!(r.stale_hold_pending);
+
+        // Next 3 s window succeeds and clears both flags before ordinary retry.
+        r.step(14., jetson, |a| {
+            actions.push((14., a));
+            a == Action::Off
+        });
+        r.step(17., jetson, |a| {
+            actions.push((17., a));
+            a == Action::Off
+        });
+        assert_eq!(actions, [(13., Action::Off), (17., Action::Off)]);
+        assert!(!r.held());
+        assert!(!r.stale_hold_pending);
+
+        // PowerSource transition while held (and not busy) clears stale_hold_pending and held on Off success.
+        let mut r2 = Recovery::default();
+        r2.step(0., jetson, |a| a == Action::Hold);
+        r2.step(3., jetson, |a| a == Action::Hold);
+        assert!(r2.take_jetson_wake(|| jetson));
+        assert!(r2.held() && r2.stale_hold_pending);
+        let sink_pd = Cable {
+            role: Role::Sink,
+            busy: false,
+            configured: true,
+            charge_phone: true,
+            pd_explicit: true,
+            ..Default::default()
+        };
+        let mut p_actions = Vec::new();
+        r2.step(4., sink_pd, |a| {
+            p_actions.push(a);
+            true
+        });
+        assert!(r2.stale_hold_pending);
+        r2.step(7., sink_pd, |a| {
+            p_actions.push(a);
+            true
+        });
+        assert_eq!(p_actions, [Action::Off, Action::PowerSource]);
+        assert!(!r2.held());
+        assert!(!r2.stale_hold_pending);
+        assert!(r2.charging());
     }
 }

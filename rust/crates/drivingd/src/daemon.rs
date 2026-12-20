@@ -167,7 +167,7 @@ pub fn run(
     );
     state.settings.jetlink_join_driving = parameters::jetlink_join_driving(&params)?;
     let mut calibration = DrivingCalibration::default();
-    let mut px_mic = None;
+    let mut px_mic = MicSlot::default();
     let mut px_strips = openpilot_driving_modeld::parallax_sensors::SideStrips::default();
     let mut next_wide_fov_poll = 0.0_f64;
     let mut drops = DropTracker::default();
@@ -467,14 +467,22 @@ pub fn run(
         } else {
             None
         };
-        if px_selected && matches!(px_mode, 1..=3) {
-            if let Some(mic) = px_mic.get_or_insert_with(
-                openpilot_driving_modeld::parallax_audio::Microphone::open,
-            ) {
-                mic.update(parallax_motion.as_mut().map(|m| m.as_mut_slice()));
-            }
-        } else {
-            px_mic = None;
+        let (mic, mic_failed) = px_mic.update(
+            px_selected && matches!(px_mode, 1..=3),
+            loop_start,
+            openpilot_driving_modeld::parallax_audio::Microphone::open,
+        );
+        if mic_failed {
+            logger.emit(
+                log_site!(),
+                Record::text(
+                    Level::Warning,
+                    format!("Parallax microphone unavailable; retrying every {MIC_RETRY_INTERVAL_S:.1} s"),
+                ),
+            )?;
+        }
+        if let Some(mic) = mic {
+            mic.update(parallax_motion.as_mut().map(|m| m.as_mut_slice()));
         }
         external.begin(
             openpilot_jetlink::runtime::FrameInput {
@@ -867,6 +875,54 @@ pub fn run(
     Ok(())
 }
 
+const MIC_RETRY_INTERVAL_S: f64 = 2.0;
+
+struct MicSlot<T> {
+    mic: Option<T>,
+    next_retry_s: f64,
+    failed: bool,
+}
+
+impl<T> Default for MicSlot<T> {
+    fn default() -> Self {
+        Self {
+            mic: None,
+            next_retry_s: f64::NEG_INFINITY,
+            failed: false,
+        }
+    }
+}
+
+impl<T> MicSlot<T> {
+    /// Returns `(active_mic, newly_failed)` while throttling repeated open failures.
+    fn update(
+        &mut self,
+        enabled: bool,
+        now: f64,
+        open: impl FnOnce() -> Option<T>,
+    ) -> (Option<&mut T>, bool) {
+        if !enabled {
+            self.mic = None;
+            self.next_retry_s = f64::NEG_INFINITY;
+            self.failed = false;
+            return (None, false);
+        }
+        let mut newly_failed = false;
+        if self.mic.is_none() && now >= self.next_retry_s {
+            if let Some(mic) = open() {
+                self.mic = Some(mic);
+                self.failed = false;
+                self.next_retry_s = f64::NEG_INFINITY;
+            } else {
+                self.next_retry_s = now + MIC_RETRY_INTERVAL_S;
+                newly_failed = !self.failed;
+                self.failed = true;
+            }
+        }
+        (self.mic.as_mut(), newly_failed)
+    }
+}
+
 fn step_noo_aux<'a>(
     filter: &mut noo_aux::Filter,
     aux: Option<&'a [f32; openpilot_modeld::prediction::NOO_AUX_LEN]>,
@@ -985,5 +1041,62 @@ mod navigation_gating_tests {
         assert_eq!(reset_out.line_block, [false, false]);
         assert_eq!(reset_out.lane, 0);
         assert_eq!(reset_out.map_lanes, [0, 0]);
+    }
+
+    #[test]
+    fn parallax_mic_open_retries_are_backed_off_and_logged_once_per_transition() {
+        let mut slot = MicSlot::default();
+        let mut attempts = 0usize;
+
+        // First failure logs once and sets the retry cooldown.
+        let (mic, failed) = slot.update(true, 10.0, || {
+            attempts += 1;
+            None
+        });
+        assert!(mic.is_none());
+        assert!(failed);
+        assert_eq!(attempts, 1);
+
+        // Within the cooldown window, open() is not called again.
+        let (mic, failed) = slot.update(true, 11.9, || {
+            attempts += 1;
+            Some(1u8)
+        });
+        assert!(mic.is_none());
+        assert!(!failed);
+        assert_eq!(attempts, 1);
+
+        // After the cooldown, retry runs; continued failure stays silent.
+        let (mic, failed) = slot.update(true, 12.0, || {
+            attempts += 1;
+            None
+        });
+        assert!(mic.is_none());
+        assert!(!failed);
+        assert_eq!(attempts, 2);
+
+        // Next retry succeeds and clears failure state.
+        let (mic, failed) = slot.update(true, 14.0, || {
+            attempts += 1;
+            Some(7u8)
+        });
+        assert_eq!(mic.map(|v| *v), Some(7u8));
+        assert!(!failed);
+        assert_eq!(attempts, 3);
+
+        // Disabling drops the handle and resets cooldown so re-enabling opens immediately.
+        let (mic, failed) = slot.update(false, 14.1, || {
+            attempts += 1;
+            Some(8u8)
+        });
+        assert!(mic.is_none());
+        assert!(!failed);
+        let (mic, failed) = slot.update(true, 14.2, || {
+            attempts += 1;
+            None
+        });
+        assert!(mic.is_none());
+        assert!(failed);
+        assert_eq!(attempts, 4);
     }
 }

@@ -19,10 +19,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        mpsc, Arc, Mutex, PoisonError,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub fn monotonic() -> u64 {
@@ -43,31 +43,75 @@ fn flag(name: &str) -> Result<bool, Error> {
         .map_err(|_| Error::Contract("environment flag must be integer"))?
         != 0)
 }
+const WRITE_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+fn should_log_write_error(last_logged: Option<Instant>, now: Instant) -> bool {
+    last_logged.is_none_or(|last| now.duration_since(last) >= WRITE_ERROR_LOG_INTERVAL)
+}
+
+/// Bounded single-slot coalescing writer so slow storage never grows memory unboundedly
+/// and pending writes always converge to the latest snapshot.
 struct PendingWrites {
-    sender: Option<mpsc::Sender<Vec<u8>>>,
+    pending: Arc<Mutex<Option<Vec<u8>>>>,
+    sender: Option<mpsc::SyncSender<()>>,
     worker: Option<JoinHandle<()>>,
 }
 impl PendingWrites {
     fn new(params: Params, key: &'static str) -> Result<Self, Error> {
-        let (sender, receiver) = mpsc::channel::<Vec<u8>>();
-        let worker = thread::Builder::new()
-            .name(format!("paramsd-{key}"))
-            .spawn(move || {
-                while let Ok(bytes) = receiver.recv() {
-                    let _ = params.put(key, &bytes);
+        let mut last_error_log: Option<Instant> = None;
+        Self::with_writer(format!("paramsd-{key}"), move |bytes| {
+            if let Err(error) = params.put(key, bytes) {
+                let now = Instant::now();
+                if should_log_write_error(last_error_log, now) {
+                    eprintln!("paramsd: error writing {key}: {error}");
+                    last_error_log = Some(now);
                 }
-            })?;
+            }
+        })
+    }
+    fn with_writer(
+        name: String,
+        mut write: impl FnMut(&[u8]) + Send + 'static,
+    ) -> Result<Self, Error> {
+        let pending: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+        let worker_pending = Arc::clone(&pending);
+        let (sender, receiver) = mpsc::sync_channel::<()>(1);
+        let worker = thread::Builder::new().name(name).spawn(move || loop {
+            let wakeup = receiver.recv();
+            let next = worker_pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(bytes) = next {
+                write(&bytes);
+            }
+            if wakeup.is_err()
+                && worker_pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .is_none()
+            {
+                break;
+            }
+        })?;
         Ok(Self {
+            pending,
             sender: Some(sender),
             worker: Some(worker),
         })
     }
     fn put(&self, bytes: Vec<u8>) -> Result<(), Error> {
-        self.sender
+        let sender = self
+            .sender
             .as_ref()
-            .ok_or(Error::Contract("closed Params writer"))?
-            .send(bytes)
-            .map_err(|_| Error::Contract("Params worker stopped"))
+            .ok_or(Error::Contract("closed Params writer"))?;
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes);
+        match sender.try_send(()) {
+            Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
+            Err(mpsc::TrySendError::Disconnected(())) => {
+                Err(Error::Contract("Params worker stopped"))
+            }
+        }
     }
 }
 impl Drop for PendingWrites {
@@ -200,4 +244,68 @@ pub fn run(mut remaining: Option<u64>, memory_root: Option<PathBuf>) -> Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_writes_coalesces_to_latest_and_throttles_error_logs() -> Result<(), Error> {
+        let now = Instant::now();
+        assert!(should_log_write_error(None, now));
+        assert!(!should_log_write_error(
+            Some(now),
+            now + Duration::from_secs(59)
+        ));
+        assert!(should_log_write_error(Some(now), now + WRITE_ERROR_LOG_INTERVAL));
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let mut first = true;
+        let writer = PendingWrites::with_writer("paramsd-test".to_owned(), move |bytes| {
+            sink.lock().unwrap().push(bytes.to_vec());
+            if first {
+                first = false;
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+            }
+        })?;
+        writer.put(b"first".to_vec())?;
+        started_rx.recv().unwrap();
+        writer.put(b"second".to_vec())?;
+        writer.put(b"third".to_vec())?;
+        writer.put(b"fourth".to_vec())?;
+        release_tx.send(()).unwrap();
+        drop(writer);
+        assert_eq!(
+            *written.lock().unwrap(),
+            vec![b"first".to_vec(), b"fourth".to_vec()]
+        );
+
+        let unique = format!(
+            "paramsd-writer-{}-{}",
+            std::process::id(),
+            monotonic()
+        );
+        let dir = std::env::temp_dir().join(unique);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(Error::Io)?;
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let params = Params::open(&dir, "d")?;
+        std::fs::create_dir(params.directory().join("LiveParametersV2")).map_err(Error::Io)?;
+        let failing = PendingWrites::new(params, "LiveParametersV2")?;
+        failing.put(b"payload".to_vec())?;
+        failing.put(b"payload-2".to_vec())?;
+        drop(failing);
+        Ok(())
+    }
 }

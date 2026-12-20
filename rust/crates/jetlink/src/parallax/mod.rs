@@ -89,6 +89,33 @@ fn canonical_spec_json(spec: &ModelSpec) -> Result<String, Error> {
     serde_json::to_string(&canonical).map_err(Error::from)
 }
 
+pub(super) struct Assets {
+    pub weights: head::Weights,
+    pub stats: context::Stats,
+    pub side: side::Encoder,
+    pub audio: audio::Audio,
+}
+
+pub(super) fn assets() -> Result<&'static Assets, String> {
+    static ASSETS: OnceLock<Result<Assets, String>> = OnceLock::new();
+    ASSETS
+        .get_or_init(|| {
+            let map = npz::load_npz(head::WEIGHTS_BYTES, head::WEIGHTS_SHA256)?;
+            let weights = head::load_weights_from_map(&map)?;
+            let stats = context::load_stats_from_map(&map)?;
+            let side = side::load_from_map(&map)?;
+            let audio = audio::load_from_map(&map)?;
+            Ok(Assets {
+                weights,
+                stats,
+                side,
+                audio,
+            })
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 pub fn pinned_spec() -> &'static ModelSpec {
     static SPEC: OnceLock<ModelSpec> = OnceLock::new();
     SPEC.get_or_init(|| {
@@ -719,5 +746,22 @@ mod tests {
                 assert_eq!(out[3], 0.0);
             }
         }
+    }
+
+    #[test]
+    fn shared_assets_deduplicates_npz_loading_and_empty_sample_allocates_no_history() {
+        let bundle = assets().expect("shared Parallax bundle valid");
+        assert!(std::ptr::eq(head::weights().unwrap(), &bundle.weights));
+        assert!(std::ptr::eq(context::statistics().unwrap(), &bundle.stats));
+        assert!(std::ptr::eq(side::encoder().unwrap(), &bundle.side));
+        assert!(std::ptr::eq(audio::model().unwrap(), &bundle.audio));
+
+        let mut host = HostPolicy::new().unwrap();
+        let row = vec![0.0_f32; FULL_OUTPUTS];
+        assert_eq!(
+            &host.reply(&row, &[0.0_f32; MOTION_FLOATS], &[1.0, 0.0])[PREFIX_FLOATS..],
+            &[0.0; 4]
+        );
+        assert!(host.runner.context.last_frame_id.is_none());
     }
 }

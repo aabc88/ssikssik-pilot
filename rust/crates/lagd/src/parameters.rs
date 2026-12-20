@@ -5,7 +5,7 @@ use openpilot_logging::{
 };
 use openpilot_params::Params;
 use std::{
-    sync::mpsc,
+    sync::{mpsc, Arc, Mutex, PoisonError},
     thread::{self, JoinHandle},
 };
 // Shared cache key matching origin/main openpilot/selfdrive/locationd/lagd.py.
@@ -48,33 +48,61 @@ pub fn retrieve(
         }
     }
 }
+/// Bounded single-slot coalescing writer so slow storage never grows memory unboundedly
+/// and pending writes always converge to the latest snapshot.
 pub struct Writer {
-    sender: Option<mpsc::Sender<Vec<u8>>>,
+    pending: Arc<Mutex<Option<Vec<u8>>>>,
+    sender: Option<mpsc::SyncSender<()>>,
     worker: Option<JoinHandle<()>>,
 }
 impl Writer {
     pub fn new(params: Params) -> Result<Self, Error> {
-        let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+        Self::with_writer(move |bytes| {
+            if let Err(error) = params.put(TARGET_DELAY, bytes) {
+                eprintln!("lagd: error writing {TARGET_DELAY}: {error}");
+            }
+        })
+    }
+    fn with_writer(mut write: impl FnMut(&[u8]) + Send + 'static) -> Result<Self, Error> {
+        let pending: Arc<Mutex<Option<Vec<u8>>>> = Arc::new(Mutex::new(None));
+        let worker_pending = Arc::clone(&pending);
+        let (sender, receiver) = mpsc::sync_channel::<()>(1);
         let worker = thread::Builder::new()
             .name("lagd-params".into())
-            .spawn(move || {
-                for bytes in receiver {
-                    if let Err(error) = params.put(TARGET_DELAY, &bytes) {
-                        eprintln!("lagd: error writing {TARGET_DELAY}: {error}");
-                    }
+            .spawn(move || loop {
+                let wakeup = receiver.recv();
+                let next = worker_pending
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                if let Some(bytes) = next {
+                    write(&bytes);
+                }
+                if wakeup.is_err()
+                    && worker_pending
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .is_none()
+                {
+                    break;
                 }
             })?;
         Ok(Self {
+            pending,
             sender: Some(sender),
             worker: Some(worker),
         })
     }
     pub fn put(&self, bytes: Vec<u8>) -> Result<(), Error> {
-        self.sender
+        let sender = self
+            .sender
             .as_ref()
-            .ok_or(Error::Contract("Params writer closed"))?
-            .send(bytes)
-            .map_err(|_| Error::Contract("Params writer stopped"))
+            .ok_or(Error::Contract("Params writer closed"))?;
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(bytes);
+        match sender.try_send(()) {
+            Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
+            Err(mpsc::TrySendError::Disconnected(())) => Err(Error::Contract("Params writer stopped")),
+        }
     }
 }
 impl Drop for Writer {
@@ -197,6 +225,36 @@ mod tests {
         let io_params = Params::open(io_dir.path(), "d")?;
         fs::create_dir(io_params.directory().join(TARGET_DELAY))?;
         assert_eq!(read(&io_params, TARGET_DELAY)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn writer_coalesces_to_latest_and_flushes_on_drop() -> Result<(), Error> {
+        use std::sync::{mpsc, Arc, Mutex};
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&written);
+        let mut first = true;
+        let writer = Writer::with_writer(move |bytes| {
+            sink.lock().unwrap().push(bytes.to_vec());
+            if first {
+                first = false;
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+            }
+        })?;
+        writer.put(b"first".to_vec())?;
+        started_rx.recv().unwrap();
+        writer.put(b"second".to_vec())?;
+        writer.put(b"third".to_vec())?;
+        writer.put(b"fourth".to_vec())?;
+        release_tx.send(()).unwrap();
+        drop(writer);
+        assert_eq!(
+            *written.lock().unwrap(),
+            vec![b"first".to_vec(), b"fourth".to_vec()]
+        );
         Ok(())
     }
 }

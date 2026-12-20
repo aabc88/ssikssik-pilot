@@ -172,6 +172,39 @@ use openpilot_cereal::log_capnp::event;
 use openpilot_msgq::Subscriber;
 use std::time::Duration;
 
+const MAX_NORMAL_MESSAGES: usize = 32;
+// 256 KiB msgq rings hold at most ~150 rawAudioData frames; cap overflow drain
+// so a runaway producer still cannot starve the camera loop.
+const MAX_OVERFLOW_DRAIN: usize = 2048;
+
+fn drain_discard(receive: &mut impl FnMut() -> Option<Option<Vec<u8>>>) -> Option<bool> {
+    for _ in 0..MAX_OVERFLOW_DRAIN {
+        if receive()?.is_none() {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+fn drain_bounded(
+    receive: &mut impl FnMut() -> Option<Option<Vec<u8>>>,
+    mut handle: impl FnMut(&[u8]) -> Option<()>,
+) -> Option<bool> {
+    for n in 0..=MAX_NORMAL_MESSAGES {
+        let Some(bytes) = receive()? else {
+            return Some(false);
+        };
+        if n == MAX_NORMAL_MESSAGES {
+            // Drain the rest of the stale backlog without capnp parsing so the
+            // next frame starts clean instead of looping on reset().
+            let _ = drain_discard(receive)?;
+            return Some(true);
+        }
+        handle(&bytes)?;
+    }
+    unreachable!()
+}
+
 pub struct Microphone {
     mic: Subscriber,
     alerts: Subscriber,
@@ -194,49 +227,50 @@ impl Microphone {
         })
     }
 
-    // No conflation. Cap a backlog so a stalled producer cannot starve the camera loop.
+    // No conflation. Cap per-frame parsing so a stalled producer cannot starve
+    // the camera loop, and drain any overflow backlog so the next frame recovers
+    // instead of looping on reset().
     fn drain(&mut self, active: bool) -> Option<()> {
+        let mut overflow = false;
         for (is_mic, socket) in [(false, &mut self.alerts), (true, &mut self.mic)] {
-            for n in 0..=32 {
-                let Some(bytes) = socket.receive(Duration::ZERO).ok()? else {
-                    break;
-                };
-                if n == 32 {
-                    return None;
-                }
-                if is_mic && !active {
-                    continue;
-                }
-                let message = capnp::serialize::read_message_from_flat_slice(
-                    &mut bytes.as_slice(),
-                    Default::default(),
-                )
-                .ok()?;
-                let root = message.get_root::<event::Reader>().ok()?;
-                let time = root.get_log_mono_time();
-                match root.which().ok()? {
-                    event::SelfdriveState(state) if !is_mic => {
-                        let sound = state.ok()?.get_alert_sound().ok()?;
-                        self.audio.alert(time, u16::from(sound));
-                    }
-                    event::RawAudioData(raw) if is_mic => {
-                        let raw = raw.ok()?;
-                        let data = raw.get_data().ok()?;
-                        if !root.get_valid()
-                            || raw.get_sample_rate() != 16000
-                            || data.is_empty()
-                            || data.len() % 2 != 0
-                            || data.len() > 2 * NEED
-                        {
-                            return None;
+            let mut read = || socket.receive(Duration::ZERO).ok();
+            let socket_overflow = if overflow || (is_mic && !active) {
+                drain_discard(&mut read)?
+            } else {
+                drain_bounded(&mut read, |bytes| {
+                    let message = capnp::serialize::read_message_from_flat_slice(
+                        &mut &bytes[..],
+                        Default::default(),
+                    )
+                    .ok()?;
+                    let root = message.get_root::<event::Reader>().ok()?;
+                    let time = root.get_log_mono_time();
+                    match root.which().ok()? {
+                        event::SelfdriveState(state) if !is_mic => {
+                            let sound = state.ok()?.get_alert_sound().ok()?;
+                            self.audio.alert(time, u16::from(sound));
                         }
-                        self.audio.push(time, data);
+                        event::RawAudioData(raw) if is_mic => {
+                            let raw = raw.ok()?;
+                            let data = raw.get_data().ok()?;
+                            if !root.get_valid()
+                                || raw.get_sample_rate() != 16000
+                                || data.is_empty()
+                                || data.len() % 2 != 0
+                                || data.len() > 2 * NEED
+                            {
+                                return None;
+                            }
+                            self.audio.push(time, data);
+                        }
+                        _ => return None,
                     }
-                    _ => return None,
-                }
-            }
+                    Some(())
+                })?
+            };
+            overflow |= socket_overflow;
         }
-        Some(())
+        (!overflow).then_some(())
     }
 
     pub fn update(&mut self, sample: Option<&mut [f32]>) {
@@ -290,5 +324,42 @@ mod tests {
         audio.push(1950000000, &[0; 1600]);
         audio.fill(1950000000, &mut sample);
         assert!(sample.iter().all(|&v| v == 0.));
+    }
+
+    #[test]
+    fn overflow_drains_backlog_and_next_frame_recovers() {
+        let mut queue: VecDeque<Vec<u8>> = (0..80).map(|i| vec![i as u8]).collect();
+        let mut parsed = 0usize;
+        let overflow = drain_bounded(
+            &mut || Some(queue.pop_front()),
+            |_| {
+                parsed += 1;
+                Some(())
+            },
+        );
+        assert_eq!(overflow, Some(true));
+        assert_eq!(parsed, MAX_NORMAL_MESSAGES);
+        assert!(queue.is_empty(), "backlog must be drained on overflow");
+
+        // Next frame receives a fresh message cleanly without overflowing.
+        queue.push_back(vec![99]);
+        let mut recovered = Vec::new();
+        let next = drain_bounded(
+            &mut || Some(queue.pop_front()),
+            |bytes| {
+                recovered.push(bytes[0]);
+                Some(())
+            },
+        );
+        assert_eq!(next, Some(false));
+        assert_eq!(recovered, vec![99]);
+
+        // Runaway backlog exceeding MAX_OVERFLOW_DRAIN stays bounded.
+        let mut huge: VecDeque<Vec<u8>> = (0..(MAX_NORMAL_MESSAGES + MAX_OVERFLOW_DRAIN + 25))
+            .map(|_| vec![0])
+            .collect();
+        let capped = drain_bounded(&mut || Some(huge.pop_front()), |_| Some(()));
+        assert_eq!(capped, Some(true));
+        assert_eq!(huge.len(), 24);
     }
 }
