@@ -61,7 +61,27 @@ impl Snapshot {
             .file_name()
             .unwrap_or_else(|| OsStr::new(""));
         let mut failures = Vec::new();
-        copy_tree(params_directory, &path.join(name), &mut failures);
+        // AGNOS uses d_tmp and Params::open_namespace creates .tmp_<random>.
+        // Accept a direct sibling only, never an arbitrary root link or a
+        // chain. copy_tree checks the sibling itself with lstat.
+        let mut source = params_directory.to_owned();
+        if name == "d" {
+            if let Ok(target) = fs::read_link(params_directory) {
+                if let Some(leaf) = target.file_name().and_then(OsStr::to_str) {
+                    let sibling = params_directory.with_file_name(leaf);
+                    let generated = leaf.strip_prefix(".tmp_").is_some_and(|suffix| {
+                        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+                    });
+                    if (leaf == "d_tmp" || generated)
+                        && (target == Path::new(leaf)
+                            || (target.is_absolute() && target == sibling))
+                    {
+                        source = sibling;
+                    }
+                }
+            }
+        }
+        copy_tree(&source, &path.join(name), &mut failures);
         if !failures.is_empty() {
             return Err(Error::Copy {
                 snapshot: path,
@@ -362,6 +382,50 @@ mod tests {
             }
             Err(other) => panic!("unexpected error: {other}"),
         }
+    }
+
+    #[test]
+    fn capture_accepts_only_direct_params_aliases() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let params = root.path().join("params");
+        let alias = params.join("d");
+        let actual = params.join("d_tmp");
+        fs::create_dir_all(&actual).unwrap();
+        fs::write(actual.join("GitBranch"), b"branch").unwrap();
+        symlink(root.path(), actual.join("NestedLink")).unwrap();
+        for target in [actual.as_path(), Path::new("d_tmp")] {
+            symlink(target, &alias).unwrap();
+            let snapshot = Snapshot::capture(&alias, root.path()).unwrap();
+            let copied = snapshot.path().join("d");
+            assert!(copied.symlink_metadata().unwrap().is_dir());
+            assert_eq!(fs::read(copied.join("GitBranch")).unwrap(), b"branch");
+            assert!(!copied.join("NestedLink").is_symlink());
+            fs::remove_file(&alias).unwrap();
+        }
+        let outside = root.path().join("d_tmp");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, &alias).unwrap();
+        assert!(matches!(
+            Snapshot::capture(&alias, root.path()),
+            Err(Error::Copy { .. })
+        ));
+        fs::remove_file(&alias).unwrap();
+        for target in ["..", "../params/d_tmp", "d", "other"] {
+            symlink(target, &alias).unwrap();
+            assert!(matches!(
+                Snapshot::capture(&alias, root.path()),
+                Err(Error::Copy { .. })
+            ));
+            fs::remove_file(&alias).unwrap();
+        }
+        fs::rename(&actual, params.join("other")).unwrap();
+        symlink("other", &actual).unwrap();
+        symlink("d_tmp", &alias).unwrap();
+        assert!(matches!(
+            Snapshot::capture(&alias, root.path()),
+            Err(Error::Copy { .. })
+        ));
     }
 
     #[test]

@@ -3534,6 +3534,7 @@ name = "openpilot-runtime-package"
 version = "0.1.0"
 dependencies = [
  "openpilot-runtime-version",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

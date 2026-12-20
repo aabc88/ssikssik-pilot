@@ -275,11 +275,37 @@ impl Artifact {
             )));
         }
         let mut file = File::open(&path)?;
+        #[cfg(target_os = "linux")]
+        let mut read_ahead = if buffer.len() == BOOT_READ_BYTES && metadata.len() >= 8 * 1024 * 1024
+        {
+            let _ = rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::Sequential);
+            Some((0u64, 0u64))
+        } else {
+            None
+        };
         let mut digest = Sha256::new();
         loop {
             let count = file.read(buffer)?;
             if count == 0 {
                 break;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some((offset, scheduled)) = read_ahead.as_mut() {
+                const WINDOW: u64 = 1024 * 1024;
+                *offset += count as u64;
+                // Request the next window while hashing this one. Hints never
+                // replace reads and a kernel declining them is harmless.
+                if *offset > *scheduled {
+                    *scheduled += WINDOW;
+                    if *scheduled < metadata.len() {
+                        let _ = rustix::fs::fadvise(
+                            &file,
+                            *scheduled,
+                            std::num::NonZeroU64::new(WINDOW),
+                            rustix::fs::Advice::WillNeed,
+                        );
+                    }
+                }
             }
             digest.update(&buffer[..count]);
         }
@@ -338,6 +364,32 @@ mod tests {
         manifest.files.pop();
         manifest.agnos_version = "19.8".into();
         assert!(error(&manifest, "rust/bin/tool").contains("AGNOS"));
+    }
+
+    #[test]
+    fn large_boot_read_checks_window_boundaries_and_tail() {
+        use std::io::{Seek, SeekFrom, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let data = vec![1u8; 8 * 1024 * 1024 + 1];
+        let path = root.join("model");
+        fs::write(&path, &data).unwrap();
+        let artifact = Artifact {
+            path: "model".into(),
+            sha256: format!("{:x}", Sha256::digest(&data)),
+            executable: false,
+        };
+        let mut buffer = vec![0; BOOT_READ_BYTES];
+        artifact.verify_buffered(&root, &mut buffer).unwrap();
+        let mut file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        for pos in [1024 * 1024 - 1, 1024 * 1024, data.len() - 1] {
+            file.seek(SeekFrom::Start(pos as u64)).unwrap();
+            file.write_all(&[2]).unwrap();
+            let err = artifact.verify_buffered(&root, &mut buffer).unwrap_err();
+            assert!(err.to_string().contains("digest mismatch"));
+            file.seek(SeekFrom::Start(pos as u64)).unwrap();
+            file.write_all(&[1]).unwrap();
+        }
     }
 
     #[test]
