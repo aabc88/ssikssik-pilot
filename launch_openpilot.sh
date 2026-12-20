@@ -183,11 +183,16 @@ bootstrap_rust_runtime() {
         break
       fi
     done
-    if [[ -n $spinner_root ]] && mkfifo "$tmp/spinner.fifo" 2>/dev/null; then
+    local -a spinner_cmd=()
+    if [[ -n $spinner_root ]]; then
+      spinner_cmd=(env "LD_LIBRARY_PATH=$spinner_root/rust/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$spinner_root/rust/bin/openpilot-spinner" --source-root "$DIR" --build)
+    elif [[ -f "$DIR/openpilot/system/ui/spinner.py" ]]; then
+      spinner_cmd=(env "PYTHONPATH=$DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -m openpilot.system.ui.spinner)
+    fi
+    if (( ${#spinner_cmd[@]} )) && mkfifo "$tmp/spinner.fifo" 2>/dev/null; then
       status_file="$tmp/spinner.status"
       printf 'Downloading runtime...\n' > "$status_file"
-      LD_LIBRARY_PATH="$spinner_root/rust/bin/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-        "$spinner_root/rust/bin/openpilot-spinner" --source-root "$DIR" --build < "$tmp/spinner.fifo" >/dev/null 2>&1 &
+      "${spinner_cmd[@]}" < "$tmp/spinner.fifo" >/dev/null 2>&1 &
       spinner_pid=$!
       tail -n +1 -F "$status_file" 2>/dev/null > "$tmp/spinner.fifo" &
       feeder_pid=$!
@@ -226,7 +231,7 @@ print(tag, asset, gz_sha, bin_sha)
 PY
   ) || { echo "runtime-release.json missing valid openpilot-runtime-install delta entry" >&2; return 1; }
   curl_rc=0
-  curl --proto '=https' --proto-redir '=https' -fLsS --connect-timeout 15 --max-time 300 \
+  curl --proto '=https' --proto-redir '=https' -fLsS --connect-timeout 15 --speed-limit 1 --speed-time 90 \
       "${dl_root}/${asset_tag}/${asset}" -o "$tmp/installer.gz" || curl_rc=$?
   if (( curl_rc != 0 )); then
     case "$curl_rc" in
@@ -246,7 +251,7 @@ PY
   if [[ -d /data/ssikssik-rust-100/app/rust/bin ]]; then
     reuse_args+=(--reuse-from /data/ssikssik-rust-100/app)
   fi
-  "$tmp/openpilot-runtime-install" --root "$DIR" "${reuse_args[@]}"
+  SSIKSSIK_INSTALL_STATUS="$status_file" "$tmp/openpilot-runtime-install" --root "$DIR" "${reuse_args[@]}"
 }
 
 if [[ "${SSIKSSIK_RUST_ALLOW_PYTHON:-0}" != "1" ]] &&

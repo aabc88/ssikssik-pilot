@@ -139,8 +139,9 @@ jobs:
             done
           }
           COMP_TAG="$(cat "$RELEASE_OUT/companions-tag.txt")"
-          COMP_ARCHIVE="$RELEASE_OUT/openpilot-companions-${COMP_TAG#runtime-companions-}-aarch64.tar.gz"
-          if [[ -f "$COMP_ARCHIVE" && -f "$RELEASE_OUT/companions-meta.json" ]]; then
+          if [[ -f "$RELEASE_OUT/companions-meta.json" ]]; then
+            COMP_ARCHIVE="$RELEASE_OUT/$(jq -er .name "$RELEASE_OUT/companions-meta.json")"
+            test -s "$COMP_ARCHIVE"
             echo "Publishing shared companions release ${COMP_TAG}..."
             if ! gh release view "$COMP_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
               retry_gh gh release create "$COMP_TAG" \
@@ -153,6 +154,8 @@ jobs:
             else
               retry_gh gh release upload "$COMP_TAG" "$COMP_ARCHIVE" --clobber --repo "${{ github.repository }}"
             fi
+            retry_gh gh release upload "$COMP_TAG" "$RELEASE_OUT"/companions-upload/*.tar.gz --clobber --repo "${{ github.repository }}"
+            retry_gh gh release upload "$COMP_TAG" "$RELEASE_OUT/companions-upload/parts.json" --clobber --repo "${{ github.repository }}"
             # Upload metadata JSON last so future CI runs only reuse once archive is live.
             retry_gh gh release upload "$COMP_TAG" "$RELEASE_OUT/companions-meta.json" --clobber --repo "${{ github.repository }}"
           else

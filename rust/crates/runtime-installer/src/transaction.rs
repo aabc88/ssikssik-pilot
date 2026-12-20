@@ -1082,7 +1082,7 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
         );
         true
     } else {
-        match super::run(
+        match super::run_with_cache(
             &Options {
                 root: candidate.clone(),
                 check: false,
@@ -1091,6 +1091,7 @@ pub fn prepare(options: StageOptions, download: &impl super::Download) -> Result
                 reserve_bytes: options.reserve,
             },
             download,
+            Some(&staging),
         ) {
             Ok(()) => false,
             Err(crate::Error::NotFound(_))
@@ -1213,7 +1214,7 @@ pub fn adopt(options: StageOptions, download: &impl super::Download) -> Result<S
     }
     let mut reuse_roots = options.reuse_roots;
     reuse_roots.push(root.clone());
-    super::run(
+    super::run_with_cache(
         &Options {
             root: candidate.clone(),
             check: false,
@@ -1222,6 +1223,7 @@ pub fn adopt(options: StageOptions, download: &impl super::Download) -> Result<S
             reserve_bytes: options.reserve,
         },
         download,
+        Some(&staging),
     )?;
     let token = tempfile::Builder::new()
         .prefix(".update-token-")
@@ -2958,6 +2960,59 @@ mod tests {
             format!("{base}/runtime-release.json"),
             serde_json::to_vec(&descriptor).unwrap(),
         );
+    }
+
+    #[test]
+    fn split_companions_restart_reuses_verified_parts_and_rejects_tampering() {
+        use sha2::{Digest, Sha256};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("openpilot");
+        let sha = init_repo(&root);
+        let tag = "runtime-companions-1111222233334444";
+        let base = "https://github.com/ssikssik/ssikssik-pilot/releases/download";
+        let lib = valid_aarch64_elf(b"libfoo-v3");
+        let mut dl = MapDownload::new();
+        publish_v3_release(
+            &mut dl, &sha, tag, "runtime-metadata-aaaa1111bbbb2222", &[],
+            |_| "v1".into(), |_| "runtime-bins-v1".into(), b"BO_ 100 MSG: 8 V3\n", &lib,
+        );
+        let model = "rust/bin/usbgpu-assets/model.bin";
+        let mut parts = vec![];
+        for (i, (file, bytes, links)) in [
+            (model, b"gpu-shared-model-bytes".to_vec(), vec![]),
+            ("rust/bin/lib/libfoo.so.1.0", lib,
+             vec![("rust/bin/lib/libfoo.so.1".into(), "libfoo.so.1.0".into())]),
+        ].into_iter().enumerate() {
+            let (data, size) = build_tar_gz(&[(file.into(), bytes, 0o644)], &links);
+            let name = format!("part-{i}.tar.gz");
+            parts.push(serde_json::json!({
+                "path": (i == 0).then_some(file),
+                "bundle": {"release_tag": tag, "name": name, "bytes": data.len(),
+                           "sha256": format!("{:x}", Sha256::digest(&data)), "unpacked_bytes": size}
+            }));
+            dl.put(format!("{base}/{tag}/{name}"), data);
+        }
+        let index = serde_json::to_vec(&parts).unwrap();
+        let key = format!("{base}/runtime-{sha}/runtime-release.json");
+        let mut descriptor: serde_json::Value = serde_json::from_slice(&dl.assets[&key]).unwrap();
+        descriptor["bundles"]["companions"]["name"] =
+            format!("openpilot-split-{:x}.tar.gz", Sha256::digest(&index)).into();
+        dl.put(key, serde_json::to_vec(&descriptor).unwrap());
+        let options = Options {root: root.clone(), check: false, offline: None,
+                               reuse_roots: vec![], reserve_bytes: 0};
+        let index_url = format!("{base}/{tag}/parts.json");
+        dl.put(&index_url, b"[]".to_vec());
+        assert!(crate::run(&options, &dl).unwrap_err().to_string().contains("index SHA-256"));
+        dl.put(index_url, index);
+        let last = format!("{base}/{tag}/part-1.tar.gz");
+        let good = dl.assets.insert(last.clone(), b"bad".to_vec()).unwrap();
+        assert!(crate::run(&options, &dl).unwrap_err().to_string().contains("companion bytes"));
+        assert!(!root.join("rust/.runtime-active").exists());
+        dl.take_requested();
+        dl.put(last, good);
+        crate::run(&options, &dl).unwrap();
+        assert!(!dl.take_requested().iter().any(|url| url.ends_with("part-0.tar.gz")));
+        assert!(!root.join("rust/.runtime-packages/.companion-cache").exists());
     }
 
     #[test]

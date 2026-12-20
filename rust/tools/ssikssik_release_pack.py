@@ -225,6 +225,31 @@ def write_deterministic_tar_gz(stage: Path, rel_paths: list[str], out_path: Path
   return sha256_file(out_path), out_path.stat().st_size, unpacked_bytes
 
 
+def split_companions(stage: Path, paths: list[str], output: Path, tag: str) -> str:
+  """Keep small files and links together, after their separately packed large targets."""
+  parts = output / "companions-upload"
+  parts.mkdir(exist_ok=True)
+  large = [p for p in sorted(paths) if not (stage / p).is_symlink() and (stage / p).stat().st_size >= 1024 * 1024]
+  small = sorted(set(paths) - set(large))
+  if small and large and not any(not (stage / p).is_symlink() and (stage / p).stat().st_size for p in small):
+    small.append(large.pop())  # A links-only tar would have zero unpacked bytes.
+  groups = [[p] for p in large]
+  if small:
+    groups.append(small)
+  if len(groups) > 990:
+    raise ValueError("too many companion release assets")
+  index = []
+  for i, group in enumerate(groups):
+    name = f"part-{i:04d}.tar.gz"
+    digest, size, unpacked = write_deterministic_tar_gz(stage, group, parts / name)
+    index.append({"path": group[0] if i < len(large) else None,
+                  "bundle": {"release_tag": tag, "name": name, "sha256": digest,
+                             "bytes": size, "unpacked_bytes": unpacked}})
+  path = parts / "parts.json"
+  path.write_text(json.dumps(index, sort_keys=True), encoding="utf-8")
+  return sha256_file(path)
+
+
 def write_deterministic_gz(src: Path, out_path: Path) -> tuple[str, int]:
   with src.open("rb") as f_in, out_path.open("wb") as raw:
     with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=6, mtime=0) as gz:
@@ -429,7 +454,7 @@ def pack_release_from_stage(
     raise ValueError(f"missing compiled Rust binaries in stage: {missing_delta}")
 
   companions_fp = hashlib.sha256(
-    json.dumps(companions_fingerprint_rows, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    json.dumps(["split-v1", companions_fingerprint_rows], separators=(",", ":"), sort_keys=True).encode("utf-8")
   ).hexdigest()
   companions_tag = f"runtime-companions-{companions_fp[:16]}"
   companions_name = f"openpilot-companions-{companions_fp[:16]}-aarch64.tar.gz"
@@ -440,6 +465,11 @@ def pack_release_from_stage(
   elif reuse_companions_url_base:
     candidate_comp = fetch_remote_companions_meta(reuse_companions_url_base, companions_tag)
 
+  # Bind the parts index to the existing descriptor without changing schema 2/3.
+  if isinstance(candidate_comp, dict) and re.fullmatch(r"openpilot-split-[0-9a-f]{64}\.tar\.gz", str(candidate_comp.get("name"))):
+    companions_name = candidate_comp["name"]
+  else:
+    candidate_comp = None
   reused_companions = _reuse_bundle_meta(
     candidate_comp,
     "companions_manifest_sha256",
@@ -450,6 +480,8 @@ def pack_release_from_stage(
   if reused_companions is not None:
     companions_bundle = reused_companions
   else:
+    index_sha = split_companions(stage, companions_paths, output_dir, companions_tag)
+    companions_name = f"openpilot-split-{index_sha}.tar.gz"
     comp_sha, comp_bytes, comp_unpacked = write_deterministic_tar_gz(
       stage, companions_paths, output_dir / companions_name
     )

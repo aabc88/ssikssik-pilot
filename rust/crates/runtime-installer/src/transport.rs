@@ -1,11 +1,11 @@
 use crate::{invalid, Result};
 use std::{
     fs::File,
-    io::Read,
+    io::{Read, Write},
     path::Path,
     process::{Command, ExitStatus, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub trait Download: Sync {
@@ -26,15 +26,37 @@ impl Download for CurlDownload {
     }
 }
 fn curl_download(url: &str, destination: &Path, max_bytes: u64, https_only: bool) -> Result<()> {
+    let resumable = destination.extension().is_some_and(|ext| ext == "part");
     loop {
-        let (status, http_status) = curl_attempt(url, destination, max_bytes, https_only)?;
+        let offset = if resumable {
+            match std::fs::symlink_metadata(destination) {
+                Ok(m) if m.is_file() && m.len() < max_bytes => m.len(),
+                Ok(_) => return Err(invalid("invalid partial download")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(e) => return Err(e.into()),
+            }
+        } else {
+            0
+        };
+        let (status, http_status) = curl_attempt(url, destination, max_bytes, https_only, offset)?;
+        if offset > 0
+            && (status.code() == Some(33)
+                || http_status == Some(416)
+                || (status.success() && http_status != Some(206)))
+        {
+            std::fs::remove_file(destination)?;
+            continue;
+        }
         if status.success() {
             return Ok(());
         }
         match (status.code(), http_status) {
             (Some(code @ (5 | 6 | 7 | 18 | 28 | 35 | 52 | 55 | 56 | 60)), _)
             | (Some(code @ 22), Some(408 | 429 | 500 | 502 | 503 | 504)) => {
-                std::fs::remove_file(destination)?;
+                if !resumable || destination.metadata()?.len() >= max_bytes {
+                    std::fs::remove_file(destination)?;
+                }
+                report("Network retry in 5s");
                 println!(
                     "Runtime download waiting for network/time; curl_exit={code} http_status={http_status:?} retry_seconds=5"
                 );
@@ -50,14 +72,24 @@ fn curl_attempt(
     destination: &Path,
     max_bytes: u64,
     https_only: bool,
+    offset: u64,
 ) -> Result<(ExitStatus, Option<u16>)> {
     let protocol = if https_only { "=https" } else { "=http,https" };
-    let bound = max_bytes
+    let bound = (max_bytes - offset)
         .checked_add(1)
         .ok_or_else(|| invalid("download size overflow"))?;
-    let mut file = File::create(destination)?;
+    let mut file = if offset == 0 {
+        File::create(destination)?
+    } else {
+        File::options().append(true).open(destination)?
+    };
     let headers = tempfile::NamedTempFile::new()?;
-    let mut child = Command::new("curl")
+    let mut command = Command::new("curl");
+    command.arg("--disable");
+    if offset > 0 {
+        command.arg("--continue-at").arg(offset.to_string());
+    }
+    let mut child = command
         .args([
             "--fail",
             "--silent",
@@ -69,8 +101,10 @@ fn curl_attempt(
             protocol,
             "--connect-timeout",
             "20",
-            "--max-time",
-            "1800",
+            "--speed-limit",
+            "1",
+            "--speed-time",
+            "90",
             "--max-filesize",
             &max_bytes.to_string(),
             url,
@@ -85,10 +119,10 @@ fn curl_attempt(
         .take()
         .ok_or_else(|| invalid("curl stdout unavailable"))?;
     let mut output = output.take(bound);
-    let copied = std::io::copy(&mut output, &mut file);
+    let copied = copy_progress(&mut output, &mut file, offset, max_bytes);
     drop(output);
     match copied {
-        Ok(n) if n <= max_bytes => {
+        Ok(n) if n < bound => {
             let status = child.wait()?;
             if status.success() {
                 file.sync_all()?;
@@ -119,6 +153,56 @@ fn curl_attempt(
                 Ok(_) => Err(invalid("download exceeds declared byte bound")),
                 Err(e) => Err(e.into()),
             }
+        }
+    }
+}
+
+pub(super) fn report(line: &str) {
+    eprintln!("{line}");
+    if let Some(path) = std::env::var_os("SSIKSSIK_INSTALL_STATUS") {
+        if let Ok(mut file) = File::options().append(true).open(path) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
+fn progress(done: u64, total: u64, rate: f64) -> String {
+    let remaining = (total.saturating_sub(done) as f64 / rate).ceil() as u64;
+    format!(
+        "{}%  {:.0} KiB/s  ETA {}:{:02}",
+        done * 100 / total,
+        rate / 1024.0,
+        remaining / 60,
+        remaining % 60
+    )
+}
+
+fn copy_progress(
+    input: &mut impl Read,
+    file: &mut File,
+    offset: u64,
+    total: u64,
+) -> std::io::Result<u64> {
+    let start = Instant::now();
+    let mut last = start;
+    let mut copied = 0;
+    let mut buf = [0; 65536];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            return Ok(copied);
+        }
+        file.write_all(&buf[..n])?;
+        copied += n as u64;
+        if (total != crate::MAX_JSON_BYTES && last.elapsed() >= Duration::from_secs(1))
+            || (total > crate::MAX_JSON_BYTES && copied + offset == total)
+        {
+            report(&progress(
+                copied + offset,
+                total,
+                copied as f64 / start.elapsed().as_secs_f64().max(0.001),
+            ));
+            last = Instant::now();
         }
     }
 }
@@ -179,6 +263,59 @@ mod tests {
             self.worker.take().unwrap().join().unwrap();
         }
     }
+    #[test]
+    fn restart_resumes_on_disk_prefix() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/asset", listener.local_addr().unwrap());
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let n = stream.read(&mut request).unwrap();
+            assert!(String::from_utf8_lossy(&request[..n])
+                .to_lowercase()
+                .contains("range: bytes=3-"));
+            stream.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-7/8\r\nContent-Length: 5\r\nConnection: close\r\n\r\nplete").unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("asset.part");
+        std::fs::write(&path, b"com").unwrap();
+        curl_download(&url, &path, 8, false).unwrap();
+        worker.join().unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"complete");
+    }
+
+    #[test]
+    fn interrupted_asset_continues_after_redirect() {
+        let server = Server::new(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ncom".to_vec(),
+            b"HTTP/1.1 302 Found\r\nLocation: /cdn\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 3-7/8\r\nContent-Length: 5\r\nConnection: close\r\n\r\nplete".to_vec(),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("asset.part");
+        curl_download(&server.url(), &path, 8, false).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"complete");
+        assert_eq!(server.requests.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn unsupported_range_restarts_without_appending() {
+        let server = Server::new(vec![
+            b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\ncomplete".to_vec(),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("asset.part");
+        std::fs::write(&path, b"bad").unwrap();
+        curl_download(&server.url(), &path, 8, false).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"complete");
+        assert_eq!(server.requests.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn eta_uses_remaining_bytes() {
+        assert_eq!(progress(61440, 122880, 1024.0), "50%  1 KiB/s  ETA 1:00");
+    }
+
     #[test]
     fn interrupted_response_retries_from_zero() {
         // Given an owned HTTP server truncating the first response then serving the complete asset.

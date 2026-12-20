@@ -1,5 +1,6 @@
 mod activation;
 mod archive;
+mod companions;
 mod identity;
 pub mod prebuilt;
 pub mod transaction;
@@ -96,6 +97,12 @@ pub(crate) fn invalid(message: impl Into<String>) -> Error {
 }
 
 pub fn run(options: &Options, download: &impl Download) -> Result<()> {
+    run_with_cache(options, download, None)
+}
+
+// Staged updates replace the temporary checkout on retry. The caller holds
+// the staging lock, so the download cache can live beside that checkout.
+fn run_with_cache(options: &Options, download: &impl Download, persistent: Option<&Path>) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let root = options.root.canonicalize()?;
     let sha = checkout_sha(&root)?;
@@ -119,6 +126,7 @@ pub fn run(options: &Options, download: &impl Download) -> Result<()> {
     }
     ensure_space(&root, options.reserve_bytes, MAX_JSON_BYTES)?;
     let packages = archive::real_directory(&root, Path::new("rust/.runtime-packages"))?;
+    let cache_parent = persistent.unwrap_or(&packages);
     activation::clean_pending(&packages)?;
     activation::clean_orphans(&root)?;
     let staging = tempfile::Builder::new()
@@ -138,14 +146,7 @@ pub fn run(options: &Options, download: &impl Download) -> Result<()> {
     let descriptor: Descriptor = identity::read_json(&descriptor_path)?;
     descriptor.validate(&sha)?;
     match &descriptor {
-        Descriptor::V1(v1) => install_v1(
-            &root,
-            staging.path(),
-            &base,
-            v1,
-            options,
-            download,
-        )?,
+        Descriptor::V1(v1) => install_v1(&root, staging.path(), &base, v1, options, download)?,
         Descriptor::V2(v2) => {
             if options.offline.is_some() {
                 return Err(invalid(
@@ -156,7 +157,7 @@ pub fn run(options: &Options, download: &impl Download) -> Result<()> {
             reuse_roots.push(root.clone());
             install_v2(
                 &root,
-                &packages,
+                cache_parent,
                 staging.path(),
                 &base,
                 &sha,
@@ -176,7 +177,7 @@ pub fn run(options: &Options, download: &impl Download) -> Result<()> {
             reuse_roots.push(root.clone());
             install_v3(
                 &root,
-                &packages,
+                cache_parent,
                 staging.path(),
                 &base,
                 &sha,
@@ -189,6 +190,7 @@ pub fn run(options: &Options, download: &impl Download) -> Result<()> {
     }
     let manifest = identity::verify_generation(staging.path(), &descriptor)?;
     activation::activate(&root, staging, &descriptor, manifest)?;
+    let _ = fs::remove_dir_all(cache_parent.join(".companion-cache"));
     Ok(())
 }
 
@@ -231,7 +233,7 @@ fn install_v1(
 #[allow(clippy::too_many_arguments)]
 fn install_v2(
     root: &Path,
-    packages: &Path,
+    cache_parent: &Path,
     staging: &Path,
     base: &str,
     sha: &str,
@@ -260,7 +262,7 @@ fn install_v2(
         .collect();
     install_incremental(
         root,
-        packages,
+        cache_parent,
         staging,
         base,
         sha,
@@ -280,7 +282,7 @@ fn install_v2(
 #[allow(clippy::too_many_arguments)]
 fn install_v3(
     root: &Path,
-    packages: &Path,
+    cache_parent: &Path,
     staging: &Path,
     base: &str,
     sha: &str,
@@ -291,7 +293,7 @@ fn install_v3(
 ) -> Result<()> {
     install_incremental(
         root,
-        packages,
+        cache_parent,
         staging,
         base,
         sha,
@@ -311,7 +313,7 @@ fn install_v3(
 #[allow(clippy::too_many_arguments)]
 fn install_incremental(
     root: &Path,
-    packages: &Path,
+    cache_parent: &Path,
     staging: &Path,
     base: &str,
     sha: &str,
@@ -364,7 +366,9 @@ fn install_incremental(
         }
     }
 
-    let need_companions = !missing_companions.is_empty();
+    let parts = companions::plan(companions_bundle, staging, &missing_companions, download)?;
+    let cache = archive::real_directory(cache_parent, Path::new(".companion-cache"))?;
+    let remaining = companions::prepare(&cache, &parts)?;
     let delta_gz_total: u64 = missing_delta
         .iter()
         .try_fold(0_u64, |acc, (_, delta)| acc.checked_add(delta.gz_bytes))
@@ -402,7 +406,11 @@ fn install_incremental(
             if !missing_metadata.is_empty() && metadata_bundle.is_none() {
                 return Err(invalid("missing metadata bundle descriptor"));
             }
-            (!missing_delta.is_empty(), false, !missing_metadata.is_empty())
+            (
+                !missing_delta.is_empty(),
+                false,
+                !missing_metadata.is_empty(),
+            )
         }
     };
 
@@ -419,38 +427,32 @@ fn install_incremental(
     };
 
     let max_temp_archive = [
-        need_companions.then_some(companions_bundle.bytes),
-        need_binaries_bundle
-            .then(|| binaries_bundle.map_or(0, |b| b.bytes)),
-        need_metadata_bundle
-            .then(|| metadata_bundle.map_or(0, |b| b.bytes)),
+        need_binaries_bundle.then(|| binaries_bundle.map_or(0, |b| b.bytes)),
+        need_metadata_bundle.then(|| metadata_bundle.map_or(0, |b| b.bytes)),
         use_delta.then_some(delta_temp_peak),
     ]
     .into_iter()
     .flatten()
     .max()
     .unwrap_or(0);
-    let unpack_growth = (if need_companions {
-        companions_bundle.unpacked_bytes
-    } else {
-        0
-    })
-    .checked_add(if need_binaries_bundle {
-        binaries_bundle.map_or(0, |b| b.unpacked_bytes)
-    } else {
-        0
-    })
-    .and_then(|n| {
-        n.checked_add(if need_metadata_bundle {
-            metadata_bundle.map_or(0, |b| b.unpacked_bytes)
+    let unpack_growth = parts
+        .iter()
+        .try_fold(remaining, |n, part| n.checked_add(part.unpacked_bytes))
+        .ok_or_else(|| invalid("companion space overflow"))?
+        .checked_add(if need_binaries_bundle {
+            binaries_bundle.map_or(0, |b| b.unpacked_bytes)
         } else {
             0
         })
-    })
-    .and_then(|n| {
-        n.checked_add(if use_delta { delta_unpacked_total } else { 0 })
-    })
-    .ok_or_else(|| invalid("incremental unpack size overflow"))?;
+        .and_then(|n| {
+            n.checked_add(if need_metadata_bundle {
+                metadata_bundle.map_or(0, |b| b.unpacked_bytes)
+            } else {
+                0
+            })
+        })
+        .and_then(|n| n.checked_add(if use_delta { delta_unpacked_total } else { 0 }))
+        .ok_or_else(|| invalid("incremental unpack size overflow"))?;
     let source_growth = unpacked_bytes.min(128 * 1024 * 1024);
     let growth = max_temp_archive
         .checked_add(unpack_growth)
@@ -460,7 +462,7 @@ fn install_incremental(
 
     let dl_dir = tempfile::Builder::new()
         .prefix(".pending-")
-        .tempdir_in(packages)?;
+        .tempdir_in(staging)?;
     let mut downloaded_bytes = manifest_bytes;
     let mut downloaded_assets = 1_usize;
 
@@ -468,7 +470,7 @@ fn install_incremental(
                            downloaded_bytes: &mut u64,
                            downloaded_assets: &mut usize|
      -> Result<()> {
-        let dl_file = dl_dir.path().join(&bundle.name);
+        let dl_file = dl_dir.path().join(format!("{}.part", bundle.name));
         download.download(&bundle.url(), &dl_file, bundle.bytes)?;
         if fs::metadata(&dl_file)?.len() != bundle.bytes
             || identity::digest(&dl_file)? != bundle.sha256
@@ -485,13 +487,15 @@ fn install_incremental(
         Ok(())
     };
 
-    if need_companions {
-        download_bundle(
-            companions_bundle,
-            &mut downloaded_bytes,
-            &mut downloaded_assets,
-        )?;
+    for (i, part) in parts.iter().enumerate() {
+        transport::report(&format!("Assets {}/{}", i + 1, parts.len()));
+        let before = companions::cached_bytes(&cache, part);
+        let file = companions::fetch(&cache, part, download)?;
+        archive::extract_bundle(&file, staging, part.unpacked_bytes, true)?;
+        downloaded_bytes = downloaded_bytes.saturating_add(part.bytes.saturating_sub(before));
+        downloaded_assets += usize::from(before < part.bytes);
     }
+    transport::report("Installing runtime...");
     if need_binaries_bundle {
         let bundle =
             binaries_bundle.ok_or_else(|| invalid("missing binaries bundle descriptor"))?;
@@ -509,8 +513,8 @@ fn install_incremental(
             )?;
         }
         if need_metadata_bundle {
-            let bundle = metadata_bundle
-                .ok_or_else(|| invalid("missing metadata bundle descriptor"))?;
+            let bundle =
+                metadata_bundle.ok_or_else(|| invalid("missing metadata bundle descriptor"))?;
             download_bundle(bundle, &mut downloaded_bytes, &mut downloaded_assets)?;
         }
     }
@@ -533,7 +537,7 @@ fn download_one_delta(
     staging: &Path,
     download: &impl Download,
 ) -> Result<()> {
-    let dl_file = dl_dir.join(format!("delta-{idx}.gz"));
+    let dl_file = dl_dir.join(format!("delta-{idx}.gz.part"));
     let url = delta.url(base);
     download.download(&url, &dl_file, delta.gz_bytes)?;
     if fs::metadata(&dl_file)?.len() != delta.gz_bytes

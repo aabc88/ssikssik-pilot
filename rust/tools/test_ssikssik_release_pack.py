@@ -14,6 +14,31 @@ from rust.tools import ssikssik_release_pack as pack
 
 
 class ReleasePackTests(unittest.TestCase):
+  def test_large_companion_split_index_and_legacy_archive(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      stage = self._build_stage(root)
+      rel = "rust/bin/usbgpu-assets/model.bin"
+      (stage / rel).write_bytes(b"x" * 1048576)
+      out = root / "out"
+      release = pack.pack_release_from_stage(stage, "a" * 40, {"openpilot-launch", "jetlinkd-rs"}, out, schema=3)
+      full = release["bundles"]["companions"]
+      parts = out / "companions-upload"
+      index = parts / "parts.json"
+      self.assertEqual(full["name"], f"openpilot-split-{pack.sha256_file(index)}.tar.gz")
+      with tarfile.open(out / full["name"]) as archive:
+        expected = archive.getnames()
+      actual = []
+      rows = json.loads(index.read_bytes())
+      self.assertEqual([r["path"] for r in rows], [rel, None])
+      for row in rows:
+        bundle = row["bundle"]
+        file = parts / bundle["name"]
+        self.assertEqual(pack.sha256_file(file), bundle["sha256"])
+        with tarfile.open(file) as archive:
+          actual.extend(archive.getnames())
+      self.assertCountEqual(actual, expected)
+
   def _build_stage(
     self,
     root: Path,
