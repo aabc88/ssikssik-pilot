@@ -264,3 +264,7 @@ This fallback covers 45–135-degree left/right turns on ordinary roads. It does
 Hyundai/Kia CAN-FD can receive compatible 24-byte TBT without a model whitelist, checking length, bus, CRC, reserved fields and freshness. Existing 32-byte camera decoding is preserved. Synthetic CAN checks passed for Ioniq 5, EV6 and EV9; reception of this message on those actual vehicles is not confirmed. EV4 current/total lane decoding and empirical distance corrections remain vehicle-specific.
 
 Carrot and stock navigation share the existing general ATC values. Previous vNAVI overrides remain stored but are ignored. Restart after updating and first verify instruction direction, distance and lane indications. Automated checks do not replace vehicle validation.
+
+In Settings > Driving > ATC · vNAVI > Stock navigation, enable **Require active longitudinal control for stock navigation maneuvers** (`VehicleNaviAtcRequireLongActive`) to allow stock navigation to request indicators, lane changes and turns only while Carrot controls acceleration and braking. Steering assistance alone or an unconfirmed longitudinal control state blocks those requests. This switch is off by default, so existing ATC conditions apply.
+
+Guidance and speed planning continue as before. The indicator lever and **Lane approach signal when steering manually** follow their own settings.

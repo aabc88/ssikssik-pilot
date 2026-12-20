@@ -300,6 +300,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VehicleNaviRouteDrive", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcSeparateSettings", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcMode", {PERSISTENT, INT, "0"}},
+    {"VehicleNaviAtcRequireLongActive", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcTurnSpeed", {PERSISTENT, INT, "20"}},
     {"VehicleNaviAtcHighwaySpeed", {PERSISTENT, INT, "0"}},
     {"VehicleNaviAtcTurnEnd", {PERSISTENT, INT, "6"}},

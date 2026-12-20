@@ -803,7 +803,7 @@ class TestKickTbtTurnStandstillHold:
   def _step(self, *, atc_type="turn left", x_turn_info=1, x_dist=25.0, v_kph=0.0, standstill=True,
             lateral_active=True, lat_enabled=True, left_blinker=False, right_blinker=False,
             blinker_lever=0, cruise_cancel=False, gear="drive",
-            steer_deg=0.0, steer_pressed=False, steer_torque=0.0):
+            steer_deg=0.0, steer_pressed=False, steer_torque=0.0, long_active=False, indicator_valid=False):
     self.carrot_man.atcType = atc_type
     self.carrot_man.xTurnInfo = x_turn_info
     self.carrot_man.xDistToTurn = x_dist
@@ -827,7 +827,23 @@ class TestKickTbtTurnStandstillHold:
       laneLineProbs=[0.9, 0.9, 0.9, 0.9],
       roadEdges=[SimpleNamespace(y=[-5.4] * 33), SimpleNamespace(y=[5.4] * 33)],
     )
-    self.helper.update(cs, md, lateral_active, 0.0, self.carrot_man, SimpleNamespace())
+    self.helper.update(cs, md, lateral_active, 0.0, self.carrot_man, SimpleNamespace(),
+                       indicator_valid=indicator_valid, long_active=long_active)
+
+  @pytest.mark.parametrize('cue', ['turn left', 'atc left'])
+  @pytest.mark.parametrize('long_active,fresh', [(False, True), (True, False)])
+  def test_stock_control_loss_releases_a_held_kick_without_replaying_its_lamp(self, cue, long_active, fresh):
+    self.helper.kick_model = True
+    self.carrot_man.vehicleNaviAtcRequiresLong = True
+    self._step(atc_type=cue, long_active=True, indicator_valid=True)
+    assert self.helper.auto_turn_signal == LCD.left and self.helper.tbt_turn_blinker_side == 1
+    for _ in range(10):
+      self._step(atc_type=cue, long_active=long_active, indicator_valid=fresh, left_blinker=True)
+      assert not self.helper.tbt_turn_blinker_side and self.helper.auto_turn_signal == LCD.none
+      assert self.helper.desire == log.Desire.none and self.helper.lane_change_state == LCS.off
+    self.carrot_man.vehicleNaviAtcRequiresLong = False
+    self._step(atc_type=cue, long_active=False, indicator_valid=True)
+    assert self.helper.auto_turn_signal == LCD.left
 
   def test_holds_blinker_through_red_light_standstill_and_brake_hold(self):
     self.helper.kick_model = True

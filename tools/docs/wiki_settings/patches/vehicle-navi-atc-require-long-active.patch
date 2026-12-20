@@ -1,0 +1,54 @@
+--- a/KO-롱컨-사용-중에만-순정-내비-자동-차선변경·턴.md
++++ b/KO-롱컨-사용-중에만-순정-내비-자동-차선변경·턴.md
+@@ -28,3 +28,15 @@
+ <!-- CARROT:MANUAL:BEGIN VehicleNaviAtcRequireLongActive -->
+ <!-- CARROT:REVIEW reviewed-for="" -->
++
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### 동작
++
++켜면 당근이 가속과 제동을 직접 제어할 때만 순정 내비의 자동 점등·차선변경·회전 요청을 허용합니다. 롱컨 상태를 확인할 수 없어도 요청을 막습니다. 끄면 기존 ATC 조건을 따릅니다.
++<!-- CARROT:SECTION:END BEHAVIOR -->
++
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### 사용
++
++조향 보조만 쓸 때 순정 내비의 자동 동작을 원하지 않으면 정차 중 이 항목을 켜세요. 길안내, 속도 계획, 방향지시등 레버와 직접 조향 시 차선 접근 깜빡이는 그대로 유지됩니다.
++<!-- CARROT:SECTION:END USAGE -->
+ <!-- CARROT:MANUAL:END VehicleNaviAtcRequireLongActive -->
+--- a/EN-Require-active-longitudinal-control-for-stock-navigation-maneuvers.md
++++ b/EN-Require-active-longitudinal-control-for-stock-navigation-maneuvers.md
+@@ -28,3 +28,15 @@
+ <!-- CARROT:MANUAL:BEGIN VehicleNaviAtcRequireLongActive -->
+ <!-- CARROT:REVIEW reviewed-for="" -->
++
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### Behavior
++
++When enabled, stock navigation can request indicators, lane changes and turns only while Carrot controls acceleration and braking. An unconfirmed control state also blocks requests. Disabling this option restores the usual ATC conditions.
++<!-- CARROT:SECTION:END BEHAVIOR -->
++
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### Usage
++
++Enable this option while parked to prevent stock navigation maneuvers when using steering assistance alone. Guidance, speed planning, the indicator lever and steering-triggered signals keep their existing behavior.
++<!-- CARROT:SECTION:END USAGE -->
+ <!-- CARROT:MANUAL:END VehicleNaviAtcRequireLongActive -->
+--- a/ZH-仅在纵向控制开启时按原车导航变道和转弯.md
++++ b/ZH-仅在纵向控制开启时按原车导航变道和转弯.md
+@@ -28,3 +28,15 @@
+ <!-- CARROT:MANUAL:BEGIN VehicleNaviAtcRequireLongActive -->
+ <!-- CARROT:REVIEW reviewed-for="" -->
++
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### 行为
++
++开启后，仅在 Carrot 控制加速和制动时，原车导航才能请求打灯、变道和转弯。无法确认纵向控制状态时也会阻止这些请求。关闭后沿用现有 ATC 条件。
++<!-- CARROT:SECTION:END BEHAVIOR -->
++
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### 使用
++
++如果只使用转向辅助时不希望原车导航自动打灯、变道或转弯，请在停车时开启此项。导航提示、速度规划、手动拨杆和手动转向接近车道线时自动打灯均保持原有行为。
++<!-- CARROT:SECTION:END USAGE -->
+ <!-- CARROT:MANUAL:END VehicleNaviAtcRequireLongActive -->

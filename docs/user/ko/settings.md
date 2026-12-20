@@ -138,7 +138,7 @@ Carrot Web에는 287개 설정이 있습니다. 모든 항목은 기존 네 분�
 | 메뉴 | 설정 |
 |---|---|
 | 자동회전·차선변경 | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `AutoTurnControlHighwaySpeed`, `AtcPreLaneChange`, `AtcPreLaneChangeDistance`, `AtcCityPreLaneChangeDistance`; 우회전 전 차로변경 거리는 `AutoTurnControl` 상세의 `AutoTurnControlRightLaneChange` |
-| 순정 내비 연동 | `VehicleNaviRouteDrive`, `VehicleNaviForkShadow`, `UseHiPass` |
+| 순정 내비 연동 | `VehicleNaviRouteDrive`, `VehicleNaviAtcRequireLongActive`, `VehicleNaviForkShadow`, `UseHiPass` |
 
 당근 내비와 순정 내비는 기존 공통 ATC 값을 함께 사용합니다. 이전 vNAVI 전용 값은 저장된 상태로 남지만 적용되지 않습니다. 일반 차로변경의 토크·지연·차선·BSD 조건은 **주행 제어 → 차량 조향 → 차로 변경**에 있습니다. [ATC 동작과 제한](lane-change.md)을 확인하세요.
 

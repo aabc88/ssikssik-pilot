@@ -177,11 +177,17 @@ def main(fd, ble=False, kick=False):
     auto_valid = not auto_paused and auto_fresh and ok and automatic_control_allowed(
       cs, sm['carControl'], sm['selfdriveState'], params.get_bool('AlwaysLateral'), automatic.direction is not None)
     auto_valid = auto_valid and not navigation_cancelled(sm, now)
+    # Stock TBT distances and turn cues outlive atcType. Recheck live longitudinal
+    # control here to release held/queued navigation signals before the next cue.
+    # vehicle_ready already checks carControl validity, liveness and age (<350 ms).
+    requires_long = 'carrotMan' in sm.services and getattr(sm['carrotMan'], 'vehicleNaviAtcRequiresLong', False)
+    nav_allowed = not requires_long or (ok and sm['carControl'].longActive)
+    nav_valid = auto_valid and nav_allowed
     auto = None
     if auto_fresh:
       meta, ss = sm['modelV2'].meta, sm['selfdriveState']
       position, target = turn_observations(sm, now)
-      auto = automatic.update(now, mode, auto_valid,
+      auto = automatic.update(now, mode, nav_valid,
                               ss.atcTurnStartMonoTime / 1e9, str(ss.atcTurnDirection), sm['carrotMan'].atcType,
                               str(meta.desire), str(meta.autoTurnSignal) if meta.autoTurnSignalLaneChange and sm['carControl'].latActive else None,
                               speed=cs.vEgo, angle=cs.steeringAngleDeg, heading=turn_heading(sm, now),
@@ -196,13 +202,13 @@ def main(fd, ble=False, kick=False):
     # category. Missing road class or lane count alone never extends the window.
     atc_mode = params.get_int('AutoTurnControl')
     tbt_distance = right_lane_change_distance(params, highway=confirmed_highway(sm, now))
-    tbt_enabled = mode == 2 and atc_mode in (1, 2) and tbt_distance > 0
+    tbt_enabled = nav_allowed and mode == 2 and atc_mode in (1, 2) and tbt_distance > 0
     front_clear = (tbt_enabled and front_radar_available and 'radarState' in sm.services and sm.valid['radarState'] and
                    sm.alive['radarState'] and fresh(sm.recv_time['radarState'], now, .35) and
                    right_front_clear(sm['radarState']))
     tbt_auto = tbt.update(now, enabled=tbt_enabled, distance_limit=tbt_distance,
                           front_clear=front_clear,
-                          valid=(auto_valid and fresh(sm.recv_time['carrotMan'], now, .35) and
+                          valid=(nav_valid and fresh(sm.recv_time['carrotMan'], now, .35) and
                                  sm['carControl'].latActive and params.get_int('LaneChangeNeedTorque') == 0),
                           cs=cs, model=sm['modelV2'] if auto_fresh else None, nav=sm['carrotMan'] if auto_fresh else None,
                           manual=bool(commands) or (fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'),
@@ -281,7 +287,7 @@ def main(fd, ble=False, kick=False):
       automatic.journey.active = None
       automatic.journey.cancelled_until = now+3.
     if policy.relight(now, activated_id, acknowledged and not receiver_override, cs.leftBlinker, cs.rightBlinker,
-                                  retry_unlit=auto_valid and automatic.direction is not None and feedback.get('state') == 'ready'):
+                                  retry_unlit=nav_valid and automatic.direction is not None and feedback.get('state') == 'ready'):
       hold, activated_id = policy.hold, None
     model_fresh = ('modelV2' in sm.services and sm.valid['modelV2'] and sm.alive['modelV2'] and fresh(sm.recv_time['modelV2'], now, .35))
     meta = sm['modelV2'].meta if model_fresh else None
@@ -300,7 +306,7 @@ def main(fd, ble=False, kick=False):
       activated=hold is not None and activated_id == hold['id'],
       peer=feedback.get('state') if fresh(feedback.get('stamp'), now, .35) else 'missing',
       automatic=automatic, tbt=tbt, tbt_enabled=tbt_enabled and auto_fresh, front_clear=front_clear,
-      observed_source=observed_source, auto_valid=auto_valid, atc_type=sm['carrotMan'].atcType if auto_fresh else '')
+      observed_source=observed_source, auto_valid=nav_valid, atc_type=sm['carrotMan'].atcType if auto_fresh else '')
     devices = [mac for mac in status.get('grabbed', []) if fresh(status.get('time'), now) and
                settings.get('devices', {}).get(mac, {}).get('enabled') is True and
                not (learning.get('address') == mac and learning.get('until', 0) > now)]

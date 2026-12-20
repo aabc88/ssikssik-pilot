@@ -489,6 +489,7 @@
               "zh": "原车导航",
               "params": [
                 "VehicleNaviRouteDrive",
+                "VehicleNaviAtcRequireLongActive",
                 "VehicleNaviForkShadow",
                 "UseHiPass"
               ]
@@ -2375,6 +2376,23 @@
       "cgroup": "原车导航 (vNAVI)",
       "ctitle": "vNAVI 路线驾驶",
       "cdescr": "将兼容的原车导航提示用于ATC及基于地图道路构建的局部路线。默认关闭，外部导航优先。现代/起亚CAN-FD优先使用有效24字节TBT；没有TBT的车辆也可使用ADASIS已选导航路线中的明确左转或右转。不使用无目的地的预测路线，重新规划、取消导航或接收超时会清除候选。按协议而非车型判断兼容性，不恢复原车完整路线。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "순정 내비 (vNAVI)",
+      "name": "VehicleNaviAtcRequireLongActive",
+      "title": "롱컨 사용 중에만 순정 내비 자동 차선변경·턴",
+      "descr": "켜면 당근이 실제로 가속·제동을 제어할 때만 순정 내비가 깜빡이 점등과 차선변경·회전을 요청할 수 있습니다. 조향 보조만 사용하거나 롱컨 상태를 확인할 수 없으면 이 요청을 막습니다. 길안내, 속도 계획, 직접 레버 조작, 직접 조향 시 차선 접근 깜빡이는 그대로 유지합니다. 끄면 기존 ATC 설정을 따릅니다.",
+      "egroup": "Stock Navi (vNAVI)",
+      "etitle": "Require active longitudinal control for stock navigation maneuvers",
+      "edescr": "When enabled, stock navigation can request indicators, lane changes and turns only while Carrot controls acceleration and braking. Steering assistance alone or an unconfirmed control state blocks these requests. Guidance, speed planning, manual lever input and steering-triggered signals are unchanged. Disable to use the existing ATC settings.",
+      "cgroup": "原车导航 (vNAVI)",
+      "ctitle": "仅在纵向控制开启时按原车导航变道和转弯",
+      "cdescr": "开启后，仅在 Carrot 实际控制加速和制动时，原车导航才能请求打灯、变道或转弯。仅使用转向辅助或无法确认纵向控制状态时，系统会阻止这些请求。导航提示、速度规划、手动拨杆和手动转向接近车道线时自动打灯均不受影响。关闭时沿用现有 ATC 设置。",
       "min": 0,
       "max": 1,
       "default": 0,

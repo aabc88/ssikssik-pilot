@@ -514,8 +514,12 @@ def test_atc_has_one_shared_control_group_and_stock_route_switches(settings):
   general = groups["ATC_GENERAL"]
   shared, tbt = general["sections"]
   assert [shared["id"], tbt["id"]] == ["ATC_SHARED", "VNAVI_TBT"]
-  assert not any(key.startswith("VehicleNaviAtc") for key in by_name)
-  for key in ("AtcPreLaneChange", "VehicleNaviForkShadow"):
+  long_gate = "VehicleNaviAtcRequireLongActive"
+  assert {key for key in by_name if key.startswith("VehicleNaviAtc")} == {long_gate}
+  assert tbt["items"][:2] == ["VehicleNaviRouteDrive", long_gate]
+  assert by_name[long_gate]["control"] == "toggle"
+  assert not by_name[long_gate].get("detail_parent") and not by_name[long_gate].get("search_only")
+  for key in ("AtcPreLaneChange", "VehicleNaviForkShadow", long_gate):
     assert by_name[key]["default"] == 0
     assert '{"' + key + '", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
 
@@ -533,13 +537,46 @@ def test_atc_has_one_shared_control_group_and_stock_route_switches(settings):
     "AutoTurnMapChange", "AtcPreLaneChange", "AtcPreLaneChangeDistance", "AtcCityPreLaneChangeDistance",
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
-  assert general["count"] == 11
+  assert general["count"] == 12
   assert "UseHiPass" in tbt["items"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0
   assert by_name["UseHiPass"]["control"] == "toggle"
   assert '{"UseHiPass", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert placements["AutoTurnControlRightLaneChange"] == ("DRIVING", "ATC_GENERAL", "ATC_SHARED")
+
+
+@pytest.mark.asyncio
+async def test_stock_atc_long_control_switch_is_independent_on_hyundai_kia(monkeypatch):
+  from openpilot.selfdrive.carrot.server.features import params as params_api, settings as settings_api
+  from openpilot.selfdrive.carrot.server.services import params as param_service, settings as settings_service
+
+  key = "VehicleNaviAtcRequireLongActive"
+  existing = {"CanfdDriverCrossingSignal": "1", "AutoTurnControl": "2", "VehicleNaviRouteDrive": "1"}
+  monkeypatch.setattr(settings_service, "settings_cache", {**settings_service.settings_cache, "path": str(SETTINGS_PATH), "data": None})
+  monkeypatch.setattr(settings_api, "settings_cache", settings_service.settings_cache)
+  monkeypatch.setattr(settings_api, "HAS_PARAMS", False)
+  monkeypatch.setattr(settings_api, "current_hda1_ccnc", lambda: False)
+  monkeypatch.setattr(param_service, "HAS_PARAMS", False)
+  monkeypatch.setattr(param_service, "_mem_store", existing.copy())
+  monkeypatch.setattr(params_api, "append_param_change", lambda *args, **kwargs: None)
+  monkeypatch.setattr(params_api, "is_drive_engaged", lambda request: False)
+
+  catalog = settings_api._settings_catalog_payload(vehicle_brand="hyundai")
+  assert any(key in section["items"] for category in catalog["categories"] for group in category["groups"]
+             for section in group["sections"] if section["id"] == "VNAVI_TBT")
+
+  class Request:
+    def __init__(self, value):
+      self.value = value
+
+    async def json(self):
+      return {"name": key, "value": self.value}
+
+  for value in (1, 0):
+    response = await params_api.api_param_set(Request(value))
+    assert response.status == 200
+    assert param_service._mem_store == {**existing, key: str(value)}
 
 
 def test_shared_indicator_settings_are_listed_under_vehicle(settings):

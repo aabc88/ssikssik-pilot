@@ -57,6 +57,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	externalRouteActive @42 : Bool; # connected Carrot TBT/route owner; excludes Waze speed-only input
 	vehicleNaviAtcActive @43 : Bool; # current ATC guidance comes from stock navigation
 	decelerationCandidates @44 :List(DecelerationCandidate); # already-computed speed limits for the HUD
+	vehicleNaviAtcRequiresLong @45 : Bool; # stock navigation maneuvers require active longitudinal control
 
 	struct DecelerationCandidate {
 		source @0 : Text;

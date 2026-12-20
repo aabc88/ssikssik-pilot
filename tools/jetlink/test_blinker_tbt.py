@@ -222,7 +222,8 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
   (1, True, 1, False, False), (2, True, 0, True, False),
 ])
 def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addon, torque, blocked, expected, ordinary, front,
-                                                        road=None, distance=230., native=False, speed=20., mask=0):
+                                                        road=None, distance=230., native=False, speed=20., mask=0,
+                                                        require_long=False, long_drop=None):
   import json
   import sys
   from contextlib import nullcontext
@@ -236,6 +237,7 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
   sm['carState'].tbtRightRearBlocked = blocked
   sm['modelV2'], sm['carrotMan'] = s['model'], s['nav']
   s['nav'].xDistToTurn = distance
+  s['nav'].vehicleNaviAtcRequiresLong = require_long
   if road is not None:
     sm['carrotNavi'] = road
   sm.seen = dict.fromkeys(sm, True)
@@ -257,6 +259,7 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
   def tick(_):
     clock[0] = 10. + len(sent) * .05
     sm.recv_time = dict.fromkeys(sm, clock[0])
+    sm['carControl'].longActive = long_drop is None or len(sent) < long_drop
     if front == 'stale':
       sm.recv_time['radarState'] -= .36
     sm.valid['radarState'] = front != 'invalid'
@@ -301,11 +304,20 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
     assert row['tbt_lane_request'] == (row['hold']['id'] if row['hold'] and native and speed >= 30/3.6 else None)
   assert s['nav'].carrotCmd == '' and s['nav'].carrotCmdIndex == 0
 
-  if ordinary != 'none':
+  if require_long and long_drop is not None:
+    assert all(row['hold'] is None and row['tbt_lane_request'] is None for row in sent[long_drop:])
+  elif ordinary != 'none':
     # The add-on may already own a right indicator; existing ATC must replace it.
     later = [row['hold'] for row in sent[24:]]
     assert all(h and h['source'] == ordinary and h['direction'] == 'left' for h in later)
     assert all(row['tbt_lane_request'] is None for row in sent[24:])
+
+
+@pytest.mark.parametrize('ordinary', ['none', 'turn', 'lane'])
+@pytest.mark.parametrize('require_long,long_drop,expected', [(True, 0, False), (True, 24, True), (False, 0, True)])
+def test_stock_tbt_requires_live_long_even_when_direction_and_distance_remain(monkeypatch, ordinary, require_long, long_drop, expected):
+  test_actual_source_loop_only_emits_physical_indicator(monkeypatch, 1, 400, 0, False, expected, ordinary, 'clear',
+                                                       require_long=require_long, long_drop=long_drop)
 
 
 @pytest.mark.parametrize('speed,mask,expected', [(20.,0,True),(20.,2,False),(6.,0,True)])

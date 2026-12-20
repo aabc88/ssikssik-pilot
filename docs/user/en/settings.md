@@ -138,7 +138,7 @@ Open **Driving → ATC · vNAVI**.
 | Menu | Settings |
 |---|---|
 | Auto Turn and Lane Change | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `AutoTurnControlHighwaySpeed`, `AtcPreLaneChange`, `AtcPreLaneChangeDistance`, `AtcCityPreLaneChangeDistance`; `AutoTurnControlRightLaneChange` remains in the `AutoTurnControl` detail screen |
-| Stock Navigation | `VehicleNaviRouteDrive`, `VehicleNaviForkShadow`, `UseHiPass` |
+| Stock Navigation | `VehicleNaviRouteDrive`, `VehicleNaviAtcRequireLongActive`, `VehicleNaviForkShadow`, `UseHiPass` |
 
 Carrot and stock navigation share the existing general ATC values. Previous vNAVI overrides remain stored but are ignored. Ordinary lane-change torque, delay, lane-line and BSD settings remain under **Driving → Steering → Lane Change**. See [ATC behavior and limits](lane-change.md).
 

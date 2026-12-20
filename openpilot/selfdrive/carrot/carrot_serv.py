@@ -191,6 +191,7 @@ class CarrotServ:
 
     self.active_kisa_count = 0
     self.external_navigation_active = False
+    self.mapbox_nav_active = False
 
     self.nSdiType = -1
     self.nSdiSpeedLimit = 0
@@ -268,6 +269,7 @@ class CarrotServ:
     self.xDistToTurnNext = 0
     self.vehicleNaviRouteDrive = False
     self.vehicle_navi_tbt_active = False
+    self.last_atc_from_stock = False
     self.vehicle_navi_guidance = None
     self.vehicle_navi_tbt_display_type = 0
     self.vehicle_navi_tbt_distance_unconfirmed = False
@@ -360,6 +362,7 @@ class CarrotServ:
     self.vehicleNaviCurveControlEnd = max(0.0, float(self._get_int_param("VehicleNaviCurveCtrlEnd", 3)))
     self.vehicleNaviJunctionAssist = self._get_bool_param("VehicleNaviJunctionAssist", False)
     self.vehicleNaviRouteDrive = self._get_bool_param("VehicleNaviRouteDrive", False)
+    self.vehicleNaviAtcRequireLongActive = self._get_bool_param("VehicleNaviAtcRequireLongActive", False)
     self.vehicleSpeedCameraControlMode = min(3, max(0, self.params.get_int("VehicleSpeedCameraControlMode")))
     self.autoNaviSpeedSafetyFactor = float(self.params.get_int("AutoNaviSpeedSafetyFactor")) * 0.01
     # GpsSpeedCalib on: camera/section targets mean true speed (k learned by speed_calib); 0 = unchanged
@@ -2194,10 +2197,18 @@ class CarrotServ:
       pass
 
     atc_mode = self.autoTurnControl
+    # Lamp holds can outlive the last stock TBT packet. Preserve the route source
+    # during TBT gaps and speed-only Waze alerts until another route takes over.
+    if self.vehicle_navi_tbt_active or self.xTurnInfo >= 0 or self._external_route_connected() or self.mapbox_nav_active:
+      self.last_atc_from_stock = self.vehicle_navi_tbt_active
+    requires_long = self.vehicleNaviAtcRequireLongActive and self.last_atc_from_stock
+    nav_steering_allowed = not requires_long or (
+      sm.valid.get('carControl', False) and sm.alive.get('carControl', False) and
+      0 <= time.monotonic() - sm.recv_time['carControl'] < .35 and sm['carControl'].longActive)
     if atc_mode not in [2, 3]:    # auto turn speed control
       atc_desired = atc_desired_next = 250
 
-    if atc_mode not in [1, 2]:    # auto turn control
+    if atc_mode not in [1, 2] or not nav_steering_allowed:    # auto turn control
       self.atcType = "none"
 
     post_exit_speed = self._update_atc_post_exit_hold(
@@ -2309,6 +2320,7 @@ class CarrotServ:
     msg.carrotMan.xTurnCountDown = int(left_tbt_sec)
     msg.carrotMan.atcType = self.atcType
     msg.carrotMan.vehicleNaviAtcActive = self.vehicle_navi_tbt_active
+    msg.carrotMan.vehicleNaviAtcRequiresLong = requires_long
     msg.carrotMan.vTurnSpeed = int(vturn_speed)
     msg.carrotMan.szPosRoadName = f"{self.szPosRoadName} {self.debugText}".strip()
     msg.carrotMan.szTBTMainText = self.szTBTMainText
