@@ -348,13 +348,13 @@ A zero SCC acceleration request does not guarantee zero regeneration or braking.
 
 ### ssikssik Cruise Mode (CarrotCruiseMode)
 
-While ssikssik Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. When ready, mode 3 uses both axes only during a planned traffic light stop or near a guided turn or fork. It returns to regular cruise when the section ends.
+While ssikssik Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. Mode 3 starts off. With LFA button mode 2 selected, tap LFA to toggle PX READY. This does not engage cruise. With cruise engaged and suitable inputs, it assists with steering and speed during signal stops, straight departures, guided turns and forks. It only adds deceleration on approaches to curves or stopped vehicles. Curve assistance requires TurnSpeedControlMode 1 or 2.
 
-Select Springbock and save mode 1, 2 or 3. While parked, reboot both the comma and the Jetson. A Jetson with boot updates and internet access automatically prepares the signed server and dedicated model. Wait for preparation to finish. Mode 0 stops policy requests immediately and restores regular Springbock after both devices reboot. N16 Nav and eGPU operation are unchanged. Warm-up, invalid or late results restore standard behavior. This setting cannot engage controls.
+Select Springbok or Springbok NOO v8 and save mode 1, 2 or 3. Park, switch off the ignition and reboot both devices with internet access. A Jetson with boot updates prepares the signed runtime and model. Mode 0 disables Parallax. Standard Springbok returns to its regular runtime after both devices reboot. With v8 selected, navigation corrections remain available in mode 0. Parallax is unavailable on N16 Nav and eGPU.
 
-Mode 3 starts off at every boot. Set LFA button mode to 2 and tap LFA to toggle PX READY. Engage regular cruise separately.
+Parallax V4.0.7 uses previous model outputs and left and right views from the wide camera. In modes 1–3, JetLink V3 processes microphone features on the comma. V2 sends them over USB to Jetson. It sends no raw audio and can run without microphone input. V2 requires matching Parallax versions on both devices.
 
-Parallax V4.0.4 also uses left and right views from the wide camera. In modes 1–3, JetLink V3 processes microphone features on the comma. V2 sends them over USB to Jetson. It sends no raw audio and can run without microphone input. V2 requires matching Parallax versions on both devices.
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.0.7 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 
 Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
 

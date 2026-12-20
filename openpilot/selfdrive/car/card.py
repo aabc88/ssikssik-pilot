@@ -417,7 +417,10 @@ class Car:
     CS.paddleStopActive = bool(self.v_cruise_helper._paddle_decel_active or self.v_cruise_helper._paddle_resume_kph > 0)
     CS.parallaxAutoState = (
       self.v_cruise_helper.parallax_auto.state(
-        CS, self.sm, time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+        CS,
+        self.sm,
+        time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
+        self.v_cruise_helper.parallax_curves,
       )
       if self.v_cruise_helper._carrot_cruise_mode == 3 else 0
     )

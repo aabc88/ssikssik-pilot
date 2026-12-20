@@ -234,7 +234,69 @@ impl History {
     }
 }
 
+#[derive(Default)]
+struct LampSide {
+    on_since: Option<f64>,
+    last_on: Option<(f64, f64)>,
+    duration: f64,
+}
+
+#[derive(Default)]
+pub(super) struct Lamps {
+    rows: VecDeque<(u64, f64, [f32; 2])>,
+    sides: [LampSide; 2],
+    seconds: f64,
+    metres: f64,
+}
+
+impl Lamps {
+    fn observe(&mut self, frame: u64, speed: f64, left: bool, right: bool) {
+        self.seconds += 1. / RATE;
+        self.metres += speed.max(0.) / RATE;
+        for (side, on) in self.sides.iter_mut().zip([left, right]) {
+            if on {
+                side.duration = self.seconds - *side.on_since.get_or_insert(self.seconds);
+                side.last_on = Some((self.seconds, self.metres));
+            } else {
+                side.on_since = None;
+            }
+        }
+        if self.rows.len() == (TTL * RATE) as usize + 8 {
+            self.rows.pop_front();
+        }
+        self.rows
+            .push_back((frame, self.metres, [left as u8 as f32, right as u8 as f32]));
+    }
+
+    pub(super) fn columns(&self) -> [f32; 80] {
+        let mut out = [0.; 80];
+        if let Some(&(frame, _, _)) = self.rows.back() {
+            for (i, back) in (0..32).map(|i| i * 4).chain([160, 400]).enumerate() {
+                let index = self
+                    .rows
+                    .partition_point(|r| r.0 < frame.saturating_sub(back));
+                out[2 * i..2 * i + 2].copy_from_slice(&self.rows[index].2);
+            }
+            for (i, back) in SLOTS_M.iter().enumerate() {
+                let index = self.rows.partition_point(|r| r.1 < self.metres - back);
+                out[68 + 2 * i..70 + 2 * i].copy_from_slice(&self.rows[index].2);
+            }
+        }
+        for (i, side) in self.sides.iter().enumerate() {
+            let (sec, m) = side
+                .last_on
+                .unwrap_or((f64::NEG_INFINITY, f64::NEG_INFINITY));
+            out[74 + 3 * i] = (self.seconds - sec).min(60.).ln_1p() as f32;
+            out[75 + 3 * i] = (self.metres - m).min(500.).ln_1p() as f32;
+            out[76 + 3 * i] = side.duration.ln_1p() as f32;
+        }
+        out
+    }
+}
+
 pub struct ContextOutput {
+    pub(super) lamp: [f32; 80],
+    pub(super) past: [Option<Arc<super::head::PastFrame>>; super::head::COUNT],
     pub x: [[f32; 40]; 4],
     pub valid: [bool; 4],
     pub sig: [[f32; 5]; 4],
@@ -248,6 +310,7 @@ pub struct ContextOutput {
 }
 
 struct View {
+    real: bool,
     frame_id: u64,
     timestamp_ns: u64,
     grid: Arc<[[f32; 512]; 32]>,
@@ -284,6 +347,8 @@ pub struct Context {
     side_scratch: super::side::Scratch,
     tick_frame: HashMap<i64, u64>,
     views: VecDeque<View>,
+    past: std::collections::BTreeMap<u64, Arc<super::head::PastFrame>>,
+    lamps: Lamps,
     motion: VecDeque<[f64; 2]>,
     tokens: VecDeque<[f64; 24]>,
     side: i32,
@@ -311,7 +376,9 @@ impl Context {
             edge_tokens: Default::default(),
             side_scratch: super::side::Scratch::default(),
             tick_frame: HashMap::new(),
-            views: VecDeque::with_capacity(4),
+            views: VecDeque::with_capacity(3),
+            past: Default::default(),
+            lamps: Lamps::default(),
             motion: VecDeque::with_capacity(27),
             tokens: VecDeque::with_capacity(31),
             side: 0,
@@ -335,6 +402,8 @@ impl Context {
         self.side_scratch = super::side::Scratch::default();
         self.tick_frame.clear();
         self.views.clear();
+        self.past.clear();
+        self.lamps = Lamps::default();
         self.motion.clear();
         self.tokens.clear();
         self.side = 0;
@@ -454,7 +523,7 @@ impl Context {
             .collect();
         self.strips.insert(frame, data);
         self.strips.retain(|&id, _| id >= frame.saturating_sub(24));
-        if let Some(source) = frame.checked_sub(3) {
+        if let Some(source) = frame.checked_sub(1) {
             if let Some(now) = self.strips.get(&source) {
                 let previous = source
                     .checked_sub(10)
@@ -504,9 +573,18 @@ impl Context {
             ];
         }
 
+        // The source is one frame old. A gap can move it back one more
+        // frame only when that older image was observed.
         let view = self
             .views
-            .front()
+            .get(1)
+            .map(|previous| {
+                if !previous.real && self.views[0].real {
+                    &self.views[0]
+                } else {
+                    previous
+                }
+            })
             .ok_or_else(|| "missing delayed Parallax view".to_owned())?;
         self.source_frame = Some(view.frame_id);
         self.source_timestamp_ns = Some(view.timestamp_ns);
@@ -564,6 +642,12 @@ impl Context {
             }
         }
         Ok(ContextOutput {
+            lamp: self.lamps.columns(),
+            past: std::array::from_fn(|i| {
+                view.frame_id
+                    .checked_sub((i as u64 + 1) * super::head::STRIDE)
+                    .and_then(|f| self.past.get(&f).cloned())
+            }),
             edges,
             x,
             valid: [true; 4],
@@ -593,6 +677,7 @@ impl Context {
         stage: Arc<[[f32; 24]; 128]>,
         prefix: bool,
         build_output: bool,
+        real: bool,
     ) -> Result<Option<ContextOutput>, String> {
         self.last_frame_id = Some(frame_id);
         self.timestamp_ns = Some(timestamp_ns);
@@ -621,11 +706,25 @@ impl Context {
         }
         self.frames.remove(&(i - (TTL * RATE) as i64 - 6));
 
+        if real {
+            let oldest =
+                frame_id.saturating_sub(super::head::STRIDE * super::head::COUNT as u64 + 8);
+            while self
+                .past
+                .first_key_value()
+                .is_some_and(|(&f, _)| f < oldest)
+            {
+                self.past.pop_first();
+            }
+            self.past
+                .insert(frame_id, Arc::new(super::head::past_frame(&grid)?));
+        }
         let view_grid = Arc::clone(&grid);
-        if self.views.len() == 4 {
+        if self.views.len() == 3 {
             self.views.pop_front();
         }
         self.views.push_back(View {
+            real,
             frame_id,
             timestamp_ns,
             grid: view_grid,
@@ -650,6 +749,7 @@ impl Context {
             summary,
             stage,
         });
+        self.lamps.observe(frame_id, v, left, right);
         self.observe(v, k, left, right, lanes, poly);
         if build_output && self.tokens.len() == 31 {
             Ok(Some(self.build_inputs()?))
@@ -770,6 +870,7 @@ impl Context {
                         Arc::clone(&last.stage),
                         false,
                         false,
+                        false,
                     )?;
                 }
             }
@@ -794,6 +895,7 @@ impl Context {
             Arc::from(stage),
             prefix,
             build_output,
+            true,
         )
     }
 }
@@ -801,6 +903,29 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lamp_lookbacks_preserve_duration_and_separate_both_sides() {
+        let mut lamps = Lamps::default();
+        let unseen = lamps.columns();
+        assert_eq!(unseen[74], 60_f64.ln_1p() as f32);
+        assert_eq!(unseen[78], 500_f64.ln_1p() as f32);
+        for i in 0..=400 {
+            lamps.observe(
+                i,
+                20.,
+                matches!(i, 0 | 240 | 385 | 396..=398),
+                matches!(i, 320 | 360 | 400),
+            );
+        }
+        let now = lamps.columns();
+        assert_eq!(&now[..4], &[0., 1., 1., 0.]);
+        assert_eq!(&now[64..74], &[1., 0., 1., 0., 1., 0., 0., 1., 0., 1.]);
+        assert_eq!(now[74], 0.1_f64.ln_1p() as f32);
+        assert_eq!(now[75], 2_f64.ln_1p() as f32);
+        assert_eq!(now[76], 0.1_f64.ln_1p() as f32);
+        assert_eq!(&now[77..], &[0., 0., 0.]);
+    }
 
     #[test]
     fn history_uses_camera_phase_even_after_a_gap() {

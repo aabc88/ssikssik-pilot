@@ -22,6 +22,10 @@ pub struct DrivingPrediction {
     pub noo_aux: Option<[f32; NOO_AUX_LEN]>,
     /// Parallax forecast `[mode, acceleration, curvature, should_stop]` when active.
     pub parallax: Option<[f32; 4]>,
+    /// Separate display geometry. Never substitute for the planner's stock fields.
+    pub parallax_scene: Option<[f32; 144]>,
+    /// NOO steering readouts for the stock and Parallax actions, and wire mode.
+    pub noo_corrections: Option<(Option<f64>, Option<f64>, u8)>,
 }
 
 /// Width of the `noo_aux` output slice (training PC `noo/train_noo_aux.py` OUTS).
@@ -79,6 +83,8 @@ impl DrivingPrediction {
                 None
             },
             parallax: None,
+            parallax_scene: None,
+            noo_corrections: None,
         })
     }
 }

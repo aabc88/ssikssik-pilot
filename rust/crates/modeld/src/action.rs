@@ -17,6 +17,7 @@ pub struct Action {
     pub parallax_curvature: f64,
     #[serde(default)]
     pub parallax_should_stop: bool,
+    pub parallax_section: u8,
 }
 
 /// Timing, speed and configured thresholds for the current model action.
@@ -114,6 +115,7 @@ pub fn from_plan(output: PlanActionInput<'_>, previous: Action, inputs: ActionIn
         parallax_acceleration: 0.0,
         parallax_curvature: 0.0,
         parallax_should_stop: false,
+        parallax_section: 0,
     }
 }
 

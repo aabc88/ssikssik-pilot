@@ -415,7 +415,7 @@ class JetlinkModelState:
       return f'held {len(self._holds)} frames in {HOLD_WINDOW:.0f} s'
     return None
 
-  def _step_parallax(self, model_output: np.ndarray, req) -> np.ndarray | None:
+  def _step_parallax(self, model_output: np.ndarray, req, outputs=None) -> np.ndarray | None:
     if req is None:
       if self._parallax_runner is not None:
         self._parallax_runner.reset()
@@ -443,6 +443,9 @@ class JetlinkModelState:
                                 audio=audio, history_only=mode == 0)
       if mode == 0 or pred is None:
         return None
+      if outputs is not None and getattr(pred, 'scene', None) is not None:
+        from openpilot.selfdrive.modeld.parallax.scene import pack_scene
+        outputs['_parallax_scene'] = pack_scene(pred.scene)
       return np.array([float(mode), float(pred.acceleration),
                        float(pred.curvature) if mode == 2 else 0.0,
                        float(pred.should_stop)], dtype=np.float32)
@@ -461,6 +464,7 @@ class JetlinkModelState:
     gives the same dict again: the parser's softmax works in place on it."""
     if self._parsed is not None and self._parsed[0] is model_output:
       self._parsed[1].pop('_parallax', None)
+      self._parsed[1].pop('_parallax_scene', None)
       return self._parsed[1]
     # the server checks first (Status.NOT_FINITE, which the client raises as
     # this). This is for one that did not, or bytes the link changed: a raw
@@ -475,7 +479,7 @@ class JetlinkModelState:
       raise NotFinite(f"frame {self._frame_id}: the parsed output is not finite")
     if self.spec.sha256 == PARALLAX_SHA:
       req, self._parallax_req = self._parallax_req, None
-      result = self._step_parallax(model_output, req)
+      result = self._step_parallax(model_output, req, outputs_dict)
       if result is not None:
         outputs_dict['_parallax'] = result
     if SEND_RAW_PRED:

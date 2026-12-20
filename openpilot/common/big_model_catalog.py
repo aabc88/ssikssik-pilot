@@ -124,8 +124,8 @@ def parallax_requested():
     return False
 
 
-def signed_parallax():
-  release = read_json(DIRECTORY / 'parallax-release.json')
+def signed_parallax(*, noo=False):
+  release = read_json(DIRECTORY / ('noo-release.json' if noo else 'parallax-release.json'))
   spec = read_json(DIRECTORY / 'parallax.json')
   model = release.get('model')
   # Match a committed pin here. The Jetson authenticates the entire manifest.
@@ -144,10 +144,12 @@ def freeze_boot():
     previous = value.get('jetson', value.get('selected'))
     value = {'boot': boot_id(), 'selected': preferences()['selected']}
     if catalog()[value['selected']].get('egpu_only'):
-      value['jetson'] = previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
+      value['jetson'] = retained_jetson(previous)
     # A locally provisioned experiment must never replace another selection
     # or change the protocol halfway through a boot.
-    if value['selected'] == 'springbock':
+    if value['selected'] == 'springbock-noo-v8':
+      value['parallax'] = signed_parallax(noo=True)
+    elif value['selected'] == 'springbock':
       local = read_json(storage() / 'parallax-jetson.json')
       if local and local == read_json(DIRECTORY / 'parallax-local.json'):
         value['parallax'] = local
@@ -159,8 +161,9 @@ def freeze_boot():
 
 def parallax_profile():
   boot = read_json(storage() / 'boot-selection.json')
-  if boot.get('boot') == boot_id() and boot.get('selected') == 'springbock' and boot.get('parallax'):
-    if boot['parallax'] == read_json(DIRECTORY / 'parallax-local.json') or boot['parallax'] == signed_parallax():
+  if boot.get('boot') == boot_id() and boot.get('parallax'):
+    if ((boot.get('selected') == 'springbock-noo-v8' and boot['parallax'] == signed_parallax(noo=True)) or
+        (boot.get('selected') == 'springbock' and boot['parallax'] in (signed_parallax(), read_json(DIRECTORY / 'parallax-local.json')))):
       return boot['parallax']
   return None
 
@@ -182,12 +185,20 @@ def jetson_models():
   return {k: row for k, row in available().items() if not row.get('egpu_only')}
 
 
+def retained_jetson(previous):
+  # The V8 handshake requires an explicit selection and its matching boot pin.
+  if previous == 'springbock-noo-v8':
+    return 'springbock'
+  return previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
+
+
 def jetson_id():
   key = effective_id()
-  if not catalog()[key].get('egpu_only'):
-    return key
-  previous = read_json(storage() / 'boot-selection.json').get('jetson')
-  return previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
+  if catalog()[key].get('egpu_only'):
+    return retained_jetson(read_json(storage() / 'boot-selection.json').get('jetson'))
+  if key == 'springbock-noo-v8' and parallax_profile() is None:
+    return 'springbock'
+  return key
 
 
 def model_spec(key):
@@ -197,6 +208,8 @@ def model_spec(key):
 def noo(key):
   if catalog()[key].get('egpu_only'):
     return False
+  if key == "springbock-noo-v8":
+    return True
   inputs = model_spec(key)['input_shapes']
   return inputs.get('nav_map') == [1, 1, 256, 256] and inputs.get('navigation') == [1, 47]
 

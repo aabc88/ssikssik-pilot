@@ -94,7 +94,6 @@ impl Publication {
                 v_ego_stopping: state.settings.v_ego_stopping,
             },
         );
-        let action_valid = state.complete_action(action, sources.live_lateral_delay);
         if let Some(parallax) = &sources.parallax {
             crate::parallax::publish(
                 output.prediction.parallax,
@@ -102,7 +101,18 @@ impl Publication {
                 parallax,
                 crate::clock::monotonic(),
             );
+            if let Some((base, steering, actual)) = output.prediction.noo_corrections {
+                if let Some(k) = base.filter(|k| k.is_finite()) {
+                    action.desired_curvature = k;
+                }
+                if actual == 2 && action.parallax_mode != 0 {
+                    if let Some(k) = steering.filter(|k| k.is_finite()) {
+                        action.parallax_curvature = k;
+                    }
+                }
+            }
         }
+        let action_valid = state.complete_action(action, sources.live_lateral_delay);
         let mut model = model_wire::build(
             ModelFrame {
                 prediction: output.prediction,
@@ -143,7 +153,10 @@ impl Publication {
         };
         let mut data = data?;
         if action.parallax_mode != 0 {
-            data.set_parallax_head("V4.0.4");
+            data.set_parallax_head("V4.0.7");
+            if let Some(scene) = &output.prediction.parallax_scene {
+                crate::parallax::publish_scene(data.reborrow(), scene)?;
+            }
         }
         wire::apply_desire(data, &self.desire)?;
         let driving = derived_wire::driving(

@@ -129,11 +129,19 @@ fn parse_npy(bytes: &[u8]) -> Result<NpyArray, String> {
         .ok_or_else(|| "truncated NPY header".to_owned())?;
     let header =
         std::str::from_utf8(header_bytes).map_err(|_| "non-UTF-8 NPY header".to_owned())?;
-    if !header.contains("'fortran_order': False") && !header.contains("\"fortran_order\": False") {
-        return Err("unsupported Fortran-ordered NPY array".to_owned());
+    let fortran =
+        header.contains("'fortran_order': True") || header.contains("\"fortran_order\": True");
+    if !fortran
+        && !header.contains("'fortran_order': False")
+        && !header.contains("\"fortran_order\": False")
+    {
+        return Err("missing NPY array order".to_owned());
     }
     let descr = extract_quoted(header, "descr")?;
     let shape = parse_shape(header)?;
+    if fortran && (descr != "<f4" || shape.len() != 2) {
+        return Err("unsupported column-major NPY type or rank".to_owned());
+    }
     let elem_count = shape
         .iter()
         .try_fold(1_usize, |acc, &d| acc.checked_mul(d))
@@ -143,31 +151,34 @@ fn parse_npy(bytes: &[u8]) -> Result<NpyArray, String> {
         .ok_or_else(|| "truncated NPY data".to_owned())?;
     let data = match descr {
         "<f4" => {
-            if payload.len() != elem_count * 4 {
+            if elem_count.checked_mul(4) != Some(payload.len()) {
                 return Err("NPY f32 byte length mismatch".to_owned());
             }
-            NpyData::F32(
-                payload
-                    .chunks_exact(4)
-                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect(),
-            )
+            // The V4.0.7 ctx.past_proj matrix is column-major on disk.
+            let mut values = vec![0.; elem_count];
+            for (i, c) in payload.chunks_exact(4).enumerate() {
+                let at = if fortran {
+                    (i % shape[0]) * shape[1] + i / shape[0]
+                } else {
+                    i
+                };
+                values[at] = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            }
+            NpyData::F32(values)
         }
         "<f8" => {
-            if payload.len() != elem_count * 8 {
+            if elem_count.checked_mul(8) != Some(payload.len()) {
                 return Err("NPY f64 byte length mismatch".to_owned());
             }
             NpyData::F64(
                 payload
                     .chunks_exact(8)
-                    .map(|c| {
-                        f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]])
-                    })
+                    .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
                     .collect(),
             )
         }
         "<i4" => {
-            if payload.len() != elem_count * 4 {
+            if elem_count.checked_mul(4) != Some(payload.len()) {
                 return Err("NPY i32 byte length mismatch".to_owned());
             }
             NpyData::I32(

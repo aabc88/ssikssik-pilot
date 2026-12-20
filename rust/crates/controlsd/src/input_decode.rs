@@ -57,6 +57,7 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         desired_curvature: f64::from(action.get_desired_curvature()),
         parallax: crate::carrot_cruise::ParallaxAction {
             mode: action.get_parallax_mode(),
+            section: action.get_parallax_section(),
             acceleration: f64::from(action.get_parallax_acceleration()),
             curvature: f64::from(action.get_parallax_curvature()),
             should_stop: action.get_parallax_should_stop(),
@@ -245,9 +246,11 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         gas: car.get_gas_pressed(),
         soft_hold: car.get_soft_hold_active() > 0,
         carrot_cruise: car.get_carrot_cruise() > 0,
-        parallax_section: car.get_parallax_auto_state() == 1
-            && !car.get_cruise_cancel_state()
-            && car.get_activate_cruise() >= 0,
+        parallax_section: if car.get_cruise_cancel_state() || car.get_activate_cruise() < 0 {
+            0
+        } else {
+            car.get_parallax_auto_state()
+        },
         cruise_enabled: cruise.get_enabled(),
         cruise_standstill: cruise.get_standstill(),
         cruise: f64::from(car.get_v_cruise()),
@@ -317,6 +320,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         fcw: plan.get_fcw(),
         cruise_target: f64::from(plan.get_cruise_target()),
         traffic_state: plan.get_traffic_state(),
+        signal_observation_color: plan.get_signal_observation_color(),
         desired_distance: f64::from(plan.get_desired_distance()),
     };
     let lateral = service!(state, "lateralPlan", LateralPlan);
@@ -932,6 +936,7 @@ mod tests {
                 m.set_timestamp_eof(eof_ns);
                 let mut action = m.init_action();
                 action.set_parallax_mode(2);
+                action.set_parallax_section(3);
                 action.set_parallax_acceleration(-0.6);
                 action.set_parallax_curvature(0.0025);
                 action.set_parallax_should_stop(true);
@@ -953,6 +958,7 @@ mod tests {
         assert!(fresh.parallax_fresh);
         assert!(fresh.car.carrot_cruise);
         assert_eq!(fresh.model.parallax.mode, 2);
+        assert_eq!(fresh.model.parallax.section, 3);
         assert!((fresh.model.parallax.acceleration - -0.6).abs() < 1e-6);
         assert!((fresh.model.parallax.curvature - 0.0025).abs() < 1e-6);
         assert!(fresh.model.parallax.should_stop);
@@ -993,5 +999,33 @@ mod tests {
             )
             .unwrap();
         assert!(!decode(&state, 20.16).unwrap().parallax_fresh);
+
+        // Cancellation must win even if a still-fresh model echoes the same section.
+        for (cancel, activate, expected) in [(false, 0, 3), (true, 0, 0), (false, -1, 0)] {
+            let car = make(true, 20_170_000_000, &|ev| {
+                let mut car = ev.reborrow().init_car_state();
+                car.set_parallax_auto_state(3);
+                car.set_cruise_cancel_state(cancel);
+                car.set_activate_cruise(activate);
+            });
+            let plan = make(true, 20_170_000_000, &|ev| {
+                ev.reborrow()
+                    .init_longitudinal_plan()
+                    .set_signal_observation_color(3);
+            });
+            let model = make(true, 20_170_000_000, &|ev| {
+                let mut m = ev.reborrow().init_model_v2();
+                m.set_timestamp_eof(20_170_000_000);
+                let mut action = m.init_action();
+                action.set_parallax_mode(3);
+                action.set_parallax_section(3);
+            });
+            state.update(20.17, &[car, plan, model]).unwrap();
+            let input = decode(&state, 20.18).unwrap();
+            assert!(input.parallax_fresh);
+            assert_eq!(input.model.parallax.section, 3);
+            assert_eq!(input.car.parallax_section, expected);
+            assert_eq!(input.longitudinal.signal_observation_color, 3);
+        }
     }
 }

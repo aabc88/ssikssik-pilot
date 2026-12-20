@@ -25,6 +25,9 @@ def protected_ids():
   protected = {C.effective_id(), C.preferences()['selected']}
   active = C.read_json(C.storage() / 'state.json').get('active') or {}
   protected.update(key for key, entry in C.catalog().items() if entry['egpu']['sha256'] == active.get('sha256'))
+  # Never evict the base PKL or shared Parallax engine through an alias.
+  if protected.intersection({'springbock', 'springbock-noo-v8'}):
+    protected.update({'springbock', 'springbock-noo-v8'})
   return protected
 
 
@@ -118,7 +121,8 @@ def status():
   for key, entry in C.available().items():
     only = bool(entry.get('egpu_only'))
     sha = None if only else C.model_spec(key)['sha256']
-    rows.append({'id': key, 'name': entry['name'], 'noo': C.noo(key), 'egpu_only': only,
+    rows.append({'id': key, 'name': entry['name'], 'noo': key != 'springbock-noo-v8' and C.noo(key),
+                 'signed_v2_noo': key == 'springbock-noo-v8', 'egpu_only': only,
                  'protected': key in protected, 'egpu_bytes': cached_bytes(key),
                  'download_bytes': entry['egpu']['size'], 'jetson_sha256': sha,
                  'jetson_bytes': host.get('models', {}).get(sha) if host_fresh else None,
@@ -131,5 +135,6 @@ def status():
           'internal': I.MODELS[internal], 'internal_selection': internal_status,
           'internal_models': dict(I.MODELS), 'internal_noo': ['k-model'], 'internal_effective': internal, 'internal_selected': pending,
           'internal_failed': internal_status['failed'],
-          'effective_name': C.catalog()[C.effective_id()]['name'], 'effective_noo': C.noo(C.effective_id()),
+          'effective_name': C.catalog()[C.effective_id()]['name'],
+          'effective_noo': C.effective_id() != 'springbock-noo-v8' and C.noo(C.effective_id()),
           'jetson_inventory_fresh': host_fresh, 'orin_model': jetson_pick.read()}

@@ -11,7 +11,7 @@ from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import multilang
-from openpilot.selfdrive.car.parallax_auto import OFF, READY, SECTION
+from openpilot.selfdrive.car.parallax_auto import OFF, READY, SECTION, CROSSING, CURVE, STOPPED_LEAD
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.lib.text_draw import draw_text_ui_style
 from openpilot.system.ui.widgets import Widget
@@ -298,10 +298,12 @@ class HudRenderer(Widget):
     korean = multilang.language == 'ko'
     if section == OFF:
       text, color = ("PX 꺼짐" if korean else "PX OFF"), rl.Color(255, 165, 0, 230)
-    elif section in (READY, SECTION):
-      if (section == SECTION and sm.valid['carControl'] and sm.alive['carControl'] and
+    elif section in (READY, SECTION, CROSSING, CURVE, STOPPED_LEAD):
+      if (section != READY and sm.valid['carControl'] and sm.alive['carControl'] and
           sm.recv_frame['carControl'] >= ui_state.started_frame and sm['carControl'].actuators.parallaxActive):
-        text, color = ("PX 작동" if korean else "PX AUTO"), rl.Color(0, 255, 0, 230)
+        labels = {SECTION: ("PX 작동", "PX AUTO"), CROSSING: ("PX 통과", "PX CROSS"),
+                  CURVE: ("커브 감속", "PX CURVE"), STOPPED_LEAD: ("앞차 감속", "PX LEAD")}
+        text, color = labels[section][0 if korean else 1], rl.Color(0, 255, 0, 230)
       else:
         text, color = ("PX 레디" if korean else "PX READY"), rl.Color(100, 220, 255, 230)
     else:

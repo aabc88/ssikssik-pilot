@@ -23,11 +23,34 @@ pub struct Forecast {
     pub should_stop: bool,
     pub source_frame: u64,
     pub source_timestamp_ns: u64,
-    /// Rear-axle prediction, kept local. JetLink's wire reply and stock UI path are unchanged.
+    pub scene: [f32; super::SCENE_SIZE],
+    pub blinker: [[f32; 2]; 6],
+    pub reverse: [f32; 6],
+    pub distance_plan: super::head::DistancePlan,
+    /// Rear-axle prediction, kept local.
     pub plan: Plan,
 }
 
 impl Forecast {
+    /// Recover forward distance from midpoint headings, then move to Big's reference point.
+    #[must_use]
+    pub fn ui_distance_plan(&self) -> [[f32; 5]; 10] {
+        let (mut last_distance, mut last_heading, mut x) = (0., 0., 0.);
+        self.distance_plan.map(|[distance, y, angle, time]| {
+            let heading = f64::from(angle).to_radians();
+            x += (f64::from(distance) - last_distance) * ((heading + last_heading) * 0.5).cos();
+            last_heading = heading;
+            last_distance = f64::from(distance);
+            [
+                distance,
+                (x + PLAN_REFERENCE * (heading.cos() - 1.)) as f32,
+                (f64::from(y) + PLAN_REFERENCE * heading.sin()) as f32,
+                angle,
+                time,
+            ]
+        })
+    }
+
     #[must_use]
     pub fn ui_plan(&self) -> Plan {
         self.plan.map(|mut row| {
@@ -156,7 +179,7 @@ impl ParallaxRunner {
             if history_only {
                 return Ok(None);
             }
-            let (prediction, plan) = self.heads.predict_sensors(
+            let (prediction, plan, extras) = self.heads.predict_sensors(
                 &HeadInputs {
                     x: &inputs.x,
                     valid: &inputs.valid,
@@ -171,6 +194,7 @@ impl ParallaxRunner {
                 speed as f32,
                 &inputs.edges,
                 &self.audio,
+                Some(&inputs),
             )?;
             if !prediction.iter().all(|v| v.is_finite()) {
                 return Err("Invalid prediction".to_owned());
@@ -197,6 +221,10 @@ impl ParallaxRunner {
                 should_stop,
                 source_frame,
                 source_timestamp_ns,
+                scene: extras.scene,
+                blinker: extras.blinker,
+                reverse: extras.reverse,
+                distance_plan: extras.distance_plan,
                 plan,
             }))
         })();
@@ -361,6 +389,7 @@ impl HostPolicy {
                 } else {
                     0.0
                 };
+                result[super::ACTION_END..].copy_from_slice(&pred.scene);
                 result[PREFIX_FLOATS + 3] = if pred.should_stop { 1.0 } else { 0.0 };
             }
             Ok(None) => {}

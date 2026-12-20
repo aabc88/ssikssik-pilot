@@ -20,13 +20,19 @@ pub struct Hello {
     /// The daemon offers a RAM input slot (`ram_input_v1`).
     #[serde(default)]
     pub shared_input: bool,
-    /// Negotiated Parallax V4.0.4 spec SHA (`carrot_parallax_v404`).
+    /// Negotiated Parallax V4.0.7 spec SHA (`carrot_parallax_v407_grid8`).
     #[serde(
         default,
-        rename = "carrot_parallax_v404",
+        rename = "carrot_parallax_v407_grid8",
         skip_serializing_if = "Option::is_none"
     )]
     pub parallax: Option<String>,
+    #[serde(
+        default,
+        rename = "carrot_springbock_noo_v8_px407_grid8",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub noo_v8: Option<String>,
 }
 /// Cleared after a slot could not be set up, so later connections in this
 /// process copy frames over the socket instead of failing again.
@@ -153,7 +159,20 @@ impl ProxyClient {
             hello.spec,
             crate::wire::Version::from_u16(hello.protocol)?,
         )?;
+        let session = if let Some(pin) = hello.noo_v8 {
+            if pin != crate::parallax::PARALLAX_SPEC_SHA
+                || hello.parallax.is_some()
+                || (std::path::Path::new("/TICI").is_file()
+                    && !crate::host_release::noo_requested()?)
+            {
+                return Err(Error::Contract("invalid NOO v8 owner capability"));
+            }
+            session.with_noo_v8()?
+        } else {
+            session
+        };
         if session.spec.is_parallax()
+            && !session.noo_v8
             && hello.parallax.as_deref() != Some(crate::parallax::PARALLAX_SPEC_SHA)
         {
             return Err(Error::Contract("Jetlink daemon lacks Parallax support"));

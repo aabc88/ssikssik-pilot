@@ -255,7 +255,25 @@ impl Library {
 
     /// Match a committed signed Parallax release pin in `model_catalog/`.
     pub fn signed_parallax(&self) -> Option<Value> {
-        let release = read_json(&self.directory.join("parallax-release.json"));
+        self.signed_policy(false)
+    }
+
+    fn signed_policy(&self, noo: bool) -> Option<Value> {
+        let file = if noo {
+            "noo-release.json"
+        } else {
+            "parallax-release.json"
+        };
+        let release = read_json(&self.directory.join(file));
+        if noo
+            && release
+                != serde_json::from_slice::<serde_json::Map<String, Value>>(include_bytes!(
+                    "../../../../openpilot/selfdrive/modeld/model_catalog/noo-release.json"
+                ))
+                .ok()?
+        {
+            return None;
+        }
         let spec = read_json(&self.directory.join("parallax.json"));
         let sig = release.get("signature").and_then(Value::as_str)?;
         if sig.is_empty() || release.contains_key("delivery") {
@@ -283,11 +301,17 @@ impl Library {
     pub fn parallax_profile(&self) -> Option<Value> {
         let boot = read_json(&self.storage.join("boot-selection.json"));
         if boot.get("boot").and_then(Value::as_str) != Some(self.boot_id().as_str())
-            || boot.get("selected").and_then(Value::as_str) != Some("springbock")
+            || !matches!(
+                boot.get("selected").and_then(Value::as_str),
+                Some("springbock" | "springbock-noo-v8")
+            )
         {
             return None;
         }
         let profile = boot.get("parallax")?;
+        if boot["selected"] == "springbock-noo-v8" {
+            return self.signed_policy(true).filter(|pin| pin == profile);
+        }
         if !profile.as_object().is_some_and(|obj| !obj.is_empty()) {
             return None;
         }
@@ -332,9 +356,19 @@ impl Library {
                         })
                     })
                     .unwrap_or(DEFAULT);
-                record["jetson"] = json!(previous);
+                // A signed NOO policy is valid only while that exact boot
+                // choice is active. Keep the ordinary graph for eGPU boots.
+                record["jetson"] = json!(if previous == "springbock-noo-v8" {
+                    "springbock"
+                } else {
+                    previous
+                });
             }
-            if selected == "springbock" {
+            if selected == "springbock-noo-v8" {
+                record["parallax"] = self
+                    .signed_policy(true)
+                    .ok_or(Error::Invalid("NOO v8 release pin"))?;
+            } else if selected == "springbock" {
                 let local = read_json(&self.storage.join("parallax-jetson.json"));
                 let expected_local = read_json(&self.directory.join("parallax-local.json"));
                 if !local.is_empty() && local == expected_local {
@@ -484,6 +518,16 @@ impl Library {
         let spec = entry["jetson_spec"]
             .as_str()
             .ok_or(Error::Invalid("unknown model"))?;
+        if key == "springbock-noo-v8" {
+            let pin = self
+                .signed_policy(true)
+                .ok_or(Error::Invalid("NOO v8 release pin"))?;
+            return pin["model"]["url"]
+                .as_str()
+                .filter(|s| s.starts_with("https://"))
+                .map(str::to_owned)
+                .ok_or(Error::Invalid("NOO v8 model url"));
+        }
         let owner = catalog.get(spec.trim_end_matches(".json")).unwrap_or(entry);
         let url = owner["egpu"]["url"]
             .as_str()
@@ -501,7 +545,8 @@ impl Library {
             == true)
     }
 
-    /// The model takes the navigation map and route inputs.
+    /// Navigation inputs in the eGPU graph itself. NOO v8 uses the regular
+    /// Springbok PKL on eGPU and adds map engines on the signed v2 host only.
     pub fn noo(&self, key: &str) -> Result<bool, Error> {
         if self.egpu_only(key)? {
             return Ok(false);
@@ -521,6 +566,10 @@ impl Library {
             if active.is_some() && entry["egpu"]["sha256"].as_str() == active {
                 protected.insert(key);
             }
+        }
+        // Both Jetson policies share the eGPU PKL and cache paths.
+        if protected.contains("springbock") || protected.contains("springbock-noo-v8") {
+            protected.extend(["springbock".to_owned(), "springbock-noo-v8".to_owned()]);
         }
         Ok(protected)
     }
@@ -721,6 +770,7 @@ impl Library {
             };
             rows.push(json!({
                 "id": key, "name": entry["name"], "noo": self.noo(&key)?,
+                "signed_v2_noo": key == "springbock-noo-v8",
                 "protected": protected.contains(&key), "egpu_bytes": self.cached_bytes(&key)?,
                 "egpu_only":only, "download_bytes": entry["egpu"]["size"], "jetson_sha256": sha,
                 "jetson_bytes": if host_fresh && !only { host.get("models").and_then(|m| m.get(sha.as_str().unwrap_or_default())).cloned().unwrap_or(Value::Null) } else { Value::Null },
@@ -826,6 +876,24 @@ mod tests {
                 read_json(&lib.storage.join("boot-selection.json"))["jetson"],
                 "flip-flop"
             );
+        }
+    }
+
+    #[test]
+    fn egpu_only_boot_does_not_inherit_the_noo_policy() {
+        let lib = library();
+        lib.select("springbock-noo-v8").unwrap();
+        lib.freeze_boot().unwrap();
+        assert!(lib.parallax_profile().is_some());
+        for id in ["cinque-v3", "md-v3-egpu"] {
+            lib.select(id).unwrap();
+            fs::write(&lib.boot_id_path, id).unwrap();
+            assert_eq!(lib.freeze_boot().unwrap(), id);
+            assert_eq!(
+                read_json(&lib.storage.join("boot-selection.json"))["jetson"],
+                "springbock"
+            );
+            assert!(lib.parallax_profile().is_none());
         }
     }
 
@@ -1053,6 +1121,48 @@ mod tests {
         lib.select_internal("springbock").unwrap();
         let saved = read_json(&lib.storage.join("internal-selection.json"));
         assert_eq!(saved["selected"], "scarab");
+    }
+
+    #[test]
+    fn noo_boot_is_pinned_and_shares_the_base_cache() {
+        let lib = library();
+        lib.select("springbock-noo-v8").unwrap();
+        assert_eq!(
+            lib.freeze_boot_with_parallax(false).unwrap(),
+            "springbock-noo-v8"
+        );
+        let pin = lib.signed_policy(true).unwrap();
+        assert_eq!(lib.parallax_profile(), Some(pin.clone()));
+        assert_ne!(lib.parallax_profile(), lib.signed_parallax());
+        assert_eq!(
+            lib.onnx_url("springbock-noo-v8").unwrap(),
+            pin["model"]["url"].as_str().unwrap()
+        );
+        assert!(!lib.noo("springbock-noo-v8").unwrap());
+        let status = lib.status(0.).unwrap();
+        let row = status["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == "springbock-noo-v8")
+            .unwrap();
+        assert_eq!(row["noo"], false);
+        assert_eq!(row["signed_v2_noo"], true);
+        assert_eq!(status["effective_noo"], false);
+        assert!(lib.protected_ids().unwrap().contains("springbock"));
+        assert_eq!(
+            lib.paths("springbock-noo-v8").unwrap(),
+            lib.paths("springbock").unwrap()
+        );
+        lib.select("springbock").unwrap();
+        assert_eq!(
+            lib.freeze_boot_with_parallax(true).unwrap(),
+            "springbock-noo-v8"
+        );
+        fs::write(&lib.boot_id_path, "next").unwrap();
+        assert_eq!(lib.freeze_boot_with_parallax(true).unwrap(), "springbock");
+        assert_eq!(lib.parallax_profile(), lib.signed_parallax());
+        assert!(lib.protected_ids().unwrap().contains("springbock-noo-v8"));
     }
 
     #[test]

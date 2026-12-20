@@ -12,7 +12,7 @@ pub struct Adapter {
     previous_features: Vec<f32>,
     /// A navigation graph (N16): `navigation` follows the 12 scalars.
     navigation: bool,
-    /// Pinned Parallax V4.0.4 graph: 8,475 motion and sensor floats follow the 12 scalars
+    /// Pinned Parallax V4.0.7 graph: 8,475 motion and sensor floats follow the 12 scalars
     /// and 4 forecast floats follow the 2,066 driving outputs.
     parallax: bool,
 }
@@ -167,6 +167,13 @@ impl Adapter {
         if self.parallax {
             let tail = &output[crate::parallax::PREFIX_FLOATS..crate::parallax::REPLY_FLOATS];
             parsed.parallax = Some([tail[0], tail[1], tail[2], tail[3]]);
+            if tail[0] != 0.0 {
+                parsed.parallax_scene = Some(
+                    tail[4..]
+                        .try_into()
+                        .map_err(|_| Error::Contract("Parallax scene shape"))?,
+                );
+            }
         }
         if let Some([start, stop]) = self.hidden {
             self.previous_features.copy_from_slice(&output[start..stop]);
@@ -262,7 +269,7 @@ mod n16_tests {
     }
 
     #[test]
-    fn parallax_adapter_packs_8487_floats_and_parses_2070_outputs() {
+    fn parallax_adapter_packs_8487_floats_and_parses_2214_outputs() {
         let spec =
             crate::model_spec::ModelSpec::parse(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
         let mut adapter = Adapter::for_spec(&spec).unwrap();
@@ -302,7 +309,10 @@ mod n16_tests {
         let zero_packed = adapter
             .prepare_session(&warped, [0.; 8], [1., 0.], [0.2, 0.3], &nav, None, 8487)
             .unwrap();
-        assert_eq!(&zero_packed[12..8487], &[0.0; crate::parallax::MOTION_FLOATS]);
+        assert_eq!(
+            &zero_packed[12..8487],
+            &[0.0; crate::parallax::MOTION_FLOATS]
+        );
 
         let deadline = crate::Deadline(crate::now_ns() + 1_000_000_000);
         for bad_len in [2066_usize, 22040, 2069, 2071] {
@@ -311,8 +321,13 @@ mod n16_tests {
         }
 
         let mut output = vec![0.01_f32; crate::parallax::REPLY_FLOATS];
-        output[crate::parallax::PREFIX_FLOATS..].copy_from_slice(&[2.0, -0.45, 0.002, 0.0]);
+        output[crate::parallax::PREFIX_FLOATS..crate::parallax::ACTION_END]
+            .copy_from_slice(&[2.0, -0.45, 0.002, 0.0]);
         let parsed = adapter.parse(&output, deadline).unwrap();
         assert_eq!(parsed.parallax, Some([2.0, -0.45, 0.002, 0.0]));
+        assert_eq!(
+            parsed.parallax_scene,
+            Some([0.01; crate::parallax::SCENE_SIZE])
+        );
     }
 }

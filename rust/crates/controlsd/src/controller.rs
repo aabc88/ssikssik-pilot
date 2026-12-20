@@ -172,7 +172,7 @@ fn step_lateral_path(
     parallax: Option<crate::carrot_cruise::ParallaxAction>,
 ) -> Result<(f64, bool, f64), Error> {
     let cs = &input.car;
-    let parallax_lat = parallax.filter(|action| matches!(action.mode, 2 | 3));
+    let parallax_lat = parallax.filter(|action| action.uses_steering());
     let finite_target = parallax_lat
         .map(|action| action.curvature)
         .unwrap_or(input.model.desired_curvature)
@@ -565,7 +565,7 @@ impl Controls {
             limits,
             parallax,
         )?;
-        self.parallax_lat_active = parallax.is_some_and(|action| matches!(action.mode, 2 | 3));
+        self.parallax_lat_active = parallax.is_some_and(|action| action.uses_steering());
         let model_current = current_model(input);
         let service = input.startup.services.lane;
         let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
@@ -636,7 +636,8 @@ impl Controls {
             enabled,
             lateral,
             longitudinal,
-            parallax_active: parallax.is_some(),
+            parallax_active: parallax
+                .is_some_and(|a| !a.decel_only() || self.longitudinal.parallax_trim > 0.),
             left,
             right,
             assistant_id: assistant_id.to_owned(),
@@ -1368,6 +1369,7 @@ mod tests {
         s.now = 10.10;
         s.model.desired_curvature = 0.002;
         let mode1 = crate::carrot_cruise::ParallaxAction {
+            section: 0,
             mode: 1,
             acceleration: -0.5,
             curvature: 0.005,
@@ -1381,6 +1383,7 @@ mod tests {
         // cycle_clamp and entry lead, and still passes through clip_curvature_with_limits.
         s.now = 10.11;
         let mode2 = crate::carrot_cruise::ParallaxAction {
+            section: 0,
             mode: 2,
             acceleration: -0.5,
             curvature: 0.05,
@@ -1397,6 +1400,7 @@ mod tests {
         // Small Mode 2 curvature below limits is applied directly with no laneless smoothing.
         h.desired = 0.002;
         let mode2_small = crate::carrot_cruise::ParallaxAction {
+            section: 0,
             mode: 2,
             acceleration: -0.5,
             curvature: 0.0021,

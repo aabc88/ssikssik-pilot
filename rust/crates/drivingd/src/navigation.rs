@@ -70,6 +70,31 @@ impl NavigationInput {
         .flatten()
     }
 
+    /// Use the same route snapshot that produced this frame's command.
+    /// The warp may still cross the map deadline, so carry expiry into IPC preparation.
+    pub fn noo_map(&self) -> Option<(u64, u64, Vec<u8>)> {
+        let state = &self.subscriber.as_ref()?.state;
+        let now = crate::clock::monotonic();
+        let topic = state.topic("navInstructionCarrot").ok()?;
+        instruction_age(topic, now)?;
+        let map = route_image(state, now, Path::new(output::PATH)).ok()??;
+        if self.mode == 2
+            && self.k_unmapped.is_some_and(|hint| {
+                hint.route_id != map.route_id
+                    || hint.rendered_ns != map.rendered_ns
+                    || !map.is_blank()
+            })
+        {
+            return None;
+        }
+        let expires = map
+            .rendered_ns
+            .saturating_add(500_000_000)
+            .min(topic.log_mono_time.saturating_add(2_000_000_000))
+            .min(((topic.receive_time + 2.) * 1e9) as u64);
+        Some((map.route_id, expires, map.image))
+    }
+
     fn read_mode(&mut self) -> i64 {
         if self.params.is_none() {
             self.params = Params::for_runtime().ok();
@@ -151,6 +176,7 @@ impl NavigationInput {
     pub fn update(
         &mut self,
         wanted: bool,
+        noo_v8: bool,
         speed: f64,
         bus: Option<&State>,
         noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
@@ -171,7 +197,7 @@ impl NavigationInput {
         if self.mode != 2 {
             self.unmapped.reset();
         }
-        if !matches!(self.mode, 1 | 2) && !self.k_model {
+        if !matches!(self.mode, 1 | 2) && !self.k_model && !noo_v8 {
             self.subscriber = None;
             self.tracker = Tracker::default();
             return Ok(if self.mode == 3 {
@@ -207,7 +233,7 @@ impl NavigationInput {
                 speed,
                 Path::new(output::PATH),
             )?;
-            if self.k_model {
+            if self.k_model || noo_v8 {
                 self.k_unmapped = hint;
             }
             return Ok(if wanted {
@@ -343,6 +369,18 @@ fn k_frame(
     } else {
         [0.; NAVIGATION_LEN]
     };
+    let map = route_image(nav, now, path)?;
+    let command = match (mode, unmapped, map.as_ref()) {
+        (2, Some(hint), Some(map)) => hint.k_command(map),
+        _ => command,
+    };
+    Ok(Some(KFrame {
+        image: map.map(|m| m.image),
+        command,
+    }))
+}
+
+fn route_image(nav: &State, now: f64, path: &Path) -> Result<Option<output::Map>, Error> {
     let route = nav.topic("navRoute")?;
     let route_id = if route.seen && route.valid {
         match route.event()?.which()? {
@@ -361,14 +399,7 @@ fn k_frame(
                 && map.rendered_ns != 0
                 && (0. ..0.5).contains(&(now - map.rendered_ns as f64 * 1e-9))
         });
-    let command = match (mode, unmapped, map.as_ref()) {
-        (2, Some(hint), Some(map)) => hint.k_command(map),
-        _ => command,
-    };
-    Ok(Some(KFrame {
-        image: map.map(|m| m.image),
-        command,
-    }))
+    Ok(map)
 }
 
 fn update_unmapped(
@@ -471,8 +502,7 @@ fn update_unmapped(
                         .get_vehicle_navi_controlled_access_road(),
                     vehicle_navi_right_branch_confirmed: cs
                         .get_vehicle_navi_right_branch_confirmed(),
-                    vehicle_navi_stock_tbt_mono_time_ns: cs
-                        .get_vehicle_navi_stock_tbt_mono_time(),
+                    vehicle_navi_stock_tbt_mono_time_ns: cs.get_vehicle_navi_stock_tbt_mono_time(),
                 }
             }
             _ => CarStateSnapshot::default(),
@@ -782,7 +812,9 @@ mod tests {
         input
             .tracker
             .update(Some(1), 0., 3., 0., false, &[(15, 1.)]);
-        let sent = input.update(true, 3., None, || [0.5; NAVIGATION_LEN]).unwrap();
+        let sent = input
+            .update(true, false, 3., None, || [0.5; NAVIGATION_LEN])
+            .unwrap();
         assert_eq!(sent, [0.5; NAVIGATION_LEN]);
         assert_eq!(
             input
@@ -950,7 +982,9 @@ mod tests {
                 m.reborrow()
                     .init_meta()
                     .set_lane_change_state(log_capnp::LaneChangeState::Off);
-                m.reborrow().set_road_edge_stds(&[0.4_f32, 0.4_f32][..]).unwrap();
+                m.reborrow()
+                    .set_road_edge_stds(&[0.4_f32, 0.4_f32][..])
+                    .unwrap();
                 let mut edges = m.init_road_edges(2);
                 let xs: Vec<f32> = (0..33).map(|k| k as f32).collect();
                 for (idx, offset) in [(0_u32, -3.0_f32), (1_u32, 3.0_f32)] {

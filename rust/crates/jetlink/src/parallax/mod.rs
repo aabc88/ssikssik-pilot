@@ -1,4 +1,4 @@
-//! Pure-Rust Parallax V4.0.4 engine and wire contract.
+//! Pure-Rust Parallax V4.0.7 engine and wire contract.
 #![forbid(unsafe_code)]
 
 mod audio;
@@ -25,10 +25,12 @@ pub use openpilot_ssikssik::catalog::{
 };
 pub const PARALLAX_SPEC_SHA: &str =
     "50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900";
-pub const CAPABILITY: &str = "carrot_parallax_v404";
+pub const CAPABILITY: &str = "carrot_parallax_v407_grid8";
 pub const MOTION_FLOATS: usize = 8475;
 pub const PREFIX_FLOATS: usize = 2066;
-pub const REPLY_FLOATS: usize = PREFIX_FLOATS + 4;
+pub const ACTION_END: usize = PREFIX_FLOATS + 4;
+pub const SCENE_SIZE: usize = 144;
+pub const REPLY_FLOATS: usize = ACTION_END + SCENE_SIZE;
 pub const STOCK_OUTPUTS: usize = 18456;
 pub const FULL_OUTPUTS: usize = STOCK_OUTPUTS + 128 * 24 + 512;
 
@@ -230,79 +232,216 @@ mod tests {
     // test_parallax_v4.py inputs(), V4Head.predict and V4Head.path(8.5).
     const REFERENCE: [[f32; 6]; 3] = [
         [
-            -0.54829472,
-            0.76233298,
-            -0.021220177,
-            0.5701021,
-            -0.76073438,
-            0.97486842,
+            -0.973343492,
+            2.15117311,
+            -0.0542141199,
+            0.904287517,
+            -0.662788868,
+            2.66997051,
         ],
         [
-            -1.5486861,
-            -0.21057719,
-            -0.2560865,
-            0.090628117,
-            -3.1860321,
-            -1.4815304,
+            -1.440328,
+            1.12022245,
+            -0.368816495,
+            0.591721117,
+            -2.57252598,
+            0.298468143,
         ],
         [
-            -0.74623442,
-            -0.044633094,
-            -0.012263488,
-            0.013365179,
-            -1.075353,
-            -0.62406838,
+            -0.678431869,
+            -0.0761485547,
+            -0.0606470853,
+            -0.146327049,
+            -0.77504015,
+            -1.01495612,
         ],
     ];
-    const HORIZONS: [f32; 8] = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0];
-    const PLAN_REFERENCE: [[[f32; 5]; 8]; 3] = [
+    const HORIZONS: [f32; 10] = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0];
+    const PLAN_REFERENCE: [[[f32; 5]; 10]; 3] = [
         [
-            [2.0941734, 0.022667862, 8.2918119, -0.66814363, 0.17535529],
-            [4.1428847, 0.079116821, 8.1171398, -0.67592287, 0.24189225],
-            [8.11549, 0.24489841, 7.8069081, -0.51993006, 0.31978658],
-            [11.951089, 0.45293358, 7.6239247, -0.30084386, 0.78202552],
-            [15.721522, 0.70558274, 7.5626645, -0.16672586, 1.5341532],
-            [23.148573, 1.4387319, 7.4216809, -0.17540115, 3.5235322],
-            [30.436916, 2.4237397, 7.272347, -0.17748897, 3.7625997],
-            [45.178192, 4.6402178, 7.2599392, -0.046623714, 2.498173],
+            [1.99689245, 0.0988431424, 7.5763216, -3.13060641, 2.09421277],
+            [3.77882576, 0.360964864, 6.84325027, -2.68247771, 3.35039544],
+            [6.74108982, 1.18966174, 5.55948353, -2.09290051, 3.23324776],
+            [9.04160309, 2.16534066, 4.42155695, -1.65139878, 2.23966646],
+            [10.9274197, 3.20767212, 3.52547026, -1.346403, 2.59926367],
+            [14.1165009, 5.75407982, 2.34487104, -0.636676192, 6.95270634],
+            [
+                16.7514229,
+                7.98597956,
+                2.31421995,
+                -0.0347840935,
+                1.29529321,
+            ],
+            [
+                19.5512104,
+                12.7176819,
+                1.8886528,
+                -0.0641571209,
+                -8.50954437,
+            ],
+            [19.8382301, 21.0380459, 1.04989433, 0.106551453, -19.1124935],
+            [19.6888733, 30.4025116, 2.08813, 0.409290254, -23.2500935],
         ],
         [
             [
-                2.0475323,
-                -0.00061041582,
-                7.9758401,
-                -1.7564967,
-                -0.13344605,
+                2.07657719,
+                0.00868699886,
+                8.15818405,
+                -1.19802594,
+                0.150510043,
             ],
-            [3.9816077, -0.0037314431, 7.5118828, -1.8641721, -0.20083603],
-            [7.4992762, -0.019770062, 6.5829616, -1.7584393, -0.22755405],
-            [10.565516, -0.030426763, 5.7927914, -1.4822562, 0.12512422],
-            [13.24741, -0.018847583, 5.1833801, -1.2244684, 0.34751222],
-            [17.82222, 0.080159679, 4.1468005, -1.0751947, 0.38279486],
-            [21.604259, -0.092337847, 3.2020373, -0.97348124, -1.1347932],
-            [26.729742, -1.1447512, 1.7039099, -0.60204548, -4.7718134],
+            [
+                4.0740428,
+                0.0306717753,
+                7.84472847,
+                -1.19125175,
+                0.290644675,
+            ],
+            [
+                7.82786608,
+                0.0793051794,
+                7.23318624,
+                -1.14128196,
+                0.341795474,
+            ],
+            [11.2603445, 0.108284608, 6.6119585, -1.051916, 0.277922422],
+            [
+                14.3649645,
+                0.150556818,
+                6.01444626,
+                -1.01642668,
+                0.221638054,
+            ],
+            [
+                19.7591858,
+                0.203735888,
+                4.96223068,
+                -0.807517886,
+                0.902632892,
+            ],
+            [
+                24.3756065,
+                0.130374253,
+                4.17154264,
+                -0.673189104,
+                0.733457804,
+            ],
+            [
+                31.3850422,
+                -1.18376696,
+                3.23944283,
+                -0.371647716,
+                -2.38929367,
+            ],
+            [
+                36.6251869,
+                -4.12844324,
+                3.07171917,
+                -0.001654475,
+                -9.38393593,
+            ],
+            [
+                40.9382935,
+                -9.76831818,
+                3.80130959,
+                0.370384485,
+                -18.7746067,
+            ],
         ],
         [
             [
-                2.087455,
-                0.00070870109,
-                8.2426453,
-                -0.80894083,
-                -0.0086249523,
+                2.08784509,
+                -0.000522284186,
+                8.25745487,
+                -0.710248351,
+                -0.0807110667,
             ],
-            [4.1235957, 0.0036612963, 8.0534163, -0.714935, 0.011194058],
-            [8.0707922, 0.014839084, 7.7528768, -0.48790345, 0.021283127],
-            [11.888802, 0.030598734, 7.5815692, -0.26236302, 0.051439799],
             [
-                15.652615,
-                0.047276698,
-                7.5217829,
-                -0.087529987,
-                -0.029712901,
+                4.13121939,
+                -0.000772101455,
+                8.10660172,
+                -0.545731902,
+                -0.12909168,
             ],
-            [23.135439, 0.062169775, 7.5296111, -0.031444654, -0.67622203],
-            [30.590719, -0.029717863, 7.5018034, -0.043695718, -1.6947143],
-            [45.42382, -0.76491416, 7.6314745, 0.076630443, -3.6499953],
+            [
+                8.12519073,
+                0.0011324496,
+                7.93129635,
+                -0.248996168,
+                -0.106227152,
+            ],
+            [
+                12.0378628,
+                0.00109065557,
+                7.87024498,
+                -0.0677199811,
+                -0.122961566,
+            ],
+            [
+                15.878314,
+                -0.0145874601,
+                7.80654335,
+                -0.0200914443,
+                -0.148213536,
+            ],
+            [
+                23.4113159,
+                -0.103465743,
+                7.6861577,
+                -0.0102264527,
+                0.186545104,
+            ],
+            [
+                30.6343498,
+                -0.37719053,
+                7.4425211,
+                -0.0333110429,
+                0.301089942,
+            ],
+            [
+                45.0900803,
+                -1.29248297,
+                7.41881323,
+                -0.0213584863,
+                -0.874241114,
+            ],
+            [
+                58.9551506,
+                -2.43706417,
+                7.41913128,
+                0.021104712,
+                -3.95091176,
+            ],
+            [
+                72.8227005,
+                -3.90476036,
+                7.56421947,
+                0.022515811,
+                -6.06228733,
+            ],
+        ],
+    ];
+    const EXTRAS: [[f32; 5]; 3] = [
+        [
+            7.23559952,
+            5.1436964e-05,
+            3.23620916e-05,
+            3.0873251,
+            6.19869232,
+        ],
+        [
+            16.9787922,
+            0.0431675166,
+            0.00107419107,
+            1.43130279,
+            7.18233585,
+        ],
+        [
+            16.3502789,
+            1.0738554e-06,
+            0.000208933881,
+            1.49407721,
+            7.27302599,
         ],
     ];
 
@@ -421,8 +560,8 @@ mod tests {
                 occ[s] = from_grid(&fx.raw[s]).unwrap();
             }
             let mut cells = make_cells(&fx.early, &occ, &fx.delta).unwrap();
-            let (actual, plan) = model
-                .predict_with_plan(
+            let (actual, plan, extra) = model
+                .predict_sensors(
                     &HeadInputs {
                         x: &fx.x,
                         valid: &fx.valid,
@@ -435,8 +574,21 @@ mod tests {
                         history: &fx.history,
                     },
                     8.5,
+                    &std::array::from_fn(|_| Vec::new()),
+                    &[],
+                    None,
                 )
                 .unwrap();
+            let aux = [
+                extra.distance_plan[9][3],
+                extra.blinker[0][1],
+                extra.reverse[1],
+                extra.scene[18],
+                extra.scene[82],
+            ];
+            for (value, reference) in aux.iter().zip(EXTRAS[case]) {
+                assert!((value - reference).abs() < 2e-4, "case={case} aux={aux:?}");
+            }
             for (index, row) in plan.iter().enumerate() {
                 assert_eq!(row[0], HORIZONS[index]);
                 for (actual, expected) in row[1..].iter().zip(PLAN_REFERENCE[case][index]) {
@@ -542,16 +694,16 @@ mod tests {
     }
 
     #[test]
-    fn passive_motion_warms_history_without_control_and_matches_python_v404() {
-        // NumPy ParallaxRunner.step_output, RandomState(19), right blinker, 20 Hz.
+    fn passive_motion_warms_history_without_control_and_matches_python_v407() {
+        // NumPy HostPolicy.reply, RandomState(19), right blinker, 20 Hz.
         // Only frames 30..=34 and 210 request controls. The last frame uses long-term history.
         let expected = [
-            (30, -0.030721478, -0.0015664801, 1.0),
-            (31, 2.0, 0.0096769137, 0.0),
-            (32, 2.0, 0.0061814189, 0.0),
-            (33, 2.0, 0.0014855246, 0.0),
-            (34, 2.0, 0.00046477927, 0.0),
-            (210, -0.08306592, 0.0012619963, 0.0),
+            (30, 0.00621063169, 0.00323819183, 1.0),
+            (31, 2.0, 0.00472502457, 0.0),
+            (32, 2.0, 0.000888099021, 0.0),
+            (33, 2.0, -0.000971548841, 0.0),
+            (34, 2.0, -0.000697922893, 0.0),
+            (210, -0.118958086, 0.0012056469, 0.0),
         ];
         let mut rng = Mt19937::new(19);
         let mut host = HostPolicy::new().unwrap();
@@ -576,7 +728,7 @@ mod tests {
                 );
                 assert_eq!(output[3], stop);
             } else {
-                assert_eq!(output, &[0.0; 4]);
+                assert_eq!(output, &[0.0; REPLY_FLOATS - PREFIX_FLOATS]);
             }
         }
         let _ = host.reply(&row, &[0.0; MOTION_FLOATS], &[1.0, 0.0]);
@@ -584,7 +736,7 @@ mod tests {
         let fresh = encode_motion(2, 13.0, 0.001, false, true, 211, 30_550_000_000);
         assert_eq!(
             &host.reply(&row, &fresh, &[1.0, 0.0])[PREFIX_FLOATS..],
-            &[0.0; 4]
+            &[0.0; REPLY_FLOATS - PREFIX_FLOATS]
         );
     }
 
@@ -602,9 +754,9 @@ mod tests {
 
         // Independent NumPy V4Context + V4Head reference, RandomState(19).
         let expected = [
-            (30, -0.070280135, 0.00045853734, 0.0),
-            (31, -0.070969366, 0.00046508806, 0.0),
-            (32, -0.07144627, 0.00045564745, 0.0),
+            (30, -0.082064487, 0.000241510657, 0.0),
+            (31, -0.0805940405, 0.00020149225, 0.0),
+            (32, -0.0815802217, 0.000203734598, 0.0),
         ];
         // Modes 0, 1, 2 across 33 consecutive frames: HostPolicy matches ParallaxRunner.
         for mode in [0_u8, 1, 2] {
@@ -626,6 +778,9 @@ mod tests {
                     let pred = pred.expect("forecast ready at frame 30");
                     let (index, accel, curvature, stop) = expected[i - 30];
                     assert_eq!(i, index);
+                    assert_eq!(pred.source_frame, i as u64 - 1);
+                    assert_eq!(pred.ui_distance_plan()[9][0], 200.);
+                    assert_eq!(pred.ui_plan()[9][0], 10.);
                     assert!((pred.acceleration - accel).abs() < 2e-4);
                     assert!((pred.curvature - curvature).abs() < 2e-6);
                     assert_eq!(pred.should_stop, stop != 0.0);
@@ -642,7 +797,10 @@ mod tests {
                         if pred.should_stop { 1.0 } else { 0.0 }
                     );
                 } else {
-                    assert_eq!(&reply[PREFIX_FLOATS..], &[0.0; 4]);
+                    assert_eq!(
+                        &reply[PREFIX_FLOATS..],
+                        &[0.0; REPLY_FLOATS - PREFIX_FLOATS]
+                    );
                 }
             }
             // Zero-mode frame resets HostPolicy context cleanly.
@@ -664,6 +822,11 @@ mod tests {
         let sample31 = encode_motion(2, 13.0, 0.001, false, false, 31, ts31);
         let reply31 = bridged.reply(&rows[31], &sample31, &[1.0, 0.0]);
         assert_eq!(reply31[PREFIX_FLOATS], 2.0);
+        assert_eq!(bridged.runner.context.source_frame, Some(29));
+        assert_eq!(
+            &reply31[ACTION_END..ACTION_END + 5],
+            &[0., 6.75, 18.75, 36.75, 60.75]
+        );
         assert!(reply31[PREFIX_FLOATS + 1].is_finite());
         assert!(reply31[PREFIX_FLOATS + 2].is_finite());
 
@@ -684,7 +847,7 @@ mod tests {
         // Invalid traffic convention resets context.
         assert_eq!(
             &host.reply(&zero_row, &sample, &[1.0, 1.0])[PREFIX_FLOATS..],
-            &[0.0; 4]
+            &[0.0; REPLY_FLOATS - PREFIX_FLOATS]
         );
         assert!(host.runner.context.last_frame_id.is_none());
 
@@ -697,18 +860,18 @@ mod tests {
         sample[9] = 0.5;
         assert_eq!(
             &host.reply(&zero_row, &sample, &[1.0, 0.0])[PREFIX_FLOATS..],
-            &[0.0; 4]
+            &[0.0; REPLY_FLOATS - PREFIX_FLOATS]
         );
         assert!(host.runner.context.last_frame_id.is_none());
     }
 
     #[test]
-    fn host_33_frames_with_side_and_masked_audio_matches_python_v404() {
+    fn host_33_frames_with_side_and_masked_audio_matches_python_v407() {
         // parallax_wire.HostPolicy.reply, RandomState(19), px.add_sensors.
         let expected = [
-            (-0.051504452, 0.0016129145),
-            (-0.051898915, 0.001610104),
-            (-0.0522477, 0.0015971566),
+            (-0.127663672, 0.00163914647),
+            (-0.1256814, 0.0016076786),
+            (-0.126198143, 0.00160293642),
         ];
         let mut host = HostPolicy::new().unwrap();
         let mut rng = Mt19937::new(19);
@@ -737,7 +900,7 @@ mod tests {
             assert_eq!(&reply[..PREFIX_FLOATS], &row[..PREFIX_FLOATS]);
             let out = &reply[PREFIX_FLOATS..];
             if i < 30 {
-                assert_eq!(out, &[0.0; 4]);
+                assert_eq!(out, &[0.0; REPLY_FLOATS - PREFIX_FLOATS]);
             } else {
                 let (accel, curvature) = expected[i - 30];
                 assert_eq!(out[0], 2.0);
