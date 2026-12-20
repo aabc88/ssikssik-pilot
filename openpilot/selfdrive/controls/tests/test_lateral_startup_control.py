@@ -79,7 +79,7 @@ def control_fixture(*, clock=None, entry_lead=0):
                LoC=NS(reset=lambda: None, update=lambda *args, **kwargs: (0.0, 0.0, 0.0), long_control_state='off',
                       smooth_lead_stop=False),
                ssikssik_controls=NS(lat_suspend_control=lambda cs, active: active), is_vw_meb=False,
-               desired_curvature=0.0, lateral_startup=LateralStartupGate(), lateral_started=False,
+               desired_curvature=0.0, ev4_recovery=None, lateral_startup=LateralStartupGate(), lateral_started=False,
                parallax_lat_active=False,
                early_route_turn=None, narrow_curve=None, high_speed_curve=None, steer_limited_by_safety=False,
                clamp_steer_corrector=ClampSteerCorrector(params),
@@ -347,3 +347,28 @@ def test_ev4_records_the_current_slew_clock_only(monkeypatch):
   control.sm["carState"].steerFaultTemporary = True
   assert not step()[0].latActive
   assert control.path_clamp_ns == 0
+
+
+def test_ev4_gt_recovery_only_inhibits_lateral_and_cannot_enable_it():
+  from openpilot.selfdrive.controls.lib.ev4_recovery import Ev4Recovery
+  control, step = control_fixture()
+  control.ev4_recovery = Ev4Recovery()
+  sm = control.sm
+  sm['selfdriveState'].active = sm['selfdriveState'].enabled = True
+  cs = sm['carState']
+  cs.vEgo = 5.
+  sm.logMonoTime = {"carState": 1_000_000_000}
+  cc, _ = step()
+  assert cc.latActive
+  cs.steerFaultTemporary = True
+  assert not step()[0].latActive
+  cs.steerFaultTemporary = False
+  for _ in range(20):
+    sm.logMonoTime['carState'] += 10_000_000
+    held, _ = step()
+    assert not held.latActive and held.longActive == cc.longActive
+  cs.latEnabled = False
+  sm.logMonoTime['carState'] += 10_000_000
+  assert not step()[0].latActive
+  cs.latEnabled = True
+  assert step()[0].latActive

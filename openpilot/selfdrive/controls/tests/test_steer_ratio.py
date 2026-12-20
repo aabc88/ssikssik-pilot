@@ -75,7 +75,7 @@ def test_controlsd_applies_live_setting_changes_to_vehicle_model(is_vw_meb):
       return True
   updates = []
   instance = SimpleNamespace(is_vw_meb=is_vw_meb,
-                             lateral_startup=LateralStartupGate(ready=True),
+                             ev4_recovery=None, lateral_startup=LateralStartupGate(ready=True),
                              CP=SimpleNamespace(steerRatio=15.0),
                              sm=Messages(carState=car_state, liveParameters=live),
                              params=SimpleNamespace(get_float=lambda key: settings[key]),

@@ -388,6 +388,7 @@ pub struct Controls {
     pub target: f64,
     pub safety_limited: bool,
     pub lateral_startup: openpilot_control_policy::lateral_readiness::Gate,
+    ev4_recovery: crate::ev4_recovery::Recovery,
     pub lateral_started: bool,
     lat_active_last: bool,
     pub parallax_lat_active: bool,
@@ -459,6 +460,7 @@ impl Controls {
             target: 0.,
             safety_limited: false,
             lateral_startup: Default::default(),
+            ev4_recovery: Default::default(),
             lateral_started: false,
             lat_active_last: false,
             parallax_lat_active: false,
@@ -537,8 +539,21 @@ impl Controls {
         let impact_reboot = params.boolean("ImpactDashcamReboot")?;
         let controls_allowed = !input.vehicle_fault && !impact_reboot;
         let enabled = input.selfdrive.enabled && controls_allowed;
-        let lateral =
-            self.suspend.update(cs, lateral, params)? && lateral_ready && controls_allowed;
+        // HyundaiExtFlags.EV4_GT is a manual profile, not a Panda flag.
+        let recovered = self.config.fingerprint != "KIA_EV4"
+            || self.config.ext_flags & (1 << 22) == 0
+            || self.ev4_recovery.update(
+                input.times.car,
+                cs.speed,
+                cs.steer_angle,
+                cs.fault_temporary,
+                cs.fault_permanent || !cs.can_valid || cs.can_timeout,
+                cs.steering_pressed,
+            );
+        let lateral = self.suspend.update(cs, lateral, params)?
+            && lateral_ready
+            && controls_allowed
+            && recovered;
         self.lat_active_last = lateral;
         let longitudinal = enabled && !input.override_long && self.config.openpilot_long;
         let long_active = longitudinal && !cs.paddle_pause;
