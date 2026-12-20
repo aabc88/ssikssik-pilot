@@ -355,3 +355,29 @@ async fn disconnect_stops_the_producer() {
         std::io::ErrorKind::BrokenPipe
     );
 }
+
+#[tokio::test]
+async fn driver_camera_is_single_segment_only_and_rejects_links_and_locks() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = recording(root.path(), "run--0", START, "rlog.zst", b"log");
+    let svc = service(root.path());
+    let url = "download/run--0/driver";
+    assert_eq!(send(&svc, "GET", url, &[]).await.0, 404);
+    let camera = dir.join("dcamera.hevc");
+    symlink("rlog.zst", &camera).unwrap();
+    assert_eq!(send(&svc, "GET", url, &[]).await.0, 404);
+    fs::remove_file(&camera).unwrap();
+    fs::write(&camera, b"driver").unwrap();
+    fs::write(dir.join("dcamera.lock"), []).unwrap();
+    assert_eq!(send(&svc, "GET", url, &[]).await.0, 404);
+    fs::remove_file(dir.join("dcamera.lock")).unwrap();
+    let (status, headers, body) = send(&svc, "GET", url, &[]).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, "driver");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        r#"attachment; filename="run--0--dcamera.hevc""#
+    );
+    let range = format!("download-preview?{RANGE}&kind=driver");
+    assert_eq!(send(&svc, "GET", &range, &[]).await.0, 400);
+}

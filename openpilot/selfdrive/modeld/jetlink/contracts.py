@@ -96,13 +96,13 @@ def validate_model_spec(spec):
 def model_name(spec):
   from openpilot.selfdrive.modeld.parallax import PARALLAX_SHA
   if spec.sha256 == PARALLAX_SHA:
-    return 'Springbock + Parallax Personal v3.9'
+    return 'Springbock + Parallax Personal v3.10.2'
   from openpilot.common import jetson_pick
   orin_label = jetson_pick.model_label(spec.sha256)
   if orin_label is not None and spec.sha256 == jetson_pick.KR_V8_SHA:
     return orin_label
-  from openpilot.common.big_model_catalog import available, model_spec
-  for key, entry in available().items():
+  from openpilot.common.big_model_catalog import jetson_models, model_spec
+  for key, entry in jetson_models().items():
     if spec.sha256 == model_spec(key)['sha256']:
       checkpoint = re.findall(r'(?:^|/)([0-9a-f]{8})-[0-9a-f-]{27}(?=/|$)', spec.checkpoint or '')
       suffix = f' ({checkpoint[-1]})' if checkpoint else ''

@@ -166,6 +166,25 @@ notice for physical validation limits of each installation path.
 - `Web Settings`: configure the Drive layout, video, HUD, AR, and other web-only display options.
 - `Info`: view and copy the device type, branch, commit, identifiers, and network information.
 
+### Bluetooth connections and the OBD2 dongle
+
+In **Tools → Bluetooth** (Bluetooth connections) choose a use for each device: a Bluetooth remote or the OBD2 dongle.
+
+- Plug a Bluetooth ELM327 dongle into the OBD port and close the phone app. The dongle accepts one device at a time.
+- Stationary with cruise off, scan and press `Use as OBD2 dongle`. A BLE dongle needs no pairing.
+  A dongle that asked your phone for a PIN uses `Use as OBD2 dongle (PIN pairing)`.
+- On C4, select the dongle and enable OBD logging (`ObdBleDongle`) in Device Hardware. Turn off this setting to stop logging.
+- It connects only while driving. With the ignition off it releases the dongle so the phone app can connect again.
+- Values are logged as `obdData` and only displayed. They are never used for vehicle control.
+- C4 side column: on EVs pack voltage, power, BMS limit, battery temperature and the tires; on other cars the tires only.
+  While connected, the first tap names each value for 5 seconds.
+- The ssikssik Web drive view tire badge prefers the dongle's values and falls back to the car's TPMS after 5 seconds without data.
+- **Tools → OBD diagnostics (beta)** shows live readings, cell voltages, ECU data, trouble codes and module identification. Clearing codes on supported modules requires a standstill in Park and a backup of the existing codes.
+
+### Driver camera video
+
+When driver camera recording has produced a file, select `dcamera` in the segment menu to download it individually. Range archives exclude this video.
+
 ### Git Commands
 
 - `git pull`: fetch and integrate new commits for the current branch.

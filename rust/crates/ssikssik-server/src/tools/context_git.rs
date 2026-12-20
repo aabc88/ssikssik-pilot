@@ -82,9 +82,6 @@ impl Context {
 }
 
 impl Context {
-    pub async fn native_fetch(&self) -> Result<Completed, Failure> {
-        self.git(&["fetch", "origin", "--prune"], 300, true).await
-    }
     pub async fn resolve_prebuilt(
         &self,
         base: &str,

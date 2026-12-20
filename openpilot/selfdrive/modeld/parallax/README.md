@@ -1,14 +1,14 @@
-# Parallax Personal v3.9 for ssikssik Cruise
+# Parallax Personal v3.10.2 for ssikssik Cruise
 
 ## ssikssik JetLink V3
 
 Choose Springbok and enable CarrotCruiseMode 1 or 2 while parked. The V3 client requests the full 22,040-float camera output with WANT_HIDDEN. The comma runs the bundled seed 43 head, normalization and history locally. This keeps the v3.5 camera ONNX URL, SHA-256 and engine layout. An already prepared Parallax engine can be reused. An ordinary Springbok engine has a different hash and lacks the additional features.
 
-A valid passive sample updates history with no control output. A missing request resets history. The effective model is shown as **Springbok + Parallax Personal v3.9**. See the [Korean guide](../../../../docs/carrot_parallax_guide.ko.md) and the offline tests in `openpilot/selfdrive/ssikssik/tests/test_ssikssik_jetlink_parallax.py`.
+A valid passive sample updates history with no control output. A missing request resets history. The effective model is shown as **Springbok + Parallax Personal v3.10.2**. See the [Korean guide](../../../../docs/carrot_parallax_guide.ko.md) and the offline tests in `openpilot/selfdrive/ssikssik/tests/test_ssikssik_jetlink_parallax.py`.
 
 ## Upstream Jetlink V2
 
-The Jetson uses [Personal v3.9](https://github.com/commaai/openpilot/tree/0d354b1c1acd4dfa2af35f3302debd5c10e80d86/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
+The Jetson uses [Personal v3.10.2](https://github.com/commaai/openpilot/tree/2c52496452876ef793690f8623e64e7af797426a/openpilot/selfdrive/modeld/parallax) under the upstream MIT license. Its seed 43 head, statistics and context use the same camera projection as v3.5. The signed host bundle determines the policy version. The vision ONNX and 2,070-float reply are unchanged. The host computes the plan locally. The standard UI still displays the original model path.
 
 While Drive is selected and the inputs are fresh, valid mode 1/2 sessions can keep history during disengagement, manual pedals or stationary hold. These history frames cannot emit a control candidate. Missing or stale inputs reset the stream. Filtering residue down to -0.002 m/s counts as zero only at standstill in Drive with exactly zero raw wheel speed. Speed and pedal gates remain in the controller.
 
@@ -38,4 +38,4 @@ Use the modeld test_carrot_parallax suite and the Hyundai longitudinal controlle
 
 For this graph only, the Jetson builder uses a 256 MiB workspace and optimization level 1. The parked Orin Nano Super test also passed the installed boot updater's engine build, finite output checks and USB handoff.
 
-The Jetson runs the camera graph and the NumPy policy. Both peers must negotiate `carrot_parallax_v39` on Jetlink v2. The 12 standard input floats are followed by 10 motion floats, including the exact camera frame and timestamp in 16-bit limbs. The Jetson checks all 22,040 outputs and updates its recurrent state before returning 2,066 standard floats and four action fields (mode, acceleration, curvature, stop). A zeroed motion packet clears history. A mode 0 packet with a valid timestamp updates history only. Mode 1 returns zero policy curvature. Raw prediction diagnostics see only the compact reply. No hidden outputs are reconstructed on the comma. Validate throughput including real camera processing, USB, both controllers and fallback transitions on a closed test bench before enabling experimental control. The synthetic tests do not establish real-world driving performance.
+The Jetson runs the camera graph and the NumPy policy. Both peers must negotiate `carrot_parallax_v3102` on Jetlink v2. The 12 standard input floats are followed by 10 motion floats, including the exact camera frame and timestamp in 16-bit limbs. The Jetson checks all 22,040 outputs and updates its recurrent state before returning 2,066 standard floats and four action fields (mode, acceleration, curvature, stop). A zeroed motion packet clears history. A mode 0 packet with a valid timestamp updates history only. Mode 1 returns zero policy curvature. Raw prediction diagnostics see only the compact reply. No hidden outputs are reconstructed on the comma. Validate throughput including real camera processing, USB, both controllers and fallback transitions on a closed test bench before enabling experimental control. The synthetic tests do not establish real-world driving performance.

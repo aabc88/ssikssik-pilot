@@ -1,11 +1,11 @@
-//! Port of `openpilot/selfdrive/modeld/parallax/heads/head.py` (Personal v3.9, seed 43).
+//! Port of `openpilot/selfdrive/modeld/parallax/heads/head.py` (Personal v3.10.2, seed 43).
 use super::npz::{load_npz, NpyArray, NpyData};
 use std::{collections::HashMap, sync::OnceLock};
 
 pub const WEIGHTS_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
-pub const WEIGHTS_SHA256: &str = "5dd532e086f768729ef13bec64e483c72a3287d0cc63330abe5b1b43bfea7ea7";
-pub const SIGNATURE: &str = "8f285332a4fcce5e9e910ea1dc740033ec5bd7042dea9394522c755192f639ae";
+pub const WEIGHTS_SHA256: &str = "9b9df612e080f8a1c812e13210a41178d00ef115c276891951e453c8846141ab";
+pub const SIGNATURE: &str = "49e13af19baccc08c7271d7e552497c5560d314b68b649547b4c8b9035b2f666";
 pub const EXPECTED_STEP: i32 = 950;
 pub const EXPECTED_SEED: i32 = 43;
 pub const EXPECTED_SCALE: [f32; 6] = [1.0, 5.0, 1.0, 2.0, 2.0, 10.0];

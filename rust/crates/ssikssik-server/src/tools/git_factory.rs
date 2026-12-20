@@ -12,27 +12,31 @@ pub(super) async fn fetch(context: &Context) -> Result<Reply, Failure> {
     if configured.code != 0 {
         return context.result(configured, None);
     }
-    let fetched = context.native_fetch().await?;
+    let (fetched, advertised) = context.fetch_refs(false).await?;
     if fetched.code != 0 {
         return context.result(fetched, None);
     }
     context.progress("list origin branches", 2, 2)?;
-    let listed = context
-        .git(
-            &[
-                "for-each-ref",
-                "--format=%(refname:strip=3)",
-                "refs/remotes/origin/",
-            ],
-            15,
-            false,
-        )
-        .await?;
-    if listed.code != 0 {
-        return context.result(listed, None);
-    }
+    let listed = if let Some(output) = advertised {
+        output
+    } else {
+        let refs = context
+            .git(
+                &[
+                    "for-each-ref",
+                    "--format=%(refname:strip=3)",
+                    "refs/remotes/origin/",
+                ],
+                15,
+                false,
+            )
+            .await?;
+        if refs.code != 0 {
+            return context.result(refs, None);
+        }
+        refs.output
+    };
     let branches: std::collections::BTreeSet<_> = listed
-        .output
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && *line != "HEAD")

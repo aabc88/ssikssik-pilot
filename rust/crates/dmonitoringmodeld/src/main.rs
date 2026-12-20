@@ -1,4 +1,6 @@
-use openpilot_dmonitoringmodeld::{driver::Calibration, runtime::DriverRuntime, Error};
+use openpilot_dmonitoringmodeld::{
+    driver::Calibration, runtime::DriverRuntime, session::SessionPause, Error,
+};
 use openpilot_logging::{
     log_site,
     producer::{Factory, Logger},
@@ -190,10 +192,19 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
         .get_device_type()
         .is_ok_and(|device| device == "mici"))
     .then(openpilot_jetlink::phase::Gate::device);
-    let mut diagnostics = openpilot_logging::runtime::RuntimeDiagnostics::new(
-        "dmonitoringmodeld",
-        openpilot_logging::runtime::DEFAULT_DAEMON_INTERVAL_S,
-    );
+    // Replay can derive the marker from an ordinary stationary pause.
+    let params = env::var_os("REPLAY")
+        .is_none()
+        .then(openpilot_params::Params::for_runtime)
+        .transpose()?;
+    let mut session = SessionPause::default();
+    let new_diagnostics = || {
+        openpilot_logging::runtime::RuntimeDiagnostics::new(
+            "dmonitoringmodeld",
+            openpilot_logging::runtime::DEFAULT_DAEMON_INTERVAL_S,
+        )
+    };
+    let mut diagnostics = new_diagnostics();
     while !stop.load(Ordering::Relaxed) {
         let loop_started = Instant::now();
         let cpu_started = thread_cpu();
@@ -210,6 +221,20 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
         let metadata = *frame.metadata();
         if let Some(message) = subscriber.receive(Duration::ZERO)? {
             calibration.update(&message)?;
+        }
+        frames += 1;
+        // Drain frames and calibration at camera cadence even while inference is idle.
+        if let Some(params) = &params {
+            let was_paused = session.paused();
+            if session.update(Instant::now(), |key| params.get_bool(key))? {
+                if options.frames == Some(frames) {
+                    break;
+                }
+                continue;
+            }
+            if was_paused {
+                diagnostics = new_diagnostics();
+            }
         }
         let start = Instant::now();
         if let Some(phase) = &mut phase {
@@ -264,7 +289,6 @@ fn run_loop(options: Options, logger: &mut Logger, stop: &Arc<AtomicBool>) -> Re
             .into_iter()
             .collect(),
         );
-        frames += 1;
         if options.frames == Some(frames) {
             break;
         }

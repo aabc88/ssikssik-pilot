@@ -35,7 +35,9 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
             Ok(None) => {
                 let message = "최신 커밋의 사전빌드가 아직 완료되지 않았습니다. 빌드 완료 후 다시 시도하세요.\nAlready up to date.";
                 context.append(&(message.to_owned() + "\n"))?;
-                let output = format!("{}\n{}", prepared.output, message).trim().to_owned();
+                let output = format!("{}\n{}", prepared.output, message)
+                    .trim()
+                    .to_owned();
                 let summary =
                     super::git_summary::build(context, before_sha, before_sha, &output).await?;
                 context.clear_cache()?;
@@ -93,9 +95,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
     }
     let summary = if ok {
         context.record_staged_update()?;
-        Some(
-            super::git_summary::build(context, before_sha, &effective_target, &output).await?,
-        )
+        Some(super::git_summary::build(context, before_sha, &effective_target, &output).await?)
     } else {
         None
     };
@@ -203,6 +203,109 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shallow_branch_tools_list_without_fetching_unselected_trees() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let device = temp.path().join("device");
+        fs::create_dir(&source).unwrap();
+        let git = |args: &[&str]| run_git(&source, args);
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        let commit = |message: &str| {
+            git(&["commit", "--allow-empty", "-m", message]);
+            git(&["rev-parse", "HEAD"])
+        };
+        commit("base");
+        commit("main");
+        git(&["checkout", "-b", "feature/one"]);
+        commit("old feature");
+        let feature = commit("feature");
+        git(&["checkout", "main"]);
+        let url = format!("file://{}", source.display());
+        run_git(temp.path(), &["clone", "--depth=1", &url, "device"]);
+        let local = |args: &[&str]| run_git(&device, args);
+        local(&["remote", "set-branches", "origin", "*"]);
+        local(&["update-ref", "refs/remotes/origin/stale", "HEAD"]);
+        let latest = commit("fast-forward");
+        git(&["branch", "alias"]);
+        let (_tx, ctx) = make_context(temp.path(), &device, &launcher_path());
+
+        let (fetch, refs) = ctx.fetch_refs(true).await.unwrap();
+        assert_eq!(fetch.code, 0, "{}", fetch.output);
+        let listed = refs.unwrap();
+        assert!(listed.lines().any(|name| name == "origin/feature/one"));
+        assert_eq!(local(&["rev-parse", "origin/main"]), latest);
+        assert!(local(&["for-each-ref", "refs/remotes/origin/stale"]).is_empty());
+        assert_ne!(
+            ctx.git(&["cat-file", "-e", &feature], 15, false)
+                .await
+                .unwrap()
+                .code,
+            0
+        );
+        let (fetch, names) = ctx.fetch_refs(false).await.unwrap();
+        assert_eq!(fetch.code, 0, "{}", fetch.output);
+        assert!(names.unwrap().lines().any(|name| name == "feature/one"));
+        // A new name for an already-present tip must not make that tip shallow.
+        assert_eq!(
+            ctx.fetch_branch("origin", "alias", true)
+                .await
+                .unwrap()
+                .code,
+            0
+        );
+        assert_eq!(local(&["rev-list", "--count", "origin/alias"]), "2");
+        let selected = ctx
+            .fetch_branch("origin", "feature/one", true)
+            .await
+            .unwrap();
+        assert_eq!(selected.code, 0, "{}", selected.output);
+        assert_eq!(local(&["rev-list", "--count", "origin/feature/one"]), "1");
+        assert_eq!(local(&["rev-parse", "origin/feature/one"]), feature);
+        // A differently named local branch must keep its full fast-forward path.
+        local(&["branch", "--track", "mine", "origin/feature/one"]);
+        git(&["checkout", "feature/one"]);
+        let updated = commit("updated");
+        assert_eq!(ctx.fetch_refs(false).await.unwrap().0.code, 0);
+        assert_eq!(local(&["rev-parse", "origin/feature/one"]), updated);
+        assert_eq!(
+            local(&["merge-base", "mine", "origin/feature/one"]),
+            feature
+        );
+        let reset_tip = commit("reset target");
+        assert_eq!(
+            ctx.fetch_branch("origin", "feature/one", false)
+                .await
+                .unwrap()
+                .code,
+            0
+        );
+        assert_eq!(local(&["rev-parse", "origin/feature/one"]), reset_tip);
+        // Never hand an obsolete branch to the runtime installer.
+        git(&["branch", "-m", "feature/renamed"]);
+        assert_ne!(
+            ctx.fetch_branch("origin", "feature/one", false)
+                .await
+                .unwrap()
+                .code,
+            0
+        );
+        assert_ne!(ctx.fetch_branch("origin", "*", true).await.unwrap().code, 0);
+
+        // Existing full clones still fetch every branch and list local refs.
+        run_git(temp.path(), &["clone", &url, "full"]);
+        let full = temp.path().join("full");
+        let (_full_tx, full_ctx) = make_context(temp.path(), &full, &launcher_path());
+        git(&["branch", "added"]);
+        let (fetch, refs) = full_ctx.fetch_refs(true).await.unwrap();
+        assert_eq!(fetch.code, 0, "{}", fetch.output);
+        assert!(refs.is_none());
+        assert_eq!(run_git(&full, &["rev-parse", "origin/added"]), reset_tip);
+    }
+
+    #[tokio::test]
     async fn git_pull_waits_when_unbuilt_and_stages_latest_prebuilt_ancestor() {
         let launcher = launcher_path();
         assert!(launcher.is_file());
@@ -302,7 +405,10 @@ mod tests {
         );
         let recorded = fs::read_to_string(&log_file).unwrap();
         assert!(
-            recorded.contains(&format!("--stage-update --root {} --target {c2} --ff-only", device.display())),
+            recorded.contains(&format!(
+                "--stage-update --root {} --target {c2} --ff-only",
+                device.display()
+            )),
             "{recorded}"
         );
     }

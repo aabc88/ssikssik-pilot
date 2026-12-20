@@ -20,6 +20,7 @@ openpilot-cereal = { path = "../cereal" }
 openpilot-modeld = { path = "../modeld" }
 openpilot-model-runtime = { path = "../model-runtime" }
 openpilot-msgq = { path = "../msgq" }
+openpilot-params = { path = "../params" }
 openpilot-messaging = { path = "../messaging", default-features = false }
 openpilot-logging = { path = "../logging" }
 capnp = "=0.27.2"

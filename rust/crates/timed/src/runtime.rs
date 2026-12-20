@@ -84,6 +84,7 @@ pub struct Host<'a> {
     pub internet: &'a Internet,
 }
 pub fn run(host: &mut Host<'_>, cycles: Option<u64>, stop: &AtomicBool) -> Result<(), Error> {
+    timezone::migrate(&mut host.services)?;
     let service = if host.services.params.get_bool("UbloxAvailable")? {
         "gpsLocationExternal"
     } else {
@@ -169,6 +170,12 @@ mod tests {
         calls: Vec<Vec<OsString>>,
     }
     impl Commands for RecordingCommands {
+        fn replace_zone(&mut self, zone: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+            self.calls.push(vec![zone.into(), dest.into()]);
+            let tmp = dest.with_extension("tmp");
+            std::fs::copy(zone, &tmp)?;
+            std::fs::rename(tmp, dest)
+        }
         fn run(&mut self, args: &[OsString]) -> Result<ExitStatus, std::io::Error> {
             self.calls.push(args.to_vec());
             Ok(ExitStatus::from_raw(0))
@@ -183,8 +190,9 @@ mod tests {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(path, b"TZif2")?;
+            std::fs::write(path, format!("TZif2{zone}"))?;
         }
+        std::fs::create_dir(dir.path().join("etc"))?;
         let paths = timezone::Paths {
             localtime: dir.path().join("etc/localtime"),
             zoneinfo,
@@ -376,6 +384,29 @@ mod tests {
     }
 
     #[test]
+    fn startup_migrates_legacy_zone_and_tolerates_invalid_link() -> Result<(), Error> {
+        let (_dir, params, mut logger, paths) = test_fixture(&["UTC"])?;
+        let mut commands = RecordingCommands::default();
+        let mut services = Services {
+            params: &params,
+            logger: &mut logger,
+            commands: &mut commands,
+            paths: &paths,
+        };
+        std::os::unix::fs::symlink(paths.zoneinfo.join("UTC"), &paths.localtime)?;
+        timezone::migrate(&mut services)?;
+        assert!(!paths.localtime.is_symlink());
+        assert_eq!(std::fs::read(&paths.localtime)?, b"TZif2UTC");
+        std::fs::remove_file(&paths.localtime)?;
+        std::os::unix::fs::symlink(paths.zoneinfo.join("Missing"), &paths.localtime)?;
+        timezone::migrate(&mut services)?;
+        assert!(paths.localtime.is_symlink());
+        assert_eq!(params.get("TimezoneSource")?, None);
+        assert_eq!(commands.calls.len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn timezone_apply_enforces_priority_and_blocks_downgrades() -> Result<(), Error> {
         let (_dir, params, mut logger, paths) =
             test_fixture(&["Etc/GMT-9", "Asia/Seoul", "UTC"])?;
@@ -418,8 +449,10 @@ mod tests {
 
         assert!(!apply_case("Mars/Olympus", "app")?);
         assert_eq!(params.get("TimezoneName")?.as_deref(), Some(b"Asia/Seoul".as_slice()));
-        // Four successful applies x (rm + ln) = 8 commands; blocked/invalid applies ran none.
-        assert_eq!(commands.calls.len(), 8);
+        // Each successful change replaces the file once. Blocked sources never write.
+        assert_eq!(commands.calls.len(), 4);
+        assert_eq!(std::fs::read(&paths.localtime)?, b"TZif2Asia/Seoul");
+        assert!(!paths.localtime.is_symlink());
         Ok(())
     }
 }

@@ -167,13 +167,16 @@ impl Library {
                 delivery::pinned_manifest(),
             ),
         ] {
-            if entries.contains_key(key) {
-                return Err(Error::Invalid("duplicate Chestnut catalog key"));
+            let expected = json!({"name":name,"manifest_url":url,"egpu":manifest,"egpu_only":true});
+            // The shared Python catalog now ships these three entries too.
+            // Accept only the exact pinned descriptor, including the download origin.
+            if let Some(existing) = entries.get(key) {
+                if existing != &expected {
+                    return Err(Error::Invalid("conflicting Chestnut catalog key"));
+                }
+            } else {
+                entries.insert(key.into(), expected);
             }
-            entries.insert(
-                key.into(),
-                json!({"name":name,"manifest_url":url,"egpu":manifest,"egpu_only":true}),
-            );
         }
         for pin in crate::spt::pins() {
             let model = pin.manifest();
@@ -316,6 +319,19 @@ impl Library {
             }
             let selected = self.preferred()?;
             let mut record = json!({"boot": self.boot_id(), "selected": selected});
+            if catalog[&selected]["egpu_only"] == true {
+                let previous = value
+                    .get("jetson")
+                    .or_else(|| value.get("selected"))
+                    .and_then(Value::as_str)
+                    .filter(|key| {
+                        catalog.get(*key).is_some_and(|entry| {
+                            entry["retired"] != true && entry["egpu_only"] != true
+                        })
+                    })
+                    .unwrap_or(DEFAULT);
+                record["jetson"] = json!(previous);
+            }
             if selected == "springbock" {
                 let local = read_json(&self.storage.join("parallax-jetson.json"));
                 let expected_local = read_json(&self.directory.join("parallax-local.json"));
@@ -772,6 +788,36 @@ mod tests {
             fs::write(lib.binaries.join(directory).join(marker), "{}").unwrap();
         }
         lib
+    }
+
+    #[test]
+    fn shared_catalog_rejects_conflicting_chestnut_pin() {
+        let mut lib = library();
+        let mut entries = read_json(&lib.directory.join("catalog.json"));
+        entries.get_mut("cinque-v3").unwrap()["egpu"]["size"] = json!(1);
+        lib.directory = lib.storage.clone();
+        atomic_json(&lib.directory.join("catalog.json"), &Value::Object(entries)).unwrap();
+        assert!(matches!(
+            lib.catalog(),
+            Err(Error::Invalid("conflicting Chestnut catalog key"))
+        ));
+    }
+
+    #[test]
+    fn egpu_only_boot_preserves_last_jetson_choice_across_reboots() {
+        let lib = library();
+        lib.select("flip-flop").unwrap();
+        lib.freeze_boot().unwrap();
+        let spt = crate::spt::pins()[0].manifest().model_id;
+        for id in ["cinque-v3", spt.as_str(), "md-v3-egpu"] {
+            lib.select(id).unwrap();
+            fs::write(&lib.boot_id_path, id).unwrap();
+            assert_eq!(lib.freeze_boot().unwrap(), id);
+            assert_eq!(
+                read_json(&lib.storage.join("boot-selection.json"))["jetson"],
+                "flip-flop"
+            );
+        }
     }
 
     #[test]

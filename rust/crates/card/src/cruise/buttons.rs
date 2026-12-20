@@ -360,6 +360,10 @@ impl CruiseCarrot {
         let keep_carrot =
             self.s.carrot_cruise_active && enabled && matches!(self.s._carrot_cruise_mode, 1 | 2);
         if !long {
+            // update_inputs already checked freshness and capped asynchronous stock changes.
+            let engage_limit =
+                (!enabled && self.s.auto_road_speed_on_engage && self.s._speed_up_limit > 0.)
+                    .then(|| Number::float(self.s._speed_up_limit));
             match button {
                 Button::SetCruise | Button::ResumeCruise => {
                     self.s._lat_enabled = true;
@@ -404,6 +408,10 @@ impl CruiseCarrot {
                             self.s._cruise_speed_initialized = true;
                             self.add_log(&format!("{speed} Cruise resume from current speed"));
                         }
+                        // A previously engaged speed takes precedence above, even below the limit.
+                        if let Some(limit) = engage_limit {
+                            speed = speed.max(limit);
+                        }
                     } else {
                         self.s._v_cruise_kph_at_brake = Number::int(0.);
                         speed = button_speed;
@@ -425,7 +433,9 @@ impl CruiseCarrot {
                     } else if self.s._cruise_ready {
                         self.s._paddle_decel_active = true;
                     } else if !enabled {
-                        speed = Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min));
+                        speed = engage_limit.unwrap_or_else(|| {
+                            Number::int(self.s.v_ego_kph_set.max(self.s._cruise_speed_min))
+                        });
                     } else {
                         speed = button_speed;
                     }
@@ -433,14 +443,12 @@ impl CruiseCarrot {
                     self.s._cruise_speed_initialized = true;
                 }
                 Button::GapAdjustCruise => {
-                    let maximum = self.gap_maximum()?;
-                    let mut levels = self.gap_levels()?;
-                    if !self.openpilot_longitudinal {
-                        levels = maximum;
-                    }
-                    let personality = if remote.as_deref() == Some("gapAdjustCruise")
+                    let levels = self.gap_levels()?;
+                    // The camera gap still describes the previous level on release.
+                    // Only stock ACC follows that value. OP long cycles its own gap.
+                    let personality = if self.openpilot_longitudinal
+                        || remote.as_deref() == Some("gapAdjustCruise")
                         || cs.get_pcm_cruise_gap() == 0
-                        || levels < maximum
                     {
                         let current = self.int("LongitudinalPersonality")?;
                         if 0 < current && current < levels {
@@ -449,7 +457,7 @@ impl CruiseCarrot {
                             levels - 1
                         }
                     } else {
-                        (i32::from(cs.get_pcm_cruise_gap()) - 1).clamp(0, maximum - 1)
+                        (i32::from(cs.get_pcm_cruise_gap()) - 1).clamp(0, levels - 1)
                     };
                     self.put("LongitudinalPersonality", personality.to_string());
                 }
@@ -644,6 +652,98 @@ mod tests {
             }
         }
         msg
+    }
+
+    #[test]
+    fn road_speed_on_engage_uses_live_limits_only_and_preserves_resume_priority() {
+        use Button::{AccelCruise as Res, DecelCruise as Set};
+        for (button, option, enabled, ego, last, initialized, limit, expected) in [
+            (Set, false, false, 80., 0., false, 60., 80.),
+            (Res, false, false, 0., 0., false, 60., 5.),
+            (Set, true, false, 80., 64., false, 60., 60.),
+            (Set, true, false, 0., 0., false, 60., 60.),
+            (Set, true, false, 100., 0., false, 0., 100.),
+            (Res, true, false, 0., 0., false, 0., 5.),
+            (Res, true, false, 0., 0., false, 50., 50.),
+            (Res, true, false, 0., 40., false, 60., 40.),
+            (Res, true, false, 0., 0., true, 60., 80.),
+            (Set, true, true, 70., 0., true, 60., 79.),
+            (Res, true, true, 70., 0., true, 100., 81.),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut c = super::super::pedals::tests::cruise();
+            c.params = openpilot_params::Params::open(root.path(), "d").unwrap();
+            if option {
+                c.params.put_bool("AutoRoadSpeedOnEngage", true).unwrap();
+            }
+            c.params.put("CruiseButtonLongDelay", b"40").unwrap();
+            c.params.put("CruiseSpeedUnitBasic", b"1").unwrap();
+            c.update_params(true).unwrap();
+            assert_eq!(c.s.auto_road_speed_on_engage, option);
+            c.s.v_ego_kph_set = ego;
+            c.s._last_engaged_kph = last;
+            c.s._cruise_speed_initialized = initialized;
+            c.s.n_road_limit_speed = 60.; // May be stale. Only the prechecked value below is usable.
+            c.s._speed_up_limit = limit;
+            let mut speed = Number::int(80.);
+            for pressed in [true, false] {
+                let msg = cs_with_button(Some((button, pressed)));
+                speed = c
+                    .update_buttons(msg.get_root_as_reader().unwrap(), enabled, speed, 1.)
+                    .unwrap();
+            }
+            assert_eq!(
+                speed.value, expected,
+                "{button:?}, enabled={enabled}, option={option}, limit={limit}"
+            );
+        }
+    }
+
+    #[test]
+    fn gap_release_uses_our_level_for_op_long_and_the_vehicle_level_for_stock_acc() {
+        let root = tempfile::tempdir().unwrap();
+        for (op_long, levels, pcm_gap, current, expected) in [
+            (true, 4, 4, 3, 2),
+            (true, 4, 3, 0, 3),
+            (true, 3, 4, 0, 2),
+            (false, 4, 3, 0, 2),
+            (false, 4, 0, 0, 3),
+        ] {
+            let mut c = super::super::pedals::tests::cruise();
+            c.openpilot_longitudinal = op_long;
+            c.pcm_cruise = !op_long;
+            c.params = openpilot_params::Params::open(root.path(), "d").unwrap();
+            c.params
+                .put("LongitudinalPersonalityMax", levels.to_string().as_bytes())
+                .unwrap();
+            c.params.put("CruiseGapLevels", b"2").unwrap(); // retired value on upgraded devices
+            c.params
+                .put("LongitudinalPersonality", current.to_string().as_bytes())
+                .unwrap();
+            for pressed in [true, false] {
+                let mut msg = cs_with_button(Some((Button::GapAdjustCruise, pressed)));
+                msg.get_root::<car_state::Builder>()
+                    .unwrap()
+                    .set_pcm_cruise_gap(pcm_gap);
+                c.update_buttons(
+                    msg.get_root_as_reader().unwrap(),
+                    true,
+                    Number::int(80.),
+                    1.,
+                )
+                .unwrap();
+                if pressed {
+                    assert!(c.writes.is_empty());
+                }
+            }
+            assert_eq!(
+                c.take_param_writes(),
+                vec![(
+                    "LongitudinalPersonality".to_owned(),
+                    expected.to_string().into_bytes()
+                )]
+            );
+        }
     }
 
     #[test]
@@ -909,21 +1009,10 @@ mod tests {
 }
 
 impl CruiseCarrot {
-    fn gap_maximum(&self) -> Result<i32, Error> {
+    fn gap_levels(&self) -> Result<i32, Error> {
         Ok(match self.int("LongitudinalPersonalityMax")? {
             4 => 4,
             _ => 3,
-        })
-    }
-
-    /// carrot `cruise_gap_levels`: the configured number of gap levels.
-    fn gap_levels(&self) -> Result<i32, Error> {
-        let maximum = self.gap_maximum()?;
-        let requested = self.int("CruiseGapLevels")?;
-        Ok(if requested > 0 {
-            requested.max(2).min(maximum)
-        } else {
-            maximum
         })
     }
 }

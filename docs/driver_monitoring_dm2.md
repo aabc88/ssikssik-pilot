@@ -38,11 +38,15 @@ allowance after input, rather than immediately resuming camera evaluation.
   2026-09-29 follow-up removed the gear and speed restrictions; gear and speed
   changes, including stopping, do not reset it by themselves.
   Ambiguous stock-ACC speed-button echoes conservatively reset it because their
-  source cannot be distinguished. The three-CANCEL gesture saves DriverMonitoringEnabled=False and stops the
-  model during normal onroad operation, including alerts, monitoring-triggered
-  forceDecel and lockout. Ignition cycles and manager/device restarts do not
-  re-enable monitoring. Explicitly enable DriverMonitoringEnabled in Carrot Web
-  to resume. Driver View retains face preview with neutral enforcement.
+  source cannot be distinguished. The three-CANCEL session marker pauses DM
+  model inference during normal onroad operation (since 2026-12-14 the process
+  keeps running: restarting it mid-drive forked the manager, which froze its
+  loop for 1-24 s and raised managerState commIssue) and blocks alerts, monitoring-triggered
+  forceDecel and lockout until the next ignition-on or manager/device restart.
+  That boundary clears only the session marker; monitoring resumes only if the
+  saved DriverMonitoringEnabled setting is on. A Web OFF remains off until
+  manually enabled again. Driver View retains face preview with neutral
+  enforcement.
 
 ## Stock boundary and state transitions
 
@@ -288,8 +292,10 @@ generator.
   Dispatcher coverage checks that the third fresh physical CANCEL press writes
   the session marker, retries until observed and publishes a valid neutral
   disabled state. Manager coverage clears that marker at ignition-on or manager
-  start and keeps dm2d alive while
-  stopping ordinary onroad model execution. Disabled Driver View coverage keeps
+  start, keeps dm2d alive, and stops the model process only for a saved
+  DriverMonitoringEnabled OFF; under the session marker the process keeps
+  running and test_dm_session_pause covers its in-process inference pause and
+  the Driver View exception. Disabled Driver View coverage keeps
   face preview while driver-state consumers gate alerts, lockout, forceDecel and
   the onroad driver-monitor indicator from the published disabled state.
 - Stock/DM2 policy, daemon-adapter and Bluetooth tests cover

@@ -165,11 +165,12 @@ impl History {
         }
     }
 
-    fn update(&mut self, stats: &Stats, speed: f64, summary: &[f32; 512]) {
+    fn update(&mut self, stats: &Stats, speed: f64, summary: &[f32; 512], frame_id: u64) {
         self.tick += 1;
         self.now = self.tick as f64 / RATE;
         self.station = self.distance;
-        if self.tick % 4 == 0 {
+        // Match the 5 Hz training taps by camera frame ID, including after a restart.
+        if frame_id % 4 == 2 {
             self.rows.push_back(HistoryRow {
                 time: self.now,
                 station: self.station,
@@ -296,7 +297,7 @@ impl Context {
             last_frame_id: None,
             timestamp_ns: None,
             history: History::new(),
-            snap: PoseBank::new(TTL, super::bank::MAX_GAP),
+            snap: PoseBank::training(TTL),
             frames: HashMap::new(),
             views: VecDeque::with_capacity(4),
             motion: VecDeque::with_capacity(27),
@@ -315,7 +316,7 @@ impl Context {
         self.last_frame_id = None;
         self.timestamp_ns = None;
         self.history = History::new();
-        self.snap = PoseBank::new(TTL, super::bank::MAX_GAP);
+        self.snap = PoseBank::training(TTL);
         self.frames.clear();
         self.views.clear();
         self.motion.clear();
@@ -532,7 +533,7 @@ impl Context {
     ) -> Result<Option<ContextOutput>, String> {
         self.last_frame_id = Some(frame_id);
         self.timestamp_ns = Some(timestamp_ns);
-        self.history.update(self.stats, v, &summary);
+        self.history.update(self.stats, v, &summary, frame_id);
         let i = self.history.tick;
         let idx = i32::try_from(i).map_err(|_| "Parallax tick overflow".to_owned())?;
         let (indices, mask, delta) = self.snap.step(
@@ -679,5 +680,40 @@ impl Context {
             stage,
             prefix,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_uses_camera_phase_even_after_a_gap() {
+        let mut context = Context::new(2).unwrap();
+        for start in [1000, 1101, 1203] {
+            for id in start..start + 16 {
+                context
+                    .step(
+                        id,
+                        id * 50_000_000,
+                        10.,
+                        0.,
+                        false,
+                        false,
+                        Some([0.; 4]),
+                        Some([[0.; 5]; 2]),
+                        Box::new([[0.; 512]; 32]),
+                        &[[0.; 24]; 128],
+                        [0.; 512],
+                        false,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(context.history.rows.len(), 4);
+            for row in &context.history.rows {
+                let id = start + (row.time * RATE).round() as u64;
+                assert_eq!(id % 4, 2);
+            }
+        }
     }
 }

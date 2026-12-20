@@ -77,5 +77,41 @@
     },
     "jetson_spec": "springbock.json",
     "jetson_release": "springbock-release.json"
+  },
+  "cinque-v3": {
+    "name": "Cinque Terre V3",
+    "manifest_url": "https://upload.shind0.synology.me/models/comma4-big-cinque-v3/manifest.json",
+    "egpu": {
+      "model_id": "comma-pr38932-cinque-v3-892fc3a1-e758b96d",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 776634338,
+      "sha256": "e758b96df27858ea97122d18554930d04f9f8bda417417074edfb3a72b008d0b",
+      "url": "https://upload.shind0.synology.me/models/comma4-big-cinque-v3/big_driving_tinygrad.pkl"
+    },
+    "egpu_only": true
+  },
+  "mdm-retrained": {
+    "name": "Mountain Dew (retrained)",
+    "manifest_url": "https://upload.shind0.synology.me/models/comma4-big-mdm-8d736683/manifest.json",
+    "egpu": {
+      "model_id": "comma-pr39047-mdm-retrained-6f4c0faf-256f2178",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 799942179,
+      "sha256": "256f2178366479a211933701c03518621ed3970289e6a8a43e5a2bcb15e55b5f",
+      "url": "https://upload.shind0.synology.me/models/comma4-big-mdm-8d736683/big_driving_tinygrad.pkl"
+    },
+    "egpu_only": true
+  },
+  "md-v3-egpu": {
+    "name": "Mountain Dew V3 (eGPU)",
+    "manifest_url": "https://upload.shind0.synology.me/models/comma4-big-md-v3-1365126a/manifest.json",
+    "egpu": {
+      "model_id": "comma-pr39087-md-v3-e86b58dc-d4c7a3fc",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 799941965,
+      "sha256": "d4c7a3fcfc95813826ca871a80bea18df833aacb2eb6f5333e25a01e65b1a422",
+      "url": "https://upload.shind0.synology.me/models/comma4-big-md-v3-1365126a/big_driving_tinygrad.pkl"
+    },
+    "egpu_only": true
   }
 }

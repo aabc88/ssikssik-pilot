@@ -43,12 +43,12 @@ pub struct Controller {
     response_pending: bool,
     strict: bool,
     clear: bool,
-    disable_write_pending: bool,
-    disable_write_in_flight: Option<std::thread::JoinHandle<()>>,
+    session_target: Option<bool>,
+    session_write: Option<(bool, std::thread::JoinHandle<()>)>,
 }
 impl Drop for Controller {
     fn drop(&mut self) {
-        if let Some(handle) = self.disable_write_in_flight.take() {
+        if let Some((_, handle)) = self.session_write.take() {
             let _ = handle.join();
         }
     }
@@ -164,6 +164,8 @@ fn stationary_pause(
         && lead.get_v_lead().is_finite()
         && lead.get_v_lead().abs() < 0.1)
 }
+const SESSION_DISABLED: &str = "DriverMonitoringSessionDisabled";
+
 /// Tester-only switch. It is not a setting: nothing in Carrot Web, the device
 /// UI, backups or profiles can create this file, only a shell. While it
 /// exists every drive starts with the same session disable that pressing
@@ -171,10 +173,8 @@ fn stationary_pause(
 const TEST_DISABLE: &str = "/data/disable_dm_for_testing";
 
 fn apply_test_disable(params: &Params) -> Result<(), Error> {
-    if std::path::Path::new(TEST_DISABLE).exists()
-        && !params.get_bool("DriverMonitoringSessionDisabled")?
-    {
-        params.put_bool("DriverMonitoringSessionDisabled", true)?;
+    if std::path::Path::new(TEST_DISABLE).exists() && !params.get_bool(SESSION_DISABLED)? {
+        params.put_bool(SESSION_DISABLED, true)?;
     }
     Ok(())
 }
@@ -194,7 +194,7 @@ impl Controller {
             demo: params.get_bool("IsDriverViewEnabled")?,
             rhd_saved: params.get_bool("IsRhdDetected")?,
             enabled: bool_setting(params, "DriverMonitoringEnabled", true)?
-                && !params.get_bool("DriverMonitoringSessionDisabled")?,
+                && !params.get_bool(SESSION_DISABLED)?,
             frame: 0,
             traffic: TrafficContext::default(),
             inputs: InteractionEdges::default(),
@@ -213,8 +213,8 @@ impl Controller {
             response_pending: false,
             strict: true,
             clear: false,
-            disable_write_pending: false,
-            disable_write_in_flight: None,
+            session_target: None,
+            session_write: None,
             bluetooth: CommandReader::new(
                 std::path::Path::new("/dev/shm/carrot-bluetooth"),
                 "attention",
@@ -222,26 +222,46 @@ impl Controller {
             ),
         })
     }
-    fn spawn_disable_write(&mut self, params: &Params) {
-        if let Some(handle) = self.disable_write_in_flight.take() {
-            if handle.is_finished() {
-                let _ = handle.join();
-            } else {
-                self.disable_write_in_flight = Some(handle);
-                return;
-            }
+    fn spawn_session_write(&mut self, params: &Params, disabled: bool) {
+        // Serialize opposite gestures: a delayed disable must not overwrite a newer resume.
+        if self.session_write.is_some() {
+            return;
         }
         let params = params.clone();
         match std::thread::Builder::new()
             .name("dm-param-write".into())
             .spawn(move || {
-                if let Err(error) = params.put_bool("DriverMonitoringEnabled", false) {
-                    eprintln!("dmonitoringd: async DriverMonitoringEnabled=0 write failed: {error}");
+                if let Err(error) = params.put_bool(SESSION_DISABLED, disabled) {
+                    eprintln!(
+                        "dmonitoringd: async {SESSION_DISABLED}={disabled} write failed: {error}"
+                    );
                 }
             }) {
-            Ok(handle) => self.disable_write_in_flight = Some(handle),
+            Ok(handle) => self.session_write = Some((disabled, handle)),
             Err(error) => eprintln!("dmonitoringd: spawn async param write failed: {error}"),
         }
+    }
+    fn session_disabled(&mut self, params: &Params) -> Result<bool, Error> {
+        let Some(target) = self.session_target else {
+            return Ok(params.get_bool(SESSION_DISABLED)?);
+        };
+        let mut superseded = false;
+        if let Some((writing, handle)) = self.session_write.take() {
+            if !handle.is_finished() {
+                self.session_write = Some((writing, handle));
+                return Ok(target);
+            }
+            let _ = handle.join();
+            superseded = writing != target;
+        }
+        // Use the local gesture immediately. Retry missing writes every two seconds,
+        // or as soon as an older write for the opposite gesture completes.
+        if params.get_bool(SESSION_DISABLED)? == target {
+            self.session_target = None;
+        } else if superseded || self.frame.is_multiple_of(40) {
+            self.spawn_session_write(params, target);
+        }
+        Ok(target)
     }
     pub fn configure_car_params(
         &mut self,
@@ -268,28 +288,11 @@ impl Controller {
                 .set_experimental(setting(params, "DriverMonitoringMode", 0)? == 1);
             self.next_mode_check = now + 0.5;
         }
-        if self.disable_write_pending || self.frame.is_multiple_of(40) {
+        if self.session_target.is_some() || self.frame.is_multiple_of(40) {
             apply_test_disable(params)?;
             let setting_enabled = bool_setting(params, "DriverMonitoringEnabled", true)?;
-            let mut enabled =
-                setting_enabled && !params.get_bool("DriverMonitoringSessionDisabled")?;
-            if self.disable_write_pending {
-                // Keep the local gate closed until the asynchronous persistent setting is
-                // observable, retrying at the ordinary two-second settings cadence.
-                if !setting_enabled {
-                    self.disable_write_pending = false;
-                    if let Some(handle) = self.disable_write_in_flight.take() {
-                        if handle.is_finished() {
-                            let _ = handle.join();
-                        } else {
-                            self.disable_write_in_flight = Some(handle);
-                        }
-                    }
-                } else if self.frame.is_multiple_of(40) {
-                    self.spawn_disable_write(params);
-                }
-                enabled = false;
-            }
+            let session_disabled = self.session_disabled(params)?;
+            let enabled = setting_enabled && !session_disabled;
             if enabled && !self.enabled {
                 self.monitoring = DriverMonitoring2::new(
                     params.get_bool("IsRhdDetected")?,
@@ -365,10 +368,23 @@ impl Controller {
         } else {
             raw
         };
-        if self.enabled && self.cancel.update(time, &physical) {
-            self.enabled = false;
-            self.disable_write_pending = true;
-            self.spawn_disable_write(params);
+        if self.cancel.update(time, &physical)
+            && bool_setting(params, "DriverMonitoringEnabled", true)?
+            && !std::path::Path::new(TEST_DISABLE).exists()
+        {
+            // Only toggle a session pause. Never write or override the persistent setting.
+            let disabled = self
+                .session_target
+                .unwrap_or(params.get_bool(SESSION_DISABLED)?);
+            if self.enabled || disabled {
+                let target = !disabled;
+                self.session_target = Some(target);
+                if target {
+                    self.enabled = false;
+                }
+                // refresh() rebuilds all monitoring state on re-enable.
+                self.spawn_session_write(params, target);
+            }
         }
         let buttons: Vec<_> = physical
             .into_iter()
@@ -1023,59 +1039,95 @@ mod tests {
         assert!(cam_unavail);
     }
 
+    fn triple_cancel(dm: &mut Controller, params: &Params, start: u64) {
+        for i in 0..6 {
+            let stamp = start + i * 50_000_000;
+            let bytes = packet(stamp, |r| {
+                let mut car = r.init_car_state();
+                car.set_can_valid(true);
+                let mut btn = car.init_button_events(1).get(0);
+                btn.set_type(car_state::button_event::Type::Cancel);
+                btn.set_pressed(i % 2 == 0);
+            });
+            dm.car_packet(&bytes, stamp as f64 / 1e9, params).unwrap();
+        }
+    }
+
+    fn finish_write(dm: &mut Controller) {
+        dm.session_write.take().unwrap().1.join().unwrap();
+    }
+
     #[test]
-    fn triple_cancel_persists_driver_monitoring_enabled_false() {
+    fn triple_cancel_only_toggles_session_and_resumes_with_fresh_state() {
         let dir = tempfile::tempdir().unwrap();
         let params = Params::open(dir.path(), "d").unwrap();
         params.put_bool("DriverMonitoringEnabled", true).unwrap();
         let mut dm = Controller::new(&params).unwrap();
         dm.bluetooth = CommandReader::new(dir.path(), "attention", 0.);
         dm.filter_automatic = false;
-
-        let cancel_packet = |stamp: u64, pressed: bool| {
-            packet(stamp, |r| {
-                let mut car = r.init_car_state();
-                car.set_can_valid(true);
-                let mut btn = car.init_button_events(1).get(0);
-                btn.set_type(car_state::button_event::Type::Cancel);
-                btn.set_pressed(pressed);
-            })
-        };
-
-        for i in 0..3u64 {
-            let t_press = 10_000_000_000 + i * 200_000_000;
-            let t_release = t_press + 50_000_000;
-            dm.car_packet(&cancel_packet(t_press, true), t_press as f64 / 1e9, &params)
-                .unwrap();
-            dm.car_packet(
-                &cancel_packet(t_release, false),
-                t_release as f64 / 1e9,
-                &params,
-            )
-            .unwrap();
-        }
-
+        triple_cancel(&mut dm, &params, 10_000_000_000);
         assert!(!dm.enabled);
-        assert!(dm.disable_write_pending);
-        if let Some(handle) = dm.disable_write_in_flight.take() {
-            handle.join().unwrap();
-        }
-        assert!(!bool_setting(&params, "DriverMonitoringEnabled", true).unwrap());
-        assert!(!params.get_bool("DriverMonitoringEnabled").unwrap());
-        assert!(!params.get_bool("DriverMonitoringSessionDisabled").unwrap());
-        dm.frame = 40;
+        assert_eq!(dm.session_target, Some(true));
+        finish_write(&mut dm);
+        assert!(params.get_bool("DriverMonitoringEnabled").unwrap());
+        assert!(params.get_bool(SESSION_DISABLED).unwrap());
+        dm.frame = 1;
         dm.refresh(&params).unwrap();
-        assert!(!dm.disable_write_pending);
+        assert_eq!(dm.session_target, None);
         assert!(!dm.enabled);
+        assert!(!Controller::new(&params).unwrap().enabled);
 
-        // Persists across restart and can be re-enabled through DriverMonitoringEnabled.
-        let restarted = Controller::new(&params).unwrap();
-        assert!(!restarted.enabled);
-
-        params.put_bool("DriverMonitoringEnabled", true).unwrap();
-        dm.frame = 40;
+        dm.last_camera_ok = true;
+        triple_cancel(&mut dm, &params, 10_300_000_000);
+        assert_eq!(dm.session_target, Some(false));
+        finish_write(&mut dm);
         dm.refresh(&params).unwrap();
         assert!(dm.enabled);
+        assert!(!dm.last_camera_ok);
+        assert_eq!(dm.session_target, None);
+        assert!(!params.get_bool(SESSION_DISABLED).unwrap());
+        assert!(params.get_bool("DriverMonitoringEnabled").unwrap());
+    }
+
+    #[test]
+    fn triple_cancel_never_overrides_persistent_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "d").unwrap();
+        params.put_bool("DriverMonitoringEnabled", false).unwrap();
+        for disabled in [true, false] {
+            params.put_bool(SESSION_DISABLED, disabled).unwrap();
+            let mut dm = Controller::new(&params).unwrap();
+            triple_cancel(&mut dm, &params, 10_000_000_000);
+            dm.refresh(&params).unwrap();
+            assert!(!dm.enabled);
+            assert!(dm.session_write.is_none());
+            assert_eq!(dm.session_target, None);
+            assert_eq!(params.get_bool(SESSION_DISABLED).unwrap(), disabled);
+            assert!(!params.get_bool("DriverMonitoringEnabled").unwrap());
+        }
+    }
+
+    #[test]
+    fn rapid_second_gesture_supersedes_unobserved_disable() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "d").unwrap();
+        params.put_bool("DriverMonitoringEnabled", true).unwrap();
+        let mut dm = Controller::new(&params).unwrap();
+        dm.frame = 1;
+        triple_cancel(&mut dm, &params, 10_000_000_000);
+        triple_cancel(&mut dm, &params, 10_300_000_000);
+        assert_eq!(dm.session_target, Some(false));
+        let start = std::time::Instant::now();
+        while !dm.session_write.as_ref().unwrap().1.is_finished() {
+            assert!(start.elapsed().as_secs() < 5, "timed out waiting for session write");
+            std::thread::yield_now();
+        }
+        dm.refresh(&params).unwrap();
+        assert!(dm.enabled);
+        finish_write(&mut dm);
+        dm.refresh(&params).unwrap();
+        assert_eq!(dm.session_target, None);
+        assert!(!params.get_bool(SESSION_DISABLED).unwrap());
     }
 
     #[test]
@@ -1122,30 +1174,26 @@ mod tests {
         let params = Params::open(dir.path(), "d").unwrap();
         params.put_bool("DriverMonitoringEnabled", true).unwrap();
         let mut dm = Controller::new(&params).unwrap();
-        dm.enabled = false;
-        dm.disable_write_pending = true;
+        for disabled in [true, false] {
+            dm.session_target = Some(disabled);
+            dm.frame = 1;
+            dm.refresh(&params).unwrap();
+            assert_eq!(dm.enabled, !disabled);
+            assert_eq!(dm.session_target, Some(disabled));
+            assert!(dm.session_write.is_none());
 
-        // While DriverMonitoringEnabled is still true on disk, refresh must hold enabled=false
-        // on non-40 frames without re-enabling DM.
-        dm.frame = 1;
-        dm.refresh(&params).unwrap();
-        assert!(!dm.enabled);
-        assert!(dm.disable_write_pending);
+            dm.frame = 40;
+            dm.refresh(&params).unwrap();
+            assert_eq!(dm.enabled, !disabled);
+            finish_write(&mut dm);
+            assert_eq!(params.get_bool(SESSION_DISABLED).unwrap(), disabled);
+            assert!(params.get_bool("DriverMonitoringEnabled").unwrap());
 
-        // On frame % 40 == 0, refresh retries the nonblocking write.
-        dm.frame = 40;
-        dm.refresh(&params).unwrap();
-        assert!(!dm.enabled);
-        if let Some(handle) = dm.disable_write_in_flight.take() {
-            handle.join().unwrap();
+            dm.frame = 41;
+            dm.refresh(&params).unwrap();
+            assert_eq!(dm.enabled, !disabled);
+            assert_eq!(dm.session_target, None);
         }
-        assert!(!params.get_bool("DriverMonitoringEnabled").unwrap());
-
-        // Next refresh observes the persisted false and clears disable_write_pending.
-        dm.frame = 41;
-        dm.refresh(&params).unwrap();
-        assert!(!dm.enabled);
-        assert!(!dm.disable_write_pending);
     }
 
     #[test]

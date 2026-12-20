@@ -1,4 +1,4 @@
-"""Tests for Jetson Parallax Personal v3.9 on ssikssik JetLink V3."""
+"""Tests for Jetson Parallax Personal v3.10.2 on ssikssik JetLink V3."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -169,12 +169,12 @@ def test_driving_models_fetches_parallax_by_usb():
   selected = dm.selected_model()
   assert selected == {
     "oid": PARALLAX_SHA,
-    "name": "Springbok + Parallax Personal v3.9",
+    "name": "Springbok + Parallax Personal v3.10.2",
     "size": PARALLAX_BYTES,
     "ref": None,
     "server_fetch": False,
   }
-  assert dm.name_for(PARALLAX_SHA) == "Springbok + Parallax Personal v3.9"
+  assert dm.name_for(PARALLAX_SHA) == "Springbok + Parallax Personal v3.10.2"
   release = json.loads((REPO / "openpilot/selfdrive/modeld/model_catalog/parallax-release.json").read_text())
   assert release["model"] == {"sha256": PARALLAX_SHA, "size": PARALLAX_BYTES, "url": models.PARALLAX_URL}
   assert models.PARALLAX_URL.endswith("/carrot-parallax-v35-74830595ed4276e9/big_driving_supercombo.onnx")
@@ -388,7 +388,7 @@ def test_parallax_residue_boundary_uses_serialized_car_speed_precision():
 
 
 @pytest.mark.parametrize("speed,weight", [(0., 1.), (3., 1.), (4., .5), (5., 0.), (13., 0.)])
-def test_personal39_low_speed_curvature_transition(speed, weight):
+def test_personal3102_low_speed_curvature_transition(speed, weight):
   runner = ParallaxRunner()
   row = np.zeros(PARALLAX_OUTPUTS, np.float32)
   for i in range(31):
@@ -523,7 +523,7 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   lib = feature.jetson_library()
   shas = [row[0] for row in lib["orin_models"]]
   assert shas[shas.index(models.SPRINGBOCK) + 1] == PARALLAX_SHA
-  assert [PARALLAX_SHA, "Springbok + Parallax Personal v3.9", PARALLAX_SHA] in lib["orin_models"]
+  assert [PARALLAX_SHA, "Springbok + Parallax Personal v3.10.2", PARALLAX_SHA] in lib["orin_models"]
   assert lib["orin_model"] == PARALLAX_SHA and lib["orin_next_model"] is None
 
   # 3. Active == SPRINGBOCK, requested is None, Mode 1 (toggled mid-drive) -> next_model is PARALLAX_SHA.
@@ -544,12 +544,12 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   # 5. Remote catalog compatibility: baseline without Parallax passes; matching Parallax row is ignored without duplication.
   base = [{"sha": sha, "size": row[1]} for sha, row in models.MODELS.items()]
   assert catalog.parse(json.dumps(base).encode()) == {}
-  with_px = base + [{"sha": PARALLAX_SHA, "size": PARALLAX_BYTES, "name": "Springbok + Parallax Personal v3.9", "jetlink": "standard-v1"}]
+  with_px = base + [{"sha": PARALLAX_SHA, "size": PARALLAX_BYTES, "name": "Springbok + Parallax Personal v3.10.2", "jetlink": "standard-v1"}]
   assert catalog.parse(json.dumps(with_px).encode()) == {}
   for bad_row in (
     {"sha": PARALLAX_SHA, "size": PARALLAX_BYTES - 1},
     {"sha": PARALLAX_SHA[:16] + "0" * 48, "size": 123, "name": "Collide", "jetlink": "standard-v1"},
-    {"sha": "f" * 64, "size": 123, "name": "Springbok + Parallax Personal v3.9", "jetlink": "standard-v1"},
+    {"sha": "f" * 64, "size": 123, "name": "Springbok + Parallax Personal v3.10.2", "jetlink": "standard-v1"},
   ):
     with pytest.raises(ValueError):
       catalog.parse(json.dumps(base + [bad_row]).encode())

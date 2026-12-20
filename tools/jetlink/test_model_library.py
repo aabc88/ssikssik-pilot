@@ -38,7 +38,8 @@ def test_only_reviewed_models_selectable(store, key):
 
 
 def test_official_inputs_and_retired_legacy_alias():
-  assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'springbock'}
+  assert len(C.available()) == 41
+  assert set(C.jetson_models()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'springbock'}
   assert C.catalog()['md-v3']['retired']
   assert C.noo('n16')
   assert not any(C.noo(key) for key in C.catalog() if key != 'n16')
@@ -48,7 +49,9 @@ def test_official_inputs_and_retired_legacy_alias():
   from jetlink.spec import ModelSpec
   from openpilot.selfdrive.modeld.jetlink.contracts import validate_model_spec, model_name
 
-  for key in C.catalog():
+  for key, entry in C.catalog().items():
+    if entry.get('egpu_only'):
+      continue
     spec = ModelSpec.from_dict(C.model_spec(key))
     assert validate_model_spec(spec) is spec
     names = {'n16': 'N16 Nav (96244b1f)', 'springbock': 'Springbok (96459b27)',
@@ -57,7 +60,8 @@ def test_official_inputs_and_retired_legacy_alias():
     assert model_name(spec) == names[key]
   from openpilot.selfdrive.modeld.generic_model_runtime import model_metadata
 
-  for key, fixture in [('md-v3', 'md_v3_metadata.json'), ('flip-flop', 'flip_flop_metadata.json'), ('light-speed', 'light_speed_metadata.json'), ('light-speed-2', 'light_speed_2_metadata.json'), ('springbock', 'springbock_metadata.json')]:
+  for key, fixture in [('md-v3', 'md_v3_metadata.json'), ('flip-flop', 'flip_flop_metadata.json'), ('light-speed', 'light_speed_metadata.json'),
+                       ('light-speed-2', 'light_speed_2_metadata.json'), ('springbock', 'springbock_metadata.json')]:
     raw = json.loads((C.ROOT / 'openpilot/selfdrive/modeld/tests/fixtures' / fixture).read_text())
     checkpoint, slices, states, count = model_metadata(raw)
     expected = C.model_spec(key)
@@ -166,6 +170,8 @@ def test_alias_delete_keeps_shared_selected_jetson_model(store):
 def test_catalog_releases_are_signed_and_match_exact_onnx_contracts():
   from update_host import validate_manifest, verify_signature
   for key, entry in C.catalog().items():
+    if entry.get('egpu_only'):
+      continue
     release = json.loads((C.DIRECTORY / entry['jetson_release']).read_text())
     validate_manifest(release)
     verify_signature(release)
@@ -197,6 +203,7 @@ assert C.effective_id() == 'flip-flop'
 
 def retire(monkeypatch, *keys):
   models = C.catalog()
+  models.pop('md-v3-egpu', None)  # simulate retirement with no active eGPU alias
   for key in keys:
     models[key]['retired'] = True
   monkeypatch.setattr(C, 'catalog', lambda: models)

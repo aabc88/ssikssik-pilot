@@ -58,7 +58,12 @@ def main():
   threading.Thread(target=watch_parent, args=(parent, progress), daemon=True).start()
   manifest = json.loads((pkl.parent / 'installed.json').read_text())
   progress.mark('verify_model')
+  from openpilot.selfdrive.modeld import spt_catalog
+  spt = manifest.get('serialization') == 'SPTGPLN1'
+  if spt or pkl.parent.name in spt_catalog.pins() or manifest['pickle']['sha256'] in spt_catalog.pins():
+    manifest = spt_catalog.validate(manifest, pkl.parent.name, manifest['catalog_url'])
   with pkl.open('rb') as f:
+    verified_file = os.fstat(f.fileno())
     if hashlib.file_digest(f, 'sha256').hexdigest() != manifest['pickle']['sha256']:
       raise ValueError('precompiled PKL checksum mismatch')
   claim_gpu_owner()
@@ -72,7 +77,7 @@ def main():
     raise ValueError('background recovery requires generic AMD model')
   if generic:
     os.environ.update(FLOAT16='1', TC_OPT='2', TC_MIN_GLOBALS='32')
-    if manifest.get('serialization') == 'persistent-buffer-v1':
+    if spt or manifest.get('serialization') == 'persistent-buffer-v1':
       os.environ['OPENPILOT_HACKS'] = '1'
   if not generic:
     import model_runtime
@@ -87,19 +92,28 @@ def main():
   from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
   progress.mark('load_model')
-  jits = load_artifact(pkl, manifest.get('serialization', 'oob-v1'))
+  jits = None if spt else load_artifact(pkl, manifest.get('serialization', 'oob-v1'))
   if not generic and ('run_policy' in jits or 'run_model' not in jits):
     raise ValueError('wrong precompiled runtime format')
   if generic:
     progress.mark('prepare_runtime')
     from openpilot.selfdrive.modeld.generic_model_runtime import model_metadata, use_compiled_copies
     from openpilot.selfdrive.modeld.local_gpu_warp import LocalWarpRuntime, bind_runtime, create_runtime, vehicle_device_type
-    checkpoint, _, _, _ = model_metadata(jits)
-    if checkpoint != manifest['model_checkpoint']:
-      raise ValueError('precompiled checkpoint mismatch')
-    adapter_args = (jits, width, height, runtime, get_nv12_info(width, height), use_compiled_copies(manifest))
-    # Concurrent recovery must not compile or execute on the internal QCOM GPU.
-    adapter = create_runtime(adapter_args, '' if background_recovery else vehicle_device_type(), cloudlog.exception)
+    if spt:
+      from openpilot.selfdrive.modeld.spt_runtime import SPTRuntime
+      with pkl.open('rb') as stream:
+        current = os.fstat(stream.fileno())
+        if not os.path.samestat(current, verified_file) or current.st_mtime_ns != verified_file.st_mtime_ns:
+          raise ValueError('SPT file changed after verification')
+        adapter = SPTRuntime(stream, manifest, width, height, get_nv12_info(width, height))
+      adapter_args = ()
+    else:
+      checkpoint, _, _, _ = model_metadata(jits)
+      if checkpoint != manifest['model_checkpoint']:
+        raise ValueError('precompiled checkpoint mismatch')
+      adapter_args = (jits, width, height, runtime, get_nv12_info(width, height), use_compiled_copies(manifest))
+      # Concurrent recovery must not compile or execute on the internal QCOM GPU.
+      adapter = create_runtime(adapter_args, '' if background_recovery else vehicle_device_type(), cloudlog.exception)
     metadata = {'model_checkpoint': adapter.checkpoint, 'input_shapes': adapter.input_shapes, 'output_slices': adapter.output_slices}
     device = adapter.device
   else:
@@ -137,7 +151,9 @@ def main():
         cloudlog.event('precompiledWarp', backend='qcom' if isinstance(adapter, LocalWarpRuntime) else 'amd',
                        input_bytes=input_bytes, usb_input_bytes=getattr(adapter, 'upload_bytes', input_bytes))
         from openpilot.selfdrive.modeld.egpu_output_recovery import OutputRecovery
-        recovery = OutputRecovery(adapter, count, cloudlog.event)
+        # SPT state is not aliased like the generic graph. Reject bad frames
+        # immediately instead of restoring an unrelated generic checkpoint.
+        recovery = adapter if spt else OutputRecovery(adapter, count, cloudlog.event)
       else:
         queues['packed_npy_inputs'] = Tensor(packed_shared, device='NPY').realize()
       info = {'size': total, 'input_bytes': input_bytes, 'output_count': count, 'layout': layout,
@@ -153,7 +169,8 @@ def main():
           break
         if command == b'z' and background_recovery:
           adapter.reset_state()
-          recovery.last_good, recovery.failures = None, 0
+          if not spt:
+            recovery.last_good, recovery.failures = None, 0
           control.write(b'Z\n')
           control.flush()
           continue

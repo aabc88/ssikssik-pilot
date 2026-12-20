@@ -200,6 +200,10 @@ from openpilot.common.params import Params
 #EventName = log.OnroadEvent.EventName
 
 class VCruiseSsikssik:
+  # Class defaults keep VCruiseSsikssik.__new__ test helpers working; update_v_cruise sets them per instance.
+  _road_limit_live = False
+  _speed_up_limit = 0
+
   def __init__(self, CP):
     self.CP = CP
     ev4_alt2 = getattr(CP, "carFingerprint", "") == "KIA_EV4" and any(
@@ -350,7 +354,10 @@ class VCruiseSsikssik:
     ssikssik_man = get_ssikssik_man(sm)
     if ssikssik_man is not None:
       self.nRoadLimitSpeed = ssikssik_man.nRoadLimitSpeed
-      self._road_limit_live = ssikssik_man.activeCarrot >= 2  # navigation app / KISA limit refreshed recently
+      # Navigation app (1, 2 with SDI) or KISA (2) keeps the limit fresh. 3-6 are stock-navi events (decel, section, bump,
+      # limit) that leave ssikssik_serv's last value in place: tester route 505 (12-15) seg 2 held boot 30 under a bump
+      # event while the sign showed 50, seg 25 held an old 60 on a 30 road.
+      self._road_limit_live = ssikssik_man.activeCarrot in (1, 2) or ssikssik_man.externalRouteActive
       self.desiredSpeed = ssikssik_man.desiredSpeed
       self.ssikssik_cmd_index = ssikssik_man.carrotCmdIndex
       self.ssikssik_cmd = ssikssik_man.carrotCmd
@@ -381,6 +388,7 @@ class VCruiseSsikssik:
                                      0 <= time.monotonic() - getattr(sm, 'recv_time', {}).get('carControl', 0) < .35)
     self._update_ssikssik_man(sm)
     self._paddle_highway = signal_detection_suspended(sm, car_state=CS)  # card's sm has no carState: pass the HDA road class
+    self._speed_up_limit = self._live_road_limit(CS)  # 0 = ssikssik_serv's limit may be stale: no model speed-up raise
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']
       self.xState = lp.xState
@@ -666,10 +674,15 @@ class VCruiseSsikssik:
       return None
 
   def _live_road_limit(self, CS):
-    # The road limit only while a source is live: the car reports one this cycle, or the navigation app / KISA does.
-    # A stale value (boot 30, or the last highway limit after leaving it) once engaged SET- at 30 from 100 km/h.
-    live = getattr(CS, 'speedLimit', 0) > 0 or self._road_limit_live
-    return self.nRoadLimitSpeed if live and self.nRoadLimitSpeed > 0 else 0
+    # ssikssik_serv keeps its last limit (boot 30, or an old road's) when the stock navigation sends 0. Trust it only while
+    # a source is live: the car reports a limit this cycle (ssikssik_serv copies CS.speedLimit), or the navigation app / KISA.
+    if self.nRoadLimitSpeed <= 0:
+      return 0
+    if self._road_limit_live:
+      return self.nRoadLimitSpeed
+    # The stock CAN limit can change before the next carrotMan publication.
+    stock = getattr(CS, 'speedLimit', 0)
+    return min(stock, self.nRoadLimitSpeed) if stock > 0 else 0
 
   def _update_cruise_buttons(self, CS, CC, v_cruise_kph):
     command_start, command_cpu_start = time.monotonic_ns(), time.thread_time_ns()
@@ -787,7 +800,8 @@ class VCruiseSsikssik:
 
       elif button_type == ButtonType.gapAdjustCruise:
         gap_levels = supported_gap_levels(self.params.get_int("LongitudinalPersonalityMax"))
-        if remote == 'gapAdjustCruise' or CS.pcmCruiseGap == 0:
+        # The camera can still report the previous gap on release. Only stock ACC follows that value.
+        if remote == 'gapAdjustCruise' or CS.pcmCruiseGap == 0 or self.CP.openpilotLongitudinalControl:
           personality = next_gap_personality(self.params.get_int('LongitudinalPersonality'), gap_levels)
         else:
           personality = int(np.clip(CS.pcmCruiseGap - 1, 0, gap_levels - 1))
@@ -887,11 +901,12 @@ class VCruiseSsikssik:
     #  return v_cruise_kph
     if not self._pause_auto_speed_up and self.applyModelSpeed != 0.0:
       model_kph = self.model_v_kph * abs(self.applyModelSpeed)
-      apply_speed = min(model_kph, self.nRoadLimitSpeed * 1.1)
+      limit = self.nRoadLimitSpeed if self.applyModelSpeed < 0.0 else self._speed_up_limit
+      apply_speed = min(model_kph, limit * 1.1)
 
-      if self.applyModelSpeed < 0.0:
+      if self.applyModelSpeed < 0.0:  # model only lowers the cruise: unchanged
         v_cruise_kph = min(model_kph, apply_speed)
-      elif v_cruise_kph < apply_speed:
+      elif self._speed_up_limit and v_cruise_kph < apply_speed:  # raise only up to a live limit, never a stale one
         v_cruise_kph = apply_speed
 
     road_limit_kph = self.nRoadLimitSpeed * self.autoSpeedUptoRoadSpeedLimit

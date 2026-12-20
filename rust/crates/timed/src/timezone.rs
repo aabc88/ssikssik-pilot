@@ -5,9 +5,9 @@ use openpilot_logging::{
     record::{Level, Record},
 };
 use openpilot_params::Params;
+use openpilot_runtime_core::zone_file;
 use std::{
     collections::HashMap,
-    ffi::OsString,
     io::Read,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -49,55 +49,37 @@ pub fn current(services: &mut Services<'_>) -> Result<String, Error> {
             .unwrap_or_default(),
     )
 }
-pub fn apply(zone: &str, source: &str, services: &mut Services<'_>) -> Result<bool, Error> {
-    let target = services.paths.zoneinfo.join(zone);
-    if zone.is_empty() || !target.is_file() {
+pub fn migrate(services: &mut Services<'_>) -> Result<(), Error> {
+    let paths = services.paths;
+    if let Err(error) = zone_file::migrate(&paths.zoneinfo, &paths.localtime, |zone, dest| {
+        services.commands.replace_zone(zone, dest)
+    }) {
         services.logger.emit(
             log_site!(),
             Record::text(
                 Level::Error,
-                format!("timezone: invalid zone '{zone}' (source={source})"),
+                format!("timezone: could not migrate localtime: {error}"),
             ),
         )?;
-        return Ok(false);
     }
+    Ok(())
+}
+pub fn apply(zone: &str, source: &str, services: &mut Services<'_>) -> Result<bool, Error> {
     if priority(source) < priority(&current(services)?) {
         return Ok(false);
     }
-    let localtime = &services.paths.localtime;
-    let resolved_target = target.canonicalize()?;
-    let already = localtime.is_symlink()
-        && std::fs::canonicalize(localtime).is_ok_and(|path| path == resolved_target);
-    if !already {
-        std::fs::create_dir_all(
-            localtime
-                .parent()
-                .ok_or(Error::Contract("localtime has no parent"))?,
+    let paths = services.paths;
+    if let Err(error) = zone_file::install(&paths.zoneinfo, &paths.localtime, zone, |zone, dest| {
+        services.commands.replace_zone(zone, dest)
+    }) {
+        services.logger.emit(
+            log_site!(),
+            Record::text(
+                Level::Error,
+                format!("timezone: could not install timezone: {error}"),
+            ),
         )?;
-        for args in [
-            vec![
-                OsString::from("rm"),
-                OsString::from("-f"),
-                localtime.as_os_str().to_owned(),
-            ],
-            vec![
-                OsString::from("ln"),
-                OsString::from("-s"),
-                target.into_os_string(),
-                localtime.as_os_str().to_owned(),
-            ],
-        ] {
-            let status = services.commands.run(&args)?;
-            if !status.success() {
-                crate::exception(
-                    services.logger,
-                    "timezone: failed to set /data/etc/localtime",
-                    &args,
-                    status,
-                )?;
-                return Ok(false);
-            }
-        }
+        return Ok(false);
     }
     services.params.put("TimezoneName", zone.as_bytes())?;
     services.params.put("TimezoneSource", source.as_bytes())?;
@@ -209,8 +191,7 @@ impl Internet {
         .ok()?;
         let zone = zone?;
         (status.as_deref() == Some("success")
-            && !zone.is_empty()
-            && paths.zoneinfo.join(&zone).is_file())
+            && zone_file::zone_path(&paths.zoneinfo, &zone).is_ok())
         .then_some(zone)
     }
 }

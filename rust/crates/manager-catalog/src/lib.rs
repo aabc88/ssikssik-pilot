@@ -207,9 +207,8 @@ impl Predicate {
             Bt2Migration => !started && state.bt2_due,
             DriverMonitoring => started || params.get_bool("IsDriverViewEnabled")?,
             DriverMonitoringModel => {
-                (started
-                    && params.get_bool("DriverMonitoringEnabled")?
-                    && !params.get_bool("DriverMonitoringSessionDisabled")?)
+                // A session pause idles inference in the model process; no on-road relaunch.
+                (started && params.get_bool("DriverMonitoringEnabled")?)
                     || params.get_bool("IsDriverViewEnabled")?
             }
             // signal_color_shadow.requested(): the production flag is
@@ -242,5 +241,39 @@ impl Predicate {
                 false
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dm_model_stays_resident_for_session_pauses_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut params = openpilot_params::Params::open(dir.path(), "d").unwrap();
+        for started in [true, false] {
+            let state = State {
+                started,
+                ..State::default()
+            };
+            for enabled in [true, false] {
+                params.put_bool("DriverMonitoringEnabled", enabled).unwrap();
+                for view in [true, false] {
+                    params.put_bool("IsDriverViewEnabled", view).unwrap();
+                    for paused in [true, false] {
+                        params
+                            .put_bool("DriverMonitoringSessionDisabled", paused)
+                            .unwrap();
+                        assert_eq!(
+                            Predicate::DriverMonitoringModel
+                                .evaluate(state, &mut params, &mut SystemGpsPaths)
+                                .unwrap(),
+                            (started && enabled) || view,
+                        );
+                    }
+                }
+            }
+        }
     }
 }

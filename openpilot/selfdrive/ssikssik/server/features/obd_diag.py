@@ -109,6 +109,7 @@ async def ask(ecu, req, timeout=TIMEOUT_S):
 
 
 async def live(request):
+  guard(request)
   ecu = parse_ecu(request.query.get('watch'))
   s = state()
   watch = os.path.join(diag.DIAG_DIR, 'watch.json')

@@ -55,7 +55,8 @@ def _remove_cache(key, offroad=None):
   with delivery_lock():
     if offroad is not None and not offroad():
       raise ValueError('offroad state changed')
-    if key in protected_ids():
+    entries = C.catalog()
+    if any(entries[k]['egpu']['sha256'] == entries[key]['egpu']['sha256'] for k in protected_ids()):
       raise ValueError('running, installed active or selected model is protected')
     root = C.storage().resolve()
     for path in paths(key):
@@ -67,6 +68,8 @@ def _remove_cache(key, offroad=None):
       else:
         path.unlink(missing_ok=True)
     _SIZES.pop(key, None)
+    if C.catalog()[key].get('egpu_only'):
+      return
     queue = C.read_json(C.storage() / 'jetson-delete.json')
     keys = set(queue.get('models', [])) | {key}
     C.atomic_json(C.storage() / 'jetson-delete.json', {'models': sorted(keys)})
@@ -80,7 +83,7 @@ def reconcile_retired(params):
     return []
   removed = []
   for key, entry in C.catalog().items():
-    if entry.get('retired') is not True:
+    if entry.get('retired') is not True or any(e['egpu']['sha256'] == entry['egpu']['sha256'] for e in C.available().values()):
       continue
     if not offroad():
       break
@@ -113,14 +116,16 @@ def status():
   queue = C.read_json(C.storage() / 'jetson-delete.json').get('models', [])
   rows = []
   for key, entry in C.available().items():
-    sha = C.model_spec(key)['sha256']
-    rows.append({'id': key, 'name': entry['name'], 'noo': C.noo(key),
+    only = bool(entry.get('egpu_only'))
+    sha = None if only else C.model_spec(key)['sha256']
+    rows.append({'id': key, 'name': entry['name'], 'noo': C.noo(key), 'egpu_only': only,
                  'protected': key in protected, 'egpu_bytes': cached_bytes(key),
                  'download_bytes': entry['egpu']['size'], 'jetson_sha256': sha,
                  'jetson_bytes': host.get('models', {}).get(sha) if host_fresh else None,
                  'delete_pending': key in queue})
   from openpilot.common import jetson_pick
   return {'models': rows, 'effective': C.effective_id(), 'selected': prefs['selected'],
-          'reboot_required': C.effective_id() != prefs['selected'] or I.status()['reboot_required'], 'internal': I.MODELS[I.effective_id()], 'internal_selection': I.status(),
+          'reboot_required': C.effective_id() != prefs['selected'] or I.status()['reboot_required'],
+          'internal': I.MODELS[I.effective_id()], 'internal_selection': I.status(),
           'effective_name': C.catalog()[C.effective_id()]['name'], 'effective_noo': C.noo(C.effective_id()),
           'jetson_inventory_fresh': host_fresh, 'orin_model': jetson_pick.read()}

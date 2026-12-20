@@ -17,7 +17,7 @@ PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/
          'openpilot/selfdrive/navigation/preview.py',
          'openpilot/selfdrive/controls/lib', 'openpilot/selfdrive/modeld/constants.py',
          'openpilot/selfdrive/modeld/parallax', 'openpilot/selfdrive/modeld/parse_model_outputs.py',
-         'openpilot/selfdrive/modeld/model_catalog', 'openpilot/selfdrive/modeld/jetlink/cinque_v2.json',
+         'openpilot/selfdrive/modeld/spt_catalog.py', 'openpilot/selfdrive/modeld/model_catalog', 'openpilot/selfdrive/modeld/jetlink/cinque_v2.json',
          'openpilot/selfdrive/modeld/jetlink/jetson_model.json', 'openpilot/selfdrive/assets',
          'openpilot/system/hardware', 'openpilot/system/version.py',
          'opendbc_repo/opendbc/car/car.capnp', 'opendbc_repo/opendbc/car/include',

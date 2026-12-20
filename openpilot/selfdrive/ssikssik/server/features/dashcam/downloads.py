@@ -26,6 +26,7 @@ ARTIFACTS = {
   "ecamera": WIDE_CAMERA_SOURCE_NAMES,
   "road": ROAD_CAMERA_SOURCE_NAMES,
   "wide": WIDE_CAMERA_SOURCE_NAMES,
+  "driver": ("dcamera.hevc",),  # full-res driver camera, only recorded with RecordFront; single download only
   "qcamera": QCAMERA_UPLOAD_NAMES,
   "rlog": RLOG_SOURCE_NAMES,
   "qlog": QLOG_SOURCE_NAMES,

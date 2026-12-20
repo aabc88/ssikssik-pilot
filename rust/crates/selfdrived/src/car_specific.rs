@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 
 pub const HYUNDAI_PREV_BUTTON_SAMPLES: usize = 8;
 pub const BLUETOOTH_CANCEL: i16 = -3;
+const PARK_SHUTDOWN_HOLD_FRAMES: i64 = 100; // 1 s at DT_CTRL = 10 ms
 pub const MAX_CTRL_SPEED: f64 = (145.0 + 4.0) * (1.0 / 3.6);
 pub const VW_DEFAULT_MIN_STEER_SPEED: f64 = 0.4;
 
@@ -60,6 +61,7 @@ pub struct CarSpecificEvents {
     silent_steer_warning: u64,
     cruise_buttons: VecDeque<bool>,
     do_shutdown: bool,
+    park_cancel_frames: i64,
     frame: u64,
     mute_door: bool,
     mute_seatbelt: bool,
@@ -81,6 +83,7 @@ impl CarSpecificEvents {
             silent_steer_warning: 1,
             cruise_buttons: VecDeque::with_capacity(HYUNDAI_PREV_BUTTON_SAMPLES),
             do_shutdown: false,
+            park_cancel_frames: -1,
             frame: 0,
             mute_door: false,
             mute_seatbelt: false,
@@ -352,7 +355,7 @@ mod tests {
             .unwrap();
         assert!(!events.contains(&EventName::PreEnableStandstill));
 
-        // ACC cancel button + Park triggers ButtonCancel and DoShutdown once,
+        // ACC cancel triggers ButtonCancel immediately but only a park hold shuts down,
         // !cruiseState.available emits WrongCarMode, !cruiseState.enabled emits PcmDisable.
         let mut cs = base_cs();
         cs.gear_shifter = GearShifter::Park;
@@ -368,11 +371,53 @@ mod tests {
         assert!(events.contains(&EventName::ButtonCancel));
         assert!(events.contains(&EventName::WrongCarMode));
         assert!(events.contains(&EventName::PcmDisable));
+        cs.button_events.clear();
+        let held = inputs(cs.clone(), cs);
+        for _ in 1..99 {
+            car.update(&held, &mut params, &catalog).unwrap();
+        }
+        assert!(params.writes.is_empty());
+        car.update(&held, &mut params, &catalog).unwrap();
         assert_eq!(params.writes, vec![("DoShutdown".into(), true)]);
-        // Second cancel in Park does not rewrite DoShutdown.
-        car.update(&inputs(cs, base_cs()), &mut params, &catalog)
-            .unwrap();
+        for _ in 0..150 {
+            car.update(&held, &mut params, &catalog).unwrap();
+        }
         assert_eq!(params.writes.len(), 1);
+    }
+
+    #[test]
+    fn park_shutdown_requires_a_continuous_cancel_hold_started_in_park() {
+        let catalog = Catalog::load(false).unwrap();
+        for (press_gear, interrupt_gear, release, pcm) in [
+            (GearShifter::Park, GearShifter::Park, true, false),
+            (GearShifter::Drive, GearShifter::Park, false, false),
+            (GearShifter::Park, GearShifter::Drive, false, false),
+            (GearShifter::Park, GearShifter::Park, false, true),
+        ] {
+            let mut car = CarSpecificEvents::new(base_cp(Brand::Hyundai, pcm));
+            let mut params = MockParams::default();
+            for frame in 0..250 {
+                let mut cs = base_cs();
+                cs.gear_shifter = match frame {
+                    0 => press_gear,
+                    50 => interrupt_gear,
+                    _ => GearShifter::Park,
+                };
+                if frame == 0 || (frame == 50 && release) {
+                    cs.button_events.push(Button {
+                        kind: ButtonType::Cancel,
+                        pressed: frame == 0,
+                    });
+                }
+                let events = car
+                    .update(&inputs(cs, base_cs()), &mut params, &catalog)
+                    .unwrap();
+                if frame == 0 || (frame == 50 && release) {
+                    assert_eq!(events.contains(&EventName::ButtonCancel), !pcm);
+                }
+            }
+            assert!(params.writes.is_empty());
+        }
     }
 
     #[test]

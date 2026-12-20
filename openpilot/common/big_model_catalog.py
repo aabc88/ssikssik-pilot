@@ -41,7 +41,12 @@ def synchronized(fn):
 
 
 def catalog():
-  return json.loads((DIRECTORY / 'catalog.json').read_text(encoding='utf-8'))
+  from openpilot.selfdrive.modeld.spt_catalog import pins, manifest
+  entries = json.loads((DIRECTORY / 'catalog.json').read_text(encoding='utf-8'))
+  for digest, pin in pins().items():
+    model = manifest(digest)
+    entries[model['model_id']] = {'name': pin['name'] + ' (SPT)', 'egpu_only': True, 'egpu': model, 'manifest_url': model['url']}
+  return entries
 
 
 def available():
@@ -135,7 +140,10 @@ def freeze_boot():
   path = storage() / 'boot-selection.json'
   value = read_json(path)
   if _frozen(value) is None:
+    previous = value.get('jetson', value.get('selected'))
     value = {'boot': boot_id(), 'selected': preferences()['selected']}
+    if catalog()[value['selected']].get('egpu_only'):
+      value['jetson'] = previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
     # A locally provisioned experiment must never replace another selection
     # or change the protocol halfway through a boot.
     if value['selected'] == 'springbock':
@@ -169,11 +177,25 @@ def select(key):
   atomic_json(storage() / 'selection.json', value)
 
 
+def jetson_models():
+  return {k: row for k, row in available().items() if not row.get('egpu_only')}
+
+
+def jetson_id():
+  key = effective_id()
+  if not catalog()[key].get('egpu_only'):
+    return key
+  previous = read_json(storage() / 'boot-selection.json').get('jetson')
+  return previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
+
+
 def model_spec(key):
   return json.loads((DIRECTORY / catalog()[key]['jetson_spec']).read_text())
 
 
 def noo(key):
+  if catalog()[key].get('egpu_only'):
+    return False
   inputs = model_spec(key)['input_shapes']
   return inputs.get('nav_map') == [1, 1, 256, 256] and inputs.get('navigation') == [1, 47]
 

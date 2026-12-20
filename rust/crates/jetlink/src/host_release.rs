@@ -148,7 +148,33 @@ fn effective_catalog_entry<'a>(
         .and_then(|value| {
             let boot = value.get("boot").and_then(Value::as_str)?;
             let id = value.get("selected").and_then(Value::as_str)?;
-            (boot == boot_id && catalog.contains_key(id)).then(|| id.to_owned())
+            if boot != boot_id {
+                return None;
+            }
+            if let Some(entry) = catalog.get(id) {
+                if entry["egpu_only"] != true {
+                    return Some(id.to_owned());
+                }
+            } else {
+                // SPT models are added dynamically by the Chestnut runtime.
+                let prefix = id.strip_prefix("spt-")?;
+                let pins: Vec<Value> = serde_json::from_slice(include_bytes!(
+                    "../../../../openpilot/selfdrive/modeld/model_catalog/spt.json"
+                ))
+                .ok()?;
+                if prefix.len() != 12
+                    || !pins.iter().any(|pin| {
+                        pin["sha256"]
+                            .as_str()
+                            .is_some_and(|sha| sha.starts_with(prefix))
+                    })
+                {
+                    return None;
+                }
+            }
+            let previous = value.get("jetson")?.as_str()?;
+            let entry = catalog.get(previous)?;
+            (entry["retired"] != true && entry["egpu_only"] != true).then(|| previous.to_owned())
         });
     let key = selected.as_deref().unwrap_or(DEFAULT_MODEL);
     catalog.get(key)
@@ -340,11 +366,63 @@ mod tests {
         .unwrap();
         let embedded: Value = serde_json::from_slice(EMBEDDED_BYTES).unwrap();
         assert_eq!(embedded, repo_n16);
-        assert_eq!(
-            embedded["model"]["sha256"],
-            crate::jetson_pick::N16_SHA
-        );
+        assert_eq!(embedded["model"]["sha256"], crate::jetson_pick::N16_SHA);
         assert_eq!(embedded["model"]["size"], 814_591_107);
+    }
+
+    #[test]
+    fn boot_selection_keeps_the_signed_runtime_for_each_jetson_model() {
+        let repo = repo_root();
+        let storage = tempfile::tempdir().unwrap();
+        for (model, release) in [
+            ("n16", "../jetlink/host_release.json"),
+            ("flip-flop", "md-v3-release.json"),
+            ("light-speed", "light-speed-release.json"),
+            ("light-speed-2", "light-speed-2-release.json"),
+            ("springbock", "springbock-release.json"),
+        ] {
+            fs::write(
+                storage.path().join("boot-selection.json"),
+                json!({"boot": "current", "selected": model}).to_string(),
+            )
+            .unwrap();
+            let selected = find_selected_bytes_in(&repo, Some(storage.path()), "current", true)
+                .expect("selected model must have a matching runtime");
+            assert_eq!(
+                selected,
+                fs::read(repo.join(CATALOG_DIR).join(release)).unwrap(),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn egpu_only_choices_retain_the_previous_jetson_release() {
+        let repo = repo_root();
+        let storage = tempfile::tempdir().unwrap();
+        let expected = fs::read(repo.join(CATALOG_DIR).join("light-speed-2-release.json")).unwrap();
+        for model in [
+            "cinque-v3",
+            "mdm-retrained",
+            "md-v3-egpu",
+            "spt-be059cc3d4e2",
+        ] {
+            fs::write(
+                storage.path().join("boot-selection.json"),
+                json!({"boot": "current", "selected": model, "jetson": "light-speed-2"})
+                    .to_string(),
+            )
+            .unwrap();
+            assert_eq!(
+                find_selected_bytes_in(&repo, Some(storage.path()), "current", true).unwrap(),
+                expected,
+                "{model}"
+            );
+            assert_eq!(
+                selected_bytes_in(&repo, Some(storage.path()), "other", true),
+                EMBEDDED_BYTES
+            );
+        }
     }
 
     #[test]
@@ -357,7 +435,7 @@ mod tests {
         let n16: Value = serde_json::from_slice(&n16_bytes).unwrap();
         assert_eq!(n16["model"]["sha256"], crate::jetson_pick::N16_SHA);
 
-        // Selecting springbock for the current boot loads springbock-release.json (9d4b76f812...).
+        // Selecting springbock for the current boot loads springbock-release.json (db046c12b5...).
         fs::write(
             storage.path().join("boot-selection.json"),
             r#"{"boot":"boot-1","selected":"springbock"}"#,
@@ -367,7 +445,7 @@ mod tests {
         let sb: Value = serde_json::from_slice(&sb_bytes).unwrap();
         assert_eq!(
             sb["source_commit"].as_str().unwrap().get(..10),
-            Some("9d4b76f812")
+            Some("db046c12b5")
         );
         assert_eq!(
             sb["model"]["sha256"],
@@ -376,20 +454,29 @@ mod tests {
         assert_eq!(sb["model"]["size"], 766_137_036);
 
         // Stale boot_id falls back to default N16.
-        let stale: Value =
-            serde_json::from_slice(&selected_bytes_in(&repo, Some(storage.path()), "boot-2", true))
-                .unwrap();
+        let stale: Value = serde_json::from_slice(&selected_bytes_in(
+            &repo,
+            Some(storage.path()),
+            "boot-2",
+            true,
+        ))
+        .unwrap();
         assert_eq!(stale["model"]["sha256"], crate::jetson_pick::N16_SHA);
 
         // Desktop (non-/TICI) uses openpilot/selfdrive/modeld/jetlink/host_release.json.
-        let desktop: Value =
-            serde_json::from_slice(&selected_bytes_in(&repo, Some(storage.path()), "boot-1", false))
-                .unwrap();
+        let desktop: Value = serde_json::from_slice(&selected_bytes_in(
+            &repo,
+            Some(storage.path()),
+            "boot-1",
+            false,
+        ))
+        .unwrap();
         assert_eq!(desktop["model"]["sha256"], crate::jetson_pick::N16_SHA);
 
         // Missing repository falls back to embedded N16 host_release.json.
         let missing = tempfile::tempdir().unwrap();
-        let fallback_bytes = selected_bytes_in(missing.path(), Some(storage.path()), "boot-1", true);
+        let fallback_bytes =
+            selected_bytes_in(missing.path(), Some(storage.path()), "boot-1", true);
         assert_eq!(fallback_bytes, EMBEDDED_BYTES);
     }
 
@@ -449,9 +536,10 @@ mod tests {
             json!({"boot": "boot-px", "selected": "springbock", "parallax": local}).to_string(),
         )
         .unwrap();
-        let resolved: Value =
-            serde_json::from_slice(&find_selected_bytes_in(&repo, Some(storage.path()), "boot-px", true).unwrap())
-                .unwrap();
+        let resolved: Value = serde_json::from_slice(
+            &find_selected_bytes_in(&repo, Some(storage.path()), "boot-px", true).unwrap(),
+        )
+        .unwrap();
         assert_eq!(resolved, local);
 
         // Signed release profile in boot-selection.json resolves identically.
@@ -463,9 +551,10 @@ mod tests {
             json!({"boot": "boot-px", "selected": "springbock", "parallax": signed}).to_string(),
         )
         .unwrap();
-        let resolved: Value =
-            serde_json::from_slice(&find_selected_bytes_in(&repo, Some(storage.path()), "boot-px", true).unwrap())
-                .unwrap();
+        let resolved: Value = serde_json::from_slice(
+            &find_selected_bytes_in(&repo, Some(storage.path()), "boot-px", true).unwrap(),
+        )
+        .unwrap();
         assert_eq!(resolved, signed);
 
         // Untrusted/tampered parallax object falls back to regular springbock-release.json.
@@ -476,9 +565,10 @@ mod tests {
             json!({"boot": "boot-px", "selected": "springbock", "parallax": tampered}).to_string(),
         )
         .unwrap();
-        let fallback: Value =
-            serde_json::from_slice(&find_selected_bytes_in(&repo, Some(storage.path()), "boot-px", true).unwrap())
-                .unwrap();
+        let fallback: Value = serde_json::from_slice(
+            &find_selected_bytes_in(&repo, Some(storage.path()), "boot-px", true).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             fallback["model"]["sha256"],
             openpilot_ssikssik::catalog::SPRINGBOCK_SHA

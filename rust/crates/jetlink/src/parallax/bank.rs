@@ -1,6 +1,5 @@
 //! Port of `openpilot/selfdrive/modeld/parallax/context/bank.py` (`PoseBank`).
 //! Unit conventions are FRD, radians, and seconds.
-use std::collections::HashSet;
 
 pub const TIMES: [f64; 4] = [0.5, 1.0, 1.5, 3.0];
 pub const DISTANCES: [f64; 3] = [15.0, 40.0, 80.0];
@@ -31,6 +30,8 @@ fn bisect_right(values: &[f64], target: f64) -> usize {
 pub struct PoseBank {
     max_age: f64,
     max_gap: f64,
+    stride: i32,
+    reuse: bool,
     times: Vec<f64>,
     stations: Vec<f64>,
     decisions: Vec<f64>,
@@ -47,6 +48,8 @@ impl PoseBank {
         Self {
             max_age,
             max_gap,
+            stride: 1,
+            reuse: false,
             times: Vec::new(),
             stations: Vec::new(),
             decisions: Vec::new(),
@@ -55,6 +58,16 @@ impl PoseBank {
             distance: [0.0; SLOTS],
             speed: 0.0,
             yaw_rate: 0.0,
+        }
+    }
+
+    /// At 20 Hz the 5 Hz training slots are 4k frames behind the source.
+    /// Distance and time slots can point at the same observation.
+    pub(super) fn training(max_age: f64) -> Self {
+        Self {
+            stride: 4,
+            reuse: true,
+            ..Self::new(max_age, MAX_GAP)
         }
     }
 
@@ -149,12 +162,17 @@ impl PoseBank {
         let mut valid = [false; SLOTS];
         valid[0] = true;
         self.distance = [0.0; SLOTS];
-        let mut used = HashSet::with_capacity(SLOTS);
-        used.insert(last_row);
 
         let mut add = |slot: usize, values: &[f64], threshold: f64, tolerance: f64| {
-            let mut pos = bisect_right(values, threshold) as isize - 1;
-            while pos >= 0 && used.contains(&self.rows[pos as usize]) {
+            // Keep exact steps despite floating-point rounding of (tick + 3) / 20.
+            let mut pos = bisect_right(values, threshold + 1e-6) as isize - 1;
+            while pos >= 0 {
+                let row = self.rows[pos as usize];
+                if (self.reuse || !indices[..slot].contains(&row))
+                    && (last_row - row) % self.stride == 0
+                {
+                    break;
+                }
                 pos -= 1;
             }
             if pos < 0 {
@@ -165,7 +183,6 @@ impl PoseBank {
                 return;
             }
             let row = self.rows[p];
-            used.insert(row);
             indices[slot] = row;
             self.distance[slot] = (station - self.stations[p]) as f32;
             delta[slot] = relative(self.poses[p], pose, t - self.times[p]);
@@ -179,5 +196,32 @@ impl PoseBank {
             add(1 + TIMES.len() + i, &self.stations, station - length, 8.0);
         }
         Ok((indices, valid, delta))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn five_hz_slots_reuse_frames_for_time_and_distance() {
+        let mut bank = PoseBank::training(300.);
+        for i in 0..2400 {
+            let speed = if i < 1200 { 25. } else { 3. };
+            let (index, valid, delta) = bank
+                .step(i, i as f64 / 20., speed, 0., Some((i + 3) as f64 / 20.))
+                .unwrap();
+            if i >= 200 {
+                assert!(valid.iter().all(|&v| v), "frame {i}");
+                assert!(index.iter().all(|&row| (i - row) % 4 == 0));
+                assert_eq!(
+                    [delta[1][3], delta[2][3], delta[3][3], delta[4][3]],
+                    [0.6, 1., 1.6, 3.]
+                );
+                if i < 1200 {
+                    assert_eq!(index[1], index[5]);
+                }
+            }
+        }
     }
 }

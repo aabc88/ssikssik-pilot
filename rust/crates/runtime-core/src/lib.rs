@@ -4,6 +4,7 @@ pub mod jetlink_power;
 pub mod proc_stat;
 pub mod procfs;
 pub mod python_float;
+pub mod zone_file;
 
 /// Only original C3 boards use ModemManager/QMI. Leave other device policies unchanged.
 pub fn uses_qmi_modem(device_type: &str) -> bool {

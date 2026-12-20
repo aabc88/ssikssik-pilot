@@ -35,6 +35,6 @@ pub(super) async fn reset(context: &Context, body: &Value) -> Result<Reply, Fail
 }
 pub(super) async fn sync(context: &Context) -> Result<Reply, Failure> {
     // Updating remote refs must not delete local user branches or installed bins.
-    let fetched = context.native_fetch().await?;
+    let (fetched, _) = context.fetch_refs(false).await?;
     context.result(fetched, Some(("git_result_sync_done", Value::Null)))
 }

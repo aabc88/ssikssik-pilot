@@ -10,7 +10,7 @@ REQUEST, RESPONSE = 0x4040, 0x4041
 def host_request(host, request, root):
   if not isinstance(request, dict) or set(request) != {'delete'} or not isinstance(request['delete'], list):
     raise ValueError('invalid model library request')
-  specs = {C.model_spec(key)['sha256'] for key in C.catalog()}
+  specs = {C.model_spec(key)['sha256'] for key, row in C.catalog().items() if not row.get('egpu_only')}
   requested = request['delete']
   if len(requested) > len(specs) or any(sha not in specs for sha in requested):
     raise ValueError('unknown model identity')
@@ -59,9 +59,9 @@ class Client:
     from openpilot.selfdrive.modeld.model_library import protected_ids
     queue_path = C.storage() / 'jetson-delete.json'
     queue = C.read_json(queue_path).get('models', [])
-    protected = {C.model_spec(key)['sha256'] for key in protected_ids()}
-    retained = {C.model_spec(key)['sha256'] for key in C.available()}
-    retired = {key for key, entry in C.catalog().items() if entry.get('retired') is True}
+    protected = {C.model_spec(key)['sha256'] for key in protected_ids() | {C.jetson_id()} if 'jetson_spec' in C.catalog()[key]}
+    retained = {C.model_spec(key)['sha256'] for key in C.jetson_models()}
+    retired = {key for key, entry in C.catalog().items() if entry.get('retired') is True and 'jetson_spec' in entry}
     requested = {C.model_spec(key)['sha256'] for key in queue if key in retired} - protected - retained
     seq = client._next_seq()
     client.t.send_json(REQUEST, seq, {'delete': sorted(requested)})

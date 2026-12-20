@@ -11,26 +11,26 @@ pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
     // tags took 208 s on a device (2026-11-27), past the 180 s limit, and the
     // whole list failed: tags are skipped, and a slow or failed fetch still
     // lists the refs already fetched.
-    let fetch = match context
-        .git(&["fetch", "--all", "--prune", "--no-tags"], 180, true)
-        .await
-    {
-        Ok(fetch) if fetch.code == 0 => fetch,
-        Ok(fetch) => {
+    let (fetch, advertised) = match context.fetch_refs(true).await {
+        Ok((fetch, heads)) if fetch.code == 0 => (fetch, heads),
+        Ok((fetch, _)) => {
             if context.streaming() {
                 context.append("\n(fetch failed: listing the branches already fetched)\n")?;
             }
-            fetch
+            (fetch, None)
         }
         Err(Failure::Timeout) => {
             if context.streaming() {
                 context.append("\n(fetch timed out: listing the branches already fetched)\n")?;
             }
-            Completed {
-                streams: None,
-                code: 124,
-                output: "fetch timed out".into(),
-            }
+            (
+                Completed {
+                    streams: None,
+                    code: 124,
+                    output: "fetch timed out".into(),
+                },
+                None,
+            )
         }
         Err(error) => return Err(error),
     };
@@ -42,13 +42,21 @@ pub(super) async fn list(context: &Context) -> Result<Reply, Failure> {
             false,
         )
         .await?;
-    let remote = context
-        .git(
-            &["for-each-ref", "--format=%(refname:short)", "refs/remotes"],
-            30,
-            false,
-        )
-        .await?;
+    let remote = if let Some(output) = advertised {
+        Completed {
+            code: 0,
+            output,
+            streams: None,
+        }
+    } else {
+        context
+            .git(
+                &["for-each-ref", "--format=%(refname:short)", "refs/remotes"],
+                30,
+                false,
+            )
+            .await?
+    };
     if context.streaming() && (!local.output.is_empty() || !remote.output.is_empty()) {
         context.append("\n$ git refs\n")?;
         if !local.output.is_empty() {

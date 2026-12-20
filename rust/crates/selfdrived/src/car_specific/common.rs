@@ -90,12 +90,18 @@ impl CarSpecificEvents {
                 && (options.allow_button_cancel || !self.cp.pcm_cruise)
             {
                 events.push(EventName::ButtonCancel);
-                if cs.gear_shifter == GearShifter::Park && !self.do_shutdown {
-                    self.do_shutdown = true;
-                    params
-                        .put_bool("DoShutdown", true)
-                        .map_err(Error::Parameter)?;
-                }
+                self.park_cancel_frames = if button.pressed { 0 } else { -1 };
+            }
+        }
+        if cs.gear_shifter != GearShifter::Park {
+            self.park_cancel_frames = -1;
+        } else if self.park_cancel_frames >= 0 {
+            self.park_cancel_frames = self.park_cancel_frames.saturating_add(1);
+            if self.park_cancel_frames >= super::PARK_SHUTDOWN_HOLD_FRAMES && !self.do_shutdown {
+                self.do_shutdown = true;
+                params
+                    .put_bool("DoShutdown", true)
+                    .map_err(Error::Parameter)?;
             }
         }
         self.steering_unpressed = if cs.steering_pressed {

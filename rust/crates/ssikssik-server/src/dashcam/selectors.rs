@@ -71,6 +71,8 @@ pub(super) fn recording(
         "qcamera" => &RECORDED_VIDEO_NAMES,
         "road" | "fcamera" => &ROAD_NAMES,
         "wide" | "ecamera" => &WIDE_NAMES,
+        // RecordFront is opt-in. Only serve the individual original, never a range archive.
+        "driver" => &["dcamera.hevc"],
         "rlog" => &RLOG_NAMES,
         "qlog" => &QLOG_NAMES,
         _ => return None,

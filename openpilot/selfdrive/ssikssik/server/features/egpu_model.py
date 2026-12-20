@@ -85,7 +85,7 @@ def build_status_payload(params: Any | None = None) -> dict[str, Any]:
 
   from openpilot.common.big_model_catalog import catalog
   displayed_sha = status.get('sha256') if status else (manifest.sha256 if manifest is not None else None)
-  entry = next((row for row in catalog().values() if row['egpu']['sha256'] == displayed_sha), None)
+  entry = next((row for row in catalog().values() if not row.get('retired') and row['egpu']['sha256'] == displayed_sha), None)
   return {
     "ok": True,
     "available": True,
@@ -316,7 +316,7 @@ async def api_jetlink_wifi(request: web.Request) -> web.Response:
   try:
     body = await request.json()
   except ValueError:
-    raise web.HTTPBadRequest()
+    raise web.HTTPBadRequest() from None
   if not isinstance(body, dict) or set(body) != {"action", "peer"} or body["action"] not in ("find", "trust", "sync", "stop"):
     raise web.HTTPBadRequest()
 

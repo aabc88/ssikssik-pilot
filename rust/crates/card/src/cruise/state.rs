@@ -65,6 +65,8 @@ pub(super) struct CruiseState {
     pub a_target: f64,
     #[serde(rename = "nRoadLimitSpeed")]
     pub n_road_limit_speed: f64,
+    pub _road_limit_live: bool,
+    pub _speed_up_limit: f64,
     #[serde(rename = "desiredSpeed")]
     pub desired_speed: f64,
     pub road_limit_kph: f64,
@@ -109,6 +111,8 @@ pub(super) struct CruiseState {
     pub _paddle_mode: i32,
     #[serde(rename = "autoRoadSpeedLimitOffset")]
     pub auto_road_speed_limit_offset: i32,
+    #[serde(rename = "autoRoadSpeedOnEngage")]
+    pub auto_road_speed_on_engage: bool,
     #[serde(rename = "autoNaviSpeedSafetyFactor")]
     pub auto_navi_speed_safety_factor: f64,
     #[serde(rename = "cruiseOnDist")]
@@ -173,6 +177,8 @@ impl CruiseState {
             traffic_state: 0,
             a_target: 0.,
             n_road_limit_speed: 30.,
+            _road_limit_live: false,
+            _speed_up_limit: 0.,
             desired_speed: 250.,
             road_limit_kph: 30.,
             n_road_limit_speed_last: 30.,
@@ -203,6 +209,7 @@ impl CruiseState {
             _cruise_button_long_delay: 0,
             _paddle_mode: 0,
             auto_road_speed_limit_offset: 0,
+            auto_road_speed_on_engage: false,
             auto_navi_speed_safety_factor: 0.,
             cruise_on_dist: 0.,
             _cruise_speed_table: [0.; 5],

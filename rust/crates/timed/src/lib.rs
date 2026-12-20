@@ -35,12 +35,24 @@ pub enum Error {
 }
 
 pub trait Commands {
+    fn replace_zone(
+        &mut self,
+        zone: &std::path::Path,
+        dest: &std::path::Path,
+    ) -> std::io::Result<()>;
     /// A nonzero exit is handled by the source's CalledProcessError boundary;
     /// a failure to spawn escapes that boundary.
     fn run(&mut self, args: &[OsString]) -> Result<ExitStatus, std::io::Error>;
 }
 pub struct Sudo;
 impl Commands for Sudo {
+    fn replace_zone(
+        &mut self,
+        zone: &std::path::Path,
+        dest: &std::path::Path,
+    ) -> std::io::Result<()> {
+        openpilot_runtime_core::zone_file::replace(zone, dest)
+    }
     fn run(&mut self, args: &[OsString]) -> Result<ExitStatus, std::io::Error> {
         Command::new("sudo").args(args).status()
     }

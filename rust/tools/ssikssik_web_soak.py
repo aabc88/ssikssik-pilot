@@ -202,9 +202,9 @@ def main():
   tmpfs = {line.split()[1] for line in Path("/proc/mounts").read_text().splitlines() if line.split()[2] == "tmpfs"}
   require({"/data", "/dev/shm"} <= tmpfs and not DATA.exists(), "fresh private tmpfs required")
   require(bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")), "private D-Bus required")
-  # Only a temporary UTC zone link is visible to the web process.
+  # The web process sees a matching regular file, as on AGNOS.
   Path("/data/etc").mkdir()
-  Path("/data/etc/localtime").symlink_to("/usr/share/zoneinfo/UTC")
+  Path("/data/etc/localtime").write_bytes(Path("/usr/share/zoneinfo/UTC").read_bytes())
   data = mock_media(DATA / "soak--0")
   with tempfile.TemporaryDirectory(prefix="rust-probe-soak-") as temp:
     root = Path(temp)

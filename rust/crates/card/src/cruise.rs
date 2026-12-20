@@ -244,6 +244,7 @@ impl CruiseCarrot {
         self.s._lfa_button_mode = self.int("LfaButtonMode")?;
         self.s.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")?;
         self.s.auto_road_speed_limit_offset = self.int("AutoRoadSpeedLimitOffset")?;
+        self.s.auto_road_speed_on_engage = self.params.get_bool("AutoRoadSpeedOnEngage")?;
         self.s.auto_navi_speed_safety_factor = self.float("AutoNaviSpeedSafetyFactor")? * 0.01;
         self.s.cruise_on_dist = self.float("CruiseOnDist")? * 0.01;
         self.s._cruise_speed_table = [0.; 5];
@@ -274,7 +275,7 @@ impl CruiseCarrot {
         self.assistant_speed_valid =
             control.valid && control.alive && (0. ..0.35).contains(&(now - control.receive_time));
         self.long_active = cc.get_long_active();
-        self.update_inputs(sm, now)?;
+        self.update_inputs(sm, now, f64::from(cs.get_speed_limit()))?;
         self.s._paddle_highway = signal_detection_suspended(sm, now, cs);
         self.s.v_cruise_kph_last = self.s.v_cruise_kph;
         self.s.is_metric = is_metric;
@@ -390,7 +391,7 @@ impl CruiseCarrot {
             .finish(now, self.s.v_cruise_kph.value, gap);
         Ok(())
     }
-    fn update_inputs(&mut self, sm: &State, now: f64) -> Result<(), Error> {
+    fn update_inputs(&mut self, sm: &State, now: f64, stock_limit: f64) -> Result<(), Error> {
         let topic = sm.topic("carrotMan")?;
         let age = now - topic.receive_time;
         let event::Which::CarrotMan(cm) = topic.event()?.which()? else {
@@ -405,6 +406,9 @@ impl CruiseCarrot {
             && cm.get_desired_speed() <= 250
         {
             self.s.n_road_limit_speed = f64::from(cm.get_n_road_limit_speed());
+            // Stock event codes 3..=6 can carry a cached limit from another road.
+            self.s._road_limit_live =
+                matches!(cm.get_active_carrot(), 1 | 2) || cm.get_external_route_active();
             self.s.desired_speed = f64::from(cm.get_desired_speed());
             self.s.carrot_cmd_index = cm.get_carrot_cmd_index();
             self.s.carrot_cmd = cm
@@ -419,10 +423,22 @@ impl CruiseCarrot {
                 .to_owned();
         } else {
             self.s.n_road_limit_speed = 0.;
+            self.s._road_limit_live = false;
             self.s.desired_speed = 250.;
             self.s.carrot_cmd.clear();
             self.s.carrot_arg.clear();
         }
+        // A lower stock limit takes effect before the next carrotMan publication.
+        // An increase waits for both sources to agree.
+        self.s._speed_up_limit = if self.s.n_road_limit_speed <= 0. {
+            0.
+        } else if self.s._road_limit_live {
+            self.s.n_road_limit_speed
+        } else if stock_limit > 0. {
+            self.s.n_road_limit_speed.min(stock_limit)
+        } else {
+            0.
+        };
         if sm.topic("longitudinalPlan")?.alive {
             let event::Which::LongitudinalPlan(lp) =
                 sm.topic("longitudinalPlan")?.event()?.which()?

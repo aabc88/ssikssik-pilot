@@ -484,20 +484,18 @@ impl CruiseCarrot {
     pub(super) fn auto_speed_up(&mut self, mut speed: Number) -> Number {
         if !self.s._pause_auto_speed_up && self.s.apply_model_speed != 0. {
             let model = self.s.model_v_kph * self.s.apply_model_speed.abs();
-            // carrot capped with `nRoadLimitSpeed * 1.1` unconditionally; with no
-            // road limit (0) a negative ApplyModelSpeed set the cruise speed to 0,
-            // i.e. the minimum. Without a limit only the model speed applies.
-            let apply = if self.s.n_road_limit_speed > 0. {
-                model.min(self.s.n_road_limit_speed * 1.1)
-            } else if self.s.apply_model_speed < 0. {
-                model
-            } else {
-                0.
-            };
             if self.s.apply_model_speed < 0. {
-                speed = Number::float(model.min(apply));
-            } else if speed.value < apply {
-                speed = Number::float(apply);
+                // Keep the existing model-only fallback when no limit is available.
+                speed = Number::float(if self.s.n_road_limit_speed > 0. {
+                    model.min(self.s.n_road_limit_speed * 1.1)
+                } else {
+                    model
+                });
+            } else if self.s._speed_up_limit > 0. {
+                let apply = model.min(self.s._speed_up_limit * 1.1);
+                if speed.value < apply {
+                    speed = Number::float(apply);
+                }
             }
         }
         let limit = self.s.n_road_limit_speed * self.s.auto_speed_upto_road_speed_limit;
@@ -755,6 +753,48 @@ pub(super) mod tests {
                 c.s._activate_cruise, expected,
                 "ev4={ev4} standstill={standstill} valid={can_valid} v={v_ego}"
             );
+        }
+    }
+
+    #[test]
+    fn model_speed_up_requires_a_live_limit_and_respects_an_asynchronous_drop() {
+        use openpilot_cereal::log_capnp::event;
+        use openpilot_messaging::state::State;
+
+        let mut c = cruise();
+        c.s.model_v_kph = 100.;
+        c.s.apply_model_speed = 1.1;
+        for (active, external, road, stock, expected) in [
+            (0, false, 30, 0., 20.),
+            (1, false, 40, 0., 44.),
+            (2, false, 40, 0., 44.),
+            (3, false, 60, 0., 20.),
+            (4, false, 60, 0., 20.),
+            (5, false, 60, 0., 20.),
+            (6, false, 60, 0., 20.),
+            (5, true, 40, 0., 44.),
+            (4, false, 60, 30., 33.),
+            (4, false, 30, 60., 33.),
+            (0, false, 0, 60., 20.),
+        ] {
+            let mut sm = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+            let mut msg = capnp::message::Builder::new_default();
+            let mut ev = msg.init_root::<event::Builder>();
+            ev.set_valid(true);
+            let mut cm = ev.init_carrot_man();
+            cm.set_desired_speed(250);
+            cm.set_active_carrot(active);
+            cm.set_external_route_active(external);
+            cm.set_n_road_limit_speed(road);
+            sm.update(10., &[capnp::serialize::write_message_to_words(&msg)])
+                .unwrap();
+            c.update_inputs(&sm, 10., stock).unwrap();
+            assert!(
+                (c.auto_speed_up(Number::int(20.)).value - expected).abs() < 1e-9,
+                "active={active}, external={external}, road={road}, stock={stock}"
+            );
+            c.update_inputs(&sm, 11.1, stock).unwrap();
+            assert_eq!(c.auto_speed_up(Number::int(20.)).value, 20.);
         }
     }
 

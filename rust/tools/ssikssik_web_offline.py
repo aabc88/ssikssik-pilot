@@ -119,7 +119,7 @@ def serve(root, failure=None):
          "JETLINK_MODEL_CACHE": "/data/cache", "CARROT_BIG_MODEL_DIR": "/data/models"}
   cmd = ["bwrap", "--die-with-parent", "--unshare-pid", "--unshare-ipc", "--ro-bind", root, "/",
          "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/dev/shm", "--tmpfs", "/data", "--tmpfs", "/tmp",
-         "--symlink", "/usr/share/zoneinfo/UTC", "/data/etc/localtime",
+         "--ro-bind", root / "usr/share/zoneinfo/UTC", "/data/etc/localtime",
          "--ro-bind", shutil.which("strace"), "/trace", "--chdir", "/", "--clearenv"]
   for key, value in env.items():
     cmd.extend(["--setenv", key, value])

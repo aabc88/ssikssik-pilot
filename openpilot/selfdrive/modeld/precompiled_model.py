@@ -30,6 +30,9 @@ def sha256(path: Path) -> str:
 
 
 def validate_catalog(value: dict, model_sha: str, catalog_url: str) -> dict:
+  from openpilot.selfdrive.modeld import spt_catalog
+  if model_sha in spt_catalog.pins() or value.get('serialization') == 'SPTGPLN1':
+    return spt_catalog.validate(value, model_sha, catalog_url)
   generic = value.get('format') == 'comma-generic-onnx'
   serialization = value.get('serialization', 'oob-v1')
   if serialization not in SERIALIZATIONS or (serialization != 'oob-v1' and not generic):
@@ -245,12 +248,17 @@ def ensure_precompiled(model=None, cache_dir: Path | None = None, progress=None)
     value = json.loads((root / 'installed.json').read_text())
     if sha256(existing) == value['pickle']['sha256'] and sha256(root / 'runtime.tar.gz') == value['runtime']['sha256']:
       return existing
-  catalog_url = urljoin(model.url, 'precompiled.json')
-  with urlopen(Request(catalog_url, headers={'User-Agent': 'carrot-precompiled/1'}), timeout=8) as response:
-    data = response.read(MAX_CATALOG + 1)
-  if len(data) > MAX_CATALOG:
-    raise ValueError('precompiled catalog too large')
-  value = validate_catalog(json.loads(data), model.sha256, catalog_url)
+  from openpilot.selfdrive.modeld import spt_catalog
+  if model.sha256 in spt_catalog.pins():
+    catalog_url = model.url
+    value = spt_catalog.validate(spt_catalog.catalog_for(model.sha256), model.sha256, catalog_url)
+  else:
+    catalog_url = urljoin(model.url, 'precompiled.json')
+    with urlopen(Request(catalog_url, headers={'User-Agent': 'carrot-precompiled/1'}), timeout=8) as response:
+      data = response.read(MAX_CATALOG + 1)
+    if len(data) > MAX_CATALOG:
+      raise ValueError('precompiled catalog too large')
+    value = validate_catalog(json.loads(data), model.sha256, catalog_url)
   # Runtime numerical errors block this boot, not every future ignition cycle.
   # Other failures require an explicit request; verification is never bypassed.
   if (root / 'rejected').exists() and (root / 'rejected').read_text() == value['pickle']['sha256']:
