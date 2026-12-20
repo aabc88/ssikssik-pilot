@@ -77,7 +77,7 @@ fn send(
     controller: Option<&mut CanfdStopping>,
     input: &AccInput,
 ) -> Frame {
-    camera_acc(writer, state, controller, input)
+    camera_acc(writer, state, controller, input, &mut Default::default())
         .unwrap()
         .0
         .unwrap()
@@ -227,4 +227,42 @@ fn ev4_scc_boundary_hardening_matches_panda_rules() {
     let frame = send(&mut writer, &stop_st, Some(&mut controller), &stop_inp);
     assert_eq!(signal(&writer, &frame, "ACCMode"), 0.);
     assert_eq!(signal(&writer, &frame, "StopReq"), 0.);
+}
+
+#[test]
+fn ev4_pedal_transition_packets() {
+    let mut writer = writer();
+    let original = stock(&writer);
+    let mut s = state(&original);
+    s.v_ego = 8.;
+    s.v_ego_raw = 8.;
+    s.wheels = [8.; 4];
+    let mut i = AccInput {
+        ev4_alt2: true,
+        stopping: false,
+        accel: 0.69,
+        ..input(0.)
+    };
+    let mut pedals = super::super::ev4_pedals::Ev4Pedals::default();
+    let mut controller = CanfdStopping::default();
+    pedals.observe(8., true, true, false);
+    pedals.observe(8., true, false, false);
+    for (brake, target, mode, raw, value) in [
+        (false, 0.69, 1., 0.02, 0.02),
+        (false, -0.29, 1., -0.29, 0.),
+        (true, 0.4, 0., 0., 0.),
+        (false, 0.4, 1., 0.4, 0.02),
+    ] {
+        pedals.observe(8., true, false, brake);
+        pedals.observe(8., true, false, false);
+        i.accel = target;
+        let (packet, next) =
+            camera_acc(&mut writer, &s, Some(&mut controller), &i, &mut pedals).unwrap();
+        let packet = packet.unwrap();
+        assert_eq!(signal(&writer, &packet, "ACCMode"), mode);
+        assert_eq!(signal(&writer, &packet, "StopReq"), 0.);
+        assert!((signal(&writer, &packet, "aReqRaw") - raw).abs() < 1e-6);
+        assert!((signal(&writer, &packet, "aReqValue") - value).abs() < 1e-6);
+        i.value_last = next;
+    }
 }

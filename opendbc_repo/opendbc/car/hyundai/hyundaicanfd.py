@@ -520,8 +520,32 @@ def _apply_scc_lead(values, radar_state, model_v2=None, hud_lateral=None):
     values["HUD_LEAD_INFO"] = 1 if lead.vRel > 0.3 else 2
 
 
+class Ev4Pedals:
+  def __init__(self):
+    self.brake_pending = False
+    self.release_ticks = 0
+
+  def observe(self, out):
+    # Observe at 100 Hz, including the tick between 50 Hz SCC packets.
+    self.brake_pending |= out.brakePressed and out.vEgo > MOVING_SPEED
+    # Leave low-speed stop and departure control unchanged.
+    if self.brake_pending or out.brakePressed or not out.canValid or out.canTimeout or not out.vEgo > 5.0:
+      self.release_ticks = 0
+    elif out.gasPressed:
+      self.release_ticks = 20  # Allow up to 200 ms for re-engagement.
+    else:
+      self.release_ticks = max(0, self.release_ticks - 1)
+
+  def limit_raw(self, raw, value):
+    # Only trim positive demand. Never delay braking or raise either request.
+    if self.release_ticks and raw > 0 and raw > value:
+      self.release_ticks = 20  # Continue until the existing jerk ramp catches up.
+      return max(0.0, value)
+    return raw
+
+
 def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopping, gas_override, set_speed, hud_control, hyundai_jerk, CS,
-                            stop_controller=None, hud_lateral=None, *, smooth_lead_stop=False,
+                            stop_controller=None, hud_lateral=None, *, ev4_pedals=None, smooth_lead_stop=False,
                             ev4_alt2=False, ev4_keep_on_gas=True, panda_controls_allowed=None):
 
   if stop_controller is not None:
@@ -531,6 +555,9 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
       stop_controller.reset()
     return None, accel_value_last
   interlock_active = longitudinal_interlock_active(CS)
+  if ev4_pedals is not None:
+    interlock_active |= ev4_pedals.brake_pending
+    ev4_pedals.brake_pending = False
   gas_pressed = bool(getattr(CS.out, "gasPressed", False))
   brake_pressed = bool(getattr(CS.out, "brakePressed", False))
   regen_braking = bool(getattr(CS.out, "regenBraking", False))
@@ -569,6 +596,8 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
   else:
     a_raw = accel
     a_val = apply_accel_jerk_limit(a_raw, accel_value_last, jerk_u, jerk_l)
+    if ev4_pedals is not None and not (stopping or soft_hold_active or hyundai_jerk.ssikssik_cruise):
+      a_raw = ev4_pedals.limit_raw(a_raw, a_val)
 
   values = copy.copy(CS.scc_control)
   rx_counter = values.pop("COUNTER", None)

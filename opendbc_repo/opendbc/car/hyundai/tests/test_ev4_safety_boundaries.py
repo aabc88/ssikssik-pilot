@@ -359,3 +359,39 @@ def test_ev4_safety_refreshes_when_card_sets_alternative_experience_after_init(m
   ctrl.CP.passive = True
   ctrl.refresh_ev4_safety()
   assert ctrl.ev4_alt2 is False
+
+
+def test_ev4_brake_between_scc_frames(monkeypatch):
+  ctrl, cs, cc = make_ev4_controller(monkeypatch)
+
+  def tick(frame):
+    return ctrl.update(cc.as_reader(), cs, frame * 10_000_000)[1]
+
+  assert decode_scc(tick(1))["ACCMode"] == 1
+  cs.out.brakePressed = True
+  assert not any(m[0] == 0x1A0 for m in tick(2))
+  cs.out.brakePressed = False
+  idle = decode_scc(tick(3))
+  assert [idle[k] for k in ("ACCMode", "StopReq", "aReqRaw", "aReqValue")] == pytest.approx([0] * 4)
+  tick(4)
+  assert decode_scc(tick(5))["ACCMode"] == 1
+
+
+@pytest.mark.parametrize("target", [0.69, -0.29])
+def test_ev4_gas_release_preserves_deceleration(monkeypatch, target):
+  ctrl, cs, cc = make_ev4_controller(monkeypatch)
+  cs.out.gasPressed = True
+  cc.cruiseControl.override = True
+  idle = decode_scc(ctrl.update(cc.as_reader(), cs, 10_000_000)[1])
+  assert idle["aReqRaw"] == pytest.approx(0)
+  cs.out.gasPressed = False
+  cc.cruiseControl.override = False
+  cc.actuators.accel = target
+  ctrl.update(cc.as_reader(), cs, 20_000_000)
+  active = decode_scc(ctrl.update(cc.as_reader(), cs, 30_000_000)[1])
+  assert active["ACCMode"] == 1
+  if target > 0:
+    assert 0 < active["aReqValue"] < target
+    assert active["aReqRaw"] == pytest.approx(active["aReqValue"])
+  else:
+    assert active["aReqRaw"] == pytest.approx(target)

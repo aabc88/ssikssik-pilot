@@ -112,6 +112,7 @@ pub fn camera_acc(
     state: &SccState<'_>,
     mut controller: Option<&mut CanfdStopping>,
     input: &AccInput,
+    pedals: &mut super::ev4_pedals::Ev4Pedals,
 ) -> Result<(Option<Frame>, f64), Error> {
     if let Some(controller) = controller.as_deref_mut() {
         controller.stop_object_active = false;
@@ -123,7 +124,7 @@ pub fn camera_acc(
         return Ok((None, input.value_last));
     };
     let has_controller = controller.is_some();
-    let interlock = state.brake_hold || state.parking_brake;
+    let interlock = pedals.take_brake() || state.brake_hold || state.parking_brake;
     let ev4_ready = !input.ev4_alt2
         || (state.can_valid
             && !state.can_timeout
@@ -170,7 +171,13 @@ pub fn camera_acc(
     let (raw, value) = if !enabled || effective_gas_override {
         (0., 0.)
     } else {
-        (accel, jerk_limit(accel, previous, [jerk_u, input.jerk_l]))
+        let value = jerk_limit(accel, previous, [jerk_u, input.jerk_l]);
+        let raw = if input.stopping || soft_hold || input.carrot_cruise != 0 {
+            accel
+        } else {
+            pedals.limit_raw(accel, value)
+        };
+        (raw, value)
     };
     let mut data = original.clone();
     let _received_counter = data.remove("COUNTER");

@@ -285,6 +285,14 @@ pub fn messages(
         } else {
             canfd_maintenance::fca_warning(&mut c.writer, (config.bus, config.flags, c.frame))?
         });
+        if camera && config.candidate == "KIA_EV4" {
+            c.ev4_pedals.observe(
+                f64::from(cs.get_v_ego()),
+                cs.get_can_valid() && !cs.get_can_timeout(),
+                cs.get_gas_pressed(),
+                cs.get_brake_pressed(),
+            );
+        }
         if c.frame.is_multiple_of(2) {
             if let Some(stopping) = &mut c.stopping {
                 stopping.ev4_motion = state.ev4_stop_motion;
@@ -371,8 +379,13 @@ pub fn messages(
                 // Restart hand-over (stock_adopt): send nothing, so panda
                 // keeps forwarding the camera's cruising SCC until we engage.
                 if !state.stock_adopt.pending {
-                    let (frame, value) =
-                        canfd_acc::camera_acc(&mut c.writer, &scc, c.stopping.as_mut(), &i)?;
+                    let (frame, value) = canfd_acc::camera_acc(
+                        &mut c.writer,
+                        &scc,
+                        c.stopping.as_mut(),
+                        &i,
+                        &mut c.ev4_pedals,
+                    )?;
                     c.value_last = value;
                     if let Some(frame) = frame {
                         result.push(frame);

@@ -28,6 +28,7 @@ mod controller_model;
 mod controller_settings;
 pub mod detection;
 pub mod ev4_lead_restart;
+pub mod ev4_pedals;
 mod fd_buttons;
 mod fd_corner;
 mod fd_cruise;
