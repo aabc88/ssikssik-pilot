@@ -11,6 +11,9 @@ REVISION = 'ec91b74b5b6b0fc924b72d3f27689679ca2438b9'
 ARCHIVE_SHA256 = 'c29c0343a113e4f051087143968d05eb99d52f9a7875ba65f1d274361facc29d'
 MODEL_SHA256 = '350a47ea36e554fb71634c7361b2c2a2a3da07ecb211a4c6cff3d2c3013d1d82'
 CHECKPOINT = 'c8198a2a-674c-4c0b-af1d-e7c4bb28cbf8/40960/26ada517-d522-4c97-b358-c91c34bf40b1/16384'
+# commaai/openpilot k-model, 5ee4d510c501aa374a86b4f230086bc8e7416641
+K_SHA256 = '12d1f814523f55349ea00e45485865c24096b4fc2398c0d088c89e6f06722423'
+K_CHECKPOINT = 'intact_10c_s4f_diff_boost'
 ARCHIVE = Path(__file__).with_name('runtimes') / f'tinygrad-{REVISION}.tar.gz'
 
 
@@ -19,6 +22,7 @@ class Runtime(NamedTuple):
   archive_sha256: str
   model_sha256: str
   checkpoint: str
+  output_count: int = 2580
 
 
 CHEDDAR = Runtime(REVISION, ARCHIVE_SHA256, MODEL_SHA256, CHECKPOINT)
@@ -26,16 +30,22 @@ SCARAB = Runtime('9ae5c0bd3d41b172e156ad3298b7be17d9321afe',
                      '01955c01cf7f97918375c284057935f76d340276e26efcdfcfea5a6fd776bdb0',
                      '962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548',
                      '22843c35-4236-4971-bc3b-934fb0cddfc2/40960/b387361f-2abe-4fd3-b341-2f920dcd4aea/1')
-RUNTIMES = {'cheddar': CHEDDAR, 'scarab': SCARAB}
+K_MODEL = Runtime(SCARAB.revision, SCARAB.archive_sha256, K_SHA256, K_CHECKPOINT, 18580)
+RUNTIMES = {'cheddar': CHEDDAR, 'scarab': SCARAB, 'k-model': K_MODEL}
+
+
+def resolve_spec(spec=CHEDDAR):
+  return RUNTIMES[spec] if isinstance(spec, str) else spec
 
 
 def ensure_runtime(directory, spec=CHEDDAR):
+  spec = resolve_spec(spec)
   directory = Path(directory)
   target = directory / f'tinygrad-{spec.revision}'
   marker = target / '.archive-sha256'
   if marker.is_file() and marker.read_text().strip() == spec.archive_sha256:
     return target
-  archive_path = ARCHIVE.with_name(f'tinygrad-{spec.revision}.tar.gz')
+  archive_path = ARCHIVE if spec == CHEDDAR else ARCHIVE.with_name(f'tinygrad-{spec.revision}.tar.gz')
   with archive_path.open('rb') as stream:
     if hashlib.file_digest(stream, 'sha256').hexdigest() != spec.archive_sha256:
       raise ValueError('internal tinygrad archive checksum mismatch')
@@ -113,14 +123,14 @@ def dump_bundle(bundle, path):
       shutil.copyfileobj(arena, stream)
 
 
-def compile_bundle(onnx, output, cameras, kind="cheddar"):
+def compile_bundle(onnx, output, cameras, kind='cheddar'):
   import pickle
   import subprocess
-  spec = RUNTIMES[kind]
+  spec = resolve_spec(kind)
   runtime = activate(Path(output).parent / '.cheddar-runtime', spec)
   with open(onnx, 'rb') as stream:
     if hashlib.file_digest(stream, 'sha256').hexdigest() != spec.model_sha256:
-      raise ValueError(f'unexpected {kind} ONNX')
+      raise ValueError(f'unexpected internal {kind} ONNX')
   env = os.environ | {'PYTHONPATH': str(runtime) + os.pathsep + os.environ.get('PYTHONPATH', '')}
   subprocess.run([sys.executable, str(runtime / 'examples/openpilot/compile_onnx.py'), str(onnx), str(output),
                   '--out-of-band', '--benchmark-runs', '1'], env=env, check=True, timeout=510)

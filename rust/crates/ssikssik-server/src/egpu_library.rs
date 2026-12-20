@@ -105,13 +105,14 @@ fn write_pick(library: &Library, key: &str, at: f64) -> Result<(), String> {
 /// drivingd reads it when it starts, so a change applies from the next drive.
 /// Keep in the order of drivingd's `internal_model::MODELS`.
 const INTERNAL_KEY: &str = "InternalDrivingModel";
-const INTERNAL_MODELS: [(&str, &str, &str); 6] = [
+const INTERNAL_MODELS: [(&str, &str, &str); 7] = [
     ("cd210", "CD210", "driving-models"),
     ("cheddar", "Cheddar", "driving-models-cheddar"),
     ("popv2", "POPv2", "driving-models-popv2"),
     ("nd", "North Dakota", "driving-models-nd"),
     ("dtr6", "DTR6", "driving-models-dtr6"),
     ("scarab", "Scarab (1.0)", "driving-models-scarab"),
+    ("k-model", "K-model Nav", "driving-models-k-model"),
 ];
 
 fn internal_status(
@@ -442,6 +443,9 @@ fn handle_action_with(
             return Err("unknown internal model".into());
         }
         let p = params.map_err(str::to_owned)?;
+        if key == "k-model" && !library.internal_packaged(key) {
+            return Err("K-model Nav is not packaged".into());
+        }
         select_internal(p, key)?;
         let mut status = library.status(monotonic()).map_err(|e| e.to_string())?;
         status["internal_model"] = internal_status(repository, Some(p));
@@ -588,6 +592,7 @@ mod tests {
                 ("nd", "North Dakota", "driving-models-nd"),
                 ("dtr6", "DTR6", "driving-models-dtr6"),
                 ("scarab", "Scarab (1.0)", "driving-models-scarab"),
+                ("k-model", "K-model Nav", "driving-models-k-model"),
             ]
         );
         let dir = tempfile::tempdir().unwrap();
@@ -622,6 +627,7 @@ mod tests {
             ("cheddar", "Cheddar"),
             ("scarab", "Scarab (1.0)"),
             ("dtr6", "DTR6"),
+            ("k-model", "K-model Nav"),
         ] {
             let body = serde_json::json!({"action": "select_internal", "model": key}).to_string();
             let reply = handle_action(&library, &repo, Ok(&params), body.as_bytes()).unwrap();
@@ -653,6 +659,7 @@ mod tests {
             ("scarab", b"5".as_slice(), "scarab"),
             ("springbock", b"5".as_slice(), "scarab"),
             ("dtr6", b"4".as_slice(), "dtr6"),
+            ("k-model", b"6".as_slice(), "k-model"),
         ] {
             let body = serde_json::json!({"action": "internal", "model": key}).to_string();
             let reply = handle_action(&library, &repo, Ok(&params), body.as_bytes()).unwrap();

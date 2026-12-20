@@ -16,19 +16,21 @@ use std::{
 pub const DEFAULT: &str = "n16";
 /// Used only when the runtime package names no default internal model.
 pub const INTERNAL_DEFAULT: &str = "scarab";
-pub const INTERNAL_MODELS: [(&str, &str); 4] = [
+pub const INTERNAL_MODELS: [(&str, &str); 5] = [
     ("cd210", "CD210"),
     ("cheddar", "Cheddar"),
     ("scarab", "Scarab (1.0)"),
     ("dtr6", "DTR6"),
+    ("k-model", "K-model Nav"),
 ];
 /// Package directory and readiness marker of each internal model, as checked
 /// by the manager before it freezes the boot choice.
-const INTERNAL_PACKAGES: [(&str, &str, &str); 4] = [
+const INTERNAL_PACKAGES: [(&str, &str, &str); 5] = [
     ("cd210", "driving-models", "current.json"),
     ("cheddar", "driving-models-cheddar", "current.json"),
     ("scarab", "driving-models-scarab", "graph.json"),
     ("dtr6", "driving-models-dtr6", "current.json"),
+    ("k-model", "driving-models-k-model", "current.json"),
 ];
 
 fn internal_name(key: &str) -> Option<&'static str> {
@@ -442,6 +444,10 @@ impl Library {
     pub fn internal_status(&self) -> Value {
         let current = self.internal_effective_id();
         let pending = self.internal_selected();
+        let frozen = read_json(&self.storage.join("internal-boot-selection.json"));
+        let failed = frozen.get("failed").and_then(Value::as_bool) == Some(true)
+            && frozen.get("failed_model").and_then(Value::as_str) == Some("k-model")
+            && frozen.get("boot").and_then(Value::as_str) == Some(self.boot_id().as_str());
         let models: Vec<Value> = INTERNAL_MODELS
             .iter()
             .map(|(id, name)| {
@@ -453,6 +459,7 @@ impl Library {
             "effective": current,
             "selected": pending,
             "reboot_required": current != pending,
+            "failed": failed,
         })
     }
 
@@ -733,6 +740,8 @@ impl Library {
             "models": rows, "effective": effective, "selected": preferred,
             "reboot_required": effective != preferred || internal_reboot,
             "internal": internal_label,
+            "internal_noo": ["k-model"],
+            "internal_failed": internal_selection["failed"],
             "internal_selection": internal_selection,
             "effective_name": catalog[&effective]["name"], "effective_noo": self.noo(&effective)?,
             "jetson_inventory_fresh": host_fresh,
@@ -1013,6 +1022,14 @@ mod tests {
         };
         assert_eq!(row("scarab")["available"], false);
         assert_eq!(row("cheddar")["available"], true);
+        assert_eq!(row("k-model")["available"], true);
+        lib.select_internal("k-model").unwrap();
+        assert_eq!(lib.internal_selected(), "k-model");
+        fs::remove_file(lib.binaries.join("driving-models-k-model/current.json")).unwrap();
+        assert!(lib.select_internal("k-model").is_err());
+        fs::write(lib.storage.join("internal-boot-selection.json"),
+            serde_json::json!({"boot": lib.boot_id(), "selected": "cd210", "failed": true, "failed_model": "k-model"}).to_string()).unwrap();
+        assert_eq!(lib.internal_status()["failed"], true);
     }
 
     #[test]

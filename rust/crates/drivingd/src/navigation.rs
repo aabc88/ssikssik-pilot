@@ -1,4 +1,4 @@
-//! N16 navigation input for eGPU and Jetlink models: carrot's
+//! Navigation inputs for internal K-model and external N16 models: carrot's
 //! `map_client.MapInput` `navigation` half. Subscribed only while such a
 //! graph is connected: navInstructionCarrot is invalid without a route and
 //! must not join modeld's ordinary input checks.
@@ -35,6 +35,8 @@ const COMMAND_PARAM: &str = "NavModelCommand";
 #[derive(Default)]
 pub struct NavigationInput {
     subscriber: Option<SubMaster>,
+    k_model: bool,
+    k_unmapped: Option<[f32; NAVIGATION_LEN]>,
     demand_at: f64,
     params: Option<Params>,
     mode: i64,
@@ -43,6 +45,31 @@ pub struct NavigationInput {
 }
 
 impl NavigationInput {
+    pub fn new(k_model: bool) -> Self {
+        Self {
+            k_model,
+            ..Self::default()
+        }
+    }
+
+    /// Read the same subscription as N16, but only when the local policy
+    /// actually has to answer a frame. This includes same-frame fallback.
+    pub(crate) fn k_frame(&self) -> Option<KFrame> {
+        if !self.k_model {
+            return None;
+        }
+        let state = &self.subscriber.as_ref()?.state;
+        k_frame(
+            state,
+            self.mode,
+            self.k_unmapped,
+            crate::clock::monotonic(),
+            Path::new(output::PATH),
+        )
+        .ok()
+        .flatten()
+    }
+
     fn read_mode(&mut self) -> i64 {
         if self.params.is_none() {
             self.params = Params::for_runtime().ok();
@@ -128,7 +155,8 @@ impl NavigationInput {
         bus: Option<&State>,
         noo: impl FnOnce() -> [f32; NAVIGATION_LEN],
     ) -> Result<[f32; NAVIGATION_LEN], Error> {
-        if !wanted {
+        self.k_unmapped = None;
+        if !wanted && !self.k_model {
             self.subscriber = None;
             self.tracker = Tracker::default();
             self.unmapped.reset();
@@ -143,7 +171,7 @@ impl NavigationInput {
         if self.mode != 2 {
             self.unmapped.reset();
         }
-        if !matches!(self.mode, 1 | 2) {
+        if !matches!(self.mode, 1 | 2) && !self.k_model {
             self.subscriber = None;
             self.tracker = Tracker::default();
             return Ok(if self.mode == 3 {
@@ -160,17 +188,29 @@ impl NavigationInput {
             )?),
         };
         subscriber.update(Duration::ZERO)?;
+        if !matches!(self.mode, 1 | 2) || (!wanted && self.mode != 2) {
+            self.tracker = Tracker::default();
+            return Ok(if wanted && self.mode == 3 {
+                noo()
+            } else {
+                [0.; NAVIGATION_LEN]
+            });
+        }
         if self.mode == 2 {
             self.tracker = Tracker::default();
             let now = crate::clock::monotonic();
-            return update_unmapped(
+            let linear = update_unmapped(
                 &mut self.unmapped,
                 bus,
                 &subscriber.state,
                 now,
                 speed,
                 Path::new(output::PATH),
-            );
+            )?;
+            if self.k_model {
+                self.k_unmapped = Some(k_unmapped_command(linear));
+            }
+            return Ok(if wanted { linear } else { [0.; NAVIGATION_LEN] });
         }
         let topic = subscriber.state.topic("navInstructionCarrot")?;
         let now = crate::clock::monotonic();
@@ -217,6 +257,104 @@ impl NavigationInput {
             });
         Ok(self.tracker.update(route, now, speed, age, mapped, &steps))
     }
+}
+
+// Model input order is part of the compiled QCOM contract.
+pub(crate) const K_PACKED: usize = 12 + output::MAP_BYTES + NAVIGATION_LEN;
+
+pub(crate) struct KFrame {
+    image: Option<Vec<u8>>,
+    command: [f32; NAVIGATION_LEN],
+}
+
+impl KFrame {
+    /// Clear absent or expired data on every frame. A fresh map replaces turn
+    /// and keep-lane hints, but never suppresses the lane-change pulse.
+    pub(crate) fn pack(frame: Option<&Self>, bytes: &mut [u8], desire: i32) -> i32 {
+        let (map, nav) = bytes[12 * 4..].split_at_mut(output::MAP_BYTES * 4);
+        let Some(frame) = frame else {
+            map.fill(0);
+            nav.fill(0);
+            return desire;
+        };
+        for (dst, value) in nav.chunks_exact_mut(4).zip(frame.command) {
+            dst.copy_from_slice(&value.to_ne_bytes());
+        }
+        let Some(image) = &frame.image else {
+            map.fill(0);
+            return desire;
+        };
+        for (dst, &pixel) in map.chunks_exact_mut(4).zip(image) {
+            dst.copy_from_slice(&f32::from(pixel).to_ne_bytes());
+        }
+        if matches!(desire, 1 | 2 | 5 | 6) {
+            0
+        } else {
+            desire
+        }
+    }
+}
+
+// UnmappedTurn has already gated this pulse by camera, route, blank map
+// and 0 < remaining <= 12 m. Convert a copy so JetLink keeps linear units.
+fn k_unmapped_command(mut linear: [f32; NAVIGATION_LEN]) -> [f32; NAVIGATION_LEN] {
+    linear[NAVIGATION_LEN - 1] = linear[NAVIGATION_LEN - 1].ln_1p();
+    linear
+}
+
+fn k_frame(
+    nav: &State,
+    mode: i64,
+    unmapped: Option<[f32; NAVIGATION_LEN]>,
+    now: f64,
+    path: &Path,
+) -> Result<Option<KFrame>, Error> {
+    let topic = nav.topic("navInstructionCarrot")?;
+    if instruction_age(topic, now).is_none() {
+        return Ok(None);
+    }
+    let event::Which::NavInstructionCarrot(instruction) = topic.event()?.which()? else {
+        return Ok(None);
+    };
+    let instruction = instruction?;
+    let command = if mode == 1 {
+        openpilot_modeld::navigation::k_navigation(
+            instruction.get_maneuver_type()?.to_str().unwrap_or(""),
+            instruction.get_maneuver_modifier()?.to_str().unwrap_or(""),
+            f64::from(instruction.get_maneuver_distance()),
+        )
+    } else {
+        [0.; NAVIGATION_LEN]
+    };
+    let route = nav.topic("navRoute")?;
+    let route_id = if route.seen && route.valid {
+        match route.event()?.which()? {
+            event::Which::NavRoute(r) => r?.get_carrot_route_id(),
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    let image = (route_id != 0)
+        .then(|| output::read(path))
+        .flatten()
+        .filter(|map| {
+            map.valid
+                && map.route_id == route_id
+                && map.rendered_ns != 0
+                && (0. ..0.5).contains(&(now - map.rendered_ns as f64 * 1e-9))
+        })
+        .map(|map| map.image);
+    let command = if mode == 2
+        && image
+            .as_ref()
+            .is_some_and(|pixels| pixels.iter().all(|&v| v == 0))
+    {
+        unmapped.unwrap_or([0.; NAVIGATION_LEN])
+    } else {
+        command
+    };
+    Ok(Some(KFrame { image, command }))
 }
 
 fn update_unmapped(
@@ -518,6 +656,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn k_map_and_command_expire_independently_and_do_not_leak_on_fallback() {
+        use openpilot_messaging::state::Options;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("map");
+        let mut state =
+            State::new(&["navInstructionCarrot", "navRoute"], Options::default()).unwrap();
+        let mut msg = capnp::message::Builder::new_default();
+        let mut ev = msg.init_root::<event::Builder<'_>>();
+        ev.set_valid(true);
+        ev.set_log_mono_time(10_000_000_000);
+        let mut inst = ev.init_nav_instruction_carrot();
+        inst.set_maneuver_type("arrive");
+        inst.set_maneuver_modifier("left");
+        inst.set_maneuver_distance(100.);
+        let mut route = capnp::message::Builder::new_default();
+        let mut ev = route.init_root::<event::Builder<'_>>();
+        ev.set_valid(true);
+        ev.set_log_mono_time(10_000_000_000);
+        ev.init_nav_route().set_carrot_route_id(123);
+        state
+            .update(
+                10.,
+                &[
+                    capnp::serialize::write_message_to_words(&msg),
+                    capnp::serialize::write_message_to_words(&route),
+                ],
+            )
+            .unwrap();
+        let write_map = |id| {
+            output::write(
+                &path,
+                &output::Map {
+                    route_id: id,
+                    rendered_ns: 10_000_000_000,
+                    valid: true,
+                    image: vec![255; output::MAP_BYTES],
+                },
+            )
+            .unwrap()
+        };
+        let read = |mode, now| k_frame(&state, mode, None, now, &path).unwrap();
+        write_map(124);
+        assert!(read(1, 10.1).unwrap().image.is_none());
+        write_map(123);
+        let mut bytes = vec![0; K_PACKED * 4];
+        let float = |bytes: &[u8], index: usize| {
+            f32::from_ne_bytes(bytes[index * 4..][..4].try_into().unwrap())
+        };
+        for mode in [0, 2, 3] {
+            let frame = read(mode, 10.1).unwrap();
+            assert!(frame.image.is_some());
+            assert_eq!(frame.command, [0.; NAVIGATION_LEN]);
+        }
+        let frame = read(1, 10.1).unwrap();
+        for desire in [1, 2, 5, 6] {
+            assert_eq!(KFrame::pack(Some(&frame), &mut bytes, desire), 0);
+        }
+        for desire in [3, 4] {
+            assert_eq!(KFrame::pack(Some(&frame), &mut bytes, desire), desire);
+        }
+        assert_eq!(float(&bytes, 12), 255.);
+        assert_eq!(float(&bytes, 12 + output::MAP_BYTES + 6), 1.);
+        assert_eq!(float(&bytes, K_PACKED - 1), std::f32::consts::LN_2);
+        assert_eq!(KFrame::pack(read(1, 10.5).as_ref(), &mut bytes, 1), 1);
+        assert_eq!(float(&bytes, 12), 0.);
+        assert_eq!(float(&bytes, K_PACKED - 1), std::f32::consts::LN_2);
+        assert_eq!(KFrame::pack(read(1, 12.).as_ref(), &mut bytes, 2), 2);
+        assert!(bytes.iter().all(|&v| v == 0));
+    }
+
+    #[test]
     fn instruction_age_rejects_queued_future_or_unstamped_messages() {
         use openpilot_messaging::state::{Options, State};
 
@@ -756,6 +965,14 @@ mod tests {
         assert_eq!(out[10], 1.0);
         assert!((out[NAVIGATION_LEN - 1] - 0.0976).abs() < 1e-4);
 
+        let hint = k_unmapped_command(out);
+        let k = k_frame(&nav, 2, Some(hint), 10.05, &map_path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(k.command[10], 1.);
+        assert!((k.command[46] - 0.0976_f32.ln_1p()).abs() < 1e-4);
+        assert!((out[46] - 0.0976).abs() < 1e-4);
+
         // Non-blank rendered map must fail closed immediately.
         output::write(
             &map_path,
@@ -773,5 +990,12 @@ mod tests {
         let blocked =
             update_unmapped(&mut input.unmapped, Some(&bus), &nav, 10.10, 4.0, &map_path).unwrap();
         assert_eq!(blocked, [0.0; NAVIGATION_LEN]);
+        assert_eq!(
+            k_frame(&nav, 2, Some(hint), 10.10, &map_path)
+                .unwrap()
+                .unwrap()
+                .command,
+            [0.; NAVIGATION_LEN]
+        );
     }
 }

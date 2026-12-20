@@ -4,6 +4,7 @@ import time
 import numpy as np
 
 from openpilot.selfdrive.navigation.helpers import NavigationInputTracker, VALHALLA_COMMAND_COUNT, VALHALLA_TURN_TYPES
+from openpilot.selfdrive.navigation.odin import encode_nav_instruction
 from openpilot.selfdrive.navigation.unmapped_turn import UnmappedTurn
 
 
@@ -58,7 +59,10 @@ class MapInput:
     return self._command_mode
 
   def update(self, model, sm, speed):
-    if 'nav_map' not in getattr(model, 'input_shapes', {}) and 'nav_map' not in getattr(model, 'views', {}):
+    # The active external model can fall back inside run() on this very frame.
+    # JoiningModelState always reads this flag from the internal policy.
+    k_nav = getattr(getattr(model, 'small', model), 'k_navigation', False)
+    if not k_nav and 'nav_map' not in getattr(model, 'input_shapes', {}) and 'nav_map' not in getattr(model, 'views', {}):
       self.image = None
       self.nav_tracker.reset()
       self.unmapped.reset()
@@ -97,6 +101,12 @@ class MapInput:
       if mode != 2:
         self.unmapped.reset()
       if mode == 1:
+        if k_nav:
+          ni = sm['navInstructionCarrot']
+          result['k_navigation'] = encode_nav_instruction(
+            ni.maneuverType, ni.maneuverModifier, float(ni.maneuverDistance),
+            distance_mode='log1p', include_destination=True,
+          )
         result['navigation'] = self.nav_tracker.update(
           sm['navInstructionCarrot'].allManeuvers,
           max(0., speed) * (now - sm.recv_time['navInstructionCarrot']),
@@ -113,6 +123,10 @@ class MapInput:
         if 0. < remaining <= 12.:
           result['navigation'][VALHALLA_TURN_TYPES[step.modifier]] = 1.
           result['navigation'][-1] = remaining / 100.
+          if k_nav:
+            result['k_navigation'] = encode_nav_instruction(
+              'turn', step.modifier, remaining, distance_mode='log1p', include_destination=True,
+            )
       if nav_map_valid:
         result['nav_map'] = self.image
         if note_map is not None:

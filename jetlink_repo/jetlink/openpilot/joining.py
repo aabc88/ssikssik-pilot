@@ -110,7 +110,7 @@ BEHIND = 'jetlink fell behind'
 BAD_OUTPUT = 'jetlink output not finite'
 # what modeld_v2 builds the frame's inputs from: the small bundle's desire
 # name and optional slots, read off the small model whichever drives
-SMALL_READS = ('desire_key', 'numpy_inputs')
+SMALL_READS = ('desire_key', 'numpy_inputs', 'k_navigation')
 # why a built model was let go before it drove
 NOT_UP = 'could not bring up the large model'
 # and as the leave says it to the server (protocol.Msg.LEAVE)

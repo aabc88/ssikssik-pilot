@@ -160,7 +160,9 @@ def emit_schedule(schedule: Emission, compiler: OfflineQcomCompiler, destination
             raise ExportError("unsupported offline kernel argument contract")
         if any(buffers[index].device != "QCOM" for index in info.globals):
             raise ExportError("offline kernel requires QCOM storage")
-        arguments = tuple(tuple(ImageArgument(dtype.shape[1], dtype.shape[0], dtype.pitch, dtype.itemsize)
+        # Adreno stores RGBA rows at their compiled width. dtype.pitch uses
+        # Metal alignment on macOS even when the target is the Linux A630.
+        arguments = tuple(tuple(ImageArgument(dtype.shape[1], dtype.shape[0], dtype.shape[1] * 4 * dtype.itemsize, dtype.itemsize)
                                 if isinstance(dtype, ImageDType) else BufferArgument() for _, dtype in info.aux[0][index])
                           for index in range(len(info.globals)))
         source, binary = program.src[3].arg, program.src[4].arg

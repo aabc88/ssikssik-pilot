@@ -223,7 +223,8 @@ pub fn run(
         .parse::<i64>()
         .map_err(|_| Error::Contract("invalid SIMULATION"))?
         != 0;
-    let mut navigation_input = openpilot_driving_modeld::navigation::NavigationInput::default();
+    let mut navigation_input =
+        openpilot_driving_modeld::navigation::NavigationInput::new(runtime.model_id() == "k-model");
     let socket = Path::new("/dev/shm/carrot-jetlink.sock");
     let mut external = if options.ssikssik {
         openpilot_jetlink::runtime::Runtime::for_ssikssik(socket, &params)?
@@ -311,7 +312,6 @@ pub fn run(
             speed: f64::from(sources.car.get_v_ego()),
         };
         let live_delay = f64::from(sources.delay.get_lateral_delay());
-        runtime.update_camera_inputs(model_controls, live_delay);
         let start = Instant::now();
         let inference_started = process::monotonic();
         let camera_age_at_run_ms =
@@ -385,18 +385,18 @@ pub fn run(
             noo_aux_filter
                 .set_map_lanes(lanes.map_or(0, |l| l.count), lanes.map_or(0, |l| l.current));
         }
-        let navigation = navigation_input
-            .update(
-                usb_navigation.is_some() || external.navigation_model(),
-                v_ego,
-                Some(&subscribers.state),
-                || match noo_vector {
-                    Some(vector) => noo::without_recognizer(vector),
-                    // The mode can change in update() on the same frame.
-                    None => noo::model_vector(&navi_only()),
-                },
-            )
-            .unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);
+        let navigation = navigation_input.update(
+            usb_navigation.is_some() || external.navigation_model(),
+            v_ego,
+            Some(&subscribers.state),
+            || match noo_vector {
+                Some(vector) => noo::without_recognizer(vector),
+                // The mode can change in update() on the same frame.
+                None => noo::model_vector(&navi_only()),
+            },
+        );
+        let nav_source = navigation.is_ok().then_some(&navigation_input);
+        let navigation = navigation.unwrap_or([0.; openpilot_modeld::navigation::NAVIGATION_LEN]);
         if let (true, Some(inputs), Some(vector)) =
             (noo_log, noo_inputs.as_ref(), noo_vector.as_ref())
         {
@@ -505,9 +505,9 @@ pub fn run(
         } else {
             if internal_stale {
                 runtime.reset_internal()?;
-                runtime.update_camera_inputs(model_controls, live_delay);
                 internal_stale = false;
             }
+            runtime.update_camera_inputs(model_controls, live_delay, nav_source);
             runtime.infer(
                 &frame.buffer,
                 &extra_frame.buffer,
@@ -550,7 +550,7 @@ pub fn run(
             // lost (the fault file already asks for disengagement), so this
             // frame is answered by the internal model from a cleared history.
             runtime.reset_internal()?;
-            runtime.update_camera_inputs(model_controls, live_delay);
+            runtime.update_camera_inputs(model_controls, live_delay, nav_source);
             internal_stale = false;
             prediction = runtime.infer(
                 &frame.buffer,

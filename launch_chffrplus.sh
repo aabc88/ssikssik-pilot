@@ -299,7 +299,7 @@ function invalidate_modeld_build_if_needed {
   local big_stamp_path="$DIR/openpilot/selfdrive/modeld/models/.big_model_build_stamp"
   local tg_devices_path="$DIR/openpilot/selfdrive/modeld/models/tg_input_devices.json"
   local driving_pkl_path
-  driving_pkl_path="$(python3 -c 'from openpilot.common.internal_model_catalog import pkl_path; print(pkl_path())')" || return 1
+  driving_pkl_path="$(python3 -c 'from openpilot.common.internal_model_catalog import effective_id, pkl_path; print(pkl_path("cd210") if effective_id() == "k-model" else pkl_path())')" || return 1
   local old_stamp
   local old_big_stamp
 
@@ -899,6 +899,9 @@ function launch {
         echo -n "$BIG_MODEL_SHA" > "$DIR/openpilot/selfdrive/modeld/models/.big_model_build_stamp"
       fi
     fi
+  fi
+  if [[ "$MODEL_BUILD_STAMP_VALUE" == *:k-model ]]; then
+    run_startup_command python3 -m openpilot.selfdrive.modeld.internal_model || show_startup_failure "Internal model selection failed"
   fi
   finish_build_marker
   # Never start driving services if a rebuild left the Params registry stale.

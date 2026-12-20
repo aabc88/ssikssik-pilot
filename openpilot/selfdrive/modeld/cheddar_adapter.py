@@ -1,8 +1,8 @@
-"""Official state aliases and transfers for the internal Cheddar model."""
+"""Official state aliases and transfers for isolated internal models (Cheddar, Scarab, K-model Nav)."""
 import pickle
 import numpy as np
 
-from openpilot.selfdrive.modeld.cheddar_runtime import CHEDDAR, SCARAB
+from openpilot.selfdrive.modeld.cheddar_runtime import CHEDDAR, K_SHA256, SCARAB, resolve_spec
 from openpilot.selfdrive.modeld.generic_model_runtime import GenericModelRuntime, host_input_layout, input_view, model_metadata
 from openpilot.selfdrive.modeld.precompiled_artifact import prepare_jit
 
@@ -12,17 +12,24 @@ class CheddarAdapter(GenericModelRuntime):
     from tinygrad import Tensor
     from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
+    spec = resolve_spec(spec)
     if bundle.get('model_sha256') != spec.model_sha256 or bundle.get('runtime_revision') != spec.revision:
       raise ValueError('internal model/runtime identity mismatch')
     self.device = bundle['input_specs']['new_img'][2]
     if self.device.split(':')[0] not in ('QCOM', 'CPU', 'METAL', 'CUDA', 'NV'):
       raise ValueError('unsupported internal model device')
     self.checkpoint, self.output_slices, self.state_pairs, self.count = model_metadata(bundle, device=self.device)
-    if self.checkpoint != spec.checkpoint or self.count != 2580:
+    if self.checkpoint != spec.checkpoint or self.count != spec.output_count:
       raise ValueError('internal model output contract mismatch')
     self.specs = bundle['input_specs']
     expected = {'state_img_q': ((2, 5, 6, 128, 256), 'uint8'),
                 'state_desire_q': ((132, 1, 8), 'float32'), 'state_feat_q': ((128, 1, 512), 'float32')}
+    if spec.model_sha256 == K_SHA256:
+      meta = bundle['metadata']['metadata']
+      if (meta.get('nav_distance_mode'), meta.get('nav_include_destination')) != ('log1p', '1'):
+        raise ValueError('unexpected K-model navigation encoding')
+      expected.update(state_feat_q=((128, 1, 16384), 'float32'), state_map_features_q=((128, 1, 64), 'float32'),
+                      state_navigation_features_q=((128, 1, 64), 'float32'))
     if set(self.state_pairs) != set(expected) or any(
       tuple(self.specs[name][0]) != shape or np.dtype(self.specs[name][1]) != np.dtype(dtype)
       for name, (shape, dtype) in expected.items()):
@@ -33,7 +40,7 @@ class CheddarAdapter(GenericModelRuntime):
     self.packed, self.views, self.frames_offset = host_input_layout(self.specs, self.frame_size, self.state_pairs)
     self.queues = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize()
                    for name, (shape, dtype, device) in self.specs.items() if name in self.state_pairs}
-    self.separate_outputs = spec == SCARAB
+    self.separate_outputs = spec.revision == SCARAB.revision
     self.outputs = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize()
                     for name, (shape, dtype, device) in bundle['output_specs'].items()
                     if self.separate_outputs or name not in self.state_pairs.values()}

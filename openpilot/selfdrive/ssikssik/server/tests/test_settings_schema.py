@@ -324,12 +324,14 @@ def test_web_driving_and_developer_settings(settings):
     assert name not in by_name and f'"{name}"' not in keys
   assert groups["SYSTEM", "SYS_DEVELOPER"] == {
     "ClusterLaneTest", "ClusterLaneTestValue", "ClusterLaneTestFrom", "ClusterLaneTestTo", "Ioniq9ClusterTest",
-    "SteerAngleTest", "SpasSteerTest", "CanfdBlinkerMenuTest", "CanfdHazardTest", "CanfdAprkDiag",
+    "SteerAngleTest", "SpasSteerTest", "SpasSteerAssist", "CanfdBlinkerMenuTest", "CanfdHazardTest", "CanfdAprkDiag",
     "PalisadeBlinkerTest", "BlinkerStalkTest", "CanfdDebug", "VehicleNaviForkShadow", "ClusterHudDebug",
     "ShowLanePosition", "ShowPlotMode", "SoftwareMenu", "ModelWideFov", "ShowUsb2canSettings",
   }
   assert "CanfdBlinkerSpas2Only" in groups["VEHICLE", "VEH_INDICATORS"]
-  assert "SpasSteerAssist" in groups["VEHICLE", "LAB_TEST"]
+  assert ("VEHICLE", "LAB_TEST") not in groups
+  for field in ("group", "egroup", "cgroup"):
+    assert by_name["SpasSteerAssist"][field] == by_name["SpasSteerTest"][field]
 
 
 def test_developer_diagnostics_and_experiments(settings):
@@ -338,6 +340,7 @@ def test_developer_diagnostics_and_experiments(settings):
   assert by_name["ShowLanePosition"]["control"] == "toggle"
   assert '{"ShowLanePosition", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   expected = {
+    "SpasSteerAssist": ("DEV_STEER", "[실험] RSPA 저속 조향각 확장 최대속도", 0),
     "ShowLanePosition": ("DEV_DEBUG", "현재 차로 위치 표시", 0),
     "ShowPlotMode": ("DEV_DEBUG", "디버그 그래프", 0),
     "SoftwareMenu": ("DEV_DEBUG", "소프트웨어 메뉴 사용", 1),

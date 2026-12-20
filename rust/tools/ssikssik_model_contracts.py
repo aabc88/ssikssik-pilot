@@ -1,4 +1,4 @@
-"""Extract the frozen Rust contracts from this fork's four internal ONNX files."""
+"""Extract the frozen Rust contracts from this fork's internal ONNX files."""
 import argparse
 import hashlib
 import json
@@ -11,10 +11,16 @@ from openpilot.selfdrive.modeld.get_model_metadata import make_metadata_dict
 CONTRACTS = Path(__file__).resolve().parents[1] / "crates/drivingd/models.json"
 
 
+def model_path(key):
+  if key == "k-model":
+    return ROOT / "k-model.onnx"
+  return ROOT / f"driving_{'supercombo' if key == 'cheddar' else key}.onnx"
+
+
 def contracts():
   models = {}
   for key in MODELS:
-    path = ROOT / f"driving_{'supercombo' if key == 'cheddar' else key}.onnx"
+    path = model_path(key)
     data = make_metadata_dict(path)
     shape = data["output_shapes"]["outputs"]
     data["output_shapes"] = {"outputs": shape}
@@ -38,7 +44,7 @@ def build(directory, compiler, library, ids):
     if shutil.disk_usage(directory).free < 3 * 1024**3:
       raise OSError("insufficient scratch space for model export")
     dest = directory / ("driving-models" if key == "cd210" else f"driving-models-{key}")
-    path = ROOT / f"driving_{'supercombo' if key == 'cheddar' else key}.onnx"
+    path = model_path(key)
     spec = OfflinePipelineSpec("driving", path, expected[key]["sha256"], (1344, 760))
     publish(dest, [spec], backend)
     print(key, dest, flush=True)

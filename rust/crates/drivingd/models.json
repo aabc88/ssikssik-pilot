@@ -313,6 +313,144 @@
     },
     "sha256": "3d284c7ff168768ce39c5328521563028e3b323844d8e91773b4550e52028d0c"
   },
+  "k-model": {
+    "metadata": {
+      "input_shapes": {
+        "action_t": [
+          1,
+          2
+        ],
+        "desire": [
+          8
+        ],
+        "nav_map": [
+          1,
+          1,
+          256,
+          256
+        ],
+        "navigation": [
+          1,
+          47
+        ],
+        "new_img": [
+          2,
+          6,
+          128,
+          256
+        ],
+        "state_desire_q": [
+          132,
+          1,
+          8
+        ],
+        "state_feat_q": [
+          128,
+          1,
+          16384
+        ],
+        "state_img_q": [
+          2,
+          5,
+          6,
+          128,
+          256
+        ],
+        "state_map_features_q": [
+          128,
+          1,
+          64
+        ],
+        "state_navigation_features_q": [
+          128,
+          1,
+          64
+        ],
+        "traffic_convention": [
+          1,
+          2
+        ]
+      },
+      "model_checkpoint": "intact_10c_s4f_diff_boost",
+      "output_shapes": {
+        "outputs": [
+          1,
+          18580
+        ]
+      },
+      "output_slices": {
+        "action": [
+          2062,
+          2066
+        ],
+        "desire_pred": [
+          855,
+          887
+        ],
+        "desire_state": [
+          2054,
+          2062
+        ],
+        "hidden_state": [
+          2066,
+          18450
+        ],
+        "lane_lines": [
+          0,
+          528
+        ],
+        "lane_lines_prob": [
+          528,
+          536
+        ],
+        "lead": [
+          1907,
+          2051
+        ],
+        "lead_prob": [
+          2051,
+          2054
+        ],
+        "map_features": [
+          18450,
+          18514
+        ],
+        "meta": [
+          800,
+          855
+        ],
+        "navigation_features": [
+          18514,
+          18578
+        ],
+        "pad": [
+          18578,
+          18580
+        ],
+        "plan": [
+          917,
+          1907
+        ],
+        "pose": [
+          887,
+          899
+        ],
+        "road_edges": [
+          536,
+          800
+        ],
+        "road_transform": [
+          905,
+          917
+        ],
+        "wide_from_device_euler": [
+          899,
+          905
+        ]
+      }
+    },
+    "sha256": "12d1f814523f55349ea00e45485865c24096b4fc2398c0d088c89e6f06722423"
+  },
   "scarab": {
     "metadata": {
       "input_shapes": {

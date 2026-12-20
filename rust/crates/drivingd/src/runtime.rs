@@ -1,4 +1,5 @@
 use crate::camera::Image;
+use crate::navigation::{KFrame, NavigationInput, K_PACKED};
 use crate::usb_model::{Controls, UsbModel};
 use crate::Error;
 use openpilot_model_runtime::{
@@ -268,7 +269,13 @@ impl<'a> DrivingRuntime<'a> {
             .find(|input| input.name == "packed_npy_inputs")
             .ok_or(Error::Contract("missing packed policy inputs"))?
             .bytes()?;
-        if packed % 4 != 0
+        if crate::internal_model::identify(bundle).id == "k-model" {
+            // The extra inputs are an image and an Odin command, not features.
+            crate::ssikssik::validate("k-model", bundle)?;
+            if packed != K_PACKED * 4 {
+                return Err(Error::Contract("invalid K-model navigation inputs"));
+            }
+        } else if packed % 4 != 0
             || packed < 12 * 4
             || packed > inputs.packed().len() * 4
             || (is_recurrent(bundle) && packed > 13 * 4)
@@ -409,7 +416,10 @@ impl<'a> DrivingRuntime<'a> {
             }
         }
         let recurrent = self.inputs.recurrent();
-        let packed = if self.recurrent {
+        let packed = if self.input_bytes.len() == K_PACKED * 4 {
+            // Do not overwrite map pixel 0 with the optional v_ego input.
+            &recurrent[..12]
+        } else if self.recurrent {
             &recurrent[..]
         } else {
             self.inputs.packed()
@@ -501,14 +511,23 @@ impl<'a> DrivingRuntime<'a> {
             .as_ref()
             .map_or(&self.output_bytes, |usb| usb.client.raw_output())
     }
-    pub fn update_camera_inputs(&mut self, controls: Controls, live_delay: f64) {
-        match &mut self.usb {
-            Some(usb) => usb.update(controls),
-            None => self
-                .decoder
-                .internal_controls(controls, live_delay)
-                .apply(&mut self.inputs),
+    pub fn update_camera_inputs(
+        &mut self,
+        mut controls: Controls,
+        live_delay: f64,
+        navigation: Option<&NavigationInput>,
+    ) {
+        if let Some(usb) = &mut self.usb {
+            usb.update(controls);
+            return;
         }
+        if self.input_bytes.len() == K_PACKED * 4 {
+            let frame = navigation.and_then(NavigationInput::k_frame);
+            controls.desire = KFrame::pack(frame.as_ref(), &mut self.input_bytes, controls.desire);
+        }
+        self.decoder
+            .internal_controls(controls, live_delay)
+            .apply(&mut self.inputs);
     }
     pub fn enable_usb(&mut self, model: UsbModel) {
         self.usb = Some(model);

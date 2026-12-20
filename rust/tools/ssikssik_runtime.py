@@ -30,6 +30,7 @@ FIRMWARE = ("panda.bin.signed", "panda_h7.bin.signed", "panda_tesla_wake.bin.sig
 # Index hashes cover descriptors, graphs and (via the graphs) kernels and weights.
 LOCAL_CATALOGS = {
   "driver-models": ("driver", "dmonitoring_model.onnx", "bc7a93a9b2a6b1cebe98fc31dda25ee65496f9eaf37dcde580def0e4d823818c"),
+  "driving-models-k-model": ("driving", "k-model.onnx", "7b9aa94e18a049c9439390d3ae13f4ff2d6f43aaef989fd44c586d63547aa32f"),
   "driving-models-dtr6": ("driving", "driving_dtr6.onnx", "b8fcc5702669ad8ed7aa697cd8feb0615fd197cfc703f6bfa7395d009cb51afe"),
 }
 CWD = ("openpilot/system/camerad", "openpilot/cereal/messaging", "openpilot/system/loggerd", "openpilot/selfdrive/pandad", "openpilot/system/ui")
@@ -126,7 +127,7 @@ def compile_model(release, output, kind, model):
     # Reuse the fork's contract checks in a fresh process. tinygrad numbers kernel
     # names across builds, so sharing the driver export would change their hashes.
     subprocess.run([sys.executable, ROOT / "rust/tools/ssikssik_model_contracts.py", "--compiler", compiler,
-                    "--library", library, "--output", output.parent, "--model", "dtr6"], check=True)
+                    "--library", library, "--output", output.parent, "--model", output.name.removeprefix("driving-models-")], check=True)
     return
 
   from model_export.offline_compiler import CompilerCommand, OfflineQcomCompiler
@@ -511,7 +512,7 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("release", type=Path)
   modes = parser.add_mutually_exclusive_group(required=True)
-  modes.add_argument("--model", choices=("cd210", "cheddar", "dtr6", "scarab"))
+  modes.add_argument("--model", choices=("cd210", "cheddar", "dtr6", "scarab", "k-model"))
   modes.add_argument("--check", type=Path)
   parser.add_argument("--base")
   parser.add_argument("--check-web", action="store_true", help="also start an isolated loopback server on the build host")

@@ -23,6 +23,7 @@ PINS = ROOT / "rust/ci/runtime"
 LOCAL_MODELS_RELEASE_BASE = (
   "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-local-models-v1"
 )
+K_MODEL_RELEASE_BASE = "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-k-model-v1"
 # The Scarab C4 worker graph, already compiled; its graph hash stays pinned in ssikssik_runtime.
 SCARAB_RELEASE_BASE = (
   "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-scarab-v1"
@@ -71,24 +72,28 @@ def sha256_file(path: Path) -> str:
     return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def ensure_local_models(cache_dir: Path, base_url: str = LOCAL_MODELS_RELEASE_BASE) -> Path:
-  """Fetch and SHA-256 verify immutable Adreno local model catalogs if not already unpacked."""
-  ready = all((cache_dir / name / gen / "index.json").is_file()
-              for name, (_, _, gen) in runtime.LOCAL_CATALOGS.items())
-  if ready:
-    return cache_dir
-
-  archive_path = fetch_pinned(cache_dir, "ssikssik-local-models.sha256", base_url)
-  with tempfile.TemporaryDirectory(dir=cache_dir, prefix=".unpack-models-") as tmp_dir:
-    tmp_root = Path(tmp_dir)
-    extract_archive(archive_path, tmp_root)
-    for name, (_, _, gen) in runtime.LOCAL_CATALOGS.items():
-      src = tmp_root / name / gen
-      runtime.checked(src / "index.json", gen)
-      dst = cache_dir / name / gen
-      dst.parent.mkdir(parents=True, exist_ok=True)
-      if not dst.exists():
-        shutil.move(str(src), str(dst))
+def ensure_local_models(cache_dir: Path, base_url: str = LOCAL_MODELS_RELEASE_BASE,
+                        k_model_base: str = K_MODEL_RELEASE_BASE) -> Path:
+  """Keep the older DTR6/driver archive usable independently of K-model Nav."""
+  groups = (
+    ("ssikssik-local-models.sha256", base_url, ("driver-models", "driving-models-dtr6")),
+    ("ssikssik-k-model.sha256", k_model_base, ("driving-models-k-model",)),
+  )
+  for pin, base, names in groups:
+    catalogs = [(name, runtime.LOCAL_CATALOGS[name][2]) for name in names]
+    if all((cache_dir / name / gen / "index.json").is_file() for name, gen in catalogs):
+      continue
+    archive_path = fetch_pinned(cache_dir, pin, base)
+    with tempfile.TemporaryDirectory(dir=cache_dir, prefix=".unpack-models-") as tmp_dir:
+      tmp_root = Path(tmp_dir)
+      extract_archive(archive_path, tmp_root)
+      for name, gen in catalogs:
+        src = tmp_root / name / gen
+        runtime.checked(src / "index.json", gen)
+        dst = cache_dir / name / gen
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if not dst.exists():
+          shutil.move(str(src), str(dst))
   return cache_dir
 
 
@@ -736,11 +741,12 @@ def stage_overlay(
   local_models_base: str,
   scratch: Path,
   scarab_base: str = SCARAB_RELEASE_BASE,
+  k_model_base: str = K_MODEL_RELEASE_BASE,
 ) -> Path:
   store = Path(os.environ["OPENPILOT_BUILD_STORE"])
   local = Path(os.environ.get("SSIKSSIK_RUNTIME_INPUTS", ROOT / "device-inputs"))
   parts = runtime.inputs(base, local, store / "runtime-inputs", PINS / "ssikssik-assets.sha256")
-  models_cache = ensure_local_models(store / "ssikssik-models", local_models_base)
+  models_cache = ensure_local_models(store / "ssikssik-models", local_models_base, k_model_base)
   scarab_dir = ensure_scarab(store / "ssikssik-scarab", scarab_base)
 
   stage = scratch / "overlay"
@@ -824,11 +830,12 @@ def main() -> None:
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("release", type=Path, help="Cargo target release directory containing ARM64 binaries")
   parser.add_argument("--output", type=Path, required=True, help="Directory to write release assets")
-  parser.add_argument("--model", choices=("cd210", "cheddar", "dtr6", "scarab"), default="scarab")
+  parser.add_argument("--model", choices=("cd210", "cheddar", "dtr6", "scarab", "k-model"), default="scarab")
   parser.add_argument("--schema", type=int, choices=(2, 3), default=3)
   parser.add_argument("--base", required=True, help="Base URL for pinned upstream assets/cheddar")
   parser.add_argument("--local-models-base", default=LOCAL_MODELS_RELEASE_BASE)
   parser.add_argument("--scarab-base", default=SCARAB_RELEASE_BASE)
+  parser.add_argument("--k-model-base", default=K_MODEL_RELEASE_BASE)
   parser.add_argument("--reuse-companions-meta", type=Path, default=None)
   parser.add_argument("--reuse-companions-url-base", default=None,
                       help="Release download base URL to check for existing companions-meta.json")
@@ -849,7 +856,7 @@ def main() -> None:
   metadata_url_base = args.reuse_metadata_url_base or args.reuse_companions_url_base
   with tempfile.TemporaryDirectory(prefix="ssikssik-release-pack-") as tmp:
     scratch = Path(tmp)
-    stage = stage_overlay(release, args.model, args.base, args.local_models_base, scratch, args.scarab_base)
+    stage = stage_overlay(release, args.model, args.base, args.local_models_base, scratch, args.scarab_base, args.k_model_base)
     descriptor = pack_release_from_stage(
       stage,
       commit,

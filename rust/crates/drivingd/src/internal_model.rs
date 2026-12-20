@@ -22,7 +22,7 @@ pub const CD210: Model = Model {
 };
 
 /// Param value -> model. Values not listed select CD210.
-pub const MODELS: [Model; 6] = [
+pub const MODELS: [Model; 7] = [
     CD210,
     // carrot-wip 1a307a02e, ONNX 350a47ea…: recurrent state inside the graph.
     Model {
@@ -57,6 +57,11 @@ pub const MODELS: [Model; 6] = [
         name: "Scarab (1.0)",
         directory: "driving-models-scarab",
     },
+    Model {
+        id: "k-model",
+        name: "K-model Nav",
+        directory: "driving-models-k-model",
+    },
 ];
 
 /// POPv2's policy checkpoint, as it appears in the combined model metadata.
@@ -80,7 +85,9 @@ pub fn identify(bundle: &Bundle) -> &'static Model {
     let checkpoint = &bundle.descriptor.metadata.model_checkpoint;
     // Checked first: North Dakota and DTR6 also have Cheddar's recurrent
     // state inputs.
-    if checkpoint.contains("b387361f-2abe-4fd3-b341-2f920dcd4aea") {
+    if checkpoint == "intact_10c_s4f_diff_boost" {
+        &MODELS[6]
+    } else if checkpoint.contains("b387361f-2abe-4fd3-b341-2f920dcd4aea") {
         &MODELS[5]
     } else if checkpoint.contains(NORTH_DAKOTA_POLICY) {
         &MODELS[3]
@@ -113,6 +120,7 @@ mod tests {
         assert_eq!(selected(4).id, "dtr6");
         assert_eq!(selected(5).id, "scarab");
         assert_eq!(selected(5).name, "Scarab (1.0)");
+        assert_eq!(selected(6).id, "k-model");
         assert_eq!(selected(7).id, "cd210");
         assert_eq!(selected(-1).id, "cd210");
         assert_eq!(MODELS[0].directory, "driving-models");

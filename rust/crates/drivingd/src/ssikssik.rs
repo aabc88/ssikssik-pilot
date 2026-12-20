@@ -54,14 +54,20 @@ pub fn metadata(id: &str) -> Result<&'static Metadata, Error> {
         .ok_or(Error::Contract("unknown internal model"))
 }
 
-fn validate(id: &str, bundle: &Bundle) -> Result<(), Error> {
+pub(crate) fn validate(id: &str, bundle: &Bundle) -> Result<(), Error> {
     let expected = CONTRACTS
         .get(id)
         .ok_or(Error::Contract("unknown internal model"))?;
     let descriptor = &bundle.descriptor;
     let meta = &descriptor.metadata;
     let recurrent = meta.input_shapes.contains_key("state_img_q");
-    let packed = if recurrent { 12 } else { 524 };
+    let packed = if id == "k-model" {
+        crate::navigation::K_PACKED
+    } else if recurrent {
+        12
+    } else {
+        524
+    };
     if bundle.backend != "qcom-cl"
         || descriptor.kind != Kind::Driving
         || internal_model::identify(bundle).id != id
@@ -80,16 +86,22 @@ fn validate(id: &str, bundle: &Bundle) -> Result<(), Error> {
                 && matches!(t.dtype, Dtype::Float32)
                 && t.shape == meta.output_shapes["outputs"]
         })
-        || ["state_img_q", "state_desire_q", "state_feat_q"]
-            .iter()
-            .any(|name| {
-                let input = descriptor.inputs.iter().find(|t| t.name == *name);
-                input.map(|t| &t.shape) != meta.input_shapes.get(*name)
-                    || input.is_some_and(|t| match *name {
-                        "state_img_q" => !matches!(t.dtype, Dtype::Uint8),
-                        _ => !matches!(t.dtype, Dtype::Float32),
-                    })
-            })
+        || [
+            "state_img_q",
+            "state_desire_q",
+            "state_feat_q",
+            "state_map_features_q",
+            "state_navigation_features_q",
+        ]
+        .iter()
+        .any(|name| {
+            let input = descriptor.inputs.iter().find(|t| t.name == *name);
+            input.map(|t| &t.shape) != meta.input_shapes.get(*name)
+                || input.is_some_and(|t| match *name {
+                    "state_img_q" => !matches!(t.dtype, Dtype::Uint8),
+                    _ => !matches!(t.dtype, Dtype::Float32),
+                })
+        })
     {
         return Err(Error::Contract(
             "internal model identity or tensor layout mismatch",
@@ -141,7 +153,7 @@ mod tests {
 
     #[test]
     fn only_current_boot_and_supported_models_are_accepted() {
-        for id in ["cd210", "scarab", "cheddar", "dtr6"] {
+        for id in ["cd210", "scarab", "cheddar", "dtr6", "k-model"] {
             let bytes = serde_json::to_vec(&json!({"boot":"a","selected":id})).unwrap();
             assert_eq!(resolve(&bytes, "a").unwrap().id, id);
             assert!(resolve(&bytes, "b").is_err());
@@ -166,14 +178,20 @@ mod tests {
         let mut inputs = vec![];
         let recurrent = !metadata["input_shapes"]["state_img_q"].is_null();
         if recurrent {
-            for name in ["state_img_q", "state_feat_q", "state_desire_q"] {
+            for name in metadata["input_shapes"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .filter(|name| name.starts_with("state_"))
+            {
                 inputs.push(
                     json!({"name":name, "dtype":if name=="state_img_q" {"uint8"} else {"float32"},
                     "shape":metadata["input_shapes"][name]}),
                 );
             }
         }
-        inputs.push(json!({"name":"packed_npy_inputs","dtype":"float32","shape":[if recurrent {12} else {524}]}));
+        inputs.push(json!({"name":"packed_npy_inputs","dtype":"float32","shape":[if id == "k-model" {65595} else if recurrent {12} else {524}]}));
         let descriptor: Descriptor = serde_json::from_value(json!({
             "version":1,"kind":"driving","camera":[1344,760],"inputs":inputs,
             "nv12":{"stride":1,"y_height":1,"uv_height":1,"bytes":2},
@@ -185,6 +203,32 @@ mod tests {
             directory: std::path::PathBuf::new(),
             backend: "qcom-cl".into(),
         }
+    }
+
+    #[test]
+    fn k_model_requires_both_auxiliary_states_and_its_own_output_width() {
+        let mut bundle = fixture("k-model");
+        assert!(validate("k-model", &bundle).is_ok());
+        assert_eq!(internal_model::identify(&bundle).id, "k-model");
+        for name in ["state_map_features_q", "state_navigation_features_q"] {
+            let index = bundle
+                .descriptor
+                .inputs
+                .iter()
+                .position(|i| i.name == name)
+                .unwrap();
+            let removed = bundle.descriptor.inputs.remove(index);
+            assert!(validate("k-model", &bundle).is_err());
+            bundle.descriptor.inputs.insert(index, removed);
+        }
+        let mut decoder = Decoder::new(metadata("k-model").unwrap()).unwrap();
+        let mut output = vec![0.; 18580];
+        output[2062..2064].copy_from_slice(&[1., 2.]);
+        assert_eq!(
+            decoder.decode(&output).unwrap().direct_action,
+            Some([1., 2.])
+        );
+        assert!(decoder.decode(&output[..2580]).is_err());
     }
 
     #[test]

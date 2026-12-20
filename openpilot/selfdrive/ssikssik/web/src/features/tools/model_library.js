@@ -3,13 +3,14 @@ const EN = {
   title: "Driving models", internal: "Internal model",
   pick: "Change", guide: "Model guide", egpu: "eGPU model", boot: "This boot",
   after_boot: "Next boot", help: "eGPU changes apply after a restart. Jetson model selection requires Jetlink USB.",
+  internal_failed: "K-model Nav could not start. Using CD210 for this boot.",
   internal_saved: "Saved. Park, turn ignition off and reboot comma to apply the internal model.",
   internal_missing: "not in this version",
   internal_next: "Internal model after restart", internal_help: "Internal model changes apply after reboot. Park, turn ignition off and reboot comma. First use compiles the selected model. External Jetson/eGPU selection is independent.",
   change: "Change model", close: "Close", pending_apply: "Apply after restart",
   current: "This boot", next: "eGPU models · next boot", saved: "Saved. Reboot comma and Jetson to apply.",
   host_running: "Jetlink host running", app_pick: "Sent to Jetlink host",
-  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 supports navigation inputs. Flip Flop, Light speed and Light speed 2 do not.",
+  noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and the internal K-model Nav support navigation inputs.",
   orin_label: "Jetson models", orin_default: "Existing connection",
   orin_usb_off: "Stop in Park or turn off the ignition, then enable Jetlink USB in Setting → Device → Jetson.",
   orin_locked: "Stop in Park or turn off the ignition to select a Jetson model.",
@@ -119,7 +120,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("modelLibraryTitle").textContent = t("title");
   document.getElementById("btnCloseModelLibrary").setAttribute("aria-label", t("close"));
   const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, internalName, library.internal_selection,
+    library.effective_name, library.effective_noo, library.reboot_required, internalName, library.internal_selection, library.internal_noo, library.internal_failed,
     library.orin_models, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, hostReady, host?.severity, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
@@ -204,9 +205,9 @@ export function renderLibrary(library, force = false, host = null) {
     const internalSelect = document.createElement("select");
     internalSelect.setAttribute("aria-label", t("internal_next"));
     for (const model of internal.models) {
-      // The manager refuses to start with a model this package does not carry.
       const missing = model.available === false;
-      const option = text("option", missing ? `${model.name} (${t("internal_missing")})` : model.name);
+      const label = library.internal_noo?.includes(model.id) ? `${model.name} · ${t("noo")}` : model.name;
+      const option = text("option", missing ? `${model.name} (${t("internal_missing")})` : label);
       option.value = model.id;
       option.disabled = missing && model.id !== internal.selected;
       internalSelect.append(option);
@@ -216,6 +217,7 @@ export function renderLibrary(library, force = false, host = null) {
     const next = internal.models.find(m => m.id === internal.selected);
     const nextName = next ? (next.available === false ? `${next.name} (${t("internal_missing")})` : next.name) : internal.selected;
     const internalCard = modelCard(t("internal"), internalSelect, nextName, { pending: internal.reboot_required });
+    if (library.internal_failed || internal.failed) note(internalCard, t("internal_failed"));
     if (internal.reboot_required) {
       note(internalCard, `${t("boot")}: ${internalName}`);
       note(internalCard, t("internal_saved"), "pending");

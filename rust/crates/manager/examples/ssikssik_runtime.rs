@@ -27,6 +27,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if bin.join("driving-models-scarab").exists() {
         profiles.push(Some("scarab"));
     }
+    if bin.join("driving-models-k-model").exists() {
+        profiles.push(Some("k-model"));
+    }
     for id in profiles {
         let store = tempfile::tempdir()?;
         if let Some(id) = id {

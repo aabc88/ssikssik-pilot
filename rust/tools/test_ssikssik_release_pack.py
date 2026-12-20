@@ -299,6 +299,21 @@ class ReleasePackTests(unittest.TestCase):
     self.assertRegex(sha, r"^[0-9a-f]{64}$")
     self.assertTrue(name.endswith(".tar.zst"))
 
+  def test_k_model_does_not_redownload_driver_and_dtr6(self):
+    from unittest import mock  # noqa: TID251
+    pin = (pack.PINS / "ssikssik-k-model.sha256").read_text(encoding="ascii")
+    self.assertRegex(pin, r"^[0-9a-f]{64}  ssikssik-k-model-v[0-9]+\.tar\.zst\n$")
+    with tempfile.TemporaryDirectory() as tmp:
+      cache = Path(tmp)
+      for name, (_, _, generation) in pack.runtime.LOCAL_CATALOGS.items():
+        if name != "driving-models-k-model":
+          (cache / name / generation).mkdir(parents=True)
+          (cache / name / generation / "index.json").touch()
+      with mock.patch.object(pack, "fetch_pinned", side_effect=FileNotFoundError) as fetch:
+        with self.assertRaises(FileNotFoundError):
+          pack.ensure_local_models(cache)
+        fetch.assert_called_once_with(cache, "ssikssik-k-model.sha256", pack.K_MODEL_RELEASE_BASE)
+
   def test_ensure_scarab_verifies_pinned_archive_and_graph(self):
     from unittest import mock  # noqa: TID251
     runtime = pack.runtime

@@ -124,8 +124,12 @@ def status():
                  'jetson_bytes': host.get('models', {}).get(sha) if host_fresh else None,
                  'delete_pending': key in queue})
   from openpilot.common import jetson_pick
+  internal_status = I.status()
+  internal, pending = internal_status['effective'], internal_status['selected']
   return {'models': rows, 'effective': C.effective_id(), 'selected': prefs['selected'],
-          'reboot_required': C.effective_id() != prefs['selected'] or I.status()['reboot_required'],
-          'internal': I.MODELS[I.effective_id()], 'internal_selection': I.status(),
+          'reboot_required': C.effective_id() != prefs['selected'] or internal_status['reboot_required'],
+          'internal': I.MODELS[internal], 'internal_selection': internal_status,
+          'internal_models': dict(I.MODELS), 'internal_noo': ['k-model'], 'internal_effective': internal, 'internal_selected': pending,
+          'internal_failed': internal_status['failed'],
           'effective_name': C.catalog()[C.effective_id()]['name'], 'effective_noo': C.noo(C.effective_id()),
           'jetson_inventory_fresh': host_fresh, 'orin_model': jetson_pick.read()}

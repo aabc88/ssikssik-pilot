@@ -281,7 +281,9 @@ If only video is missing, check whether another browser owns the stream, whether
 
 ### Driving model selection
 
-In **Tools → Change model**, choose Scarab (1.0), CD210, Cheddar or DTR6 as the internal model for the next boot. Scarab is the default. A model marked "not in this version" is not included in the installed package and cannot be selected. Park, turn the ignition off and reboot comma to apply the choice. The first boot with a new choice may take longer while the device compiles the model.
+In **Tools → Change model**, choose Scarab (1.0), CD210, Cheddar, DTR6 or K-model Nav as the internal model for the next boot. Scarab is the default. A model marked "not in this version" is not included in the installed package and cannot be selected. Park, turn the ignition off and reboot comma to apply the choice.
+
+K-model Nav uses route maps on comma and accepts turn instructions when `NavModelCommand` is enabled. The external JetLink choice stays unchanged. If the selected K-model Nav is missing after an update, comma uses CD210 for that boot.
 
 DTR6 is bundled and needs no separate download. The CD210 traffic light comparison stays off with DTR6. The internal driving model runs when no external model is active and serves as a fallback after an external model failure.
 

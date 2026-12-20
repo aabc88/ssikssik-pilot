@@ -94,3 +94,30 @@ def test_dtr6_pending_and_compiled_paths_are_independent(store, monkeypatch):
     assert hashlib.file_digest(stream, 'sha256').hexdigest() == '3d284c7ff168768ce39c5328521563028e3b323844d8e91773b4550e52028d0c'
   I.select('cd210')
   assert I.freeze_boot() == 'dtr6'
+
+
+def test_k_model_is_independent_and_recovers_to_cd210_only_for_this_boot(store, monkeypatch):
+  assert C.INTERNAL == I.MODELS
+  assert list(I.MODELS) == ['cd210', 'cheddar', 'scarab', 'dtr6', 'k-model']
+  C.freeze_boot()
+  I.freeze_boot()
+  I.select('k-model')
+  assert I.freeze_boot() == 'scarab'
+  assert I.onnx_path('k-model').name == 'k-model.onnx'
+  assert I.pkl_path('k-model').name == 'k-model_tinygrad.pkl'
+  with I.onnx_path('k-model').open('rb') as model:
+    assert hashlib.file_digest(model, 'sha256').hexdigest() == '12d1f814523f55349ea00e45485865c24096b4fc2398c0d088c89e6f06722423'
+  monkeypatch.setattr(C, 'boot_id', lambda: 'boot-two')
+  assert I.freeze_boot() == 'k-model'
+  I.mark_failed('cheddar')
+  status = model_library.status()
+  assert status['internal'] == 'K-model Nav' and status['internal_failed'] is False
+  assert 'k-model' in status['internal_noo']
+  I.mark_failed('k-model')
+  status = model_library.status()
+  assert I.freeze_boot() == 'cd210' and I.selected() == 'k-model'
+  assert status['internal'] == 'CD210' and status['internal_failed'] is True
+  assert status['internal_selection']['failed'] is True
+  assert C.effective_id() == 'n16'
+  monkeypatch.setattr(C, 'boot_id', lambda: 'boot-three')
+  assert I.freeze_boot() == 'k-model' and not I.failed()

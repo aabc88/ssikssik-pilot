@@ -123,3 +123,102 @@ mod tests {
         assert_eq!(navigation_input([m(3000., "turn", "left")], 0.)[15], 1.);
     }
 }
+
+/// K-model Nav consumes the current instruction, including destinations, in
+/// Odin's log-distance encoding. N16 uses allManeuvers and linear distance.
+pub fn k_navigation(maneuver: &str, modifier: &str, distance: f64) -> [f32; NAVIGATION_LEN] {
+    let mut vector = [0.; NAVIGATION_LEN];
+    if !distance.is_finite() {
+        return vector;
+    }
+    let kind = maneuver.trim().to_ascii_lowercase();
+    let modifier = modifier.trim().to_ascii_lowercase();
+    let side = |straight, right, left| match modifier.as_str() {
+        "right" | "slight right" | "sharp right" => right,
+        "left" | "slight left" | "sharp left" => left,
+        _ => straight,
+    };
+    let command: usize = match kind.as_str() {
+        "turn" | "end of road" | "new name" | "continue" => match modifier.as_str() {
+            "straight" => 8,
+            "slight right" => 9,
+            "right" => 10,
+            "sharp right" => 11,
+            "uturn" => 13,
+            "sharp left" => 14,
+            "left" => 15,
+            "slight left" => 16,
+            _ if kind == "new name" => 7,
+            _ => 8,
+        },
+        "on ramp" => side(17, 18, 19),
+        "off ramp" if modifier == "straight" => 17,
+        "off ramp" => side(20, 20, 21),
+        "exit rotary" | "exit roundabout" => 27,
+        "fork" => side(22, 23, 24),
+        "merge" => match modifier.as_str() {
+            "right" | "slight right" => 37,
+            "left" | "slight left" => 38,
+            _ => 25,
+        },
+        "roundabout" | "rotary" | "roundabout turn" => 26,
+        "arrive" => match modifier.as_str() {
+            "right" => 5,
+            "left" => 6,
+            _ => 4,
+        },
+        _ => return vector,
+    };
+    vector[command] = 1.;
+    vector[VALHALLA_COMMAND_COUNT] = (distance.max(0.) / 100.).ln_1p() as f32;
+    vector
+}
+
+#[cfg(test)]
+mod k_navigation_tests {
+    use super::*;
+
+    #[test]
+    fn odin_commands_are_isolated_from_external_linear_inputs() {
+        for (kind, modifier, index) in [
+            (" Arrive ", "LEFT", 6),
+            ("arrive", "", 4),
+            ("arrive", "right", 5),
+            ("new name", "", 7),
+            ("off ramp", "straight", 17),
+            ("off ramp", "sharp left", 21),
+            ("merge", "slight right", 37),
+            ("merge", "left", 38),
+            ("merge", "sharp left", 25),
+            ("rotary", "", 26),
+            ("exit rotary", "", 27),
+            ("fork", "left", 24),
+            ("on ramp", "sharp right", 18),
+            ("turn", "uturn", 13),
+        ] {
+            let v = k_navigation(kind, modifier, 4900.);
+            assert_eq!(v[index], 1.);
+            assert_eq!(v[..46].iter().sum::<f32>(), 1.);
+            assert_eq!(v[46], 50_f64.ln() as f32);
+        }
+        assert_eq!(k_navigation("turn", "left", -10.)[46], 0.);
+        assert_eq!(k_navigation("depart", "left", 50.), [0.; 47]);
+        assert_eq!(k_navigation("turn", "right", f64::NAN), [0.; 47]);
+        assert_eq!(k_navigation("turn", "right", f64::INFINITY), [0.; 47]);
+        assert_eq!(
+            navigation_input(
+                [Maneuver {
+                    distance: 100.,
+                    kind: "turn",
+                    modifier: "right"
+                }],
+                0.
+            )[46],
+            1.
+        );
+        assert_eq!(
+            k_navigation("turn", "right", 100.)[46],
+            std::f32::consts::LN_2
+        );
+    }
+}

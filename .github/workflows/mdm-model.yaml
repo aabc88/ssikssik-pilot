@@ -30,6 +30,15 @@ jobs:
           python openpilot/selfdrive/modeld/cheddar_runtime.py --onnx /tmp/cheddar-build/model.onnx --output /tmp/cheddar-build/model.pkl --camera-resolutions 1928x1208 1344x760
           python tools/modeld/check_cheddar_aliases.py /tmp/cheddar-build/model.pkl
           python tools/modeld/check_cheddar_model.py /tmp/cheddar-build/model.pkl
+      - name: Check the K-model Nav worker, camera formats and history buffers
+        env:
+          PYTHONPATH: .
+          DEV: CPU:LLVM
+        run: |
+          model=/tmp/cheddar-build/k-model.pkl
+          python openpilot/selfdrive/modeld/cheddar_runtime.py --kind k-model --onnx openpilot/selfdrive/modeld/models/k-model.onnx --output "$model" --camera-resolutions 1928x1208 1344x760
+          python tools/modeld/check_cheddar_aliases.py "$model" --kind k-model
+          python tools/modeld/check_cheddar_model.py "$model" --kind k-model
       - name: Execute constant ONNX history selection on native CPU
         env:
           PYTHONPATH: tinygrad_repo:.
@@ -74,6 +83,8 @@ jobs:
           openpilot/selfdrive/modeld/tests/test_big_model.py
           openpilot/selfdrive/modeld/tests/test_cheddar_model.py
           openpilot/selfdrive/modeld/tests/test_internal_model_selection.py
+          openpilot/selfdrive/modeld/tests/test_internal_model_catalog.py
+          openpilot/selfdrive/navigation/tests/test_k_navigation.py
           openpilot/selfdrive/modeld/tests/test_internal_model_warmup.py
           openpilot/selfdrive/modeld/tests/test_precompiled_model.py
           openpilot/selfdrive/modeld/tests/test_precompiled_rejection_retry.py
@@ -145,6 +156,6 @@ jobs:
         working-directory: openpilot/selfdrive/ssikssik/web
         run: |
           npm ci
-          node --test tests/egpu_model.test.mjs tests/egpu_model_status.test.mjs
+          node --test tests/egpu_model.test.mjs tests/egpu_model_status.test.mjs tests/model_library.test.mjs
           npm run build
           git diff --exit-code

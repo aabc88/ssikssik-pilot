@@ -8,11 +8,11 @@ source rust/tools/ssikssik_toolchain.sh
 mode=${1:-services}
 case "$mode" in
   runtime)
-    [[ $# == 2 && ( $2 == cd210 || $2 == cheddar || $2 == dtr6 || $2 == scarab ) ]] || { echo "usage: $0 runtime cd210|cheddar|dtr6|scarab" >&2; exit 2; } ;;
+    [[ $# == 2 && ( $2 == cd210 || $2 == cheddar || $2 == dtr6 || $2 == scarab || $2 == k-model ) ]] || { echo "usage: $0 runtime cd210|cheddar|dtr6|scarab|k-model" >&2; exit 2; } ;;
   release-pack)
     shift ;;
   services|support|guidance|offline|offline-test|obd|ccnc|xiaoge|pose|estimators|sensors|sensor-compare|peripherals|peripherals-test|scarab|modeld|modeld-test|all|replay|test|verify) ;;
-  *) echo "usage: $0 [services|support|guidance|offline|offline-test|obd|ccnc|xiaoge|pose|estimators|sensors|sensor-compare|peripherals|peripherals-test|scarab|modeld|modeld-test|all|replay|test|verify|runtime cd210|runtime cheddar|runtime dtr6|runtime scarab|release-pack ...]" >&2; exit 2 ;;
+  *) echo "usage: $0 [services|support|guidance|offline|offline-test|obd|ccnc|xiaoge|pose|estimators|sensors|sensor-compare|peripherals|peripherals-test|scarab|modeld|modeld-test|all|replay|test|verify|runtime cd210|runtime cheddar|runtime dtr6|runtime scarab|runtime k-model|release-pack ...]" >&2; exit 2 ;;
 esac
 [[ $(uname -sm) == "Linux aarch64" ]] || { echo "AArch64 Linux required" >&2; exit 1; }
 store=${OPENPILOT_BUILD_STORE:-"$HOME/.cache/ssikssik-rust"}

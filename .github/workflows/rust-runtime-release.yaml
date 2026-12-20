@@ -15,6 +15,7 @@ on:
           - cheddar
           - dtr6
           - scarab
+          - k-model
       keep_commits:
         description: "Number of recent per-commit runtime-* releases to retain"
         type: string
@@ -67,7 +68,7 @@ jobs:
             /tmp/ssikssik-store/egpu-test
             /tmp/ssikssik-store/ssikssik-models
             /tmp/ssikssik-store/ssikssik-scarab
-          key: ssikssik-rust-sdk-v1-${{ hashFiles('rust/ci/runtime/ssikssik-assets.sha256', 'rust/ci/runtime/ssikssik-local-models.sha256', 'rust/ci/runtime/ssikssik-scarab.sha256', 'rust/ci/runtime/egpu-test.sha256', 'rust/tools/ssikssik_build.sh') }}
+          key: ssikssik-rust-sdk-v1-${{ hashFiles('rust/ci/runtime/ssikssik-assets.sha256', 'rust/ci/runtime/ssikssik-local-models.sha256', 'rust/ci/runtime/ssikssik-scarab.sha256', 'rust/ci/runtime/ssikssik-k-model.sha256', 'rust/ci/runtime/egpu-test.sha256', 'rust/tools/ssikssik_build.sh') }}
 
       - name: Cache Cargo ARM64 release target and host build scripts
         uses: actions/cache@v4

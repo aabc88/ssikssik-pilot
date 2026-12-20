@@ -595,23 +595,6 @@
           ]
         },
         {
-          "id": "LAB_TEST",
-          "ko": "저속 조향 보조",
-          "en": "Low-speed steering assist",
-          "zh": "低速转向辅助",
-          "groups": [
-            {
-              "id": "LAB_TEST_STEER",
-              "ko": "주차 보조 연동",
-              "en": "Parking assist integration",
-              "zh": "泊车辅助联动",
-              "params": [
-                "SpasSteerAssist"
-              ]
-            }
-          ]
-        },
-        {
           "id": "TESLA",
           "ko": "Tesla 전용",
           "en": "Tesla",
@@ -824,7 +807,8 @@
               "zh": "转向测试",
               "params": [
                 "SpasSteerTest",
-                "SteerAngleTest"
+                "SteerAngleTest",
+                "SpasSteerAssist"
               ]
             },
             {
@@ -3025,14 +3009,14 @@
       "unit": 10
     },
     {
-      "group": "저속 조향 보조",
+      "group": "개발자 설정",
       "name": "SpasSteerAssist",
       "title": "[실험] RSPA 저속 조향각 확장 최대속도",
       "descr": "0: 사용 안 함(기본)\n1~25: 설정 속도(km/h) 이하 D단에서 목표 조향각 ≥165°일 때 SPAS1(0x165) 경로로 최대 ±450° 확장 시도.\n핸들 조작·가속페달·설정속도+1.5km/h 초과 시 즉시 해제됨. 공터 등 안전한 환경에서만 시험 필요.",
-      "egroup": "Low-speed steering assist",
+      "egroup": "Developer settings",
       "etitle": "[Experimental] RSPA low-speed steering angle extension speed limit",
       "edescr": "Experimental. 0: off (default), 1-25: below this speed (km/h) in D when desired steering >= 165 deg, attempts to hand off to SPAS1 (0x165) up to +/-450 deg. Immediately yields on driver torque, gas pedal, or speed > limit + 1.5 km/h.",
-      "cgroup": "低速转向辅助",
+      "cgroup": "开发者设置",
       "ctitle": "[实验] RSPA 低速转向角扩展最高速度",
       "cdescr": "实验功能。0: 关闭(默认)，1~25: D挡该速度(km/h)以下且目标转向角≥165°时尝试切换至SPAS1(0x165)扩展至±450°。握方向盘、踩油门或超限速+1.5km/h立即退出。",
       "min": 0,

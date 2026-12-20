@@ -134,9 +134,9 @@ On an angle-controlled EV4, the web settings hide the minimum steering speed ove
 | Category | Settings | Contents |
 |---|---:|---|
 | Driving | 162 | Startup, buttons, steering, speed and deceleration, cruise and following gap |
-| Vehicle & Hardware | 40 | Vehicle, CAN FD, indicators, radar, driver monitoring and device hardware |
+| Vehicle & Hardware | 39 | Vehicle, CAN FD, indicators, radar, driver monitoring and device hardware |
 | Display | 30 | Information, brightness, driving view and external HUD |
-| System | 34 | Recording, power, camera, navigation, sound and software, clocks and developer settings |
+| System | 35 | Recording, power, camera, navigation, sound and software, clocks and developer settings |
 
 Open **Settings → Device → Device Info** to manage Jetlink USB and the selected Jetson model. Open **Settings → Device → Network** for [Jetson Wi-Fi sharing](ssikssik-web.md#jetson-wi-fi-sharing). USB and model selection are available while parked. On C4, open **Settings → Device → Jetlink**.
 
@@ -513,7 +513,7 @@ The Replay event timeline also identifies ssikssik Navi connection and route-ses
 <a id="system"></a>
 ## System
 
-System includes 34 settings covering recording, power, cameras, network, maps, sound, software, clock limits and developer settings.
+System includes 35 settings covering recording, power, cameras, network, maps, sound, software, clock limits and developer settings.
 
 | Group | Parameters | Purpose |
 |---|---|---|
@@ -523,6 +523,7 @@ System includes 34 settings covering recording, power, cameras, network, maps, s
 | Developer settings | Cluster, steering, lamp and parking ECU connection tests | CAN diagnostics, stock navigation fork logging and external HUD debug |
 | Sound | `SoundLanguageSetting`, `SoundTtsPack`, `SoundChimePack`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language, voice, chimes and volume |
 | Developer settings → Menu visibility | `ShowUsb2canSettings` | Show USB2CAN turn signal settings |
+| Developer settings → Steering tests | `SpasSteerAssist` | [Experimental] RSPA low-speed steering angle extension speed limit (default 0, off) |
 | Developer settings → Diagnostics and debug | `ShowLanePosition`, `ShowPlotMode`, `SoftwareMenu` | Lane position, debug graph and software menu visibility |
 | Developer settings → Experimental features | `ModelWideFov` | Model wide field of view |
 
@@ -572,6 +573,8 @@ See the Wiki [Tuning introduction](https://github.com/ajouatom/openpilot/wiki/Gu
 Open **Tools ? Nav Map / ?? ??** in ssikssik Web to view the map, search/select a destination, or clear it. Register a Public key under **Settings ? Network ? Mapbox** first; this feature does not need a Secret key. Destinations survive restart. Waze speed limits and camera alerts can be used alongside Mapbox routes and turn instructions. A connected ssikssik navigator takes priority for speed, TBT and route; a missing ssikssik route is never replaced with saved Mapbox geometry.
 
 The map is generated onroad with usable position and guidance. With vNAVI Route Driving enabled, an off-route stock instruction or a failed stock road match can show nearby roads and your position without a route line. This preview requires position and road data and is never sent to the driving model. USB screen mode `ClusterHudScreenMode=7` displays the same image beside the driving view, on the right. N16 Nav uses navigation inputs on both eGPU and Jetson. Flip Flop, Light speed, Light speed 2 and Springbok do not support NOO. The internal driving model and driver monitoring model remain separate. Mapbox search, directions and tiles require network access and a suitable account/key. Search requests use Permanent Geocoding so selected destinations can be saved. See [design and validation limits](../../nav_model_integration_20261012.md).
+
+K-model Nav uses route maps on comma and accepts turn instructions when `NavModelCommand` is enabled. The external JetLink choice stays unchanged. If the selected K-model Nav is missing after an update, comma uses CD210 for that boot.
 # Lead brake lamp observation (trial)
 
 **Lead Brake Lamp Observation** (`LeadBrakeLights`) in Traffic Light settings

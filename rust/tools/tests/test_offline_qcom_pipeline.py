@@ -34,3 +34,19 @@ def test_offline_pipeline_rejects_camera_when_source_has_no_contract() -> None:
     # When an offline pipeline is requested.
     with pytest.raises(ExportError, match="camera"):
         build_pipeline(spec)
+
+
+def test_k_model_packs_navigation_and_retains_all_five_histories() -> None:
+    source = Path(__file__).resolve().parents[3] / "openpilot/selfdrive/modeld/models/k-model.onnx"
+    pipeline = build_pipeline(OfflinePipelineSpec(
+        "driving", source, "12d1f814523f55349ea00e45485865c24096b4fc2398c0d088c89e6f06722423", (1344, 760)))
+    bindings = pipeline.model.bindings
+    assert [stage.name for stage in pipeline.stages] == ["prepare", "policy"]
+    assert bindings.inputs["packed_npy_inputs"].shape == (12 + 256 * 256 + 47,)
+    assert bindings.outputs["warped"].shape == (2, 6, 128, 256)
+    assert bindings.outputs["model"].shape == (1, 18580)
+    queues = {name for name in bindings.inputs if name.startswith("state_")}
+    assert queues == {"state_img_q", "state_desire_q", "state_feat_q", "state_map_features_q", "state_navigation_features_q"}
+    for key in queues:
+        assert bindings.outputs[key] is bindings.inputs[key]
+        assert bindings.inputs[key].shape == pipeline.metadata.input_shapes[key]
