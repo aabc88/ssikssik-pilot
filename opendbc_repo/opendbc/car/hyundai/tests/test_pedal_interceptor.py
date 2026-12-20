@@ -19,6 +19,9 @@ from opendbc.car.pedal_interceptor import (PEDAL_INTERCEPTOR_DBC, PedalIntercept
 
 def car_params(candidate, enabled, fingerprint=None):
   class Settings:
+    def get(self, key):
+      return "MOCK" if key == "CarSelected3" else None
+
     def get_bool(self, key):
       return enabled if key == "CommaPedalEnabled" else False
 

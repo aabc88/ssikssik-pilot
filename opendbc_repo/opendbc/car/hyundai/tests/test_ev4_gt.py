@@ -7,20 +7,23 @@ from opendbc.car import gen_empty_fingerprint
 from opendbc.car.hyundai import hyundaicanfd, interface
 from opendbc.car.hyundai.shudder_damping import AngleStepSmoother
 from opendbc.car.hyundai.values import CAR, HyundaiExtFlags
+from opendbc.car.selected_car import get_selected_car_platform
 
 
 def test_gt_vehicle_profile(monkeypatch):
   params = Mock()
   params.get_bool.return_value = False
-  params.get.return_value = None
+  params.get_int.return_value = 0
   for module in (interface, hyundaicanfd):
     monkeypatch.setattr(module, "Params", lambda: params)
 
   def profile(value, candidate=CAR.KIA_EV4):
-    params.get_int.side_effect = lambda key: value if key == "EV4GTProfile" else 0
+    params.get.side_effect = lambda key: value if key == "CarSelected3" else None
     return interface.CarInterface.get_params(candidate, gen_empty_fingerprint(), [], False, False, False)
 
-  stock, gt = profile(0), profile(1)
+  standard, sport = "Kia EV4 2025", "Kia EV4 GT 2026"
+  assert get_selected_car_platform(standard) == get_selected_car_platform(sport) == CAR.KIA_EV4
+  stock, gt = profile(standard), profile(sport)
   assert (stock.mass, stock.wheelbase) == pytest.approx((1846., 2.83))
   assert (gt.mass, gt.wheelbase, gt.centerToFront) == pytest.approx((2126., 2.82, 1.128))
   assert gt.carFingerprint == stock.carFingerprint
@@ -28,8 +31,9 @@ def test_gt_vehicle_profile(monkeypatch):
   assert gt.tireStiffnessFront > stock.tireStiffnessFront
   assert gt.rotationalInertia > stock.rotationalInertia
   assert [s.to_dict() for s in gt.safetyConfigs] == [s.to_dict() for s in stock.safetyConfigs]
-  assert profile(2).mass == stock.mass
-  assert profile(1, CAR.KIA_K8_HEV_1ST_GEN).mass == profile(0, CAR.KIA_K8_HEV_1ST_GEN).mass
+  for choice in (standard, "MOCK", None, "Kia EV4 GT-Line 2026"):
+    assert profile(choice).mass == stock.mass
+  assert profile(sport, CAR.KIA_K8_HEV_1ST_GEN).mass == profile(standard, CAR.KIA_K8_HEV_1ST_GEN).mass
 
 
 @pytest.mark.parametrize("freq", [9, 10])

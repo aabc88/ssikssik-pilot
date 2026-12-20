@@ -143,7 +143,7 @@ pub fn parameters(input: ParamsInput<'_>) -> Result<Builder<HeapAllocator>, Erro
     // Use the same EV4 safety configuration and fingerprint. finish() adds
     // payload and derives stiffness and inertia from the selected geometry.
     if input.candidate == "KIA_EV4"
-        && input.settings.get("EV4GTProfile")?.as_deref() == Some(b"1".as_slice())
+        && input.settings.get("CarSelected3")?.as_deref() == Some(b"Kia EV4 GT 2026".as_slice())
     {
         cp.set_mass(1990.);
         cp.set_wheelbase(2.82);
@@ -466,7 +466,7 @@ mod ev4_alt2_tests {
         let settings = Params::open(tmp.path(), "d").unwrap();
         let fp = vec![];
         let read = |value: &[u8]| {
-            settings.put("EV4GTProfile", value).unwrap();
+            settings.put("CarSelected3", value).unwrap();
             let msg = parameters(ParamsInput {
                 candidate: "KIA_EV4",
                 fingerprints: &fp,
@@ -485,9 +485,10 @@ mod ev4_alt2_tests {
                 cp.get_safety_configs().unwrap().get(0).get_safety_param(),
             )
         };
-        let stock = read(b"0");
-        let gt = read(b"1");
-        assert_eq!(stock, read(b"2"));
+        let stock = read(b"Kia EV4 2025");
+        let gt = read(b"Kia EV4 GT 2026");
+        assert_eq!(stock, read(b"MOCK"));
+        assert_eq!(stock, read(b"Kia EV4 2025"));
         assert_eq!(stock.0, 1846.);
         assert_eq!((gt.0, gt.1), (2126., 2.82));
         assert!((gt.2 - 1.128).abs() < 1e-5);

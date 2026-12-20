@@ -94,7 +94,7 @@ fn hidden(item: &Value, vehicle: &Vehicle, device: &str) -> Result<bool, Error> 
         return Ok(false);
     }
     Ok((vehicle.brand != "tesla" && name.starts_with("Tesla"))
-        || (matches!(name.as_str(), "EV4ShudderDamping" | "EV4GTProfile")
+        || (name == "EV4ShudderDamping"
             && !(vehicle.brand == "hyundai" && vehicle.fingerprint == "KIA_EV4"))
         || (vehicle.angle && item.get("group").text_eq("조향토크"))
         || (!vehicle.angle && !vehicle.torque && name.starts_with("LateralTorque")))

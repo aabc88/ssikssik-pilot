@@ -240,6 +240,9 @@ class HyundaiCanFDPlatformConfig(PlatformConfig):
     self.flags |= HyundaiFlags.CANFD
 
 
+EV4_GT_SELECTION = "Kia EV4 GT 2026"
+
+
 class CAR(Platforms):
   # Hyundai
   HYUNDAI_AZERA_7TH_GEN = HyundaiCanFDPlatformConfig(
@@ -686,7 +689,10 @@ class CAR(Platforms):
     flags=HyundaiFlags.LEGACY,
   )
   KIA_EV4 = HyundaiCanFDPlatformConfig(
-    [HyundaiCarDocs("Kia EV4 2025", "All", car_parts=CarParts.common([CarHarness.hyundai_q]))],
+    [
+      HyundaiCarDocs("Kia EV4 2025", "All", car_parts=CarParts.common([CarHarness.hyundai_q])),
+      HyundaiCarDocs(EV4_GT_SELECTION, "All", car_parts=CarParts.common([CarHarness.hyundai_q])),
+    ],
     CarSpecs(mass=1710, wheelbase=2.83, steerRatio=14.5, tireStiffnessFactor=0.65),
     flags=HyundaiFlags.EV,
   )

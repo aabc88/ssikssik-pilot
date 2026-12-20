@@ -682,9 +682,6 @@ def test_settings_catalog_and_snapshot_follow_vehicle_capability_changes(monkeyp
     assert "LaneChangeNeedTorque" in visible
     if model == "KIA_EV4":
       assert "EV4ShudderDamping" in visible
-      assert "EV4GTProfile" in visible
-    elif model:
-      assert "EV4GTProfile" not in visible
 
 
 def test_vehicle_specific_settings_follow_current_car(monkeypatch, settings_feature):

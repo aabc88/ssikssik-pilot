@@ -494,7 +494,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CustomSR", {PERSISTENT, INT, "0"}},
     {"SteerRatioRate", {PERSISTENT, INT, "100"}},
     {"SteerRatioHighSpeedRate", {PERSISTENT, INT, "100"}},
-    {"EV4GTProfile", {PERSISTENT, INT, "0"}},
     {"EV4ShudderDamping", {PERSISTENT, INT, "1"}},
 
     {"SoftRestartTriggered", {CLEAR_ON_MANAGER_START, INT}},
