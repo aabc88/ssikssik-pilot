@@ -380,3 +380,19 @@ def test_v8_does_not_advertise_navigation_for_standard_egpu_graph(store):
   assert v8['signed_v2_noo'] and not v8['noo'] and not status['effective_noo']
   assert rows['n16']['noo'] and not rows['springbock']['noo']
   assert library.paths('springbock-noo-v8') == library.paths('springbock')
+
+
+def test_v8_release_requires_explicit_selection_and_matching_boot_pin(store, monkeypatch):
+  C.select('springbock-noo-v8')
+  assert C.freeze_boot() == C.jetson_id() == 'springbock-noo-v8'
+  boot = store / 'boot-selection.json'
+  value = C.read_json(boot)
+  value['parallax']['signature'] = 'invalid'
+  C.atomic_json(boot, value)
+  assert C.parallax_profile() is None and C.jetson_id() == 'springbock'
+  C.select('cinque-v3')
+  monkeypatch.setattr(C, 'boot_id', lambda: 'next')
+  assert C.freeze_boot() == 'cinque-v3'
+  assert C.read_json(boot)['jetson'] == C.jetson_id() == 'springbock'
+  C.atomic_json(boot, {**C.read_json(boot), 'jetson': 'springbock-noo-v8'})
+  assert C.jetson_id() == 'springbock' and C.parallax_profile() is None

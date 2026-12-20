@@ -144,7 +144,7 @@ def freeze_boot():
     previous = value.get('jetson', value.get('selected'))
     value = {'boot': boot_id(), 'selected': preferences()['selected']}
     if catalog()[value['selected']].get('egpu_only'):
-      value['jetson'] = previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
+      value['jetson'] = retained_jetson(previous)
     # A locally provisioned experiment must never replace another selection
     # or change the protocol halfway through a boot.
     if value['selected'] == 'springbock-noo-v8':
@@ -185,12 +185,20 @@ def jetson_models():
   return {k: row for k, row in available().items() if not row.get('egpu_only')}
 
 
+def retained_jetson(previous):
+  # The V8 handshake requires an explicit selection and its matching boot pin.
+  if previous == 'springbock-noo-v8':
+    return 'springbock'
+  return previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
+
+
 def jetson_id():
   key = effective_id()
-  if not catalog()[key].get('egpu_only'):
-    return key
-  previous = read_json(storage() / 'boot-selection.json').get('jetson')
-  return previous if isinstance(previous, str) and previous in jetson_models() else DEFAULT
+  if catalog()[key].get('egpu_only'):
+    return retained_jetson(read_json(storage() / 'boot-selection.json').get('jetson'))
+  if key == 'springbock-noo-v8' and parallax_profile() is None:
+    return 'springbock'
+  return key
 
 
 def model_spec(key):
