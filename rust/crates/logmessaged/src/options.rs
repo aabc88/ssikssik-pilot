@@ -78,3 +78,44 @@ impl Options {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Option<Options>, Error> {
+        Options::parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn parses_explicit_overrides() {
+        let parsed = parse(&[
+            "--log-root",
+            "/tmp/logs",
+            "--endpoint",
+            "ipc:///tmp/test-log",
+            "--frames",
+            "3",
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.root, PathBuf::from("/tmp/logs"));
+        assert_eq!(parsed.endpoint, "ipc:///tmp/test-log");
+        assert_eq!(parsed.frames, Some(3));
+    }
+
+    #[test]
+    fn rejects_invalid_missing_duplicate_and_unknown_flags() {
+        for bad in [
+            &["--log-root"][..],
+            &["--endpoint"][..],
+            &["--frames"][..],
+            &["--frames", "0"][..],
+            &["--frames", "abc"][..],
+            &["--frames", "1", "--frames", "2"][..],
+            &["--unknown"][..],
+        ] {
+            assert!(matches!(parse(bad), Err(Error::Arguments(_))), "args={bad:?}");
+        }
+    }
+}

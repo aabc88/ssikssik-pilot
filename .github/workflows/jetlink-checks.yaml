@@ -1,7 +1,7 @@
 name: Jetson integration checks
 on:
   pull_request:
-    branches: [carrot-wip]
+    branches: [carrot-wip, main]
     paths:
       - "openpilot/common/runtime_diagnostics.py"
       - "openpilot/common/tests/test_runtime_diagnostics.py"
@@ -21,7 +21,7 @@ on:
       - 'openpilot/selfdrive/ssikssik/tests/test_cluster_ffmpeg_threads.py'
       - '.github/workflows/jetlink-checks.yaml'
   push:
-    branches: [carrot-wip]
+    branches: [carrot-wip, main]
     paths:
       - "openpilot/common/runtime_diagnostics.py"
       - "openpilot/common/tests/test_runtime_diagnostics.py"

@@ -263,3 +263,54 @@ impl Driver {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monotonic_seconds_handles_integral_fractional_and_overflow() {
+        let exact = rustix::time::Timespec {
+            tv_sec: 12,
+            tv_nsec: 0,
+        };
+        assert_eq!(monotonic_seconds(exact).unwrap(), 12.0);
+        let frac = rustix::time::Timespec {
+            tv_sec: 1,
+            tv_nsec: 500_000_000,
+        };
+        assert_eq!(monotonic_seconds(frac).unwrap(), 1.5);
+        let overflow = rustix::time::Timespec {
+            tv_sec: i64::MAX,
+            tv_nsec: 0,
+        };
+        assert!(matches!(monotonic_seconds(overflow), Err(Error::Contract(_))));
+    }
+
+    #[test]
+    fn sleep_duration_rounds_up_and_rejects_invalid_values() {
+        assert_eq!(sleep_duration(0.0).unwrap(), Duration::ZERO);
+        assert_eq!(sleep_duration(1e-10).unwrap(), Duration::from_nanos(1));
+        assert_eq!(sleep_duration(0.05).unwrap(), Duration::from_millis(50));
+        for bad in [-0.001, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e10] {
+            assert!(matches!(sleep_duration(bad), Err(Error::Contract(_))));
+        }
+    }
+
+    #[test]
+    fn pattern_mapping_matches_known_and_unknown_alerts() {
+        assert_eq!(
+            Pattern::for_alert(u16::from(AudibleAlert::Engage)).map(Pattern::name),
+            Some("engage")
+        );
+        assert_eq!(
+            Pattern::for_alert(u16::from(AudibleAlert::WarningImmediate)).map(Pattern::name),
+            Some("warning")
+        );
+        assert_eq!(
+            Pattern::for_alert(u16::from(AudibleAlert::None)).map(Pattern::name),
+            None
+        );
+        assert_eq!(Pattern::for_alert(u16::MAX).map(Pattern::name), None);
+    }
+}

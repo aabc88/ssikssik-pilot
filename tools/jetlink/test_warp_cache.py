@@ -190,6 +190,8 @@ def test_pixel_failure_rebuilds_only_once(slot, monkeypatch):
 def test_optional_cache_failure_still_delivers_valid_cold_capture(slot, monkeypatch, fault):
   if fault == 'cache_mode':
     cache.CACHE.mkdir(mode=0o755)
+    # Earlier tests in the same pytest process call os.umask(0o077).
+    cache.CACHE.chmod(0o755)
   elif fault == 'cache_symlink':
     cache.CACHE.symlink_to(slot.root)
   elif fault == 'parent_mode':

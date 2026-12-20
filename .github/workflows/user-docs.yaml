@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - carrot-wip
+      - main
   workflow_dispatch:
 
 jobs:
