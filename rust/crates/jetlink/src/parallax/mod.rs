@@ -923,7 +923,7 @@ mod tests {
         let row = vec![0.0_f32; FULL_OUTPUTS];
         assert_eq!(
             &host.reply(&row, &[0.0_f32; MOTION_FLOATS], &[1.0, 0.0])[PREFIX_FLOATS..],
-            &[0.0; 4]
+            &[0.0; 4 + SCENE_SIZE]
         );
         assert!(host.runner.context.last_frame_id.is_none());
     }

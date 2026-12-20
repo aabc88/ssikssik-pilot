@@ -1,6 +1,6 @@
 //! V4.0.7 side-strip encoder and geometry, matching heads/edge.py and heads/v4.py.
 use super::head::take_f32;
-use super::npz::{NpyArray, NpyData};
+use super::npz::NpyArray;
 use std::collections::HashMap;
 
 struct Layer {
