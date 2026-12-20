@@ -30,7 +30,8 @@ pub fn retry_rejection(root: &Path, digest: &str, current_boot: &str) -> bool {
     }
     // An unreachable GPU (TLP Unsupported Request) was recorded as a model
     // defect before b88eed0c7; lift those quarantines on the next boot too.
-    if gpu_transport_failure(detail)
+    if super::missing_python_worker(detail, phase)
+        || gpu_transport_failure(detail)
         || gpu_bootloader_timeout(detail, phase)
         || gpu_mapping_timeout(detail, phase)
         || gpu_unreachable(detail)
@@ -112,6 +113,30 @@ mod tests {
             .to_string(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn missing_python_worker_retries_only_matching_startup_failure_on_new_boot() {
+        let dir = tempfile::tempdir().unwrap();
+        let digest = "a".repeat(64);
+        let error = "precompiled Python eGPU worker unavailable\n";
+        for phase in ["boot_validation", "load", "inference"] {
+            write_failure(dir.path(), &digest, phase, "old", error);
+            assert_eq!(
+                retry_rejection(dir.path(), &digest, "new"),
+                phase != "inference"
+            );
+            assert!(!retry_rejection(dir.path(), &digest, "old"));
+            assert!(!retry_rejection(dir.path(), &"b".repeat(64), "new"));
+        }
+        write_failure(
+            dir.path(),
+            &digest,
+            "load",
+            "old",
+            &format!("{error}checksum mismatch"),
+        );
+        assert!(!retry_rejection(dir.path(), &digest, "new"));
     }
 
     #[test]

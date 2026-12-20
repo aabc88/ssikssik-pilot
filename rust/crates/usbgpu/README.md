@@ -13,9 +13,18 @@ Cinque v3 artifact's newer HCQ2 runtime have different graph representations.
 The preserved implementation includes bridge, allocation, discovery, firmware,
 AMD queues, HCQ2 loading/dispatch and worker/client code. Full pinned-model
 numerical acceptance is unresolved: the current emulator run produced NaNs and
-its source replay timed out. Production does not execute Python. Python files
-under `rust/tools/` are developer-only source oracles and metadata generators,
-not runtime helpers.
+its source replay timed out. The native provider runs in Rust. When a catalog
+requires the pinned Python provider, the launcher and drivingd both resolve
+`openpilot/selfdrive/modeld/precompiled_worker.py` in the checkout, even when
+`rust/bin` points into `rust/.runtime-packages/gen-*/rust/bin`. On AGNOS the
+worker uses `/usr/local/venv/bin/python` when present. The model directory
+supplies the catalog-pinned tinygrad runtime.
+
+A missing Python worker at load or boot validation invalidates the validation
+receipt. A matching rejection from an older boot with that exact error can
+retry through normal delivery and validation on a subsequent boot. Preserve
+the failure record and rejection marker until delivery finishes. A worker
+path alone never proves that the model passed validation.
 
 The tinygrad-derived code and generated register/C-layout data retain the MIT
 notice in `LICENSE.tinygrad`. `assets/amd-metadata.json` records each original

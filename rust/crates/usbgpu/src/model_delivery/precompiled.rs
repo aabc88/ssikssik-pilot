@@ -542,6 +542,26 @@ mod tests {
     }
 
     #[test]
+    fn previous_worker_lookup_failure_requires_fresh_validation_without_manual_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pickle = "a".repeat(64);
+        let runtime = "b".repeat(64);
+        let catalog = sample_catalog(&pickle, &runtime);
+        let raw = write_quarantine(root, &pickle, &runtime, "boot-1");
+        let mut failure: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        failure["phase"] = json!("boot_validation");
+        failure["error"] = json!("precompiled Python eGPU worker unavailable\n");
+        fs::write(root.join("last_failure.json"), failure.to_string()).unwrap();
+        let receipt = root.join("boot_validation.json");
+        fs::write(&receipt, r#"{"key":"old"}"#).unwrap();
+        assert!(!check_quarantine(root, &catalog, "boot-1").unwrap());
+        assert!(check_quarantine(root, &catalog, "boot-2").unwrap());
+        assert!(!receipt.exists());
+        assert!(root.join("rejected").exists());
+    }
+
+    #[test]
     fn check_quarantine_consumes_retry_request_and_clears_boot_receipt_only_when_allowed() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

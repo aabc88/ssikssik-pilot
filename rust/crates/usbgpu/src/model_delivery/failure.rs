@@ -38,6 +38,12 @@ pub fn pcie_not_ready(detail: &str) -> bool {
 }
 
 #[must_use]
+pub(super) fn missing_python_worker(detail: &str, phase: &str) -> bool {
+    matches!(phase, "load" | "boot_validation")
+        && detail.trim() == crate::client::PYTHON_WORKER_UNAVAILABLE
+}
+
+#[must_use]
 pub fn transient(detail: &str, kind: Kind) -> bool {
     matches!(kind, Kind::Timeout | Kind::BrokenPipe)
         || pcie_not_ready(detail)
@@ -108,7 +114,8 @@ pub fn record_with_worker(
         .as_str()
         .or_else(|| value["runtime_archive_sha256"].as_str())
         .unwrap_or("");
-    let rejected = !(transient(detail, kind)
+    let rejected = !(missing_python_worker(detail, phase)
+        || transient(detail, kind)
         || gpu_bootloader_timeout(detail, phase)
         || gpu_mapping_timeout(detail, phase)
         || gpu_worker_busy(detail)
@@ -198,6 +205,40 @@ pub fn worker_since(path: &Path, earliest: f64) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn missing_worker_invalidates_receipt_without_quarantining_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.pkl");
+        let receipt = dir.path().join("boot_validation.json");
+        fs::write(
+            dir.path().join("installed.json"),
+            json!({"pickle":{"sha256":"a".repeat(64)}}).to_string(),
+        )
+        .unwrap();
+        for phase in ["load", "boot_validation"] {
+            fs::write(&receipt, b"stale").unwrap();
+            assert!(!record(
+                &model,
+                crate::client::PYTHON_WORKER_UNAVAILABLE,
+                Kind::Detail,
+                phase,
+                1.
+            )
+            .unwrap());
+            assert!(!receipt.exists());
+            assert!(!dir.path().join("rejected").exists());
+        }
+        assert!(record(
+            &model,
+            "precompiled PKL checksum mismatch",
+            Kind::Detail,
+            "boot_validation",
+            2.
+        )
+        .unwrap());
+        assert!(dir.path().join("rejected").exists());
+    }
 
     #[test]
     fn mapping_timeout_is_transient_on_startup_and_restart_failure_rejects_current_boot() {

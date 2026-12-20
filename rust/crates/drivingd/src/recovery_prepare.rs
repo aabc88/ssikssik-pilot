@@ -58,7 +58,7 @@ impl Preparation {
             && !openpilot_usbgpu::client::python_worker_available(worker, model)
         {
             return Err(openpilot_usbgpu::Error::Protocol(
-                "precompiled Python eGPU worker unavailable".into(),
+                openpilot_usbgpu::client::PYTHON_WORKER_UNAVAILABLE.into(),
             )
             .into());
         }
@@ -110,7 +110,7 @@ impl Preparation {
             && !openpilot_usbgpu::client::python_worker_available(&self.worker, &self.model)
         {
             return Err(openpilot_usbgpu::Error::Protocol(
-                "precompiled Python eGPU worker unavailable".into(),
+                openpilot_usbgpu::client::PYTHON_WORKER_UNAVAILABLE.into(),
             )
             .into());
         }
@@ -180,7 +180,7 @@ mod tests {
     fn springbock_captures_for_python_fallback_without_native_hcq_companions() {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().join("openpilot");
-        let worker = repo.join("rust/bin/openpilot-usbgpu-worker");
+        let worker = repo.join("rust/.runtime-packages/gen-test/rust/bin/openpilot-usbgpu-worker");
         let script = repo.join("openpilot/selfdrive/modeld/precompiled_worker.py");
         fs::create_dir_all(worker.parent().unwrap()).unwrap();
         fs::create_dir_all(script.parent().unwrap()).unwrap();

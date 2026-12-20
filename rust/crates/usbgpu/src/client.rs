@@ -87,6 +87,23 @@ fn installed_requires_python(model: &Path) -> bool {
             .is_some()
 }
 
+pub const PYTHON_WORKER_UNAVAILABLE: &str = "precompiled Python eGPU worker unavailable";
+
+// current_exe() resolves the installer's rust/bin symlink. Only unwrap the
+// installer layout, never search the model cache, cwd or unrelated ancestors.
+fn worker_repository(worker: &Path) -> Option<&Path> {
+    let package = worker.parent()?.parent()?.parent()?;
+    if package
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"gen-"))
+        && package.parent()?.ends_with("rust/.runtime-packages")
+        && worker.parent()?.ends_with("rust/bin")
+    {
+        return package.ancestors().nth(3);
+    }
+    Some(package)
+}
+
 fn python_worker_script(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf)> {
     let directory = model.parent()?;
     let installed: serde_json::Value =
@@ -95,8 +112,7 @@ fn python_worker_script(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf
     if !directory.join(runtime).is_dir() {
         return None;
     }
-    // worker = <repo>/rust/bin/openpilot-usbgpu-worker
-    let repository = worker.parent()?.parent()?.parent()?.to_path_buf();
+    let repository = worker_repository(worker)?.to_path_buf();
     let script = repository.join("openpilot/selfdrive/modeld/precompiled_worker.py");
     script.is_file().then_some((script, repository))
 }
@@ -113,7 +129,7 @@ pub(crate) fn resolved_worker_path(
 ) -> Result<(PathBuf, &'static str), Error> {
     if force_python || installed_requires_python(model) {
         let (script, _) = python_worker_script(worker, model)
-            .ok_or(Error::Contract("precompiled Python eGPU worker unavailable"))?;
+            .ok_or(Error::Contract(PYTHON_WORKER_UNAVAILABLE))?;
         return Ok((script, "python-precompiled"));
     }
     if !native_worker_forced() {
@@ -136,11 +152,18 @@ fn build_python_command(script: PathBuf, repository: PathBuf) -> Command {
     // Loaded in the background while driving (carrot loads it before
     // modeld runs): on the 3.5 GiB comma four the kernel must kill this
     // worker first, never a driving process, if memory runs out.
+    // The launcher may run without a shell-activated AGNOS virtualenv.
+    let venv = "/usr/local/venv/bin/python";
+    let python = if Path::new("/AGNOS").exists() && Path::new(venv).is_file() {
+        venv
+    } else {
+        "python3"
+    };
     let mut command = Command::new("sh");
     command.args([
         "-c",
         "echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec \"$0\" \"$@\"",
-        "python3",
+        python,
     ]);
     let mut path = std::ffi::OsString::from(repository.join("pydeps"));
     path.push(":");
@@ -164,7 +187,7 @@ fn worker_command_with_fallback(
 ) -> Result<(Command, bool), Error> {
     if force_python || installed_requires_python(model) {
         let (script, repository) = python_worker_script(worker, model)
-            .ok_or(Error::Contract("precompiled Python eGPU worker unavailable"))?;
+            .ok_or(Error::Contract(PYTHON_WORKER_UNAVAILABLE))?;
         return Ok((build_python_command(script, repository), true));
     }
     if !native_forced {
@@ -627,7 +650,7 @@ if os.environ.get('MOCK_PROGRESS') == '1':
     with p.open('w+b') as f:
         f.truncate(48)
         m = mmap.mmap(f.fileno(), 48)
-        struct.pack_into('<QQQddQ', m, 0, 2, 2, 7, time.monotonic(), time.thread_time(), threading.get_native_id())
+        struct.pack_into('<QQQddQ', m, 0, 2, 2, 7, time.clock_gettime(time.CLOCK_MONOTONIC), time.thread_time(), threading.get_native_id())
         m.close()
 with shared.open('r+b') as f:
     f.truncate(int(os.environ['MOCK_SIZE']))
@@ -685,3 +708,6 @@ while True:
         assert!(native_bad.reset().is_err());
     }
 }
+
+#[cfg(test)]
+mod installed_tests;
