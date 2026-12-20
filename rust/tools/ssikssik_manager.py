@@ -24,6 +24,7 @@ def definitions(path, names, **bindings):
 
 
 HYUNDAI = definitions("opendbc_repo/opendbc/car/hyundai/values.py", {"HyundaiFlags", "is_hda1_ccnc"}, IntFlag=IntFlag)
+MODEM = definitions("openpilot/common/modem.py", {"uses_qmi_modem"})
 LANE = definitions("openpilot/selfdrive/ssikssik/lane_type/marking.py", {"RATES"})
 SIGNAL = definitions("openpilot/selfdrive/ssikssik/signal_mode.py", {"read_mode"}, PARAM="SignalAssistMode")
 
@@ -55,6 +56,7 @@ def python_plan(case):
                     hooks=lambda: api if frame["jetlink"] else None)
   config = {"PC": pc, "TICI": not pc, "WEBCAM": case["webcam"], "BODYTELEOP_AVAILABLE": case["bodyteleop"],
             "SSIKSSIK_WEB_EXTERNAL": case["external"], "HARDWARE": SimpleNamespace(get_device_type=lambda: device),
+            "uses_qmi_modem": MODEM.uses_qmi_modem,
             "sys": sys, "platform": SimpleNamespace(system=lambda: "Darwin" if device == "darwin" else "Linux"),
             "time": SimpleNamespace(monotonic=lambda: frame["now"] / 1000),
             "os": SimpleNamespace(path=SimpleNamespace(exists=lambda path: {
@@ -84,7 +86,7 @@ def cases():
   keys = ("DisableLogging", "JoystickDebugMode", "LongitudinalManeuverMode", "LateralManeuverMode", "IsDriverViewEnabled",
           "DriverMonitoringEnabled", "DriverMonitoringSessionDisabled", "ShareData", "CarrotVisionEnabled", "HardwareC3xLite",
           "SoftwareMenu", "ObdBleDongle", "SsikssikJetlinkUSB", "UbloxAvailable")
-  for device in ("mici", "tici", "tizi", "linux", "darwin"):
+  for device in ("mici", "tici", "tizi", "C3", "comma c3", "COMMA TICI", "C3X", "linux", "darwin"):
     for variant in range(4):
       frames = []
       for i in range(96):

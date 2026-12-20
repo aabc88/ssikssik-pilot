@@ -24,7 +24,7 @@ impl ImportConfig {
         let model = model.trim_end_matches(['\0', '\n']);
         Self {
             mici: tici && model == "comma mici",
-            original_tici: model == "comma tici",
+            original_tici: openpilot_runtime_core::uses_qmi_modem(model),
             os_modem: std::path::Path::new("/usr/lib/systemd/system/modem.service").is_file(),
             connect: std::env::var_os("COMMA_CONNECT_ENABLED").is_some_and(|v| v == "1"),
             // Only the real manager samples migration state. Inspection stays inert.

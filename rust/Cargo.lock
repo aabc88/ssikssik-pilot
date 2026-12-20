@@ -3024,6 +3024,7 @@ version = "0.1.0"
 dependencies = [
  "openpilot-beepd",
  "openpilot-params",
+ "openpilot-runtime-core",
  "openpilot-ssikssik",
  "serde",
  "serde_json",
@@ -3113,6 +3114,7 @@ version = "0.1.0"
 dependencies = [
  "openpilot-managed-entry",
  "openpilot-process-supervision",
+ "openpilot-runtime-core",
  "rustix",
  "serde",
  "serde_json",

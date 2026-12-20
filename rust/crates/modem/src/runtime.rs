@@ -221,7 +221,7 @@ impl Modem {
         }
     }
     pub fn run(&mut self, stop: &AtomicBool) -> Result<(), Error> {
-        if self.device_type == "tici" {
+        if openpilot_runtime_core::uses_qmi_modem(&self.device_type) {
             eprintln!("modem: C3 uses ModemManager/QMI");
             return Ok(());
         }
@@ -258,7 +258,7 @@ impl Modem {
         Ok(())
     }
     pub fn stop(&mut self) -> Result<(), Error> {
-        if self.device_type == "tici" {
+        if openpilot_runtime_core::uses_qmi_modem(&self.device_type) {
             return Ok(());
         }
         self.session.kill(&self.config)?;
@@ -337,16 +337,22 @@ mod tests {
             ..Config::default()
         };
 
-        let mut modem = Modem::new(config).unwrap();
-        assert_eq!(modem.device_type(), "tici");
-
         let stop = AtomicBool::new(false);
-        modem.run(&stop).unwrap();
-        assert!(!state_path.exists());
+        for device_type in [None, Some("C3"), Some("comma c3"), Some("COMMA TICI")] {
+            let mut modem = Modem::new(Config {
+                device_type: device_type.map(str::to_owned),
+                ..config.clone()
+            })
+            .unwrap();
+            assert_eq!(modem.device_type(), device_type.unwrap_or("tici"));
+            modem.run(&stop).unwrap();
+            assert!(!state_path.exists());
 
-        fs::write(&state_path, b"keep").unwrap();
-        modem.stop().unwrap();
-        assert_eq!(fs::read(&state_path).unwrap(), b"keep");
+            fs::write(&state_path, b"keep").unwrap();
+            modem.stop().unwrap();
+            assert_eq!(fs::read(&state_path).unwrap(), b"keep");
+            fs::remove_file(&state_path).unwrap();
+        }
 
         let missing_model = Config {
             device_model: dir.path().join("nonexistent-model"),

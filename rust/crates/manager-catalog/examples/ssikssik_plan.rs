@@ -68,7 +68,7 @@ fn replay(input: Scenario) -> Result<serde_json::Value, Error> {
         pc,
         tici: !pc,
         mici: input.device == "mici",
-        original_tici: input.device == "tici",
+        original_tici: openpilot_runtime_core::uses_qmi_modem(&input.device),
         os_modem: input.os_modem,
         webcam: input.webcam,
         carrot_web_external: input.external,

@@ -1518,6 +1518,10 @@ impl DesireHelper {
         );
         let mut pre_lane_direction = if city_direction != 0 {
             city_direction
+        } else if self.ev4_enabled && self.atc_active == 2 && lane_satisfied {
+            // EV4 suppresses its request on a recommended lane. Keep the
+            // underlying fork cue visible to atc_blinker only for the veto.
+            self.freeway_pre_lane_direction(input, pre_lane_enabled, highway_distance)
         } else {
             non_ev4_freeway_pre_dir
         };
@@ -4976,6 +4980,108 @@ mod domain3_parity_tests {
         assert_eq!(helper.auto_turn_signal, 2);
         assert!(helper.auto_turn_signal_lane_change);
         assert_eq!(helper.ev4.city_pre_lane_start, 1);
+    }
+
+    fn prep_config() -> Config {
+        Config {
+            ev4: Settings {
+                pre_lane: true,
+                pre_lane_distance: 2000,
+                ..Settings::default()
+            },
+            ..Config::default()
+        }
+    }
+
+    fn recommended_fork(now: f64, distance: f64, mask: u16) -> Input {
+        let mut i = open_road_input(now);
+        i.car.left_lane_line = 15;
+        i.car.right_lane_line = 15;
+        i.navigation.atc_type = "fork right prepare".into();
+        i.navigation.x_turn_info = 4;
+        i.navigation.x_dist_to_turn = distance;
+        let r = i.ev4.as_mut().unwrap();
+        r.controlled = true;
+        r.lane = 3;
+        r.count = 4;
+        r.guidance = Guidance {
+            external: true,
+            suggested: mask,
+            lanes: 4,
+            ..Default::default()
+        };
+        i
+    }
+
+    #[test]
+    fn recommendation_flicker_does_not_clear_cancel_for_same_preparation() {
+        for ev4 in [false, true] {
+            let mut helper = DesireHelper::new(false, None).with_ev4(ev4);
+            helper.frame = 99;
+            let mut now = 10.0;
+            helper
+                .update(&open_road_input(now), prep_config, |_| None)
+                .unwrap();
+            helper.atc_active = 2;
+            for frame in 0..55 {
+                now += DT;
+                let i = recommended_fork(now, 750., if frame < 5 { 0b1100 } else { 0 });
+                helper.update(&i, prep_config, |_| None).unwrap();
+                assert_eq!(helper.atc_active, 2, "ev4={ev4} frame={frame}");
+                assert_eq!(helper.lane_change_state, State::Off);
+                assert_eq!(helper.auto_turn_signal, 0);
+                assert!(!helper.atc_pre_lane_move);
+            }
+            // Ending the cue releases the veto. A fresh fork can start normally.
+            now += DT;
+            helper
+                .update(&open_road_input(now), prep_config, |_| None)
+                .unwrap();
+            assert_eq!(helper.atc_active, 0);
+            assert!(!helper.blinker_ignore);
+            assert!((0..40).any(|_| {
+                now += DT;
+                let i = recommended_fork(now, 500., 0b1000);
+                helper.update(&i, prep_config, |_| None).unwrap();
+                helper.lane_change_state == State::Starting
+            }));
+        }
+    }
+
+    #[test]
+    fn countersteer_veto_survives_temporary_recommendation_of_current_lane() {
+        for ev4 in [false, true] {
+            let mut helper = DesireHelper::new(false, None).with_ev4(ev4);
+            let mut now = 10.0;
+            for _ in 0..100 {
+                now += DT;
+                helper
+                    .update(&open_road_input(now), prep_config, |_| None)
+                    .unwrap();
+            }
+            let mut canceled_at = None;
+            for frame in 0..300 {
+                now += DT;
+                let hold = canceled_at.is_some_and(|f| frame <= f + 5);
+                let mut i =
+                    recommended_fork(now, 540. - frame as f64, if hold { 0b1100 } else { 0b1000 });
+                if canceled_at.is_none() && helper.lane_change_state == State::Starting {
+                    assert!(helper.atc_lane_change);
+                    i.car.steering_pressed = true;
+                    i.car.steering_torque = 1.0;
+                    canceled_at = Some(frame);
+                }
+                helper.update(&i, prep_config, |_| None).unwrap();
+                if canceled_at.is_some() {
+                    assert_eq!(helper.atc_active, 2, "ev4={ev4} frame={frame}");
+                    assert!(helper.blinker_ignore);
+                    assert_eq!(helper.lane_change_state, State::Off);
+                    assert_eq!(helper.auto_turn_signal, 0);
+                    assert!(!helper.atc_lane_change);
+                }
+            }
+            assert!(canceled_at.is_some_and(|f| f < 40));
+        }
     }
 
     #[test]

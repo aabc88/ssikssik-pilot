@@ -8,6 +8,7 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 
 from openpilot.cereal import log
+from openpilot.common.modem import uses_qmi_modem
 from openpilot.common.reboot import reboot_device
 from openpilot.common.utils import sudo_read, sudo_write
 from openpilot.common.gpio import gpio_set, gpio_init, get_irqs_for_action
@@ -136,7 +137,7 @@ class Tici(HardwareBase):
     return result
 
   def get_modem_state(self) -> dict:
-    if self.get_device_type() == "tici":
+    if uses_qmi_modem(self.get_device_type()):
       import dbus
 
       try:

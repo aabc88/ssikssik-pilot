@@ -137,7 +137,7 @@ pub fn jetlink_temperature_badge(
     Some((format!("J {temperature:.1}°C"), temperature_rgb(temperature)))
 }
 
-/// Localize Jetlink HUD badge text for C3 (`big` UI), matching
+/// Localize JetLink HUD badge text for the big UI, matching
 /// `openpilot/jetlink_adapter.py:badge()` (`jetSON`, `jetSON 연결 오류`,
 /// `jetSON 준비됨`, `jetSON 연결 중`, `jetSON 재연결 중`).
 pub fn localize_big_jetlink_badge<'a>(text: &'a str, style: &str) -> Cow<'a, str> {
@@ -163,7 +163,10 @@ pub fn localize_big_jetlink_badge<'a>(text: &'a str, style: &str) -> Cow<'a, str
         return Cow::Owned(format!("{prefix} 연결 중"));
     }
     match style {
-        "active" | "running" if text == "jetSON" => Cow::Borrowed(text),
+        // C4 can also use the big UI. Its connected label includes the model name.
+        "active" | "running" if text == "jetSON" || text.starts_with("jetSON ") => {
+            Cow::Borrowed(text)
+        }
         "active" | "running" => Cow::Owned(format!("{text} 사용 중")),
         "error" | "unavailable" => Cow::Owned(format!("{text} 연결 오류")),
         "ready" => Cow::Owned(format!("{text} 준비됨")),
@@ -543,6 +546,23 @@ mod tests {
         diag.label = "jetSON".into();
         diag.temp_c = None;
         assert_eq!(jetlink_temperature_badge(Some(&diag)), None);
+    }
+
+    #[test]
+    fn big_jetlink_badge_keeps_connected_jetson_model_names() {
+        for label in ["jetSON LS2 A0", "jetSON N16 T6w5 (v9)", "jetSON N16 Nav"] {
+            for style in ["active", "running"] {
+                assert_eq!(localize_big_jetlink_badge(label, style), label);
+            }
+        }
+        assert_eq!(
+            localize_big_jetlink_badge("jetSON LS2 A0", "error"),
+            "jetSON LS2 A0 연결 오류"
+        );
+        assert_eq!(
+            localize_big_jetlink_badge("MAC N16 Nav", "active"),
+            "MAC N16 Nav 사용 중"
+        );
     }
 
     #[test]

@@ -13,6 +13,8 @@ from ipaddress import IPv4Address, AddressValueError
 
 from enum import Enum
 
+from openpilot.common.modem import uses_qmi_modem
+
 logging.basicConfig(
   level=logging.INFO,
   format="%(asctime)s.%(msecs)03d %(levelname)-7s modem: %(message)s",
@@ -546,7 +548,7 @@ class Modem:
       self._publish_state(**s)
 
   def run(self):
-    if self.device_type == "tici":
+    if uses_qmi_modem(self.device_type):
       logging.info("C3 uses ModemManager/QMI")
       return
     logging.info("starting")
@@ -580,7 +582,7 @@ class Modem:
       time.sleep(STATE_WAIT)
 
   def stop(self):
-    if self.device_type == "tici":
+    if uses_qmi_modem(self.device_type):
       return
     self.running = False
     self._ppp.kill()

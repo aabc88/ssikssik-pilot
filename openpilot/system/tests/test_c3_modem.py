@@ -10,6 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from openpilot.common.modem import uses_qmi_modem
+
+C3_BOARDS = ("tici", "comma tici", "TICI", "C3", "c3", "comma c3", "COMMA C3\x00\n")
+PPP_BOARDS = ("tizi", "mici", "C3X", "comma c3x", "C4", "comma mici")
+
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -22,6 +27,7 @@ def load_members(path, class_name=None):
 
 
 def compile_functions(nodes, namespace):
+  namespace["uses_qmi_modem"] = uses_qmi_modem
   future = ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)
   exec(compile(ast.fix_missing_locations(ast.Module(body=[future, *nodes], type_ignores=[])), __file__, "exec"), namespace)
   return namespace
@@ -100,7 +106,14 @@ def test_network_type(qmi, access, network):
   assert qmi.device.get_modem_state()["network_type"] == network
 
 
-@pytest.mark.parametrize("device_type", ["tizi", "mici"])
+@pytest.mark.parametrize("device_type", C3_BOARDS)
+def test_c3_aliases_read_qmi(qmi, monkeypatch, device_type):
+  monkeypatch.setattr(qmi.device, "get_device_type", lambda: device_type)
+  assert qmi.device.get_modem_state()["connected"]
+  qmi.manager.GetManagedObjects.assert_called_once_with(timeout=0.5)
+
+
+@pytest.mark.parametrize("device_type", PPP_BOARDS)
 def test_other_devices_keep_ppp_json(qmi, monkeypatch, tmp_path, device_type):
   state_path = tmp_path / "modem.json"
   state = {"state": "CONNECTED", "connected": True, "network_type": "lte"}
@@ -111,21 +124,24 @@ def test_other_devices_keep_ppp_json(qmi, monkeypatch, tmp_path, device_type):
   qmi.manager.GetManagedObjects.assert_not_called()
 
 
-@pytest.mark.parametrize(("is_tici", "device_type", "expected"), [(True, "tici", False), (True, "tizi", True),
-                                                                  (True, "mici", True), (False, "pc", False)])
+@pytest.mark.parametrize(("is_tici", "device_type", "expected"), [
+  *((True, board, False) for board in C3_BOARDS),
+  *((True, board, True) for board in PPP_BOARDS),
+  (False, "pc", False),
+])
 @pytest.mark.parametrize("os_modem", [False, True])
 def test_manager_modem_selection(is_tici, device_type, expected, os_modem):
   tree = ast.parse((ROOT / "openpilot/system/manager/process_config.py").read_text(encoding="utf-8"))
   modem = next(node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                and node.func.id == "PythonProcess" and node.args[0].value == "modem")
   result = eval(compile(ast.Expression(modem), __file__, "eval"),
-                {"PythonProcess": lambda *args, **kw: kw, "TICI": is_tici,
+                {"PythonProcess": lambda *args, **kw: kw, "TICI": is_tici, "uses_qmi_modem": uses_qmi_modem,
                  "os": SimpleNamespace(path=SimpleNamespace(isfile=lambda p: os_modem and p == "/usr/lib/systemd/system/modem.service")),
                  "HARDWARE": SimpleNamespace(get_device_type=lambda: device_type), "always_run": object()})
   assert result["enabled"] == (expected and not os_modem)
 
 
-@pytest.mark.parametrize("device_type", ["tici", "tizi", "mici"])
+@pytest.mark.parametrize("device_type", C3_BOARDS + PPP_BOARDS)
 @pytest.mark.parametrize("version", [None, "test-version"])
 @pytest.mark.parametrize("timeout", [False, True])
 def test_modem_recovery_is_once_bounded_and_c3_only(mocker, monkeypatch, device_type, version, timeout):
@@ -152,7 +168,7 @@ def test_modem_recovery_is_once_bounded_and_c3_only(mocker, monkeypatch, device_
     fn = load_members("openpilot/system/hardware/hardwared.py")["hw_state_thread"]
     compile_functions([fn], ns)["hw_state_thread"](end_event, mocker.Mock())
   ns["os"].system.assert_not_called()
-  if device_type == "tici" and version is None:
+  if device_type in C3_BOARDS and version is None:
     command.run.assert_called_once_with(["sudo", "-n", "systemctl", "restart", "--no-block", "ModemManager"],
                                         timeout=5, check=True)
   else:
@@ -160,9 +176,10 @@ def test_modem_recovery_is_once_bounded_and_c3_only(mocker, monkeypatch, device_
 
 
 @pytest.mark.parametrize("method", ["run", "stop"])
-def test_direct_ppp_cannot_take_c3_modem(mocker, method):
+@pytest.mark.parametrize("device_type", C3_BOARDS)
+def test_direct_ppp_cannot_take_c3_modem(mocker, method, device_type):
   ns = {"logging": mocker.Mock()}
-  device = SimpleNamespace(device_type="tici")
+  device = SimpleNamespace(device_type=device_type)
   if os.getenv("NATIVE_DEVICE_TESTS") == "1":
     from openpilot.system.hardware.tici.modem import Modem
     getattr(Modem, method)(device)

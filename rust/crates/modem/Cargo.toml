@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+openpilot-runtime-core = { path = "../runtime-core" }
 openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-process-supervision = { path = "../process-supervision" }
 serialport = { version = "=4.10.1", default-features = false }

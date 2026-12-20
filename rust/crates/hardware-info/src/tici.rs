@@ -47,7 +47,7 @@ impl<C: Commands> Tici<C> {
         }
     }
     pub fn get_modem_state(&self) -> Result<JsonValue, Error> {
-        if self.get_device_type()? == "tici" {
+        if openpilot_runtime_core::uses_qmi_modem(&self.get_device_type()?) {
             return qmi::query_modem_state(&self.commands, &self.paths.wwan_stats);
         }
         let text = match read_text(&self.paths.modem) {
@@ -541,6 +541,19 @@ mod tests {
             }]
         })
         .to_string()
+    }
+
+    #[test]
+    fn c3_aliases_use_qmi_even_with_stale_ppp_state() {
+        for model in ["C3", "comma c3", "COMMA TICI"] {
+            let root = tempfile::tempdir().unwrap();
+            let paths = HardwarePaths::under(root.path());
+            write_file(&paths.model, &format!("{model}\0"));
+            write_file(&paths.modem, r#"{"imei":"stale-ppp"}"#);
+            let device = Tici::with_paths_and_commands(paths, ScriptedCommands::failing());
+            assert_eq!(device.get_modem_state().unwrap().to_json().unwrap(), "{}");
+            assert_eq!(device.commands.calls.borrow().len(), 1, "{model}");
+        }
     }
 
     #[test]

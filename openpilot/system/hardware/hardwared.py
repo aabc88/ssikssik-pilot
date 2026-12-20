@@ -16,6 +16,7 @@ from openpilot.cereal.services import SERVICE_LIST
 from openpilot.common.utils import strip_deprecated_keys
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.gpio import gpio_set
+from openpilot.common.modem import uses_qmi_modem
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_HW
 from openpilot.selfdrive.selfdrived.alertmanager import set_offroad_alert
@@ -124,7 +125,7 @@ def hw_state_thread(end_event, hw_queue):
 
           if modem_version is not None:
             cloudlog.event("modem version", version=modem_version)
-          elif TICI and HARDWARE.get_device_type() == "tici":
+          elif TICI and uses_qmi_modem(HARDWARE.get_device_type()):
             modem_missing_count += 1
             if modem_missing_count == 4:
               cloudlog.event("restarting ModemManager")

@@ -149,7 +149,9 @@ impl NetworkPollState {
                 self.modem_version = hardware_json(hardware.get_modem_version()?)?;
                 if !self.modem_version.is_null() {
                     log.event("modem version", json!({"version": self.modem_version}))?;
-                } else if self.board && hardware.get_device_type()? == "tici" {
+                } else if self.board
+                    && openpilot_runtime_core::uses_qmi_modem(&hardware.get_device_type()?)
+                {
                     self.modem_missing_count += 1;
                     if self.modem_missing_count == 4 {
                         log.event("restarting ModemManager", json!({}))?;
@@ -447,7 +449,13 @@ mod tests {
 
     #[test]
     fn modem_manager_restart_fires_once_on_fourth_miss_for_tici() {
-        let hardware = MockHardware::new("tici", None);
+        for model in ["tici", "C3", "comma c3", "COMMA TICI"] {
+            check_modem_restart(model);
+        }
+    }
+
+    fn check_modem_restart(model: &str) {
+        let hardware = MockHardware::new(model, None);
         let mut restarter = MockRestarter::default();
         let mut log = MockLog::default();
         let mut state = NetworkPollState::new(true, true);
@@ -474,6 +482,7 @@ mod tests {
     fn modem_manager_restart_suppressed_for_other_devices_non_board_and_non_agnos() {
         let cases = [
             (true, true, "tizi"),
+            (true, true, "C3X"),
             (true, true, "mici"),
             (true, true, "pc"),
             (false, true, "tici"),

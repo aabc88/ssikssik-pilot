@@ -6,6 +6,7 @@ import importlib.util
 
 from openpilot import jetlink_adapter
 from openpilot.cereal import car
+from openpilot.common.modem import uses_qmi_modem
 from openpilot.common.params import Params
 from openpilot.selfdrive.ssikssik.bluetooth.support import bt2_status
 from openpilot.common.api import comma_connect_enabled
@@ -235,7 +236,8 @@ procs = [
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
   # One PPP owner. AGNOS 20.8 runs the modem daemon as a system service.
   PythonProcess("modem", "openpilot.system.hardware.tici.modem", always_run,
-                enabled=TICI and HARDWARE.get_device_type() != "tici" and not os.path.isfile("/usr/lib/systemd/system/modem.service")),
+                enabled=TICI and not uses_qmi_modem(HARDWARE.get_device_type()) and
+                        not os.path.isfile("/usr/lib/systemd/system/modem.service")),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", enable_updated, enabled=not PC),
   #PythonProcess("uploader", "openpilot.system.loggerd.uploader", enable_connect),

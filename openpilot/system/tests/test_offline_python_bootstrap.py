@@ -145,7 +145,7 @@ def test_ssikssik_aiohttp_runtime_is_available_offline() -> None:
     "multidict": "6.7.1",
     "propcache": "0.4.1",
     "yarl": "1.23.0",
-    "idna": "3.11",
+    "idna": "3.19",
     "typing_extensions": "4.15.0",
   }
 
