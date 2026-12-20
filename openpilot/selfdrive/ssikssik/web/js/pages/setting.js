@@ -1026,6 +1026,7 @@ function closeSettingSheet(options = {}) {
   stopSettingSoundSample();
   const state = settingSheetState;
   if (!state) return;
+  state.cancelRuler?.();
   settingSheetState = null;
   state.restore();
   document.removeEventListener("keydown", state.onKey, true);
@@ -1055,15 +1056,22 @@ function renderSettingSheetRuler(state, value) {
   const ticks = ruler.querySelector(".setting-sheet__ticks");
   if (!ticks || !Number.isFinite(current)) return;
   const width = ruler.clientWidth || 360;
-  const half = Math.ceil(width / 2 / SETTING_RULER_PX) + 2;
-  const baseIndex = Math.round(current / step);
-  const offset = ((baseIndex * step - current) / step) * SETTING_RULER_PX;
+  // Translate a padded strip instead of rebuilding the DOM on every frame.
+  const position = state.rulerPosition ?? current / step;
+  const padding = 8;
+  const strip = state.rulerStrip;
+  const reuse = strip && strip.width === width && strip.step === step && Math.abs(strip.index - position) < padding;
+  const baseIndex = reuse ? strip.index : Math.round(position);
+  ticks.style.transform = `translateX(${(baseIndex - position) * SETTING_RULER_PX}px)`;
+  if (reuse) return;
+  state.rulerStrip = { width, step, index: baseIndex };
+  const half = Math.ceil(width / 2 / SETTING_RULER_PX) + padding + 1;
   const fragment = document.createDocumentFragment();
   for (let k = -half; k <= half; k += 1) {
     const index = baseIndex + k;
     const at = Number((index * step).toFixed(6));
     if ((Number.isFinite(min) && at < min - 1e-9) || (Number.isFinite(max) && at > max + 1e-9)) continue;
-    const left = `calc(50% + ${k * SETTING_RULER_PX + offset}px)`;
+    const left = `calc(50% + ${k * SETTING_RULER_PX}px)`;
     const tick = document.createElement("span");
     const major = index % 5 === 0;
     tick.className = major ? "setting-sheet__tick is-major" : "setting-sheet__tick";
@@ -1079,8 +1087,8 @@ function renderSettingSheetRuler(state, value) {
   }
   const fallback = units.toDisplay(item.default);
   if (Number.isFinite(fallback)) {
-    const left = ((fallback - current) / step) * SETTING_RULER_PX;
-    if (Math.abs(left) < width / 2) {
+    const left = (fallback / step - baseIndex) * SETTING_RULER_PX;
+    if (Math.abs(left) <= half * SETTING_RULER_PX) {
       const dot = document.createElement("span");
       dot.className = "setting-sheet__default-dot";
       dot.style.left = `calc(50% + ${left}px)`;
@@ -1120,6 +1128,7 @@ function openSettingSheet(options) {
     // Back, another page or another group: the sheet belongs to the list it was opened from.
     settingSheetPopstateBound = true;
     window.addEventListener("popstate", () => closeSettingSheet({ returnFocus: false }));
+    window.addEventListener("pagehide", () => settingSheetState?.cancelRuler?.());
     window.addEventListener("carrot:pagechange", () => closeSettingSheet({ returnFocus: false }));
   }
   const backdrop = document.createElement("div");
@@ -1333,47 +1342,137 @@ function openSettingSheet(options) {
   requestAnimationFrame(() => syncSettingSheet(row, valueNode?.dataset.rawValue ?? item.default));
 }
 
-// Dragging the ruler previews the value under the needle and writes it once, on release.
+// One gesture can include a flick and a second grab. Only the final tick is written.
 function bindSettingSheetRuler(state, valueNode, commitValue) {
   const { ruler, row, item } = state;
   const units = getSettingUnits(item);
+  const step = settingSheetRulerStep(state);
+  const min = units.toDisplay(item.min);
+  const max = units.toDisplay(item.max);
   let drag = null;
-  const min = Number(item.min);
-  const max = Number(item.max);
-  const finish = async (event, cancelled) => {
-    if (!drag || event.pointerId !== drag.id) return;
+  let frame = null;
+
+  function stopFrame() {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+  }
+
+  async function finish(cancelled) {
+    if (!drag) return;
+    stopFrame();
     const { start, preview } = drag;
     drag = null;
+    state.rulerPosition = null;
     ruler.classList.remove("is-dragging");
     if (cancelled || preview === start) {
-      if (preview !== start) syncSettingControlState(row, start);
+      syncSettingControlState(row, start);
       return;
     }
+    renderSettingSheetRuler(state, preview);
     await commitValue(preview);
     const committed = valueNode?.dataset.committedValue;
-    if (committed !== undefined && settingValuesDiffer(committed, preview)) syncSettingControlState(row, committed);
-  };
+    if (!drag && committed !== undefined && settingValuesDiffer(committed, preview)) syncSettingControlState(row, committed);
+  }
+
+  // Keep the ticks moving between steps, but only preview valid raw values.
+  function previewAt(px) {
+    const steps = px / SETTING_RULER_PX;
+    const origin = units.toDisplay(drag.anchor);
+    const raw = units.toRaw(origin + Math.round(steps) * step);
+    const next = normalizeSettingNumericValue(raw, item, drag.anchor);
+    const position = Math.max(min, Math.min(max, origin + steps * step));
+    // Some settings skip a range between zero (automatic) and their first manual value.
+    const snapped = units.toDisplay(next);
+    state.rulerPosition = (Math.abs(position - snapped) > step ? snapped : position) / step;
+    if (next !== drag.preview) {
+      drag.preview = next;
+      syncSettingControlState(row, next);
+    } else {
+      renderSettingSheetRuler(state, next);
+    }
+  }
+
+  function atLimit(velocity) {
+    const current = units.toDisplay(drag.preview);
+    return velocity > 0 ? current >= max : current <= min;
+  }
+
+  function move(event) {
+    const { samples } = drag;
+    const x = event.clientX;
+    const time = event.timeStamp;
+    const last = samples.at(-1);
+    if (x !== last.x) {
+      // Estimate release speed over the most recent motion in one direction.
+      if (samples.length > 1 && (x - last.x) * (last.x - samples.at(-2).x) < 0) {
+        samples.splice(0, samples.length - 1);
+      }
+      samples.push({ x, time });
+      previewAt(drag.x - x);
+    }
+    while (samples.length > 1 && time - samples[0].time > 90) samples.shift();
+  }
+
+  function release(event) {
+    if (!drag || drag.id !== event.pointerId) return;
+    move(event);
+    drag.id = null; // The browser releases capture after pointerup, including during a glide.
+    ruler.classList.remove("is-dragging");
+    const first = drag.samples[0];
+    const distance = first.x - event.clientX;
+    const velocity = distance / Math.max(12, event.timeStamp - first.time);
+    // A single-tick nudge is always precise, even when the finger moves quickly.
+    if (Math.abs(distance) < 2 * SETTING_RULER_PX || Math.abs(velocity) < 0.25 ||
+        event.timeStamp - drag.samples.at(-1).time > 50 || atLimit(velocity) ||
+        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      return finish(false);
+    }
+
+    // Cubic ease-out starts at release speed and ends on a whole tick. Use elapsed
+    // time, not frame count, so 60 Hz and 120 Hz screens stop at the same value.
+    const start = drag.x - event.clientX;
+    const speed = Math.min(Math.abs(velocity), 2.4);
+    const duration = 160 + 120 * speed;
+    const travel = Math.sign(velocity) * speed * duration / 3;
+    const end = Math.round((start + travel) / SETTING_RULER_PX) * SETTING_RULER_PX;
+    const began = performance.now();
+    function glide(now) {
+      const t = Math.min(1, Math.max(0, (now - began) / duration));
+      previewAt(start + (end - start) * (1 - (1 - t) ** 3));
+      if (t === 1 || atLimit(velocity)) return finish(false);
+      frame = requestAnimationFrame(glide);
+    }
+    frame = requestAnimationFrame(glide);
+  }
+
   ruler.addEventListener("pointerdown", (event) => {
-    const start = Number(valueNode?.dataset.rawValue ?? item.default);
-    if (!Number.isFinite(start)) return;
-    drag = { id: event.pointerId, x: event.clientX, start, preview: start };
+    if (event.button !== 0 || event.isPrimary === false || drag?.id != null || settingSheetState !== state) return;
+    const anchor = Number(valueNode?.dataset.rawValue ?? item.default);
+    if (!Number.isFinite(anchor)) return;
+    stopFrame();
+    const x = event.clientX;
+    drag = {
+      id: event.pointerId, x, start: drag?.start ?? anchor, anchor, preview: anchor,
+      samples: [{ x, time: event.timeStamp }],
+    };
     ruler.setPointerCapture?.(event.pointerId);
     ruler.classList.add("is-dragging");
   });
   ruler.addEventListener("pointermove", (event) => {
-    if (!drag || event.pointerId !== drag.id) return;
-    const step = settingSheetRulerStep(state);
-    const steps = Math.round((drag.x - event.clientX) / SETTING_RULER_PX);
-    let next = units.toRaw(units.toDisplay(drag.start) + steps * step);
-    if (Number.isFinite(min)) next = Math.max(min, next);
-    if (Number.isFinite(max)) next = Math.min(max, next);
-    next = normalizeSettingNumericValue(next, item, drag.start);
-    if (next === drag.preview) return;
-    drag.preview = next;
-    syncSettingControlState(row, next);
+    if (drag?.id === event.pointerId) move(event);
   });
-  ruler.addEventListener("pointerup", (event) => { finish(event, false); });
-  ruler.addEventListener("pointercancel", (event) => { finish(event, true); });
+  ruler.addEventListener("pointerup", release);
+  for (const type of ["pointercancel", "lostpointercapture"]) {
+    ruler.addEventListener(type, (event) => {
+      if (drag?.id === event.pointerId) finish(true);
+    });
+  }
+  state.cancelRuler = () => finish(true);
+  for (const type of ["pointerdown", "click"]) {
+    state.sheet.addEventListener(type, (event) => {
+      if (drag && !ruler.contains(event.target)) finish(true);
+    }, true);
+  }
 }
 
 // Booleans come back from params as True/False and sit in the catalog as 1/0; compare both as numbers, or a switch
@@ -4575,8 +4674,10 @@ function syncSettingLiveRefresh() {
 // Coming back to the tab is the moment a stale value is most likely and most
 // visible, so refresh immediately rather than waiting out the interval.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) stopSettingLiveRefresh();
-  else scheduleSettingLiveRefresh(0);
+  if (document.hidden) {
+    settingSheetState?.cancelRuler?.();
+    stopSettingLiveRefresh();
+  } else scheduleSettingLiveRefresh(0);
 });
 window.addEventListener("carrot:pagechange", () => scheduleSettingLiveRefresh(0));
 syncSettingLiveRefresh();
