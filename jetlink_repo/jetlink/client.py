@@ -52,6 +52,10 @@ ProgressFn = Callable[[str, float, str], None]
 # (3000) - past it the far end is gone, not slow.
 FRAME_TIMEOUT = 3.0
 
+# The wire layout still uses the Parallax identity. New Orin servers also
+# declare the full model behind it. Legacy sidecar servers omit this field.
+NOO_INTEGRATED_SHA = '8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97'
+
 StopFn = Callable[[], bool]
 
 # openpilot logs the whole output vector as modelV2.rawPredictions when this is
@@ -284,7 +288,8 @@ class JetlinkClient:
     self.t.send_json(P.Msg.HELLO_REQ, seq, {'client': client})
     resp = json.loads(bytes(self._expect(P.Msg.HELLO_RESP, seq, timeout).payload))
     if self.request_noo_v8:
-      if resp.get('ssikssik_noo_v8') != PARALLAX_SHA:
+      if (resp.get('ssikssik_noo_v8') != PARALLAX_SHA or
+          resp.get('ssikssik_noo_v8_graph', NOO_INTEGRATED_SHA) != NOO_INTEGRATED_SHA):
         raise NooUnavailable('JetLink V3 NOO v8 is unavailable on this host')
       self.orin_noo_v8 = True
     else:

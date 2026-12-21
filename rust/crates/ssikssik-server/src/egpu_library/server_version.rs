@@ -1,43 +1,32 @@
 //! Read the last provisioning report. Only the USB owner can confirm an install.
+use openpilot_ssikssik::jetson_version::{self, TARGET};
 use serde_json::{json, Value};
 use std::{fs::File, io::Read, path::Path};
 
-const TARGET: &str = "0.10.4-ssikssik-0.8";
-const LEGACY: &str = "0.10.4-ssikssik-n16.4";
-const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
-const PREFIX: &str = "0.10.4-ssikssik-0.";
-
 fn report(record: &Value) -> Option<Value> {
     let version = record["version"].as_str()?;
-    let digits = version
-        .strip_prefix(PREFIX)
-        .or_else(|| version.strip_prefix("0.10.4-ssikssik-n16."))?;
-    if !(1..=6).contains(&digits.len())
-        || digits.starts_with('0')
-        || !digits.bytes().all(|b| b.is_ascii_digit())
-    {
+    if !jetson_version::known(version) {
         return None;
     }
     let checked = record["checked"]
         .as_u64()
         .filter(|v| (1..100_000_000_000).contains(v))?;
-    let release = digits.parse::<u32>().ok()?;
-    let target = TARGET.strip_prefix(PREFIX)?.parse::<u32>().ok()?;
-    let pending = |next: &str| {
+    let state = if version == TARGET {
+        if record["automatic"] == true {
+            "updated"
+        } else {
+            "installed"
+        }
+    } else if let Some(next) = jetson_version::next(version) {
         if record["queued"] == next {
             "confirming"
         } else {
             "pending"
         }
-    };
-    let state = match version {
-        TARGET if record["automatic"] == true => "updated",
-        TARGET => "installed",
-        LEGACY => pending(BRIDGE),
-        BRIDGE => pending(TARGET),
-        _ if version.starts_with(PREFIX) && (5..target).contains(&release) => pending(TARGET),
-        _ if version.starts_with(PREFIX) && release > target => "newer",
-        _ => "unsupported",
+    } else if jetson_version::newer(version) {
+        "newer"
+    } else {
+        "unsupported"
     };
     Some(json!({"state": state, "target": TARGET, "version": version, "checked": checked}))
 }
@@ -52,6 +41,8 @@ pub(super) fn read(path: Option<&Path>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jetson_version::BRIDGE;
+    const LEGACY: &str = "0.10.4-ssikssik-n16.4";
 
     #[test]
     fn popup_uses_only_the_last_report_while_usb_is_enabled() {
@@ -98,7 +89,10 @@ mod tests {
             ("0.10.4-ssikssik-0.6", TARGET, false, "confirming"),
             ("0.10.4-ssikssik-0.7", "", true, "pending"),
             ("0.10.4-ssikssik-0.7", TARGET, false, "confirming"),
-            ("0.10.4-ssikssik-0.9", "", false, "newer"),
+            ("0.10.4-ssikssik-0.8", TARGET, false, "confirming"),
+            ("0.10.4-ssikssik-0.8.1", "", false, "pending"),
+            ("0.10.4-ssikssik-0.9.1", "", false, "newer"),
+            ("0.10.4-ssikssik-0.10", "", false, "newer"),
             ("0.10.4-ssikssik-0.4", "", false, "unsupported"),
             ("0.10.4-ssikssik-n16.9", "", false, "unsupported"),
         ] {

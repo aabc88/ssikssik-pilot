@@ -38,7 +38,8 @@ jobs:
             cmp ../ssikssik_update.py "$bin/ssikssik_update.py"
             diff -r ../noo-v8 "$bin/noo-v8"
             test -x "$bin/noo-v8/auto-helper.sh"
-            test -x "$bin/noo-v8/run.sh"
+            test -x "$bin/noo-v8/check-inference.sh"
+            test ! -e "$bin/noo-v8/noo_worker.py"
             bash -n "$bin/noo-v8/auto-helper.sh"
             test "jetlink-server-$("$bin/jetlink-server" --version)-linux-aarch64" = "$folder"
           done

@@ -1,290 +1,8 @@
---- a/JetlinkKit/Sources/JetlinkServer/Session.swift
-+++ b/JetlinkKit/Sources/JetlinkServer/Session.swift
-@@ -36,6 +36,13 @@
-   private var helloName: String?
-   private var acceptsN16 = false
-   private var wantsHostIP = false
-+  // Serialize worker completion with HELLO and explicit engine requests.
-+  // Inference never waits for this gate; only a prepared engine can serve.
-+  private let engineReplies = NSRecursiveLock()
-+  private weak var warmedNoo: Loaded?
-+  private var lastNooAt: UInt64 = 0
-+  private var requestsNoo = false
-+  private var noo: NooV8?
-   #if os(Linux) || os(macOS)
-   private var updater: USBUpdate?
-   #endif
-@@ -107,7 +114,7 @@
-   /// as hearing from it: its link is not back at stock for the swap it waits for.
-   func engineUpdate() {
-     onMessage?()
--    try? respondEngine(0)
-+    engineReplies.withLock { try? respondEngine(0) }
-   }
-
-   /// The connection is gone. The engine stays.
-@@ -194,7 +201,7 @@
-     }
-     if type == .helloReq {
-       // A hello means "a new client process", answered whatever the seq says.
--      try onHello(message, client: greet(message))
-+      try engineReplies.withLock { try onHello(message, client: greet(message)) }
-       return
-     }
-     // Seqs never repeat on a connection, so anything at or below the last one
-@@ -207,9 +214,9 @@
-     switch type {
-     case .inferReq: try onInfer(message)
-     case .ping: try onPing(message)
--    case .engineReq: try onEngineReq(message)
-+    case .engineReq: try engineReplies.withLock { try onEngineReq(message) }
-     case .uploadChunk: try onUploadChunk(message)
--    case .uploadDone: try onUploadDone(message)
-+    case .uploadDone: try engineReplies.withLock { try onUploadDone(message) }
-     case .stateReq: try onState(message)
-     case .shutdownReq: try onShutdown(message)
-     case .leave: onLeave(message)
-@@ -227,6 +234,7 @@
-   private func serving() -> Loaded? {
-     let (sha, skip) = wanted()
-     guard let loaded = host.loaded, loaded.sha256 == sha, loaded.spec.frameSkip == skip, !host.benchmarking else { return nil }
-+    if requestsNoo && (warmedNoo !== loaded || host.session !== self || noo == nil) { return nil }
-     return loaded
-   }
-
-@@ -332,6 +340,9 @@
-     if !previous.isEmpty && previous != client {
-       log.info("session handed from \(previous) to \(self.who)")
-     }
-+    noo = nil
-+    warmedNoo = nil
-+    requestsNoo = hello?[NooV8.key] != nil
-     acceptsN16 = hello?[Self.n16Key(hello)] as? Int == 1
-     #if os(Linux)
-     wantsHostIP = transport is USBTransport && hello?["ssikssik_host_ip"] as? Int == 1
-@@ -390,6 +401,13 @@
-       "frame_parts": true,
-       Self.n16Key(hello): 1,
-     ]
-+    #if os(Linux)
-+    if requestsNoo, transport is USBTransport, hello?[NooV8.key] as? String == NooV8.graph,
-+       host.backend.name == "trt", host.backend.describe()["trt_version"] == NooV8.trt, let helper = NooV8.openVerified() {
-+      noo = helper
-+      response[NooV8.key] = NooV8.graph
-+    }
-+    #endif
-     for (key, value) in host.backend.describe() {
-       response[key] = value
-     }
-@@ -476,14 +494,49 @@
-     let skip = (d["frame_skip"] as? NSNumber)?.intValue ?? ModelConstants.defaultFrameSkip
-     let request = try Request(sha256: sha, nbytes: nbytes, frameSkip: skip, fetch: (d["fetch"] as? Bool) ?? false, ref: d["ref"] as? String)
-     self.request = request
--    try sendJSON(.engineResp, seq: message.seq, host.request(request, session: self))
-+    try sendEngine(message.seq, host.request(request, session: self))
-   }
-
-   private func respondEngine(_ seq: UInt32) throws {
-     let (sha, skip) = wanted()
--    try sendJSON(.engineResp, seq: seq, host.status(sha, frameSkip: skip))
-+    try sendEngine(seq, host.status(sha, frameSkip: skip))
-   }
-
-+  private func sendEngine(_ seq: UInt32, _ status: [String: Any]) throws {
-+    guard requestsNoo, status["state"] as? String == "ready" else {
-+      try sendJSON(.engineResp, seq: seq, status)
-+      return
-+    }
-+    let deadline = DispatchTime.now().uptimeNanoseconds + 500_000_000
-+    do {
-+      try host.lock.withLock {
-+        guard host.session === self, !host.benchmarking, host.job?.state != .building,
-+              let loaded = host.loaded, loaded.sha256 == NooV8.graph, request?.sha256 == loaded.sha256,
-+              request?.frameSkip == loaded.spec.frameSkip, let helper = noo else {
-+          throw HostError.failed("NOO v8 engine unavailable or busy")
-+        }
-+        // Duplicate load pushes never reset an active drive. A later explicit
-+        // ENGINE_REQ can prime the engine again after the offroad idle gap.
-+        let now = DispatchTime.now().uptimeNanoseconds
-+        if warmedNoo === loaded && (seq == 0 || now - lastNooAt < 500_000_000) { return }
-+        warmedNoo = nil
-+        try host.warmNooLocked(loaded, helper: helper, until: deadline)
-+        lastNooAt = DispatchTime.now().uptimeNanoseconds
-+        guard lastNooAt < deadline else { throw HostError.failed("NOO v8 warmup timeout") }
-+        warmedNoo = loaded
-+      }
-+    } catch {
-+      host.lock.withLock {
-+        noo = nil
-+        warmedNoo = nil
-+      }
-+      defer { if (error as? any FatalEngineError)?.isFatal == true { host.hooks.fatal?(error) } }
-+      try sendJSON(.engineResp, seq: seq, ["state": "failed", "sha256": NooV8.graph, "detail": "\(error)", "chunk": ModelConstants.chunk])
-+      return
-+    }
-+    try sendJSON(.engineResp, seq: seq, status)
-+  }
-+
-   private func onUploadChunk(_ message: Message) throws {
-     guard let request else {
-       try error(message.seq, "no_model", "send ENGINE_REQ first")
-@@ -530,7 +583,7 @@
-       return
-     }
-     progress("upload", 1, "verified")
--    try sendJSON(.engineResp, seq: message.seq, host.request(request, session: self))
-+    try sendEngine(message.seq, host.request(request, session: self))
-   }
-
-   // MARK: the hot path
-@@ -539,6 +592,7 @@
-   /// the write waits for the comma to read, and nothing else that needs the
-   /// host (status, a build's progress, the control channel) should wait with it.
-   private func onInfer(_ message: Message) throws {
-+    let received = requestsNoo ? DispatchTime.now().uptimeNanoseconds : 0
-     host.lock.lock()
-     guard let loaded = serving() else {
-       host.lock.unlock()
-@@ -553,6 +607,7 @@
-       trips.lost += 1
-       return
-     }
-+    if requestsNoo && reply.status != .ok { noo = nil }
-     host.lock.unlock()
-
-     let state: Data? = reply.wantsState ? host.telemetry.json(includeIP: wantsHostIP) : nil
-@@ -567,6 +622,13 @@
-           host.hooks.fatal?(failure)
-         }
-       }
-+      // Telemetry may itself stall. Once the frame deadline is gone,
-+      // transmit only a failure header and require another handshake.
-+      if requestsNoo && reply.status == .ok && sendStarted - received >= 45_000_000 {
-+        host.lock.withLock { noo = nil }
-+        try respond(message.seq, InferReply(frameID: reply.frameID, status: .inferFailed))
-+        return
-+      }
-       try respond(message.seq, reply, state: state)
-     }
-     guard reply.ran else { return }
-@@ -636,7 +698,7 @@
-       return InferReply(status: .badShape)
-     }
-     let frameID = UInt32(littleEndian: base.loadUnaligned(as: UInt32.self))
--    let flags = Wire.Flag(rawValue: UInt32(littleEndian: base.loadUnaligned(fromByteOffset: 4, as: UInt32.self)))
-+    var flags = Wire.Flag(rawValue: UInt32(littleEndian: base.loadUnaligned(fromByteOffset: 4, as: UInt32.self)))
-     let streamed = flags.contains(.framePreloaded)
-     let hasMap = flags.contains(.navMap)
-     let reuse = flags.contains(.reuseMap)
-@@ -646,7 +708,15 @@
-       return InferReply(frameID: frameID, status: .badShape)
-     }
-     let mapOffset = layout.requestBytes - (streamed ? layout.warpedBytes : 0)
--    let fixed = mapOffset + (hasMap ? 65536 : 0)
-+    let useNoo = flags.contains(.nooV8)
-+    if useNoo || requestsNoo {
-+      guard let noo, let loop, !loop.takesMap, !message.viaDatagram,
-+            NooV8.accepts(flags, spec: loaded.spec) else {
-+        return InferReply(frameID: frameID, status: .badShape)
-+      }
-+      if loop.nooPeer !== noo { flags.insert(.resetQueues) }
-+    }
-+    let fixed = mapOffset + (hasMap ? 65536 : 0) + (useNoo ? NooV8.extra : 0)
-     guard message.payload.count == fixed || (streamed && message.payload.count >= fixed + Pinned.framePartSize) else {
-       // The offsets below come from the spec, not the wire: a client on
-       // another model would have its scalars read out of the image.
-@@ -663,6 +733,9 @@
-         return message.viaDatagram ? nil : InferReply(frameID: frameID, status: .badShape)
-       }
-     }
-+    // An interrupted exchange, model change or ordinary frame invalidates
-+    // the helper's recurrent state. Restore the association only on success.
-+    if useNoo { loop?.nooPeer = nil }
-     if flags.contains(.resetQueues) {
-       loaded.staging.reset()
-     }
-@@ -691,10 +764,11 @@
-     }
-
-     let count = layout.outputCount
--    if count > outputCapacity {
-+    let responseCount = count + (useNoo ? NooV8.lateral : 0)
-+    if responseCount > outputCapacity {
-       outputBuffer.deallocate()
--      outputCapacity = count
--      outputBuffer = .allocate(capacity: count)
-+      outputCapacity = responseCount
-+      outputBuffer = .allocate(capacity: outputCapacity)
-     }
-     if status == .ok, let type = layout.outputType, let out = layout.output {
-       // float32 on the wire whatever the graph says; openpilot drops to the
-@@ -717,10 +791,23 @@
-       status = .inferFailed
-     }
-
-+    if useNoo {
-+      // The helper mirrors the hidden and desire queues from actual frames.
-+      // Never let a failed correction look like an ordinary stock prediction.
-+      let packed = streamed ? warped : warped + layout.warpedBytes
-+      if status == .ok, let helper = noo,
-+         helper.infer(frame: frameID, flags: flags, packed: packed, output: outputBuffer, started: started) {
-+        loop?.nooPeer = helper
-+        lastNooAt = DispatchTime.now().uptimeNanoseconds
-+      } else {
-+        loaded.staging.reset()
-+        status = .inferFailed
-+      }
-+    }
-     let replied = status == .ok || status == .notFinite
-     return InferReply(
-       frameID: frameID, status: status, gpuUs: loaded.engine.lastGpuUs, queueUs: queueUs, totalUs: microseconds(since: started),
--      outputCount: replied ? count : 0, hidden: replied && !flags.contains(.wantHidden) ? layout.hidden : nil,
-+      outputCount: replied ? responseCount : 0, hidden: replied && !flags.contains(.wantHidden) ? layout.hidden : nil,
-       wantsState: flags.contains(.wantState), ran: true, failure: failure)
-   }
-
---- a/JetlinkKit/Sources/JetlinkServer/Queues.swift
-+++ b/JetlinkKit/Sources/JetlinkServer/Queues.swift
-@@ -476,6 +476,8 @@
-   private let map: StagingTarget?
-   private var hasMap = false
-   var takesMap: Bool { map != nil }
-+  // Only consecutive stock and NOO frames may advance the same history.
-+  weak var nooPeer: NooV8?
-
-   // No flag means clear. Only a reliable stream can explicitly reuse a map.
-   func routeMap(_ bytes: UnsafeRawPointer?, reuse: Bool = false) -> Bool {
-@@ -519,11 +521,15 @@
-   }
-
-   func reset() {
-+    nooPeer = nil
-     engine.resetState()
-     _ = routeMap(nil)
-   }
-
--  func newClient() { _ = routeMap(nil) }
-+  func newClient() {
-+    nooPeer = nil
-+    _ = routeMap(nil)
-+  }
-
-   /// Nothing: the graph keeps its hidden state itself.
-   func keep(outputs: UnsafeRawPointer, type: ElementType) {}
---- a/JetlinkKit/Sources/JetlinkServer/WireProtocol.swift
-+++ b/JetlinkKit/Sources/JetlinkServer/WireProtocol.swift
-@@ -134,6 +134,8 @@
-     /// ssikssik_n16 v1. The 64 KiB route follows the packed floats, before any final frame pieces.
-     public static let navMap = Flag(rawValue: 1 << 4)
-     public static let reuseMap = Flag(rawValue: 1 << 5)
-+    /// Negotiated Springbok NOO v8 packet, always including a complete map.
-+    public static let nooV8 = Flag(rawValue: 1 << 6)
-     /// One pad byte follows the payload; see packetMultiple.
-     public static let padded = Flag(rawValue: 1 << 7)
-   }
+diff --git a/JetlinkKit/Sources/JetlinkServer/Benchmark.swift b/JetlinkKit/Sources/JetlinkServer/Benchmark.swift
+index 1b6736b..a016d4d 100644
 --- a/JetlinkKit/Sources/JetlinkServer/Benchmark.swift
 +++ b/JetlinkKit/Sources/JetlinkServer/Benchmark.swift
-@@ -107,12 +107,12 @@
+@@ -107,12 +107,12 @@ extension EngineHost {
    /// frames mixed into the benchmark's history. Blocks; call it off the
    /// main thread. The report is the caller's to show; `logsReport` is
    /// ignored.
@@ -299,7 +17,7 @@
        }
        emit(
          .benchmark(
-@@ -155,15 +155,50 @@
+@@ -155,19 +155,64 @@ extension EngineHost {
      let finite: Bool
    }
 
@@ -322,12 +40,12 @@
 +  /// borrow the session's input frame or output buffer for warmup.
 +  func warmNooLocked(_ l: Loaded, helper: NooV8, until deadline: UInt64) throws {
 +    guard loaded === l, NooV8.accepts([.nooV8, .wantHidden], spec: l.spec),
-+          let loop = l.staging as? StateLoop, !loop.takesMap, loop.arriving.staged == 0 else {
++          let loop = l.staging as? StateLoop, loop.takesMap, loop.arriving.staged == 0 else {
 +      throw HostError.failed("NOO v8 warmup requires an idle Springbok engine")
 +    }
 +    let warped = [UInt8](repeating: 128, count: l.spec.warpedBytes)
 +    let packed = NooV8.probePacked()
-+    var discarded = [Float](repeating: 0, count: NooV8.stock + NooV8.lateral)
++    var discarded = [Float](repeating: 0, count: NooV8.outputs)
 +    loop.reset()
 +    defer {
 +      // Invalidate the peer, requiring RESET_QUEUES on the next real frame.
@@ -352,27 +70,35 @@
        guard loaded === l else { throw HostError.failed("the engine was unloaded during the run") }
        let started = DispatchTime.now().uptimeNanoseconds
        try warped.withUnsafeBytes { w in
-@@ -181,8 +216,30 @@
+-        try packed.withUnsafeBytes { p in try l.staging.stage(warped: w.baseAddress!, packed: p.baseAddress!) }
++        try packed.withUnsafeBytes { p in
++          if let noo {
++            guard let loop = l.staging as? StateLoop, packed.count * 4 == NooV8.packed,
++                  output.count == NooV8.outputs, count == NooV8.outputs else {
++              throw HostError.failed("NOO v8 probe layout mismatch")
++            }
++            try noo.stage(loop, frame: frameID, reset: frameID == 1, warped: w.baseAddress!, packed: p.baseAddress!)
++          } else {
++            try l.staging.stage(warped: w.baseAddress!, packed: p.baseAddress!)
++          }
++        }
+       }
+       let queueUs = microseconds(since: started)
+       try l.engine.run()
+@@ -181,8 +226,23 @@ extension EngineHost {
          }
        }
        let finite = output.withUnsafeBytes { Convert.allFinite($0.baseAddress!, count: count) }
 +      let cameraUs = noo == nil ? 0 : microseconds(since: started)
 +      var corrected = true
 +      if let noo {
-+        var flags: Wire.Flag = [.nooV8, .wantHidden]
-+        if frameID == 1 { flags.insert(.resetQueues) }
-+        corrected = finite && count == NooV8.stock && output.count == count + NooV8.lateral &&
-+          packed.count * 4 == NooV8.packed && packed.withUnsafeBytes {
-+            if phase == .timed {
-+              return noo.infer(frame: frameID, flags: flags, packed: $0.baseAddress!, output: &output, started: started)
-+            }
-+            return noo.synthetic(frame: frameID, flags: flags, packed: $0.baseAddress!, output: &output, started: started, until: deadline)
-+          }
++        let limit = min(deadline, started + (phase == .timed ? 45_000_000 : 200_000_000))
++        corrected = finite && noo.correct(&output, until: limit)
 +      }
        let outputUs = microseconds(since: readStarted)
        let totalUs = microseconds(since: started)
 +      if noo != nil && phase != .warmup && ((phase == .diagnostic && frameID <= 10) || !corrected) {
-+        let detail = String(format: "camera %.3f + helper %.3f = total %.3f ms", Double(cameraUs) / 1000,
++        let detail = String(format: "integrated %.3f + correction %.3f = total %.3f ms", Double(cameraUs) / 1000,
 +                            Double(totalUs - cameraUs) / 1000, Double(totalUs) / 1000)
 +        let line = "NOO v8 \(phase.rawValue) frame \(frameID): \(detail)\n"
 +        FileHandle.standardError.write(Data(line.utf8))
@@ -383,7 +109,7 @@
        if finite {
          // the hidden state back into the queues, as a frame from the comma does
          l.staging.keep(outputs: out, type: io.type)
-@@ -191,23 +248,50 @@
+@@ -191,14 +251,29 @@ extension EngineHost {
      }
    }
 
@@ -395,10 +121,10 @@
 +      #if os(Linux)
 +      guard backend.name == "trt", backend.describe()["trt_version"] == NooV8.trt,
 +            NooV8.accepts([.wantHidden, .nooV8], spec: spec),
-+            let loop = l.staging as? StateLoop, !loop.takesMap, let helper = NooV8.openProbe() else {
-+        throw HostError.failed("NOO v8 probe requires Springbok, TensorRT 10.16.2.10 and the verified local helper")
++            let loop = l.staging as? StateLoop, loop.takesMap else {
++        throw HostError.failed("NOO v8 probe requires Springbok, TensorRT 10.16.2.10 and the integrated engine")
 +      }
-+      noo = helper
++      noo = NooV8()
 +      #else
 +      throw HostError.failed("NOO v8 probe requires Jetson")
 +      #endif
@@ -411,12 +137,11 @@
      var generator = SystemRandomNumberGenerator()
      let warped = (0..<spec.warpedBytes).map { _ in UInt8.random(in: 0...255, using: &generator) }
 -    let packed = [Float](repeating: 0, count: spec.packedCount)
--    var output = [Float](repeating: 0, count: spec.outputCount)
 +    let packed = nooProbe ? NooV8.probePacked() : [Float](repeating: 0, count: spec.packedCount)
-+    var output = [Float](repeating: 0, count: spec.outputCount + (nooProbe ? NooV8.lateral : 0))
+     var output = [Float](repeating: 0, count: spec.outputCount)
 
      var frameMs: [Double] = [], accelMs: [Double] = [], queueMs: [Double] = [], outMs: [Double] = []
-     var windows: [BenchmarkWindow] = []
+@@ -206,8 +281,20 @@ extension EngineHost {
      var windowFrames: [Double] = []
      let thermalAtStart = hooks.thermal()
      let period = 1.0 / Double(ModelConstants.runFrequency)
@@ -426,20 +151,20 @@
 +    let warmup = nooProbe ? 0 : EngineHost.benchmarkWarmup
 +    var build = EngineHost.buildLine(l.engine)
 +    if let noo {
-+      build += ", NOO v8 (+166), synthetic route, frame includes helper"
++      build += ", NOO v8 integrated (+166), synthetic route"
 +      if diagnostic {
 +        build += ", diagnostic only (cold start, 200 ms)"
 +      } else {
 +        let deadline = DispatchTime.now().uptimeNanoseconds + 500_000_000
 +        try lock.withLock { try warmNooLocked(l, helper: noo, until: deadline) }
 +        guard DispatchTime.now().uptimeNanoseconds < deadline else { throw HostError.failed("NOO v8 warmup timeout") }
-+        build += ", 4 warmup frames excluded (45 ms total, 20 ms helper)"
++        build += ", 4 warmup frames excluded (45 ms total)"
 +      }
 +    }
      let t0 = ProcessInfo.processInfo.systemUptime
      var next = t0
      var windowStart = 0
-@@ -232,7 +316,8 @@
+@@ -232,7 +319,8 @@ extension EngineHost {
        next += period
 
        let frameAt = ProcessInfo.processInfo.systemUptime - t0
@@ -449,7 +174,7 @@
 
        i += 1
        if i <= warmup && frameAt < EngineHost.benchmarkWarmupSeconds { continue }
-@@ -259,6 +344,7 @@
+@@ -259,6 +347,7 @@ extension EngineHost {
        windows.append(
          BenchmarkWindow(startSecond: windowStart, frame: BenchmarkStats.of(windowFrames), thermal: hooks.thermal()))
      }
@@ -457,6 +182,420 @@
      return BenchmarkReport(
        sha256: l.sha256, device: device, seconds: round2(ProcessInfo.processInfo.systemUptime - t0), frames: frameMs.count,
        frame: BenchmarkStats.of(frameMs), accelerator: BenchmarkStats.of(accelMs), queues: BenchmarkStats.of(queueMs), output: BenchmarkStats.of(outMs),
+diff --git a/JetlinkKit/Sources/JetlinkServer/EngineHost.swift b/JetlinkKit/Sources/JetlinkServer/EngineHost.swift
+index 0985cf1..9dd3501 100644
+--- a/JetlinkKit/Sources/JetlinkServer/EngineHost.swift
++++ b/JetlinkKit/Sources/JetlinkServer/EngineHost.swift
+@@ -268,7 +268,7 @@ public final class EngineHost: @unchecked Sendable {
+     let spec = busy ? nil : specOnDisk(entry, modelPath: modelPath, request: request)
+     if !busy, entry.exists, let spec {
+       start(Job(sha256: request.sha256, loadOnly: true), request: request, entry: entry, modelPath: modelPath, spec: spec)
+-    } else if !busy, haveModel {
++    } else if !busy, haveModel, !(session != nil && request.sha256 == NooV8.integrated) {
+       start(Job(sha256: request.sha256, loadOnly: false), request: request, entry: entry, modelPath: modelPath, spec: spec)
+     } else {
+       lock.lock()
+@@ -401,6 +401,11 @@ public final class EngineHost: @unchecked Sendable {
+         // model has to match it.
+         log.warning("discarding \(entry.path.lastPathComponent): \(invalid.description)")
+         entry.remove()
++        // Rebuilding the integrated graph requires a fresh parked benchmark.
++        // Do not silently replace a verified artifact while trying to preload it.
++        if job.loadOnly && request.sha256 == NooV8.integrated {
++          throw HostError.failed("NOO v8 artifact invalid, prepare it again while parked")
++        }
+         let size = Files.size(of: modelPath)
+         let have = size > 0 && (request.nbytes == 0 || size == request.nbytes)
+         if job.loadOnly && !have {
+diff --git a/JetlinkKit/Sources/JetlinkServer/Queues.swift b/JetlinkKit/Sources/JetlinkServer/Queues.swift
+index e5b7b7f..833c94d 100644
+--- a/JetlinkKit/Sources/JetlinkServer/Queues.swift
++++ b/JetlinkKit/Sources/JetlinkServer/Queues.swift
+@@ -476,6 +476,8 @@ final class StateLoop: FrameStaging {
+   private let map: StagingTarget?
+   private var hasMap = false
+   var takesMap: Bool { map != nil }
++  // Only consecutive stock and NOO frames may advance the same history.
++  weak var nooPeer: NooV8?
+
+   // No flag means clear. Only a reliable stream can explicitly reuse a map.
+   func routeMap(_ bytes: UnsafeRawPointer?, reuse: Bool = false) -> Bool {
+@@ -519,11 +521,15 @@ final class StateLoop: FrameStaging {
+   }
+
+   func reset() {
++    nooPeer = nil
+     engine.resetState()
+     _ = routeMap(nil)
+   }
+
+-  func newClient() { _ = routeMap(nil) }
++  func newClient() {
++    nooPeer = nil
++    _ = routeMap(nil)
++  }
+
+   /// Nothing: the graph keeps its hidden state itself.
+   func keep(outputs: UnsafeRawPointer, type: ElementType) {}
+diff --git a/JetlinkKit/Sources/JetlinkServer/Session.swift b/JetlinkKit/Sources/JetlinkServer/Session.swift
+index d06f5c3..295c526 100644
+--- a/JetlinkKit/Sources/JetlinkServer/Session.swift
++++ b/JetlinkKit/Sources/JetlinkServer/Session.swift
+@@ -36,6 +36,13 @@ final class Session: @unchecked Sendable {
+   private var helloName: String?
+   private var acceptsN16 = false
+   private var wantsHostIP = false
++  // Serialize worker completion with HELLO and explicit engine requests.
++  // Inference never waits for this gate; only a prepared engine can serve.
++  private let engineReplies = NSRecursiveLock()
++  private weak var warmedNoo: Loaded?
++  private var lastNooAt: UInt64 = 0
++  private var requestsNoo = false
++  private var noo: NooV8?
+   #if os(Linux) || os(macOS)
+   private var updater: USBUpdate?
+   #endif
+@@ -107,7 +114,7 @@ final class Session: @unchecked Sendable {
+   /// as hearing from it: its link is not back at stock for the swap it waits for.
+   func engineUpdate() {
+     onMessage?()
+-    try? respondEngine(0)
++    engineReplies.withLock { try? respondEngine(0) }
+   }
+
+   /// The connection is gone. The engine stays.
+@@ -194,7 +201,7 @@ final class Session: @unchecked Sendable {
+     }
+     if type == .helloReq {
+       // A hello means "a new client process", answered whatever the seq says.
+-      try onHello(message, client: greet(message))
++      try engineReplies.withLock { try onHello(message, client: greet(message)) }
+       return
+     }
+     // Seqs never repeat on a connection, so anything at or below the last one
+@@ -207,9 +214,9 @@ final class Session: @unchecked Sendable {
+     switch type {
+     case .inferReq: try onInfer(message)
+     case .ping: try onPing(message)
+-    case .engineReq: try onEngineReq(message)
++    case .engineReq: try engineReplies.withLock { try onEngineReq(message) }
+     case .uploadChunk: try onUploadChunk(message)
+-    case .uploadDone: try onUploadDone(message)
++    case .uploadDone: try engineReplies.withLock { try onUploadDone(message) }
+     case .stateReq: try onState(message)
+     case .shutdownReq: try onShutdown(message)
+     case .leave: onLeave(message)
+@@ -227,6 +234,7 @@ final class Session: @unchecked Sendable {
+   private func serving() -> Loaded? {
+     let (sha, skip) = wanted()
+     guard let loaded = host.loaded, loaded.sha256 == sha, loaded.spec.frameSkip == skip, !host.benchmarking else { return nil }
++    if requestsNoo && (warmedNoo !== loaded || host.session !== self || noo == nil) { return nil }
+     return loaded
+   }
+
+@@ -332,6 +340,9 @@ final class Session: @unchecked Sendable {
+     if !previous.isEmpty && previous != client {
+       log.info("session handed from \(previous) to \(self.who)")
+     }
++    noo = nil
++    warmedNoo = nil
++    requestsNoo = hello?[NooV8.key] != nil
+     acceptsN16 = hello?[Self.n16Key(hello)] as? Int == 1
+     #if os(Linux)
+     wantsHostIP = transport is USBTransport && hello?["ssikssik_host_ip"] as? Int == 1
+@@ -372,9 +383,9 @@ final class Session: @unchecked Sendable {
+     var response: [String: Any] = [
+       "protocol": Int(Wire.version),
+       "engine_state": host.status(sha, frameSkip: skip)["state"] ?? "none",
+-      "loaded": host.loadedSHA() ?? NSNull(),
++      "loaded": wireLoaded(),
+       "frames_served": frames,
+-      "cached_models": host.cache.inventory(),
++      "cached_models": host.cache.inventory().filter { $0 != NooV8.integrated },
+       "telemetry": host.telemetry.read(),
+       // 0 unless the host really suspends: the comma then holds the gadget
+       // for the whole park instead of letting go for a box that never sleeps.
+@@ -390,6 +401,17 @@ final class Session: @unchecked Sendable {
+       "frame_parts": true,
+       Self.n16Key(hello): 1,
+     ]
++    #if os(Linux)
++    if requestsNoo, transport is USBTransport, hello?[NooV8.key] as? String == NooV8.graph,
++       host.backend.name == "trt", host.backend.describe()["trt_version"] == NooV8.trt, NooV8.verified(),
++       availableNoo() {
++      noo = NooV8()
++      response["loaded"] = wireLoaded()
++      response["cached_models"] = [NooV8.graph]
++      response["ssikssik_noo_v8_graph"] = NooV8.integrated
++      response[NooV8.key] = NooV8.graph
++    }
++    #endif
+     for (key, value) in host.backend.describe() {
+       response[key] = value
+     }
+@@ -466,6 +488,21 @@ final class Session: @unchecked Sendable {
+     try send(.pong, seq: message.seq)
+   }
+
++  private func availableNoo() -> Bool {
++    guard let entry = try? host.cache.entry(NooV8.integrated), let metadata = host.cachedSpec(entry),
++          let spec = try? ModelSpec.from(metadata) else { return false }
++    return NooV8.accepts([.nooV8, .wantHidden], spec: spec)
++  }
++
++  /// In a negotiated session "loaded" refers to the wire contract. Never
++  /// let an ordinary camera engine stand in for the integrated graph.
++  private func wireLoaded() -> Any {
++    let sha = host.loadedSHA()
++    if !requestsNoo, let sha, sha != NooV8.integrated { return sha }
++    if noo != nil && sha == NooV8.integrated { return NooV8.graph }
++    return NSNull()
++  }
++
+   private func onEngineReq(_ message: Message) throws {
+     guard let d = JSONLine.decode(message.payload), let sha = d["sha256"] as? String,
+       let nbytes = (d["nbytes"] as? NSNumber)?.int64Value
+@@ -474,18 +511,73 @@ final class Session: @unchecked Sendable {
+       return
+     }
+     let skip = (d["frame_skip"] as? NSNumber)?.intValue ?? ModelConstants.defaultFrameSkip
+-    let request = try Request(sha256: sha, nbytes: nbytes, frameSkip: skip, fetch: (d["fetch"] as? Bool) ?? false, ref: d["ref"] as? String)
++    let request: Request
++    if requestsNoo {
++      guard noo != nil, sha == NooV8.graph, skip == 4, (nbytes == NooV8.stockBytes || nbytes == 0),
++            availableNoo() else {
++        try error(message.seq, "bad_request", "NOO v8 requires its verified integrated engine")
++        return
++      }
++      request = try Request(sha256: NooV8.integrated, nbytes: NooV8.bytes, frameSkip: skip)
++    } else {
++      guard sha != NooV8.integrated else {
++        try error(message.seq, "bad_request", "NOO v8 requires a negotiated session")
++        return
++      }
++      request = try Request(sha256: sha, nbytes: nbytes, frameSkip: skip, fetch: (d["fetch"] as? Bool) ?? false, ref: d["ref"] as? String)
++    }
+     self.request = request
+-    try sendJSON(.engineResp, seq: message.seq, host.request(request, session: self))
++    try sendEngine(message.seq, host.request(request, session: self))
+   }
+
+   private func respondEngine(_ seq: UInt32) throws {
+     let (sha, skip) = wanted()
+-    try sendJSON(.engineResp, seq: seq, host.status(sha, frameSkip: skip))
++    try sendEngine(seq, host.status(sha, frameSkip: skip))
++  }
++
++  private func sendEngine(_ seq: UInt32, _ status: [String: Any]) throws {
++    var status = status
++    if requestsNoo && status["sha256"] as? String == NooV8.integrated {
++      status["sha256"] = NooV8.graph
++      if status["state"] as? String == "need_upload" { status["state"] = "failed" }
++    }
++    guard requestsNoo, status["state"] as? String == "ready" else {
++      try sendJSON(.engineResp, seq: seq, status)
++      return
++    }
++    let deadline = DispatchTime.now().uptimeNanoseconds + 500_000_000
++    do {
++      try host.lock.withLock {
++        guard host.session === self, !host.benchmarking, host.job?.state != .building,
++              let loaded = host.loaded, loaded.sha256 == NooV8.integrated, request?.sha256 == loaded.sha256,
++              request?.frameSkip == loaded.spec.frameSkip, let helper = noo else {
++          throw HostError.failed("NOO v8 engine unavailable or busy")
++        }
++        status["spec"] = NooV8.wireSpec(loaded.spec).dictionary()
++        // Duplicate load pushes never reset an active drive. A later explicit
++        // ENGINE_REQ can prime the engine again after the offroad idle gap.
++        let now = DispatchTime.now().uptimeNanoseconds
++        if warmedNoo === loaded && (seq == 0 || now - lastNooAt < 500_000_000) { return }
++        warmedNoo = nil
++        try host.warmNooLocked(loaded, helper: helper, until: deadline)
++        lastNooAt = DispatchTime.now().uptimeNanoseconds
++        guard lastNooAt < deadline else { throw HostError.failed("NOO v8 warmup timeout") }
++        warmedNoo = loaded
++      }
++    } catch {
++      host.lock.withLock {
++        noo = nil
++        warmedNoo = nil
++      }
++      defer { if (error as? any FatalEngineError)?.isFatal == true { host.hooks.fatal?(error) } }
++      try sendJSON(.engineResp, seq: seq, ["state": "failed", "sha256": NooV8.graph, "detail": "\(error)", "chunk": ModelConstants.chunk])
++      return
++    }
++    try sendJSON(.engineResp, seq: seq, status)
+   }
+
+   private func onUploadChunk(_ message: Message) throws {
+-    guard let request else {
++    guard !requestsNoo, let request else {
+       try error(message.seq, "no_model", "send ENGINE_REQ first")
+       return
+     }
+@@ -514,7 +606,7 @@ final class Session: @unchecked Sendable {
+   }
+
+   private func onUploadDone(_ message: Message) throws {
+-    guard let request else {
++    guard !requestsNoo, let request else {
+       try error(message.seq, "no_model", "send ENGINE_REQ first")
+       return
+     }
+@@ -530,7 +622,7 @@ final class Session: @unchecked Sendable {
+       return
+     }
+     progress("upload", 1, "verified")
+-    try sendJSON(.engineResp, seq: message.seq, host.request(request, session: self))
++    try sendEngine(message.seq, host.request(request, session: self))
+   }
+
+   // MARK: the hot path
+@@ -539,6 +631,7 @@ final class Session: @unchecked Sendable {
+   /// the write waits for the comma to read, and nothing else that needs the
+   /// host (status, a build's progress, the control channel) should wait with it.
+   private func onInfer(_ message: Message) throws {
++    let received = requestsNoo ? DispatchTime.now().uptimeNanoseconds : 0
+     host.lock.lock()
+     guard let loaded = serving() else {
+       host.lock.unlock()
+@@ -553,6 +646,7 @@ final class Session: @unchecked Sendable {
+       trips.lost += 1
+       return
+     }
++    if requestsNoo && reply.status != .ok { noo = nil }
+     host.lock.unlock()
+
+     let state: Data? = reply.wantsState ? host.telemetry.json(includeIP: wantsHostIP) : nil
+@@ -567,6 +661,13 @@ final class Session: @unchecked Sendable {
+           host.hooks.fatal?(failure)
+         }
+       }
++      // Telemetry may itself stall. Once the frame deadline is gone,
++      // transmit only a failure header and require another handshake.
++      if requestsNoo && reply.status == .ok && sendStarted - received >= 45_000_000 {
++        host.lock.withLock { noo = nil }
++        try respond(message.seq, InferReply(frameID: reply.frameID, status: .inferFailed))
++        return
++      }
+       try respond(message.seq, reply, state: state)
+     }
+     guard reply.ran else { return }
+@@ -636,17 +737,25 @@ final class Session: @unchecked Sendable {
+       return InferReply(status: .badShape)
+     }
+     let frameID = UInt32(littleEndian: base.loadUnaligned(as: UInt32.self))
+-    let flags = Wire.Flag(rawValue: UInt32(littleEndian: base.loadUnaligned(fromByteOffset: 4, as: UInt32.self)))
++    var flags = Wire.Flag(rawValue: UInt32(littleEndian: base.loadUnaligned(fromByteOffset: 4, as: UInt32.self)))
+     let streamed = flags.contains(.framePreloaded)
+     let hasMap = flags.contains(.navMap)
+     let reuse = flags.contains(.reuseMap)
+     let loop = loaded.staging as? StateLoop
+-    if loop?.takesMap == true && !acceptsN16 { return InferReply(frameID: frameID, status: .badShape) }
++    if loop?.takesMap == true && !acceptsN16 && !requestsNoo { return InferReply(frameID: frameID, status: .badShape) }
+     if (hasMap || reuse) && (loop?.takesMap != true || (reuse && (hasMap || message.viaDatagram || flags.contains(.resetQueues)))) {
+       return InferReply(frameID: frameID, status: .badShape)
+     }
+     let mapOffset = layout.requestBytes - (streamed ? layout.warpedBytes : 0)
+-    let fixed = mapOffset + (hasMap ? 65536 : 0)
++    let useNoo = flags.contains(.nooV8)
++    if useNoo || requestsNoo {
++      guard let noo, let loop, loop.takesMap, !message.viaDatagram,
++            NooV8.accepts(flags, spec: loaded.spec) else {
++        return InferReply(frameID: frameID, status: .badShape)
++      }
++      if loop.nooPeer !== noo { flags.insert(.resetQueues) }
++    }
++    let fixed = useNoo ? mapOffset - loaded.spec.packedBytes + NooV8.packed : mapOffset + (hasMap ? 65536 : 0)
+     guard message.payload.count == fixed || (streamed && message.payload.count >= fixed + Pinned.framePartSize) else {
+       // The offsets below come from the spec, not the wire: a client on
+       // another model would have its scalars read out of the image.
+@@ -663,10 +772,13 @@ final class Session: @unchecked Sendable {
+         return message.viaDatagram ? nil : InferReply(frameID: frameID, status: .badShape)
+       }
+     }
++    // An interrupted exchange, model change or ordinary frame invalidates
++    // the integrated recurrent state. Restore the association only on success.
++    if useNoo { loop?.nooPeer = nil }
+     if flags.contains(.resetQueues) {
+       loaded.staging.reset()
+     }
+-    if let loop, loop.takesMap, !loop.routeMap(hasMap ? base + mapOffset : nil, reuse: reuse) {
++    if !useNoo, let loop, loop.takesMap, !loop.routeMap(hasMap ? base + mapOffset : nil, reuse: reuse) {
+       return InferReply(frameID: frameID, status: .badShape)
+     }
+     let warped = base + Wire.inferReqSize
+@@ -677,7 +789,10 @@ final class Session: @unchecked Sendable {
+     do {
+       // The packed floats stay where they arrived: every cast and copy of
+       // them reads unaligned, so they need no aligned copy first.
+-      if streamed {
++      if useNoo, let noo, let loop {
++        try noo.stage(loop, frame: frameID, reset: flags.contains(.resetQueues),
++                      warped: streamed ? nil : warped, packed: streamed ? warped : warped + layout.warpedBytes)
++      } else if streamed {
+         try loaded.staging.stage(packed: warped)
+       } else {
+         try loaded.staging.stage(warped: warped, packed: warped + layout.warpedBytes)
+@@ -691,10 +806,11 @@ final class Session: @unchecked Sendable {
+     }
+
+     let count = layout.outputCount
++    let responseCount = useNoo ? NooV8.reply : count
+     if count > outputCapacity {
+       outputBuffer.deallocate()
+       outputCapacity = count
+-      outputBuffer = .allocate(capacity: count)
++      outputBuffer = .allocate(capacity: outputCapacity)
+     }
+     if status == .ok, let type = layout.outputType, let out = layout.output {
+       // float32 on the wire whatever the graph says; openpilot drops to the
+@@ -717,10 +833,20 @@ final class Session: @unchecked Sendable {
+       status = .inferFailed
+     }
+
++    if useNoo {
++      if status == .ok, let helper = noo, count == NooV8.outputs,
++         helper.correct(outputBuffer, until: started + 45_000_000) {
++        loop?.nooPeer = helper
++        lastNooAt = DispatchTime.now().uptimeNanoseconds
++      } else {
++        loaded.staging.reset()
++        status = .inferFailed
++      }
++    }
+     let replied = status == .ok || status == .notFinite
+     return InferReply(
+       frameID: frameID, status: status, gpuUs: loaded.engine.lastGpuUs, queueUs: queueUs, totalUs: microseconds(since: started),
+-      outputCount: replied ? count : 0, hidden: replied && !flags.contains(.wantHidden) ? layout.hidden : nil,
++      outputCount: replied ? responseCount : 0, hidden: replied && !flags.contains(.wantHidden) ? layout.hidden : nil,
+       wantsState: flags.contains(.wantState), ran: true, failure: failure)
+   }
+
+@@ -779,7 +905,7 @@ final class Session: @unchecked Sendable {
+     var response = host.telemetry.read()
+     response["engine_state"] = status["state"] ?? "none"
+     response["detail"] = status["detail"] ?? ""
+-    response["loaded"] = host.loadedSHA() ?? NSNull()
++    response["loaded"] = wireLoaded()
+     response["frames_served"] = frames
+     try sendJSON(.stateResp, seq: message.seq, response)
+   }
+diff --git a/JetlinkKit/Sources/JetlinkServer/WireProtocol.swift b/JetlinkKit/Sources/JetlinkServer/WireProtocol.swift
+index 722d125..85352e3 100644
+--- a/JetlinkKit/Sources/JetlinkServer/WireProtocol.swift
++++ b/JetlinkKit/Sources/JetlinkServer/WireProtocol.swift
+@@ -134,6 +134,8 @@ public enum Wire {
+     /// ssikssik_n16 v1. The 64 KiB route follows the packed floats, before any final frame pieces.
+     public static let navMap = Flag(rawValue: 1 << 4)
+     public static let reuseMap = Flag(rawValue: 1 << 5)
++    /// Negotiated Springbok NOO v8 packet, always including a complete map.
++    public static let nooV8 = Flag(rawValue: 1 << 6)
+     /// One pad byte follows the payload; see packetMultiple.
+     public static let padded = Flag(rawValue: 1 << 7)
+   }
+diff --git a/JetlinkKit/Sources/jetlink-server/Build.swift b/JetlinkKit/Sources/jetlink-server/Build.swift
+index b7b903d..0a19043 100644
 --- a/JetlinkKit/Sources/jetlink-server/Build.swift
 +++ b/JetlinkKit/Sources/jetlink-server/Build.swift
 @@ -184,7 +184,8 @@

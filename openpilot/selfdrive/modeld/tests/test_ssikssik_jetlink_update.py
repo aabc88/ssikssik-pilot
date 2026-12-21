@@ -11,7 +11,8 @@ from openpilot import jetlink_update as u
 from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
-NEW = "0.10.4-ssikssik-0.8"
+NEW = "0.10.4-ssikssik-0.9"
+INTEGRATED = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
 
 
 @pytest.fixture
@@ -93,12 +94,18 @@ def test_two_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "41a05afa8ec992f2b4923762016a5ee1bb2ec0743489b4dd28b45cc499353823"
+  assert u.SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
   assert u.next_release(u.PREFIX + "5") == (NEW, u.SHA256)
   assert u.next_release(u.PREFIX + "6") == (NEW, u.SHA256)
   assert u.next_release(u.PREFIX + "7") == (NEW, u.SHA256)
   assert u.next_release(NEW) is None
   assert u.next_release(u.PREFIX + "10") is None
+  monkeypatch.setattr(u, "TARGET", u.PREFIX + "9.10")
+  monkeypatch.setattr(u, "SHA256", "f" * 64)
+  assert u.next_release(u.PREFIX + "8") == (NEW, u.PATCH_BRIDGE_SHA256)
+  assert u.next_release(u.BRIDGE) == (NEW, u.PATCH_BRIDGE_SHA256)
+  assert u.next_release(u.PREFIX + "9.2") == (u.TARGET, u.SHA256)
+  assert u.next_release(u.PREFIX + "9.11") is None
   monkeypatch.setattr(u, "TARGET", u.PREFIX + "10")
   assert u.next_release(u.PREFIX + "9") == (u.TARGET, u.SHA256)
   assert u.next_release(OLD) == (u.BRIDGE, u.BRIDGE_SHA256)
@@ -161,7 +168,7 @@ def test_restart_skips_engine_request():
   parts.models.adopt.assert_not_called()
 
 
-@pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6", u.PREFIX + "7"])
+@pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6", u.PREFIX + "7", u.PREFIX + "8", u.PREFIX + "8.1"])
 def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous):
   _, op, client = setup
   monkeypatch.setattr(u, "transfer", Mock())
@@ -185,6 +192,8 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
 
 @pytest.mark.parametrize("version, state", [(None, "unknown"), ([], "unknown"), ("10.6", "unknown"), (NEW, "installed"),
                                            (OLD, "pending"), (u.BRIDGE, "pending"), (u.PREFIX + "10", "newer"),
+                                           (NEW + ".1", "newer"), (NEW + ".01", "unknown"), (NEW + ".0", "unknown"),
+                                           (NEW + ".1.2", "unknown"), (OLD + ".1", "unknown"),
                                            ("0.10.4-ssikssik-n16.3", "unsupported")])
 def test_version_from_usb_provisioning_only(setup, version, state):
   from openpilot.jetlink_adapter import _adapter_class
@@ -261,7 +270,7 @@ def helper(setup, monkeypatch):
   worker.update_only = True  # No warp or inference is needed for a parked USB helper check.
   session = SimpleNamespace(worker=worker, state=state, commands=[], replies=["pending", "ready"], op=op, elapsed=0.,
                             hello={"protocol": 3, "device": "Orin-sm87", "backend": "trt", "ssikssik_update_v1": NEW},
-                            accepted=PARALLAX_SHA, attached=True, shutdown=None)
+                            accepted=PARALLAX_SHA, integrated=INTEGRATED, attached=True, shutdown=None)
   def send(msg, seq, data, **kwargs):
     assert msg == u.P.Msg.HELLO_REQ and data["client"]["name"] == "provision"
     assert data["client"]["nonce"] == worker.client.nonce
@@ -274,6 +283,8 @@ def helper(setup, monkeypatch):
       reply = session.hello
     elif command == "noo":
       reply = {**session.hello, "ssikssik_noo_v8": session.accepted}
+      if session.integrated is not None:
+        reply["ssikssik_noo_v8_graph"] = session.integrated
     else:
       reply = {"ssikssik_update": session.replies.pop(0)}
     return SimpleNamespace(payload=json.dumps(reply).encode())
@@ -291,21 +302,25 @@ def helper(setup, monkeypatch):
   return session
 
 
-def test_helper_provisioning_rechecks_version_and_noo_capability(helper):
+@pytest.mark.parametrize("version", [NEW, NEW + ".1"])
+def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version):
+  helper.hello["ssikssik_update_v1"] = version
   helper.replies = ["busy", "pending", "pending", "ready"]
   assert helper.worker.provision()
-  assert helper.commands == ["version", "start noo-v8-1", "start noo-v8-1", "poll noo-v8-1", "poll noo-v8-1", "noo"]
+  assert helper.commands == ["version", "start noo-v8-2", "start noo-v8-2", "poll noo-v8-2", "poll noo-v8-2", "noo"]
   assert helper.elapsed == pytest.approx(3.)
   assert helper.worker.client.orin_noo_v8
   helper.op.put.assert_not_called()
 
 
-@pytest.mark.parametrize("result", ["deferred", "fallback", "busy", "failed", "wrong_graph", "timeout"])
+@pytest.mark.parametrize("result", ["deferred", "fallback", "busy", "failed", "wrong_graph", "bad_integrated", "missing_integrated", "timeout"])
 def test_helper_fallback_disables_noo_before_standard_reconnect(helper, result, monkeypatch):
   if result == "timeout":
     monkeypatch.setattr(u, "NOO_TIMEOUT", .5)
   elif result == "wrong_graph":
     helper.accepted = "invalid"
+  elif result in ("bad_integrated", "missing_integrated"):
+    helper.integrated = "invalid" if result == "bad_integrated" else None
   else:
     helper.replies = ["pending", result]
   assert not helper.worker.provision()
@@ -337,12 +352,12 @@ def test_helper_cancellation_never_churns_settings(helper, change):
   helper.interrupt = interrupt
   with pytest.raises(InterruptedError):
     helper.worker.provision()
-  assert helper.commands == ["version", "start noo-v8-1"]
+  assert helper.commands == ["version", "start noo-v8-2"]
   assert helper.elapsed == pytest.approx(.1)
   helper.op.put.assert_not_called()
 
 
-@pytest.mark.parametrize("key,value", [("protocol", 2), ("device", "Mac"), ("backend", "ort"), ("ssikssik_update_v1", u.PREFIX + "9")])
+@pytest.mark.parametrize("key,value", [("protocol", 2), ("device", "Mac"), ("backend", "ort"), ("ssikssik_update_v1", u.PREFIX + "10")])
 def test_helper_refuses_other_hosts(helper, key, value):
   helper.hello[key] = value
   assert helper.worker.provision()
@@ -350,7 +365,7 @@ def test_helper_refuses_other_hosts(helper, key, value):
   helper.op.put.assert_not_called()
 
 
-@pytest.mark.parametrize("condition", ["cable", "disabled", "model", "onroad", "manual"])
+@pytest.mark.parametrize("condition", ["cable", "disabled", "model", "onroad", "manual", "legacy"])
 def test_helper_only_runs_when_opted_in_and_offroad(helper, condition, monkeypatch):
   from openpilot.jetlink_adapter import MODEL_KEY
 
@@ -360,8 +375,9 @@ def test_helper_only_runs_when_opted_in_and_offroad(helper, condition, monkeypat
     helper.state.pop("JetlinkOrinNooV8")
   elif condition == "model":
     helper.state[MODEL_KEY] = {}
-  elif condition == "manual":
-    helper.hello["ssikssik_update_v1"] = u.PREFIX + "7"
+  elif condition in ("manual", "legacy"):
+    helper.integrated = None
+    helper.hello["ssikssik_update_v1"] = u.PREFIX + ("7" if condition == "manual" else "8")
     monkeypatch.setattr(u, "update", lambda *args: False)
   else:
     helper.worker.parts.settings.offroad.return_value = False

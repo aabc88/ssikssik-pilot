@@ -18,11 +18,14 @@ LEGACY = "0.10.4-ssikssik-n16.4"
 BRIDGE = "0.10.4-ssikssik-n16.5"
 BRIDGE_SHA256 = "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220"
 PREFIX = "0.10.4-ssikssik-0."
-TARGET = PREFIX + "8"
-NOO_SERVER = PREFIX + "8"
-NOO_HELPER = "noo-v8-1"
+# Up to 0.8 the receiver authenticates only two-part versions. 0.9 is
+# their final hop before the patch-capable metadata channel.
+PATCH_BRIDGE = PREFIX + "9"
+TARGET = PATCH_BRIDGE
+NOO_MODEL = "noo-v8-2"
 NOO_TIMEOUT = 2400.
-SHA256 = "41a05afa8ec992f2b4923762016a5ee1bb2ec0743489b4dd28b45cc499353823"
+PATCH_BRIDGE_SHA256 = "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
+SHA256 = PATCH_BRIDGE_SHA256
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
@@ -33,14 +36,20 @@ def permitted(op, stopped):
           and op.get("IsOnroad") is False and gadget.pending_shutdown() is None)
 
 
+def _revision(version):
+  if isinstance(version, str) and (match := re.fullmatch(re.escape(PREFIX) + r"([1-9][0-9]{0,5})(?:\.([1-9][0-9]{0,5}))?", version)):
+    return int(match[1]), int(match[2] or 0)
+  return None
+
+
 def next_release(current):
   if current == LEGACY:
     return BRIDGE, BRIDGE_SHA256
-  if current == BRIDGE:
+  revision = _revision(current)
+  if current == BRIDGE or (revision and (5, 0) <= revision < _revision(PATCH_BRIDGE)):
+    return PATCH_BRIDGE, PATCH_BRIDGE_SHA256
+  if revision and _revision(PATCH_BRIDGE) <= revision < _revision(TARGET):
     return TARGET, SHA256
-  if isinstance(current, str) and re.fullmatch(re.escape(PREFIX) + r"[1-9][0-9]{0,5}", current):
-    if 5 <= int(current[len(PREFIX):]) < int(TARGET[len(PREFIX):]):
-      return TARGET, SHA256
   return None
 
 
@@ -64,7 +73,7 @@ def _save_version(op, record):
 
 
 def _known_version(value):
-  return isinstance(value, str) and re.fullmatch(r"0\.10\.4-ssikssik-(?:n16\.|0\.)[1-9][0-9]{0,5}", value) is not None
+  return _revision(value) is not None or (isinstance(value, str) and re.fullmatch(r"0\.10\.4-ssikssik-n16\.[1-9][0-9]{0,5}", value) is not None)
 
 
 def observe_version(op, version):
@@ -94,7 +103,7 @@ def server_status(op):
     state = "updated" if record.get("automatic") is True else "installed"
   elif release := next_release(version):
     state = "confirming" if record.get("queued") == release[0] else "pending"
-  elif version.startswith(PREFIX) and int(version[len(PREFIX):]) > int(TARGET[len(PREFIX):]):
+  elif (revision := _revision(version)) and revision > _revision(TARGET):
     state = "newer"
   else:
     state = "unsupported"
@@ -167,14 +176,15 @@ def _exchange(client, line):
 
 
 def provision_noo(op, client, hello, stopped, progress, reconnect):
-  """Maintain the versioned helper's parked lease, then negotiate a fresh V3 session."""
-  from jetlink.client import NooUnavailable
+  """Maintain the parked lease for integrated engine preparation, then negotiate a fresh V3 session."""
+  from jetlink.client import NOO_INTEGRATED_SHA, NooUnavailable
   from jetlink.spec import PARALLAX_SHA
   from openpilot.jetlink_models import selected_sha
 
-  if (hello.get("ssikssik_update_v1") != NOO_SERVER or client.name != "provision"
+  revision = _revision(hello.get("ssikssik_update_v1"))
+  if (not revision or revision[0] != 9 or client.name != "provision"
       or hello.get("protocol") != 3 or hello.get("backend") != "trt" or hello.get("device") != "Orin-sm87"):
-    return reconnect()  # Includes 0.7 installations with a working manual helper.
+    return reconnect()  # Existing 0.7/0.8 installations can still use a verified sidecar.
 
   def check():
     if not (permitted(op, stopped) and gadget.host_attached() and op.get("JetlinkOrinNooV8") is True
@@ -183,10 +193,10 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
       raise InterruptedError("left the parked NOO v8 installation window")
 
   check()
-  progress.report("waiting", 0., "NOO v8 보조 서비스 버전 확인 중")
+  progress.report("waiting", 0., "NOO v8 통합 모델 확인 중")
   started = time.monotonic()
   deadline = started + NOO_TIMEOUT
-  command = "start " + NOO_HELPER
+  command = "start " + NOO_MODEL
   while True:
     check()
     if time.monotonic() >= deadline:
@@ -196,8 +206,8 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
     check()
     if result == "pending":
       if command.startswith("start "):
-        progress.report("waiting", 0., "NOO v8 보조 서비스 설치 및 동시 추론 검사 중")
-      command = "poll " + NOO_HELPER
+        progress.report("waiting", 0., "NOO v8 통합 모델 준비 및 추론 검사 중")
+      command = "poll " + NOO_MODEL
     elif result != "busy" or not command.startswith("start ") or time.monotonic() - started >= 60.:
       break
     for _ in range(10):
@@ -208,7 +218,10 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
     try:
       response = reconnect()
       check()
-      return response  # JetlinkClient.hello checked the negotiated graph.
+      if response.get("ssikssik_noo_v8_graph") != NOO_INTEGRATED_SHA:
+        client.orin_noo_v8 = False
+        raise NooUnavailable("integrated model not confirmed")
+      return response
     except NooUnavailable:
       result = "fallback"
   if result not in ("fallback", "deferred", "timeout", "busy", "failed"):

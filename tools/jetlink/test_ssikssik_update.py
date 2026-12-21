@@ -52,7 +52,7 @@ def test_version_order():
 @pytest.mark.parametrize("code,expected", [(0, "ready"), (75, "deferred"), (1, "fallback")])
 def test_noo_parked_lease(root, code, expected, monkeypatch):
   # Model the installed symlink and run a real child without sudo or hardware.
-  folder = root / (receiver.PREFIX + "8")
+  folder = root / (receiver.PREFIX + "9")
   (root / "current").rename(folder)
   (root / "current").symlink_to(folder)
   (folder / "VERSION").write_text(folder.name)
@@ -60,7 +60,7 @@ def test_noo_parked_lease(root, code, expected, monkeypatch):
   helper.parent.mkdir()
   helper.write_text(f'[[ $1 == --parked && $# == 1 ]] || exit 1\nexit {code}\n')
   replies = []
-  monkeypatch.setattr(receiver, "receive", lambda _: "noo-v8-1")
+  monkeypatch.setattr(receiver, "receive", lambda _: "noo-v8-2")
   monkeypatch.setattr(receiver, "send", replies.append)
   monkeypatch.setattr(receiver, "poll_noo", lambda: receiver.time.sleep(.01) is None)
   with patch.object(receiver, "trusted_release") as network:
@@ -76,21 +76,21 @@ def test_noo_only_allow_pinned_request_and_parked_heartbeat(root, monkeypatch):
   with patch.object(receiver.subprocess, "Popen") as child:
     receiver.maintain_noo(receiver.PREFIX + "7")
     assert replies == ["deferred"]
-    folder = root / (receiver.PREFIX + "8")
+    folder = root / (receiver.PREFIX + "9")
     (root / "current").rename(folder)
     (root / "current").symlink_to(folder)
     (folder / "VERSION").write_text(folder.name)
     with patch.object(receiver, "poll_noo", return_value=False):
       receiver.maintain_noo(folder.name)
     assert replies[-1] == "pending"
-    for invalid in ("noo-v8-2", "noo-v8-1 /tmp/other", "../noo-v8-1"):
+    for invalid in ("noo-v8-1", "noo-v8-2 /tmp/other", "../noo-v8-2"):
       with patch.object(receiver, "receive", return_value=invalid), pytest.raises(ValueError):
         receiver.main()
     child.assert_not_called()
 
 
-@pytest.mark.parametrize("packet,expected", [(b"poll noo-v8-1\n", True), (b"", False),
-                                             (b"poll noo-v8-1", False), (b"poll noo-v8-2\n", False)])
+@pytest.mark.parametrize("packet,expected", [(b"poll noo-v8-2\n", True), (b"", False),
+                                             (b"poll noo-v8-2", False), (b"poll noo-v8-1\n", False)])
 def test_noo_poll_only_accepts_complete_heartbeat(packet, expected, monkeypatch):
   import os
   rd, wr = os.pipe()
@@ -105,7 +105,7 @@ def test_noo_poll_only_accepts_complete_heartbeat(packet, expected, monkeypatch)
 
 
 def test_noo_disconnect_stops_running_worker(root, monkeypatch):
-  current = receiver.PREFIX + "8"
+  current = receiver.PREFIX + "9"
   (root / "current").rename(root / current)
   (root / "current").symlink_to(root / current)
   with patch.object(receiver, "poll_noo", side_effect=[True, False]), patch.object(receiver.subprocess, "Popen") as child:
@@ -114,3 +114,17 @@ def test_noo_disconnect_stops_running_worker(root, monkeypatch):
     receiver.maintain_noo(current)
     proc.terminate.assert_called_once()
     proc.wait.assert_called_once_with(timeout=25)
+
+def test_receiver_patch_release_order_and_legacy_pin():
+  prefix = receiver.PREFIX
+  versions = [prefix + v for v in ("8", "9", "9.1", "9.10", "10", "10.1")]
+  assert sorted(reversed(versions), key=receiver.revision) == versions
+  bridge = f"readonly version={prefix}9\nreadonly sha256={'a'*64}\n"
+  latest = f"readonly latest_version={prefix}9.1\nreadonly latest_sha256={'b'*64}\n"
+  assert receiver.parse_release(bridge + latest) == (prefix + "9.1", "b"*64)
+  for text in (bridge, latest*2, latest.replace("9.1", "9.01"), latest.replace("b"*64, "a"*63)):
+    with pytest.raises(ValueError):
+      receiver.parse_release(text)
+  for v in ("9.0", "9.01", "9.1.2", "09.2", "9.", "9.-1", "9.1000000", "9.1/"):
+    with pytest.raises(ValueError):
+      receiver.revision(prefix + v)

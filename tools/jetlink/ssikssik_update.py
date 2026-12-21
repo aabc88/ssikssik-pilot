@@ -25,13 +25,13 @@ MAX_BYTES = 64 << 20
 
 def revision(version):
   if version == BRIDGE:
-    return 4
-  if not re.fullmatch(re.escape(PREFIX) + r"[1-9][0-9]{0,5}", version):
+    return (4, 0)
+  if not re.fullmatch(re.escape(PREFIX) + r"[1-9][0-9]{0,5}(?:\.[1-9][0-9]{0,5})?", version):
     raise ValueError("unsupported release")
-  number = int(version[len(PREFIX):])
-  if number < 5:
+  minor, _, patch = version[len(PREFIX):].partition(".")
+  if int(minor) < 5:
     raise ValueError("invalid revision")
-  return number
+  return (int(minor), int(patch or "0"))
 
 
 def receive(prefix):
@@ -87,8 +87,14 @@ def trusted_release():
   if response.status != 200 or (response.length is None and not response.chunked):
     raise ValueError("missing release metadata")
   text = response.read().decode()
-  version, = re.findall(r"^readonly version=(\S+)$", text, re.M)
-  digest, = re.findall(r"^readonly sha256=([0-9a-f]{64})$", text, re.M)
+  return parse_release(text)
+
+
+def parse_release(text):
+  # Keep the old version/sha256 pair frozen for receivers before 0.9.
+  version, = re.findall(r"^readonly latest_version=(\S+)$", text, re.M)
+  digest, = re.findall(r"^readonly latest_sha256=([0-9a-f]{64})$", text, re.M)
+  revision(version)
   return version, digest
 
 
@@ -129,7 +135,7 @@ def queue(folder):
                  check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=5)
 
 
-NOO_REQUEST = "noo-v8-1"
+NOO_REQUEST = "noo-v8-2"
 NOO_LEASE = 8
 NOO_LIMIT = 2300
 
@@ -155,7 +161,7 @@ def poll_noo():
 def maintain_noo(current):
   # Only the authenticated server bundle supplies code, URLs and artifact hashes.
   # Do not accept a package, a path, an arbitrary revision or a shell command over USB.
-  if current != PREFIX + "8":
+  if revision(current)[0] != 9:
     send("deferred")
     return
   folder = (ROOT / "current").resolve(strict=True)

@@ -7,6 +7,7 @@ use crate::{
     wire::{self, Header},
     Deadline, Error,
 };
+use openpilot_ssikssik::jetson_version::known as known_server_version;
 use serde_json::{json, Value};
 use std::{fs::File, io::Read, time::Duration};
 mod boot;
@@ -583,9 +584,7 @@ impl<T: Transport> Client<T> {
         if hello["protocol"].as_u64() != Some(self.transport.version() as u64) {
             return Err(Error::Contract("fresh App HELLO protocol"));
         }
-        if self.session_contract().orin_noo_v8()
-            && hello[crate::noo_v8::V3_CAPABILITY].as_str() != Some(crate::parallax::PARALLAX_SHA)
-        {
+        if self.session_contract().orin_noo_v8() && !update::supports_noo(&hello, false) {
             return Err(Error::Contract("fresh HELLO lost V3 NOO v8 support"));
         }
         crate::selection::check_loaded(&self.session_contract().spec, &hello)?;
@@ -919,10 +918,7 @@ impl<T: Transport> Client<T> {
             }
         }
         // A server update never authorizes preparing an incompatible model.
-        if noo
-            && v3
-            && (!orin_peer || hello[capability].as_str() != Some(crate::parallax::PARALLAX_SHA))
-        {
+        if noo && v3 && (!orin_peer || !update::supports_noo(&hello, false)) {
             return Err(Error::Contract(
                 "Springbok NOO v8 requires a compatible V3 Orin server and matching engines",
             ));
@@ -1745,18 +1741,6 @@ impl<T: Transport> Backend for Client<T> {
             self.transport.close();
         }
     }
-}
-
-fn known_server_version(value: &str) -> bool {
-    let Some(digits) = value
-        .strip_prefix("0.10.4-ssikssik-0.")
-        .or_else(|| value.strip_prefix("0.10.4-ssikssik-n16."))
-    else {
-        return false;
-    };
-    (1..=6).contains(&digits.len())
-        && !digits.starts_with('0')
-        && digits.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn read_server_version(path: &std::path::Path) -> Value {

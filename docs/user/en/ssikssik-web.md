@@ -306,11 +306,11 @@ The 33 additional entries marked (SPT) are experimental sunnypilot builds for Ch
 
 **Springbok NOO v8 over JetLink V3 (experimental)**
 
-The Orin NX camera model runs on the system TensorRT 10.16.2.10. A separate process uses a private TensorRT 10.3 runtime for the turn and curb engines. Parallax runs on the comma.
+Server 0.9 uses the system TensorRT 10.16.2.10 on Orin NX to run camera, turn and curb inference in a single model. No separate service is required. Parallax runs on the comma.
 
-1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.8 and transfers it over USB from versions 0.5–0.7 and n16.5. Version n16.4 goes through n16.5 first.
+1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.9 and transfers it over USB from versions 0.5–0.8 and n16.5. Version n16.4 goes through n16.5 first.
 2. Choose **Springbok** in Jetson models. Enable **JetLink V3 · Springbok NOO v8 (experimental)** under Cruise & Gap → ssikssik Cruise. Select navigation command mode 1 for ordinary turns.
-3. Connect the Jetson to the internet too. Server 0.8 checks the helper version and installs or updates it as needed. A fresh installation downloads about 317 MiB plus 731 MiB if the camera model is missing. Engine compilation can take several minutes. A 120-second combined inference test with synthetic inputs follows installation or upgrade.
+3. Connect the Jetson to the internet and restart the comma. Keep power and USB connected. The Jetson downloads about 802 MiB on first use and needs at least 12 GiB free on its data partition to build the engine. Engine compilation can take several minutes. A 120-second inference test with synthetic inputs follows installation or upgrade.
 4. Check for **Springbok NOO v8** in the live JetLink session. The request and server version alone cannot confirm a connection. A reported installation or test failure while parked turns the option off and restores ordinary V3. Check connectivity and storage using the [Jetson instructions](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) before enabling it again. Installation is disabled while driving.
 
 The option defaults to off and can request navigation corrections even with cruise mode 0. Steering may change. Road behavior is unverified. The separate **Springbok NOO v8** model entry is for signed JetLink V2. eGPU runs standard Springbok.
@@ -319,17 +319,6 @@ The **Jetson models** list shows **NOO supported** or **NOO not supported** for 
 The built-in Jetson catalog includes six models that accept route maps. These are the four N16 models, **LS2 Nav v2 A0** and **LS2 Nav L10B**. LS2 Nav requires a JetLink V3 server with N16 support. The comma downloads the model and transfers it to the Jetson over USB. On eGPU, only N16 Nav accepts route maps. The label does not establish current route validity or driving performance.
 
 The old Jetson MD v3 remains retired. Flip Flop uses the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
-
-**Springbok NOO v8 over JetLink V3 (experimental)**
-
-The Orin NX camera model runs on the system TensorRT 10.16.2.10. A separate process uses a private TensorRT 10.3 runtime for the turn and curb engines. Parallax runs on the comma.
-
-1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.8 and transfers it over USB from versions 0.5–0.7 and n16.5. Version n16.4 goes through n16.5 first.
-2. Choose **Springbok** in Jetson models. Enable **JetLink V3 · Springbok NOO v8 (experimental)** under Cruise & Gap → ssikssik Cruise. Select navigation command mode 1 for ordinary turns.
-3. Connect the Jetson to the internet too. Server 0.8 checks the helper version and installs or updates it as needed. A fresh installation downloads about 317 MiB plus 731 MiB if the camera model is missing. Engine compilation can take several minutes. A 120-second combined inference test with synthetic inputs follows installation or upgrade.
-4. Check for **Springbok NOO v8** in the live JetLink session. The request and server version alone cannot confirm a connection. A reported installation or test failure while parked turns the option off and restores ordinary V3. Check connectivity and storage using the [Jetson instructions](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) before enabling it again. Installation is disabled while driving.
-
-The option defaults to off and can request navigation corrections even with cruise mode 0. Steering may change. Road behavior is unverified. The separate **Springbok NOO v8** model entry is for signed JetLink V2. eGPU runs standard Springbok.
 
 The list is maintained by
 the developers; user hide, delete and restore controls are not available. Catalog updates

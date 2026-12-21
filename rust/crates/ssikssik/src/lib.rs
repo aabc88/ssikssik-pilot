@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod catalog;
+pub mod jetson_version;
 #[cfg(feature = "peripheral-input")]
 pub mod lane_input;
 pub mod obd;
