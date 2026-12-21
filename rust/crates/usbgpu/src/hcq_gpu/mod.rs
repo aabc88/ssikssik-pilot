@@ -39,6 +39,7 @@ impl<B: HcqBus> HcqGpu<B> {
         let gpu = Gpu::new(
             asic,
             Options {
+                double_buffer_weights: true,
                 compute_ring_bytes: Some(1 << 20),
                 wait: crate::gpu::WaitPolicy {
                     timeout: WAIT_TIMEOUT,
@@ -269,7 +270,7 @@ impl<B: HcqBus> Device for HcqGpu<B> {
             return Err(Error::Cancelled);
         }
         let view = self.owned(allocation)?.view(offset, data.len() as u64)?;
-        self.gpu.upload(view, data)?;
+        self.gpu.upload_weight(view, data)?;
         Ok(true)
     }
     fn read(&mut self, allocation: Allocation, data: &mut [u8]) -> Result<(), Error> {

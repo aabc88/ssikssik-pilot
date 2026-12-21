@@ -90,6 +90,7 @@ impl Default for WaitPolicy {
 pub struct Options {
     pub aql: Option<bool>,
     pub disable_copy: bool,
+    pub double_buffer_weights: bool,
     pub wait: WaitPolicy,
     pub waves_per_shader: u32,
     pub compute_ring_bytes: Option<u64>,
@@ -268,7 +269,8 @@ pub struct Gpu<B: RuntimeBus> {
     pub timeline: Buffer,
     shadow_timeline: Buffer,
     pub next_timeline: u32,
-    staging_timeline: u32,
+    uploads: UploadSlots,
+    second_staging: Option<Buffer>,
     compute: QueueBinding,
     copy: Option<QueueBinding>,
     arguments: Buffer,
@@ -286,7 +288,21 @@ impl<B: RuntimeBus> Gpu<B> {
         let properties = Properties::from_asic(&asic)?;
         let mut heap = Heap::new(asic);
         heap.asic.hw.bus.cache_doorbells()?;
-        let staging = heap.map_system(0xf000, 0x200000, 256 << 10)?;
+        use crate::custom_asm::{SRAM_BASE, SRAM_HALF};
+        let double = options.double_buffer_weights
+            && heap.asic.hw.bus.custom_bridge()
+            && !options.disable_copy;
+        let window = heap.map_system(
+            SRAM_BASE,
+            0x200000,
+            if double { 2 * SRAM_HALF } else { SRAM_HALF },
+        )?;
+        let staging = window.view(0, SRAM_HALF)?;
+        let second_staging = if double {
+            Some(window.view(SRAM_HALF, SRAM_HALF)?)
+        } else {
+            None
+        };
         let mut system = SystemPool {
             buffer: heap.map_system(0xa000, 0x820000, 4096)?,
             next: 0x800,
@@ -324,7 +340,9 @@ impl<B: RuntimeBus> Gpu<B> {
         let signals = heap.allocate(
             256,
             BufferOptions {
-                host: true,
+                // The bridge can be receiving the next F2 transfer while
+                // SDMA signals completion. Keep that fence in GPU VRAM.
+                host: !double,
                 uncached: true,
                 cpu_access: true,
             },
@@ -374,7 +392,8 @@ impl<B: RuntimeBus> Gpu<B> {
             timeline,
             shadow_timeline,
             next_timeline: 1,
-            staging_timeline: 0,
+            uploads: UploadSlots::default(),
+            second_staging,
             compute,
             copy,
             arguments,
@@ -388,6 +407,7 @@ impl<B: RuntimeBus> Gpu<B> {
             error: None,
         };
         result.update_aql_scratch()?;
+        result.check_staging(signals.view(0, 4)?)?;
         Ok(result)
     }
     fn update_aql_scratch(&mut self) -> Result<(), Error> {
@@ -475,13 +495,13 @@ impl<B: RuntimeBus> Gpu<B> {
             // Emit zero-USB context first in case subsequent readbacks stall on a dead bus.
             eprintln!(
                 "eGPU synchronize failed: {error} (next_timeline={}, staging_timeline={}, ring_put={})",
-                self.next_timeline, self.staging_timeline, self.compute.ring.put
+                self.next_timeline, self.uploads.latest(), self.compute.ring.put
             );
             let compute_read = self.heap.read_scalar(self.compute.read, 8).ok();
             let compute_write = self.heap.read_scalar(self.compute.write, 8).ok();
             let detail = format!(
                 "{error} (next_timeline={}, staging_timeline={}, ring_put={}, compute_read={compute_read:?}, compute_write={compute_write:?})",
-                self.next_timeline, self.staging_timeline, self.compute.ring.put
+                self.next_timeline, self.uploads.latest(), self.compute.ring.put
             );
             eprintln!("eGPU synchronize queue state: {detail}");
             self.error = Some(detail.clone());
@@ -505,7 +525,7 @@ impl<B: RuntimeBus> Gpu<B> {
             std::mem::swap(&mut self.timeline, &mut self.shadow_timeline);
             self.next_timeline = 1;
             self.heap.write_scalar(self.timeline, 8, 0)?;
-            self.staging_timeline = 0;
+            self.uploads = UploadSlots::default();
         }
         Ok(())
     }
@@ -532,31 +552,59 @@ impl<B: RuntimeBus> Gpu<B> {
             return self.heap.write(destination, bytes);
         }
         for (index, chunk) in bytes.chunks(self.staging.size() as usize).enumerate() {
-            self.wait_signal(self.timeline, self.staging_timeline, self.options.wait)?;
-            self.heap.write(self.staging, chunk)?;
-            let value = self.next_signal()?;
-            let mut queue = CopyPackets::new(
-                &self.heap.asic.hw.catalog,
-                self.properties.sdma_version[0],
-                self.properties.target[0],
-            )?;
-            queue.max_copy_size = if self.properties.sdma_version[0] >= 5 {
-                0x40000000
-            } else {
-                0x400000
-            };
-            queue.wait(self.timeline.address(), value - 1)?;
-            queue.copy(
-                destination.address() + index as u64 * self.staging.size(),
-                self.staging.address(),
-                chunk.len() as u64,
-            )?;
-            queue.signal(self.timeline.address(), value, true)?;
-            let (words, sizes) = (queue.words, queue.command_sizes);
-            self.submit_copy_words(&words, &sizes)?;
-            self.staging_timeline = value;
+            let view = destination.view(index as u64 * self.staging.size(), chunk.len() as u64)?;
+            self.upload_chunk(view, chunk, false)?;
         }
         Ok(())
+    }
+    pub(crate) fn upload_weight(&mut self, destination: Buffer, bytes: &[u8]) -> Result<(), Error> {
+        self.upload_chunk(destination, bytes, self.second_staging.is_some())
+    }
+    fn upload_chunk(
+        &mut self,
+        destination: Buffer,
+        bytes: &[u8],
+        double: bool,
+    ) -> Result<(), Error> {
+        if bytes.is_empty()
+            || bytes.len() as u64 != destination.size()
+            || destination.size() > self.staging.size()
+        {
+            return Err(Error::Contract("invalid staged upload length"));
+        }
+        let (slot, wait) = self.uploads.acquire(double);
+        let source = if slot == 0 {
+            self.staging
+        } else {
+            self.second_staging
+                .ok_or(Error::Contract("second staging buffer missing"))?
+        };
+        if wait != 0 {
+            self.wait_signal(self.timeline, wait, self.options.wait)?;
+        }
+        self.heap.write(source, bytes)?;
+        let value = self.copy_staged(source, destination)?;
+        self.uploads.submitted(slot, value);
+        Ok(())
+    }
+    fn copy_staged(&mut self, source: Buffer, destination: Buffer) -> Result<u32, Error> {
+        let value = self.next_signal()?;
+        let mut queue = CopyPackets::new(
+            &self.heap.asic.hw.catalog,
+            self.properties.sdma_version[0],
+            self.properties.target[0],
+        )?;
+        queue.max_copy_size = if self.properties.sdma_version[0] >= 5 {
+            0x40000000
+        } else {
+            0x400000
+        };
+        queue.wait(self.timeline.address(), value - 1)?;
+        queue.copy(destination.address(), source.address(), destination.size())?;
+        queue.signal(self.timeline.address(), value, true)?;
+        let (words, sizes) = (queue.words, queue.command_sizes);
+        self.submit_copy_words(&words, &sizes)?;
+        Ok(value)
     }
     pub fn download(&mut self, source: Buffer, size: usize) -> Result<Vec<u8>, Error> {
         if size as u64 > source.size() {
@@ -827,6 +875,8 @@ fn format_hang_error(detail: &str) -> String {
     format!("{detail}\nDevice hang detected")
 }
 
+mod staging;
+use staging::UploadSlots;
 mod batch;
 pub(crate) use batch::{Batch, Launch};
 

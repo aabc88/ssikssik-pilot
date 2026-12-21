@@ -58,6 +58,17 @@ impl<T: Transport, C: Clock> RuntimeBus for NativeBus<T, C> {
         )
     }
     fn write_controller(&mut self, address: u64, data: &[u8]) -> Result<(), Error> {
+        // The second SRAM half is not XDATA. Passing this address through
+        // the 16-bit controller write path would wrap it back to 0xf000.
+        use crate::custom_asm::{SRAM_BASE, SRAM_HALF};
+        if address == SRAM_BASE + SRAM_HALF {
+            return match &mut self.device.controller {
+                Controller::Custom(c) => c.scsi_write_at(SRAM_HALF, data),
+                Controller::Stock(_) => {
+                    Err(Error::Contract("second SRAM half requires custom bridge"))
+                }
+            };
+        }
         self.device.write_bytes(
             View {
                 address,

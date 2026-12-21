@@ -5,6 +5,17 @@ use crate::{
     Error,
 };
 use std::{collections::HashMap, time::Duration};
+pub(crate) const SRAM_HALF: u64 = 256 << 10;
+pub(crate) const SRAM_BASE: u64 = 0xf000;
+
+// F2 wIndex packs the first 16 KiB slot below the number of slots.
+fn staging_index(offset: u64, length: usize) -> Result<u16, Error> {
+    if !matches!(offset, 0 | SRAM_HALF) || length as u64 > 2 * SRAM_HALF - offset {
+        return Err(Error::Contract("F2 transfer outside staging SRAM"));
+    }
+    Ok(((length.div_ceil(0x4000) as u16) << 8) | (offset / 0x4000) as u16)
+}
+
 pub struct CustomAsm<T, C> {
     pub usb: Usb3<T, C>,
     cacheable: Vec<(u64, u64)>,
@@ -237,22 +248,19 @@ impl<T: Transport, C: Clock> CustomAsm<T, C> {
         self.usb.bulk_in(0x81, length, 30000)
     }
     pub fn scsi_write(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.scsi_write_at(0, data)
+    }
+    pub(crate) fn scsi_write_at(&mut self, offset: u64, data: &[u8]) -> Result<(), Error> {
         let length = data
             .len()
             .checked_next_multiple_of(512)
             .ok_or(Error::Contract("SRAM data length overflow"))?;
+        let index = staging_index(offset, length)?;
         let mut padded = data.to_vec();
         padded.resize(length, 0);
         let lock = self.usb.lock.clone();
         let _guard = lock.enter()?;
-        let code = self.control(
-            0x40,
-            0xf2,
-            (length / 512) as u16,
-            ((length.div_ceil(0x4000) & 255) << 8) as u16,
-            &mut [],
-            1000,
-        )?;
+        let code = self.control(0x40, 0xf2, (length / 512) as u16, index, &mut [], 1000)?;
         self.usb.transport.checked(code, "F2 setup failed")?;
         self.usb.bulk_out(2, &padded, 1000)
     }
@@ -275,5 +283,21 @@ impl<T: Transport, C: Clock> CustomAsm<T, C> {
         let mut data = self.usb.bulk_in(0x81, padded, 10000)?;
         data.truncate(length);
         Ok(data)
+    }
+}
+
+#[cfg(test)]
+mod staging_tests {
+    use super::*;
+
+    #[test]
+    fn f2_start_slot_and_count_are_independent() {
+        assert_eq!(staging_index(0, 256 << 10).unwrap(), 0x1000);
+        assert_eq!(staging_index(SRAM_HALF, 256 << 10).unwrap(), 0x1010);
+        assert_eq!(staging_index(SRAM_HALF, 512).unwrap(), 0x0110);
+        assert_eq!(staging_index(SRAM_HALF, 0x4000 + 512).unwrap(), 0x0210);
+        assert_eq!(staging_index(0, 512 << 10).unwrap(), 0x2000);
+        assert!(staging_index(SRAM_HALF, (256 << 10) + 512).is_err());
+        assert!(staging_index(1, 512).is_err());
     }
 }
