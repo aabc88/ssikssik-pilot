@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::Read,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -117,7 +117,9 @@ impl Manifest {
 
     /// Only the launcher, before starting services, may use multiple readers.
     pub fn verify_for_boot(&self, root: &Path, required_executables: &[&str]) -> Result<(), Error> {
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(6));
+        // Leave bandwidth for the two spinner readers and Git metadata. With
+        // shared model files, fewer streams also compete with the largest read.
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
         self.verify_with_workers(root, required_executables, workers)
     }
 
@@ -142,7 +144,7 @@ impl Manifest {
             }
         }
         if workers > 1 {
-            Self::verify_parallel(&self.files, &root, workers)?;
+            Self::verify_parallel(&self.files, &root, workers, true)?;
         }
         for required in required_executables {
             if !entries
@@ -180,27 +182,59 @@ impl Manifest {
         Ok(())
     }
 
-    fn verify_parallel(files: &[Artifact], root: &Path, workers: usize) -> Result<(), Error> {
+    fn verify_parallel(
+        files: &[Artifact],
+        root: &Path,
+        workers: usize,
+        group_links: bool,
+    ) -> Result<(), Error> {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
+        // Equal digests only schedule candidates together. They never establish
+        // file identity. Bound each batch so independent copies can still fan out.
+        let mut jobs: Vec<Vec<usize>> = Vec::new();
+        let mut groups = BTreeMap::new();
+        for (index, artifact) in files.iter().enumerate() {
+            let job = if group_links {
+                *groups.entry(&artifact.sha256).or_insert(jobs.len())
+            } else {
+                jobs.len()
+            };
+            if job == jobs.len() {
+                jobs.push(Vec::new());
+            }
+            jobs[job].push(index);
+            if jobs[job].len() == 8 {
+                groups.remove(&artifact.sha256);
+            }
+        }
         // Claim files dynamically: small metadata files and large models are interleaved.
         // The counter only assigns indices. Results are synchronized by joining every reader.
         let next = AtomicUsize::new(0);
+        let shared_bytes = std::sync::atomic::AtomicU64::new(0);
         let check = || {
             // Reuse one buffer per reader across all files, including tiny metadata.
             let mut buffer = vec![0; BOOT_READ_BYTES];
             loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let artifact = files.get(index)?;
-                if let Err(error) = artifact.verify_buffered(root, &mut buffer) {
-                    next.store(files.len(), Ordering::Relaxed);
-                    return Some((index, error));
+                let job = jobs.get(next.fetch_add(1, Ordering::Relaxed))?;
+                let mut previous = None;
+                for &index in job {
+                    match files[index].verify_shared(root, &mut buffer, &mut previous) {
+                        Ok(0) => (),
+                        Ok(bytes) => {
+                            shared_bytes.fetch_add(bytes, Ordering::Relaxed);
+                        }
+                        Err(error) => {
+                            next.store(jobs.len(), Ordering::Relaxed);
+                            return Some((index, error));
+                        }
+                    }
                 }
             }
         };
         std::thread::scope(|scope| {
             let mut readers = Vec::new();
-            for _ in 1..workers.min(files.len()) {
+            for _ in 1..workers.min(jobs.len()) {
                 // If threads are scarce the caller still drains the same queue.
                 match std::thread::Builder::new().spawn_scoped(scope, check) {
                     Ok(reader) => readers.push(reader),
@@ -222,7 +256,15 @@ impl Manifest {
                 }
             }
             failure.map_or(Ok(()), |(_, error)| Err(error))
-        })
+        })?;
+        if group_links {
+            eprintln!(
+                "runtime package: paths={} hardlink_shared_bytes={}",
+                files.len(),
+                shared_bytes.load(Ordering::Relaxed)
+            );
+        }
+        Ok(())
     }
 
     /// Check only the named files with the same per-file rules as `verify`, for
@@ -255,8 +297,28 @@ impl Manifest {
         }
         // Keep this pool small: the full verification runs at the same time.
         let readers = std::thread::available_parallelism().map_or(1, |n| n.get().min(2));
-        Self::verify_parallel(&selected, &root, readers)
+        Self::verify_parallel(&selected, &root, readers, false)
     }
+}
+
+// Pin the verified inode until the next candidate is opened. No result is
+// shared between workers, spinner checks, verification passes or boots.
+struct VerifiedFile {
+    _pin: File,
+    metadata: fs::Metadata,
+    sha256: String,
+}
+
+fn same_version(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    a.dev() == b.dev()
+        && a.ino() == b.ino()
+        && a.len() == b.len()
+        && a.ctime() == b.ctime()
+        && a.ctime_nsec() == b.ctime_nsec()
+        && a.mtime() == b.mtime()
+        && a.mtime_nsec() == b.mtime_nsec()
+        && a.mode() == b.mode()
+        && a.nlink() == b.nlink()
 }
 
 impl Artifact {
@@ -266,6 +328,16 @@ impl Artifact {
     }
 
     fn verify_buffered(&self, root: &Path, buffer: &mut [u8]) -> Result<(), Error> {
+        self.verify_shared(root, buffer, &mut None).map(|_| ())
+    }
+
+    /// Returns the number of bytes already hashed through another live link.
+    fn verify_shared(
+        &self,
+        root: &Path,
+        buffer: &mut [u8],
+        previous: &mut Option<VerifiedFile>,
+    ) -> Result<u64, Error> {
         if buffer.is_empty() {
             return Err(Error::Configuration("empty verification buffer".into()));
         }
@@ -295,6 +367,22 @@ impl Artifact {
             )));
         }
         let mut file = File::open(&path)?;
+        // Check the opened object, including each alias's executable policy,
+        // before considering reuse. Fail closed on a replacement during open.
+        let opened = file.metadata()?;
+        if !same_version(&metadata, &opened) {
+            return Err(Error::Configuration(format!(
+                "runtime artifact changed while opening: {}",
+                self.path.display()
+            )));
+        }
+        if opened.nlink() > 1
+            && previous
+                .as_ref()
+                .is_some_and(|p| p.sha256 == self.sha256 && same_version(&p.metadata, &opened))
+        {
+            return Ok(opened.len());
+        }
         #[cfg(target_os = "linux")]
         let mut read_ahead = if buffer.len() == BOOT_READ_BYTES && metadata.len() >= 8 * 1024 * 1024
         {
@@ -335,7 +423,20 @@ impl Artifact {
                 self.path.display()
             )));
         }
-        Ok(())
+        if opened.nlink() > 1 {
+            if !same_version(&opened, &file.metadata()?) {
+                return Err(Error::Configuration(format!(
+                    "runtime artifact changed while hashing: {}",
+                    self.path.display()
+                )));
+            }
+            *previous = Some(VerifiedFile {
+                _pin: file,
+                metadata: opened,
+                sha256: self.sha256.clone(),
+            });
+        }
+        Ok(0)
     }
 }
 
@@ -427,6 +528,85 @@ mod tests {
         manifest.files.pop();
         manifest.files.pop();
         assert!(manifest.verify_artifacts(root, &paths).is_err());
+    }
+
+    #[test]
+    fn reuse_requires_a_live_matching_inode_and_independent_path_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = root.join("model");
+        let alias = root.join("alias");
+        fs::write(&path, b"original").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        let first = Artifact {
+            path: "model".into(),
+            executable: false,
+            sha256: format!("{:x}", Sha256::digest(b"original")),
+        };
+        let mut second = Artifact {
+            path: "alias".into(),
+            ..first.clone()
+        };
+        let mut previous = None;
+        let mut buf = [0; 16];
+        first.verify_shared(&root, &mut buf, &mut previous).unwrap();
+        assert_eq!(&buf[..8], b"original");
+        buf.fill(0);
+        second
+            .verify_shared(&root, &mut buf, &mut previous)
+            .unwrap();
+        assert_eq!(buf, [0; 16]); // Same open inode, no second content read.
+        second.executable = true;
+        assert!(second
+            .verify_shared(&root, &mut buf, &mut previous)
+            .is_err());
+        second.executable = false;
+        let mut wrong = second.clone();
+        wrong.sha256 = "0".repeat(64);
+        assert!(wrong.verify_shared(&root, &mut buf, &mut previous).is_err());
+
+        // Different inode, same size, same expected digest and two links.
+        fs::remove_file(&alias).unwrap();
+        fs::write(&alias, b"tampered").unwrap();
+        fs::hard_link(&alias, root.join("another")).unwrap();
+        assert!(second
+            .verify_shared(&root, &mut buf, &mut previous)
+            .is_err());
+        assert_eq!(&buf[..8], b"tampered");
+        fs::remove_file(&alias).unwrap();
+        assert!(second
+            .verify_shared(&root, &mut buf, &mut previous)
+            .is_err());
+    }
+
+    #[test]
+    fn shared_files_are_rehashed_each_pass_and_each_group_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let data = vec![7; BOOT_READ_BYTES + 11];
+        let original = root.join("original");
+        fs::write(&original, &data).unwrap();
+        let digest = format!("{:x}", Sha256::digest(&data));
+        let files: Vec<_> = (0..19)
+            .map(|i| {
+                let path = PathBuf::from(format!("alias{i}"));
+                fs::hard_link(&original, root.join(&path)).unwrap();
+                Artifact {
+                    path,
+                    executable: false,
+                    sha256: digest.clone(),
+                }
+            })
+            .collect();
+        let verify = || Manifest::verify_parallel(&files, root, 6, true);
+        verify().unwrap();
+        fs::write(&original, vec![0; data.len()]).unwrap();
+        assert!(verify().is_err());
+        fs::write(&original, &data).unwrap();
+        verify().unwrap();
+        fs::remove_file(root.join("alias18")).unwrap();
+        assert!(verify().is_err());
     }
 
     #[test]
