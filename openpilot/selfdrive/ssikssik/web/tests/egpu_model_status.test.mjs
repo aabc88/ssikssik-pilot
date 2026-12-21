@@ -215,7 +215,7 @@ test("Jetson-only card shows IP and temperature, clears stale values and cannot 
   assert.equal(elements.get("jetlinkGpu").textContent, "0%");
   assert.equal(elements.get("jetlinkPower").textContent, "12.3 W");
   assert.equal(elements.get("jetlinkFan").textContent, "2200 rpm");
-  for (const [reports_ip, message] of [[true, /No Wi-Fi/], [false, /Update the Jetson/]]) {
+  for (const [reports_ip, message] of [[true, /No Wi-Fi or Ethernet IPv4/], [false, /Waiting for IP/]]) {
     SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, addresses: [], reports_ip } });
     assert.match(elements.get("jetlinkHealth").textContent, message);
     assert.equal(elements.get("jetlinkTemp").textContent, "64.5 °C");
@@ -228,6 +228,70 @@ test("Jetson-only card shows IP and temperature, clears stale values and cannot 
   SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, severity: "error", addresses: [], temp_c: null } });
   assert.doesNotMatch(elements.get("jetlinkHealth").textContent, /192\.168|64\.5/);
   assert.equal(elements.get("egpuModelCard").dataset.state, "error");
+});
+
+test("Jetson IP distinguishes missing reports, empty LAN lists and servers before 0.6", (t) => {
+  const saved = globalThis.document;
+  t.after(() => { globalThis.document = saved; });
+  const elements = new Map();
+  globalThis.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, remove() {} } });
+    return elements.get(id);
+  } };
+  const target = "0.10.4-ssikssik-0.9.2";
+  const render = (version, state, reports_ip = false, addresses = []) => {
+    SsikssikEgpuModel.render({
+      available: false,
+      jetlink: { label: "jetSON", fresh: true, severity: "ok", state: "ready", reports_ip, addresses },
+      library: { orin_server: { version, state, target } },
+    });
+    return elements.get("jetlinkHealth").textContent;
+  };
+  assert.equal(render(target, "updated"), "Host IP: Waiting for IP address");
+  assert.equal(elements.get("jetlinkVersionState").textContent, "Auto-update confirmed");
+  assert.equal(elements.get("egpuModelState").textContent, "Connected");
+  assert.match(render(target, "updated", true), /No Wi-Fi or Ethernet IPv4/);
+  assert.equal(render(target, "updated", true, ["192.0.2.4"]), "Host IP: 192.0.2.4");
+  for (const [version, state] of [
+    [undefined, "unknown"], ["0.10.4-ssikssik-0.6", "pending"], [target + "a", "newer"],
+    ["0.10.4-ssikssik-0.10", "newer"], ["0.10.4-ssikssik-n16.9", "unsupported"],
+  ]) assert.match(render(version, state), /Waiting for IP/);
+  for (const version of ["0.10.4-ssikssik-n16.4", "0.10.4-ssikssik-0.5"]) {
+    assert.match(render(version, "pending"), /Update the Jetson/);
+    assert.match(render(version, "pending", true), /No Wi-Fi or Ethernet IPv4/);
+  }
+});
+
+test("parked USB reports can show the last IP without reviving old sensor readings", (t) => {
+  const saved = globalThis.document;
+  t.after(() => { globalThis.document = saved; });
+  const elements = new Map();
+  globalThis.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, remove() {} } });
+    return elements.get(id);
+  } };
+  const target = "0.10.4-ssikssik-0.9.2a";
+  const render = (overrides, version = target) => {
+    SsikssikEgpuModel.render({
+      available: false,
+      jetlink: {
+        label: "jetSON", severity: "unknown", state: "ready", active: false, fresh: false, temp_c: 52,
+        parked_ip: true, reports_ip: true, addresses: ["192.0.2.17"], ...overrides,
+      },
+      library: { orin_server: { version, state: version === target ? "updated" : "pending", target } },
+    });
+    assert.equal(elements.get("jetlinkStats").hidden, true);
+    assert.equal(elements.get("jetlinkTemp").textContent, "—");
+    return elements.get("jetlinkHealth").textContent;
+  };
+  assert.equal(render({}), "Last confirmed IP: 192.0.2.17");
+  assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9.2a");
+  assert.equal(render({ addresses: [] }), "Last confirmed IP: No Wi-Fi or Ethernet IPv4 address");
+  assert.equal(render({ reports_ip: false }), "Host IP: Waiting for IP address");
+  assert.match(render({ reports_ip: false }, "0.10.4-ssikssik-0.5"), /Update the Jetson/);
+  for (const invalid of [{ active: true }, { parked_ip: false }, { reason: "[adb-handoff:failed]" }]) {
+    assert.doesNotMatch(render(invalid), /IP:|192\.0\.2\.17/);
+  }
 });
 
 test("host reasons use Korean translations while preserving unknown diagnostics", (t) => {

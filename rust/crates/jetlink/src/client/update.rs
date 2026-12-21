@@ -20,7 +20,8 @@ const PATCH_BRIDGE_SHA256: &str =
     "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28";
 const LETTER_BRIDGE_SHA256: &str =
     "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
-const TARGET_SHA256: &str = LETTER_BRIDGE_SHA256;
+const TARGET_SHA256: &str =
+    "685ca8b33d2d52fb2879def2af652532e7260f0cc0012b3dc304b60e3398854d";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -533,7 +534,11 @@ mod tests {
         );
         let patch = release(bridge.version).unwrap();
         assert_eq!(patch.version, "0.10.4-ssikssik-0.9.2");
-        assert_eq!(patch.digest, TARGET_SHA256);
+        assert_eq!(patch.digest, LETTER_BRIDGE_SHA256);
+        let letter = release(patch.version).unwrap();
+        assert_eq!(letter.version, "0.10.4-ssikssik-0.9.2a");
+        assert_eq!(letter.digest, TARGET_SHA256);
+        assert_ne!(patch.digest, letter.digest);
         assert_eq!(release("0.10.4-ssikssik-0.9.1"), Some(patch));
         assert_ne!(patch.digest, bridge.digest);
         assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
@@ -548,7 +553,7 @@ mod tests {
         }
         for current in [
             TARGET,
-            "0.10.4-ssikssik-0.9.2a",
+            "0.10.4-ssikssik-0.9.2b",
             "0.10.4-ssikssik-0.9.3",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
@@ -654,7 +659,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.10.4-ssikssik-0.9.2" => "tls dGxz",
+                    "start 0.10.4-ssikssik-0.9.2a" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -663,7 +668,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.10.4-ssikssik-0.9.2" => {
+                    "apply 0.10.4-ssikssik-0.9.2a" => {
                         apply = true;
                         "queued"
                     }
@@ -822,7 +827,7 @@ mod tests {
         assert!(!supports_noo(&hello, true));
         hello["ssikssik_update_v1"] = json!(PATCH_BRIDGE);
         assert!(supports_noo(&hello, false));
-        for version in [TARGET, "0.10.4-ssikssik-0.9.2a"] {
+        for version in [LETTER_BRIDGE, TARGET] {
             hello["ssikssik_update_v1"] = json!(version);
             hello["ssikssik_noo_v8_graph"] = json!(R1);
             assert!(!supports_noo(&hello, false));

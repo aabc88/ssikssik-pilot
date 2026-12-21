@@ -107,6 +107,10 @@ def _adapter_class():
     KEYS = SsikssikKeys(link=USB_KEY, offroad="IsOffroad", progress=PROGRESS_KEY,
                         spec=SPEC_KEY, big_model=MODEL_KEY)
 
+    def parked_ip_allowed(self):
+      return (self.get(USB_KEY) is True and self.get("IsOffroad") is True
+              and self.get("IsOnroad") is False and self.get("IsEngaged") is False)
+
     def observe_server(self, hello):
       from openpilot.jetlink_update import observe_version
       observe_version(self, hello.get("ssikssik_update_v1"))
@@ -227,9 +231,23 @@ def diagnostics():
   if status is None:
     return None
   health = status.health if status.active and status.health else {}
+  parked_ip = False
+  if not status.active and not status.reason and getattr(type(op), "parked_ip_allowed", None) and op.parked_ip_allowed():
+    import time
+    from jetlink.comma.owner import DORMANT_HOLD
+    from jetlink.openpilot.health import host_addresses
+    from jetlink.openpilot.status import owner_record
+    _, live = owner_record()
+    note = live and live.get("parked_ip")
+    if (isinstance(note, dict) and live.get("udc") == "configured" and live.get("link") == "usb"
+        and not live.get("dormant") and not live.get("stopping") and not live.get("worker")
+        and type(note.get("at")) in (int, float) and 0 <= time.monotonic() - note["at"] < DORMANT_HOLD):
+      parked_ip = True
+      if (addresses := host_addresses(note.get("addresses"))) is not None:
+        health = {"addresses": addresses}
   return {"label": "jetSON", "state": "ready" if status.active or status.ready else status.phase,
           "active": status.active, "severity": "error" if status.reason else "ok" if status.active else "unknown",
-          "reason": status.reason or "", "sha256": status.running_sha256, "fresh": bool(health),
+          "reason": status.reason or "", "sha256": status.running_sha256, "fresh": bool(health) and not parked_ip, "parked_ip": parked_ip,
           "addresses": health.get("addresses", []), "reports_ip": "addresses" in health,
           "temp_c": health.get("temp_c"), "gpu_load_pct": health.get("gpu_load_pct"),
           "power_w": health.get("power_w"), "fan_rpm": health.get("fan_rpm")}

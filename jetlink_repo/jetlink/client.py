@@ -103,6 +103,7 @@ def _default_name() -> str:
 
 
 class JetlinkClient:
+  request_host_ip = False
   request_noo_v8 = False
   orin_noo_v8 = False
 
@@ -277,7 +278,7 @@ class JetlinkClient:
     self.orin_noo_v8 = False
     if self.request_noo_v8:
       client['ssikssik_noo_v8'] = PARALLAX_SHA
-    if self.name == 'modeld':
+    if self.name == 'modeld' or (self.name == 'provision' and self.request_host_ip):
       client['ssikssik_host_ip'] = 1
     self.host_sample = self.last_state = None
     self.n16 = False
@@ -316,6 +317,8 @@ class JetlinkClient:
       raise ValueError("invalid Wi-Fi request")
     seq = self._next_seq()
     fields = {'name': self.name, 'nonce': self.nonce, **P.N16_HELLO, 'ssikssik_wifi': packet}
+    if self.request_host_ip:
+      fields['ssikssik_host_ip'] = 1
     self.t.send_json(P.Msg.HELLO_REQ, seq, {'client': fields}, timeout=2.)
     msg = self._expect(P.Msg.HELLO_RESP, seq, 5.)
     return json.loads(bytes(msg.payload)).get('ssikssik_wifi_result', {})
@@ -328,6 +331,15 @@ class JetlinkClient:
       log.info("frames go to the server as datagrams (port %d)", int(port))
     else:
       self.t.stop_datagrams()
+
+  def parked_state(self) -> dict | None:
+    """Best effort on the existing loan. Never wait for USB transmit space."""
+    seq = self._next_seq()
+    if self.name != 'provision' or not self.request_host_ip or not self.t.try_send(P.Msg.STATE_REQ, seq, (b'{}',)):
+      return None
+    msg = self._expect(P.Msg.STATE_RESP, seq, .15)
+    state = json.loads(bytes(msg.payload)) if len(msg.payload) <= 65536 else None
+    return state if isinstance(state, dict) else None
 
   def state(self, timeout: float = 2.0) -> dict:
     seq = self._next_seq()

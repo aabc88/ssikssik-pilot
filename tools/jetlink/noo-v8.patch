@@ -574,7 +574,7 @@ index d06f5c3..295c526 100644
    }
 
 @@ -779,7 +905,7 @@ final class Session: @unchecked Sendable {
-     var response = host.telemetry.read()
+     var response = host.telemetry.read(includeIP: wantsHostIP)
      response["engine_state"] = status["state"] ?? "none"
      response["detail"] = status["detail"] ?? ""
 -    response["loaded"] = host.loadedSHA() ?? NSNull()

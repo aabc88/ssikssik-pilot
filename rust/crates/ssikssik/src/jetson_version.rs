@@ -3,7 +3,7 @@
 //! (0.9.2 < 0.9.2a < 0.9.2b < 0.9.3) once the receiver understands it.
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
-pub const TARGET: &str = LETTER_BRIDGE;
+pub const TARGET: &str = "0.10.4-ssikssik-0.9.2a";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 
 fn number(s: &str) -> Option<u32> {
@@ -91,7 +91,8 @@ mod tests {
         assert_eq!(next_for(B, A), None);
         assert_eq!(next_for(NEXT, A), None);
         assert!(known(A) && integrated_noo(A));
-        assert!(newer(A) && next(A).is_none());
+        assert_eq!(TARGET, A);
+        assert!(!newer(A) && newer(B) && next(A).is_none());
     }
 
     #[test]
@@ -102,7 +103,8 @@ mod tests {
         assert_eq!(next_for(PATCH_BRIDGE, FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.2", FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.11", FIX), None);
-        assert_eq!(next(PATCH_BRIDGE), Some(TARGET));
+        assert_eq!(next(PATCH_BRIDGE), Some(LETTER_BRIDGE));
+        assert_eq!(next(LETTER_BRIDGE), Some(TARGET));
         assert_eq!(next(TARGET), None);
         assert!(!integrated_noo(PATCH_BRIDGE));
         assert!(integrated_noo("0.10.4-ssikssik-0.9.1"));

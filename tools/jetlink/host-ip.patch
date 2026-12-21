@@ -1,12 +1,22 @@
 --- a/JetlinkKit/Sources/JetlinkServer/TelemetrySampler.swift
 +++ b/JetlinkKit/Sources/JetlinkServer/TelemetrySampler.swift
-@@ -23,4 +23,5 @@
+@@ -23,4 +23,6 @@
    private var sample: [String: Any] = [:]
    private var encoded = TelemetrySampler.empty
++  private var usbSample: [String: Any] = [:]
 +  private var usbEncoded = TelemetrySampler.empty
    private var sampleTime = -TimeInterval.infinity
    private var nextRead: TimeInterval = 0
-@@ -43,6 +44,6 @@
+@@ -39,10 +41,14 @@
+   /// The latest sample, or `{}` when there is none fresh enough.
+   public func read() -> [String: Any] {
+-    latest { $0 ? sample : [:] }
++    read(includeIP: false)
++  }
++
++  func read(includeIP: Bool) -> [String: Any] {
++    latest { $0 ? (includeIP ? usbSample : sample) : [:] }
+   }
 
    /// `read()` as the JSON a frame's reply carries.
 -  func json() -> Data {
@@ -15,7 +25,7 @@
 +    latest { $0 ? (includeIP ? usbEncoded : encoded) : TelemetrySampler.empty }
    }
 
-@@ -70,4 +71,7 @@
+@@ -70,4 +76,7 @@
 
    private func run() {
 +    #if os(Linux) || os(macOS)
@@ -23,18 +33,20 @@
 +    #endif
      while true {
        condition.lock()
-@@ -86,5 +90,14 @@
+@@ -86,5 +95,16 @@
        let fresh = source()
        let bytes = JSONLine.encode(fresh)
-+      // Keep LAN addresses out of HELLO, STATUS, TCP and legacy client logs.
++      // Expose LAN addresses only to USB clients that explicitly request them.
 +      #if os(Linux) || os(macOS)
 +      var usb = fresh
 +      usb["addresses"] = addresses.read(at: started)
 +      let usbBytes = JSONLine.encode(usb)
 +      #else
++      let usb = fresh
 +      let usbBytes = bytes
 +      #endif
        condition.lock()
++      usbSample = usb
 +      usbEncoded = usbBytes
        sample = fresh
        encoded = bytes
@@ -61,3 +73,10 @@
 +    let state: Data? = reply.wantsState ? host.telemetry.json(includeIP: wantsHostIP) : nil
      let sendStarted = DispatchTime.now().uptimeNanoseconds
      do {
+@@ -777,5 +781,5 @@
+     let (sha, skip) = wanted()
+     let status = host.status(sha, frameSkip: skip)
+-    var response = host.telemetry.read()
++    var response = host.telemetry.read(includeIP: wantsHostIP)
+     response["engine_state"] = status["state"] ?? "none"
+     response["detail"] = status["detail"] ?? ""

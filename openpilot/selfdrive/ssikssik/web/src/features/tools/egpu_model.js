@@ -103,10 +103,11 @@ const FALLBACK_STRINGS = {
   host_power: "Power",
   host_fan: "Fan",
   host_update_ip: "Update the Jetson server",
-  host_no_lan: "No Wi-Fi or Ethernet address",
+  host_no_lan: "No Wi-Fi or Ethernet IPv4 address",
   host_wait: "Waiting for readings",
   host_ip: "Host IP",
-  host_no_ip: "Unavailable",
+  host_last_ip: "Last confirmed IP",
+  host_no_ip: "Waiting for IP address",
   host_not_connected: "Host not connected",
   host_unavailable: "Host connection unavailable",
   host_health_unavailable: "Host health unavailable",
@@ -114,6 +115,15 @@ const FALLBACK_STRINGS = {
 
 function t(key) {
   return typeof getUIText === "function" ? getUIText(`egpu_model_${key}`, FALLBACK_STRINGS[key] || key) : (FALLBACK_STRINGS[key] || key);
+}
+
+function hostAddress(host, server) {
+  if (host.reports_ip !== false && host.addresses?.length) return host.addresses.join(", ");
+  if (host.reports_ip === true) return t("host_no_lan");
+  // Idle status can omit addresses even when USB inference supports them.
+  // Only known releases before 0.6 lack IP reporting altogether.
+  const legacy = /^0\.10\.4-ssikssik-(?:n16\.[1-5]|0\.[1-5](?:\.[1-9]\d{0,5}[a-z]?)?)$/.test(server?.version);
+  return t(host.reports_ip === false && legacy ? "host_update_ip" : "host_no_ip");
 }
 
 function hostReason(reason) {
@@ -254,12 +264,14 @@ function renderStatus(status) {
     const name = host.state === "ready" && severity !== "error" && !usbBlocked
       ? hostModelName(status.library, host) : "";
     const title = name ? `${host.label} ${name}` : host.label;
-    const ip = host.addresses?.join(", ") || t(host.reports_ip === false ? "host_update_ip"
-      : host.reports_ip ? "host_no_lan" : "host_no_ip");
+    const parked = host.parked_ip === true && host.active === false && host.fresh === false && !usbBlocked;
+    const label = parked && host.reports_ip === true ? t("host_last_ip") : t("host_ip");
+    const ip = fresh || parked ? `${label}: ${hostAddress(host, status.library?.orin_server)}`
+      : host.active && !host.reason ? t("host_wait") : "";
     hostEl.textContent = [
       !status.available ? "" : title,
       !status.available ? "" : connection,
-      fresh ? `${t("host_ip")}: ${ip}` : host.active && !host.reason ? t("host_wait") : "",
+      ip,
       host.reason ? hostReason(host.reason) : "",
     ].filter(Boolean).join(" · ");
     if (!status.available) document.getElementById("egpuModelTitle").textContent = title;

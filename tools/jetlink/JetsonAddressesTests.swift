@@ -28,9 +28,16 @@
       for _ in 0..<200 where sampler.read().isEmpty { Thread.sleep(forTimeInterval: 0.005) }
       let normal = try JSONSerialization.jsonObject(with: sampler.json()) as? [String: Any]
       let usb = try JSONSerialization.jsonObject(with: sampler.json(includeIP: true)) as? [String: Any]
+      let parked = sampler.read(includeIP: true)
+      #expect(parked["addresses"] is [String])
+      #expect(parked["temp_c"] as? Double == 55.5)
+      #expect(sampler.read(includeIP: false)["addresses"] == nil)
+      #expect(sampler.read()["addresses"] == nil)
       #expect(normal?["addresses"] == nil)
       #expect(usb?["addresses"] is [String])
       #expect(usb?["temp_c"] as? Double == 55.5)
+      sampler.close()
+      #expect(sampler.read(includeIP: true).isEmpty)
     }
   }
 #endif

@@ -22,12 +22,12 @@ PREFIX = "0.10.4-ssikssik-0."
 # their final hop before the patch-capable metadata channel.
 PATCH_BRIDGE = PREFIX + "9"
 LETTER_BRIDGE = PATCH_BRIDGE + ".2"
-TARGET = LETTER_BRIDGE
+TARGET = LETTER_BRIDGE + "a"
 NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
 PATCH_BRIDGE_SHA256 = "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
 LETTER_BRIDGE_SHA256 = "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
-SHA256 = LETTER_BRIDGE_SHA256
+SHA256 = "685ca8b33d2d52fb2879def2af652532e7260f0cc0012b3dc304b60e3398854d"
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10

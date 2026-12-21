@@ -242,6 +242,7 @@ class Owner:
   def close_link(self) -> None:
     """Always go through this: a FunctionFS owner that exits without closing
     can wedge the driver until a reboot."""
+    self.lender.parked_ip = None
     transport, self.transport = self.transport, None
     # the phone's network interface goes with the gadget, and its dial with it
     self.cable.close()
@@ -585,6 +586,15 @@ class Owner:
     now = time.monotonic()
     state = gadget.udc_state()
     configured = state == 'configured'
+    parked_ip = getattr(self.lender, 'parked_ip', None)
+    if isinstance(parked_ip, dict):
+      if (not configured or self.built_ios or self.mode != 'usb' or not self.was_offroad or self.stop or self.dormant
+          or not 0 <= now - parked_ip['at'] < DORMANT_HOLD):
+        parked_ip = self.lender.parked_ip = None
+      elif self.worker is not None or self.lender.lent:
+        parked_ip = None
+    else:
+      parked_ip = None
     if configured:
       self.last_configured = now
     if self.dormant:
@@ -607,6 +617,7 @@ class Owner:
       'speed': gadget.usb_speed() if configured else None,
       'present': present,
       'server': self.server,
+      'parked_ip': parked_ip,
       'worker': self.worker is not None and self.worker.poll() is None,
       'unfinished': self.unfinished,
       # asked to stop: a record a SIGKILL during the teardown leaves behind is

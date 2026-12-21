@@ -18,7 +18,7 @@ const EN = {
   v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson choice for signed JetLink V2 hosts. For V3, choose Springbok in Jetson models and enable the V3 option under ssikssik Cruise. eGPU runs standard Springbok. Steering and speed changes are unverified on the road. Change only while parked.",
   orin_v8_requested: "NOO v8 requested",
   orin_v8_off: "NOO v8 off",
-  orin_v8_help: "Experimental. For JetLink V3, choose Springbok on Jetson and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise. Park, turn the ignition off and keep both devices online and connected by USB. Server 0.9.2 prepares and tests the NOO v8 r2 integrated model automatically. Failed verification restores ordinary V3. This label shows the request only.",
+  orin_v8_help: "Experimental. For JetLink V3, choose Springbok on Jetson and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise. Park, turn the ignition off and keep both devices online and connected by USB. Server 0.9.2a prepares and tests the NOO v8 r2 integrated model automatically. Failed verification restores ordinary V3. This label shows the request only.",
   orin_label: "Jetson models", orin_default: "Existing connection",
   orin_usb_off: "Stop in Park or turn off the ignition, then enable Jetlink USB in Setting → Device → Jetson.",
   orin_locked: "Stop in Park or turn off the ignition to select a Jetson model.",

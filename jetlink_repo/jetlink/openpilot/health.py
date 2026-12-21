@@ -19,7 +19,14 @@ def host_health(client) -> dict | None:
     value = data.get(key)
     if type(value) in (int, float) and low <= value <= high and (value or key not in ('temp_c', 'power_w')):
       health[key] = value
-  entries = data.get('addresses')
+  addresses = host_addresses(data.get('addresses'))
+  if addresses is not None:
+    health['addresses'] = addresses
+  return health if len(health) > 1 else None
+
+
+def host_addresses(entries) -> list[str] | None:
+  """Preserve absent vs explicitly empty addresses for the web status."""
   if isinstance(entries, list):
     addresses = []
     for value in entries[:4]:
@@ -31,8 +38,8 @@ def host_health(client) -> dict | None:
         continue
       if not (ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast or ip.is_reserved) and value not in addresses:
         addresses.append(value)
-    health['addresses'] = addresses
-  return health if len(health) > 1 else None
+    return addresses
+  return None
 
 
 def current_health(record: dict) -> dict | None:

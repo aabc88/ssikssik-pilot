@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import signal
+import time
 
 from jetlink import protocol as P
 from jetlink.comma import gadget, lending
@@ -51,6 +52,7 @@ class ProvisioningRun:
     self.fetch_failed = False
     self.restarting = False
     self.update_only = False
+    self.ip_peer = False
 
   # -- lifecycle ------------------------------------------------------------
 
@@ -240,6 +242,31 @@ class ProvisioningRun:
     self.log.warning("jetlink: engine ready for %s", spec.sha256[:16])
     return True
 
+  def can_read_ip(self) -> bool:
+    allowed = getattr(type(getattr(self.parts, 'op', None)), 'parked_ip_allowed', None)
+    return bool(allowed and self.loan is not None and not self.loan.cable and not self.loan.closed
+                and not self.stop and allowed(self.parts.op) and gadget.host_attached() and gadget.pending_shutdown() is None)
+
+  def note_parked_ip(self) -> None:
+    """Use only the outgoing worker's existing USB loan. No polls from the
+    resident owner: opening its endpoints would force a rebind before modeld."""
+    from jetlink.openpilot.health import host_addresses
+    if not self.ip_peer or not self.can_read_ip():
+      return
+    data = self.client.parked_state()
+    # A long build can leave the server's sensor sample expired. The first
+    # request schedules a fresh one. Allow one sample period before retrying.
+    if data is not None and 'addresses' not in data and 'temp_c' not in data:
+      for _ in range(5):
+        if not self.can_read_ip():
+          return
+        time.sleep(.025)
+      if not self.can_read_ip():
+        return
+      data = self.client.parked_state()
+    if data is not None and self.can_read_ip():
+      self.loan.note_parked_ip(host_addresses(data.get('addresses')))
+
   def hello(self, *, update_probe: bool = False) -> dict:
     """Say hello with our pick, and pass the answer on to the owner, which
     needs its sleep_after to decide whether letting go of the gadget is worth
@@ -247,8 +274,11 @@ class ProvisioningRun:
     server's pick and whether it downloads for the comma (Models.heard)."""
     models = self.parts.models
     self.client.request_noo_v8 = not update_probe and getattr(models, 'orin_noo_v8', lambda: False)() is True
+    self.client.request_host_ip = self.loan is not None and self.can_read_ip()
     sent = models.hello_pick()
     hello = models.heard(self.client.hello(timeout=10.0, pick=sent), sent)
+    self.ip_peer = (self.client.request_host_ip and hello.get('protocol') == 3
+                    and hello.get('backend') == 'trt' and hello.get('device') == 'Orin-sm87')
     if self.loan is not None:
       self.loan.note_server(hello)
       observe = getattr(type(getattr(self.parts, 'op', None)), 'observe_server', None)
@@ -372,6 +402,12 @@ class ProvisioningRun:
           self.without_jetson()
         return False
       finished = self.provision()
+      if finished:
+        try:
+          self.note_parked_ip()
+        except Exception:
+          # No peer data in logs. Missing status never fails a successful handover.
+          self.log.debug("jetlink: parked address unavailable")
     except Exception:
       self.log.exception("jetlink: provisioning failed")
       self.parts.progress.report('failed', 1.0, 'see the log', code='failed')

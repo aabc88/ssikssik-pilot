@@ -41,7 +41,7 @@ pub(super) fn read(path: Option<&Path>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jetson_version::{BRIDGE, PATCH_BRIDGE};
+    use jetson_version::{BRIDGE, LETTER_BRIDGE, PATCH_BRIDGE};
     const LEGACY: &str = "0.10.4-ssikssik-n16.4";
 
     #[test]
@@ -93,10 +93,12 @@ mod tests {
             ("0.10.4-ssikssik-0.8.1", "", false, "pending"),
             ("0.10.4-ssikssik-0.8", TARGET, false, "pending"),
             (PATCH_BRIDGE, "", true, "pending"),
-            (PATCH_BRIDGE, TARGET, false, "confirming"),
+            (PATCH_BRIDGE, LETTER_BRIDGE, false, "confirming"),
             ("0.10.4-ssikssik-0.9.1", "", true, "pending"),
-            ("0.10.4-ssikssik-0.9.1", TARGET, false, "confirming"),
-            ("0.10.4-ssikssik-0.9.2a", "", false, "newer"),
+            ("0.10.4-ssikssik-0.9.1", LETTER_BRIDGE, false, "confirming"),
+            (LETTER_BRIDGE, "", true, "pending"),
+            (LETTER_BRIDGE, TARGET, false, "confirming"),
+            ("0.10.4-ssikssik-0.9.2b", "", false, "newer"),
             ("0.10.4-ssikssik-0.9.3", "", false, "newer"),
             ("0.10.4-ssikssik-0.10", "", false, "newer"),
             ("0.10.4-ssikssik-0.4", "", false, "unsupported"),

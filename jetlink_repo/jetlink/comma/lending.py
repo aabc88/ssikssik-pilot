@@ -136,6 +136,12 @@ class Loan:
         return False
       return bool(reply and reply.get('ok'))
 
+  def note_parked_ip(self, addresses: list[str] | None) -> None:
+    """Last, one-way display note. Never wait behind the next lease."""
+    with self._lock:
+      if not self._closed and self.name == 'provision' and not self.cable:
+        _send(self.conn, {'op': 'parked_ip', 'addresses': addresses})
+
   def note_server(self, hello: dict) -> bool:
     """Tell the owner what the server said in its hello, which the owner
     cannot ask for itself. Every borrower sends it after every hello, so
@@ -475,6 +481,7 @@ class Lender:
     self._cable = cable or (lambda: False)
     self._vacate = vacate or (lambda: None)
     self._server = server
+    self.parked_ip: dict | None = None
     # what this borrower was last told it has, so each change is logged once
     self._told = ''
     # as it is when made, for the same reason as borrow's
@@ -597,6 +604,7 @@ class Lender:
   def _answer(self, conn: socket.socket, msg: dict) -> None:
     op = msg.get('op')
     if op == 'borrow':
+      self.parked_ip = None
       self.borrower = str(msg.get('name') or 'a borrower')
       self._lent.set()
       if self._cable():
@@ -615,6 +623,12 @@ class Lender:
         return
       self._tell('gadget', "jetlink: lending the gadget to %s, udc %s", self.borrower, udc)
       _send(conn, {'ok': True, 'udc': udc, 'mount': str(gadget.FFS_MOUNT)})
+    elif op == 'parked_ip':
+      # Never persist addresses with the server identity or echo them to logs.
+      values = msg.get('addresses')
+      if self.borrower == 'provision' and not self._cable() and (values is None or
+          (isinstance(values, list) and len(values) <= 4 and all(isinstance(ip, str) and len(ip) <= 15 for ip in values))):
+        self.parked_ip = {'at': time.monotonic(), 'addresses': values}
     elif op == 'bounce':
       gadget.log.warning("jetlink: %s asked for a gadget bounce", self.borrower)
       _send(conn, {'ok': bool(self._bounce())})
