@@ -444,7 +444,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 
 C4 starts in the full-width Wayon view (1). In Display settings, **Driving screen** offers Wayon (1), Clock (2), and Robot (3). Changes apply while the UI is running. Turning off **Lead relative speed and distance** keeps the lead bar in Wayon mode.
 
-V4.2.2 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.2 does not predict horn use. The display preference is retained for compatible data.
+V4.2.5 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.5 does not predict horn use. The display preference is retained for compatible data.
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
 driving screen also shows adjacent-lane objects separately from control leads. Modes 1/2
