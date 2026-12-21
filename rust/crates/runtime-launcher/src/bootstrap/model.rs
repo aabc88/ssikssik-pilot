@@ -34,13 +34,13 @@ pub(super) fn prepare(
     // carrot launch: accept the pending external model once per real boot,
     // before delivery, modeld or jetlinkd read the selection.
     if !Server(command(paths, "--freeze-boot").spawn()?)
-        .finish(stopped)?
+        .finish_boot(stopped)?
         .success()
     {
         eprintln!("Big model selection could not be frozen for this boot.");
     }
     if !Server(command(paths, "--present").spawn()?)
-        .finish(stopped)?
+        .finish_boot(stopped)?
         .success()
         || stopped.load(Ordering::Relaxed)
     {
@@ -67,7 +67,8 @@ pub(super) fn prepare(
             .arg("--retry-network")
             .spawn()?,
     );
-    let mut refreshed = Instant::now();
+    let started = Instant::now();
+    let mut refreshed = started;
     while !stopped.load(Ordering::Relaxed) {
         if let Some(status) = child.0.try_wait()? {
             if !status.success() {
@@ -83,7 +84,10 @@ pub(super) fn prepare(
             }
             refreshed = Instant::now();
         }
-        pause(Duration::from_millis(25), stopped);
+        std::thread::sleep(crate::watchdog::boot_poll_delay(
+            started.elapsed(),
+            Duration::from_millis(25),
+        ));
     }
     child.finish(stopped)?;
     Ok(false)

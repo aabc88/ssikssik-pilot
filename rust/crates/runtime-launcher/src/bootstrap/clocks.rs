@@ -60,6 +60,9 @@ const THERMAL_ZONE_NAMES: [&str; 13] = [
 trait ClockSys {
     fn is_mici(&self) -> bool;
     fn read(&self, path: &str) -> io::Result<String>;
+    fn read_direct(&self, path: &str) -> io::Result<String> {
+        self.read(path)
+    }
     fn write(&mut self, path: &str, value: &str) -> io::Result<()>;
     fn read_thermal_max_c(&mut self) -> Option<f32>;
 }
@@ -124,6 +127,10 @@ impl ClockSys for LinuxClockSys {
         fs::read(self.resolve("/sys/firmware/devicetree/base/model"))
             .ok()
             .is_some_and(|bytes| bytes.windows(b"comma mici".len()).any(|w| w == b"comma mici"))
+    }
+
+    fn read_direct(&self, path: &str) -> io::Result<String> {
+        fs::read_to_string(self.resolve(path))
     }
 
     fn read(&self, path: &str) -> io::Result<String> {
@@ -321,12 +328,18 @@ fn apply_gpu_pwrlevel(
 }
 
 fn prepare_big_cores_and_governors(sys: &mut impl ClockSys) {
-    // Ensure big cluster cores are online and CPU policies are in performance mode before lifting caps.
+    // Avoid privileged writes for cores already online and governors already
+    // configured. A failed direct read always falls back to the original write.
+    let mut ensure = |path: &str, value: &str| {
+        if !sys.read_direct(path).is_ok_and(|v| v.trim() == value) {
+            let _ = sys.write(path, value);
+        }
+    };
     for core in 4..8 {
-        let _ = sys.write(&format!("/sys/devices/system/cpu/cpu{core}/online"), "1");
+        ensure(&format!("/sys/devices/system/cpu/cpu{core}/online"), "1");
     }
     for policy in ["0", "4"] {
-        let _ = sys.write(
+        ensure(
             &format!("/sys/devices/system/cpu/cpufreq/policy{policy}/scaling_governor"),
             "performance",
         );
@@ -413,6 +426,7 @@ where
     if !sys.is_mici() || finished(Duration::ZERO) {
         return;
     }
+    let started = Instant::now();
     let fan = enable_boot_fan(sys);
     prepare_big_cores_and_governors(sys);
     let mut capped: Option<bool> = None;
@@ -422,6 +436,19 @@ where
         if Some(new_cap) != capped {
             match apply_clock_modes(sys, CPU_CLOCK_MODE_UNLOCK, GPU_CLOCK_MODE_UNLOCK, new_cap) {
                 Ok(()) => {
+                    let elapsed = started.elapsed().as_millis();
+                    let readback = |path: &str| {
+                        sys.read_direct(path)
+                            .ok()
+                            .and_then(|s| s.trim().parse::<u32>().ok())
+                    };
+                    eprintln!(
+                        "boot clocks: elapsed_ms={elapsed} fan={} capped={new_cap} cpu0_max_khz={:?} cpu4_max_khz={:?} gpu_max_pwrlevel={:?}",
+                        fan.enabled,
+                        readback("/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"),
+                        readback("/sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq"),
+                        readback(KGSL_MAX),
+                    );
                     capped = Some(new_cap);
                     last_error = None;
                 }
@@ -685,6 +712,24 @@ mod tests {
         fn read_thermal_max_c(&mut self) -> Option<f32> {
             self.temps.pop_front().flatten()
         }
+    }
+
+    #[test]
+    fn only_skip_confirmed_online_cores_and_performance_governors() {
+        let mut sys = FakeSys::mici([]);
+        prepare_big_cores_and_governors(&mut sys);
+        assert_eq!(sys.writes.len(), 6);
+        sys.writes.clear();
+        prepare_big_cores_and_governors(&mut sys);
+        assert!(sys.writes.is_empty());
+        let cpu = "/sys/devices/system/cpu/cpu6/online";
+        let gov = "/sys/devices/system/cpu/cpufreq/policy4/scaling_governor";
+        sys.files.insert(cpu.into(), "0\n".into());
+        sys.files.insert(gov.into(), "schedutil\n".into());
+        prepare_big_cores_and_governors(&mut sys);
+        assert_eq!(sys.writes.len(), 2);
+        assert_eq!(sys.files[cpu].trim(), "1");
+        assert_eq!(sys.files[gov].trim(), "performance");
     }
 
     #[test]

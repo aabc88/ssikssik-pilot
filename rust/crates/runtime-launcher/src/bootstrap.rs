@@ -228,6 +228,7 @@ fn check_services(paths: &Paths) -> Result<(), Error> {
 }
 
 fn ready(
+    boot_clocks: BootClocksGuard,
     paths: &Paths,
     lock: &File,
     stopped: &AtomicBool,
@@ -236,7 +237,6 @@ fn ready(
     if stopped.load(Ordering::Relaxed) {
         return Ok(());
     }
-    let boot_clocks = BootClocksGuard::start(paths);
     // Dropped on every early return, so an error screen never inherits it.
     let mut spinner = BootSpinner::new(paths);
     let started = Instant::now();
@@ -264,7 +264,9 @@ fn ready(
     spinner.rearm();
     let model_started = Instant::now();
     let startup_failed = model::prepare(paths, stopped, &mut spinner)?;
+    let prepared = Instant::now();
     spinner.close();
+    let closed = Instant::now();
     if stopped.load(Ordering::Relaxed) {
         return Ok(());
     }
@@ -281,17 +283,20 @@ fn ready(
         .arg("--identity-root")
         .arg(&paths.system)
         .current_dir(&paths.repository);
-    if !Server(model.spawn()?).finish(stopped)?.success() && !stopped.load(Ordering::Relaxed) {
+    if !Server(model.spawn()?).finish_boot(stopped)?.success() && !stopped.load(Ordering::Relaxed) {
         return Err(Error::Configuration("native model readiness failed".into()));
     }
     if stopped.load(Ordering::Relaxed) {
         return Ok(());
     }
     eprintln!(
-        "runtime launcher: verify_ms={} services_ms={} model_ms={}",
+        "runtime launcher: verify_ms={} services_ms={} model_ms={} prepare_ms={} spinner_close_ms={} readiness_ms={}",
         (verified - started).as_millis(),
         (model_started - verified).as_millis(),
-        model_started.elapsed().as_millis()
+        model_started.elapsed().as_millis(),
+        (prepared - model_started).as_millis(),
+        (closed - prepared).as_millis(),
+        closed.elapsed().as_millis()
     );
     let capture = File::create(paths.temporary.join("launch_log"))?;
     let _ = Command::new("tmux")
@@ -537,11 +542,12 @@ pub fn main() -> Result<(), Error> {
         handoff_launcher(&paths, &lock, &stopped, &mut signals)?;
         return Ok(());
     }
+    // Overlap fan and CPU setup with recovery server discovery on normal boot.
+    let boot_clocks = (!stopped.load(Ordering::Relaxed)).then(|| BootClocksGuard::start(&paths));
     recovery(&paths);
-    let result = if stopped.load(Ordering::Relaxed) {
-        Ok(())
-    } else {
-        ready(&paths, &lock, &stopped, &mut signals)
+    let result = match boot_clocks {
+        Some(guard) => ready(guard, &paths, &lock, &stopped, &mut signals),
+        None => Ok(()),
     };
     lock.unlock()?;
     if let Err(error) = result {

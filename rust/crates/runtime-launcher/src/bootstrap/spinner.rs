@@ -145,12 +145,16 @@ impl BootSpinner {
         if let Some(pid) = i32::try_from(child.0.id()).ok().and_then(Pid::from_raw) {
             let _ = kill_process(pid, Signal::TERM);
         }
-        let deadline = Instant::now() + self.shutdown_timeout;
+        let started = Instant::now();
+        let deadline = started + self.shutdown_timeout;
         while Instant::now() < deadline {
             if matches!(child.0.try_wait(), Ok(Some(_))) {
                 return;
             }
-            thread::sleep(Duration::from_millis(20));
+            thread::sleep(crate::watchdog::boot_poll_delay(
+                started.elapsed(),
+                Duration::from_millis(20),
+            ));
         }
         let _ = child.0.kill();
         let _ = child.0.wait();

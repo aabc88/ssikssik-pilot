@@ -59,7 +59,28 @@ impl Drop for Owner {
 
 pub(crate) struct Server(pub(crate) Child);
 
+// Short boot helpers usually exit within one watchdog tick. Bound the extra
+// wakeups even when a model download takes minutes.
+pub(crate) fn boot_poll_delay(elapsed: Duration, ceiling: Duration) -> Duration {
+    match elapsed.as_millis() {
+        0..=63 => Duration::from_millis(2),
+        64..=159 => Duration::from_millis(8),
+        _ => ceiling,
+    }
+}
+
 impl Server {
+    pub(crate) fn finish_boot(&mut self, stopped: &AtomicBool) -> Result<ExitStatus, Error> {
+        let start = Instant::now();
+        while !stopped.load(Ordering::Relaxed) && start.elapsed() < Duration::from_millis(160) {
+            if let Some(status) = self.0.try_wait()? {
+                return Ok(status);
+            }
+            thread::sleep(boot_poll_delay(start.elapsed(), Duration::from_millis(25)));
+        }
+        self.finish(stopped)
+    }
+
     pub(crate) fn finish(&mut self, stopped: &AtomicBool) -> Result<ExitStatus, Error> {
         while !stopped.load(Ordering::Relaxed) {
             if let Some(status) = self.0.try_wait()? {
@@ -171,4 +192,25 @@ pub fn main() -> Result<(), Error> {
         delay(interval, &stopped);
     }
     Ok(())
+}
+
+#[test]
+fn boot_wait_preserves_exit_code_and_backs_off() {
+    let child = Command::new("sh").args(["-c", "exit 17"]).spawn().unwrap();
+    let status = Server(child).finish_boot(&AtomicBool::new(false)).unwrap();
+    assert_eq!(status.code(), Some(17));
+    for (ms, expected) in [(0, 2), (63, 2), (64, 8), (159, 8), (160, 25)] {
+        assert_eq!(
+            boot_poll_delay(Duration::from_millis(ms), Duration::from_millis(25)),
+            Duration::from_millis(expected)
+        );
+    }
+}
+
+#[test]
+fn boot_wait_cancels_and_reaps_child() {
+    let mut child = Server(Command::new("sleep").arg("10").spawn().unwrap());
+    let status = child.finish_boot(&AtomicBool::new(true)).unwrap();
+    assert!(!status.success());
+    assert_eq!(child.0.try_wait().unwrap(), Some(status));
 }
