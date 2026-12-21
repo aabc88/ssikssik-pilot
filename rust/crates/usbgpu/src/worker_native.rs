@@ -8,6 +8,7 @@ use crate::{
 pub struct NativeRuntime<B: HcqBus> {
     pub model: Model<HcqGpu<B>>,
     last_map: Vec<u8>,
+    startup_frames: u8,
     #[cfg(feature = "native-skip-miri")]
     local: Option<crate::qcom_warp::LocalWarp>,
 }
@@ -16,6 +17,7 @@ impl<B: HcqBus> NativeRuntime<B> {
         Self {
             model,
             last_map: Vec::new(),
+            startup_frames: 0,
             #[cfg(feature = "native-skip-miri")]
             local: None,
         }
@@ -106,10 +108,13 @@ impl<B: HcqBus> NativeRuntime<B> {
 }
 impl<B: HcqBus> Runtime for NativeRuntime<B> {
     fn reset(&mut self) -> Result<(), Error> {
+        self.startup_frames = u8::MAX;
         self.model.reset_recurrent()
     }
 
     fn run(&mut self, packed: &[u8], info: &Info, output: &mut [u8]) -> Result<(), Error> {
+        // Trace startup only. Reset ends the synthetic probe before handover.
+        let started = (self.startup_frames < 14).then(std::time::Instant::now);
         let start = info
             .layout
             .get("img")
@@ -136,6 +141,8 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
         #[cfg(not(feature = "native-skip-miri"))]
         self.model
             .prepare_input("new_img", |gpu, _| gpu.warp(frames, transforms))?;
+        let prepared = started.map(|t| t.elapsed());
+        crate::worker_progress::mark("input_upload");
         for name in ["desire", "traffic_convention", "action_t"] {
             self.model.write_input(name, info.input(packed, name)?)?;
         }
@@ -150,11 +157,25 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
             }
         }
         crate::worker_progress::mark("model_call");
+        let inputs = started.map(|t| t.elapsed());
         self.model.run()?;
+        let executed = started.map(|t| t.elapsed());
         crate::worker_progress::mark("output_read");
         if self.model.output_size("outputs")? != output.len() {
             return Err(Error::Contract("worker model output length mismatch"));
         }
-        self.model.read_output("outputs", output)
+        self.model.read_output("outputs", output)?;
+        if let (Some(t), Some(a), Some(b), Some(c)) = (started, prepared, inputs, executed) {
+            self.startup_frames += 1;
+            eprintln!(
+                "eGPU worker frame={} image_us={} inputs_us={} model_us={} output_us={}",
+                self.startup_frames,
+                a.as_micros(),
+                (b - a).as_micros(),
+                (c - b).as_micros(),
+                (t.elapsed() - c).as_micros()
+            );
+        }
+        Ok(())
     }
 }

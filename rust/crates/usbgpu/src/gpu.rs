@@ -91,6 +91,7 @@ pub struct Options {
     pub aql: Option<bool>,
     pub disable_copy: bool,
     pub double_buffer_weights: bool,
+    pub bulk_compute: bool,
     pub wait: WaitPolicy,
     pub waves_per_shader: u32,
     pub compute_ring_bytes: Option<u64>,
@@ -204,21 +205,19 @@ impl QueueBinding {
         heap: &mut Heap<B>,
         words: &[u32],
         xccs: u8,
-        bound: bool,
+        bulk: bool,
     ) -> Result<(), Error> {
-        let ring = heap.cpu(self.buffer)?;
-        let pointer = heap.cpu(self.write)?;
-        self.ring.submit_compute(
-            &mut NativeRingIo {
-                bus: &mut heap.asic.hw.bus,
-                ring,
-                pointer,
-                doorbell: u64::from(self.doorbell),
-            },
-            words,
-            xccs > 1,
-            bound,
-        )
+        let mut io = NativeRingIo {
+            ring: heap.cpu(self.buffer)?,
+            pointer: heap.cpu(self.write)?,
+            bus: &mut heap.asic.hw.bus,
+            doorbell: u64::from(self.doorbell),
+        };
+        if bulk && xccs == 1 && io.bus.custom_bridge() {
+            self.ring.submit_compute_bulk(&mut io, words)
+        } else {
+            self.ring.submit_compute(&mut io, words, xccs > 1, false)
+        }
     }
     fn copy<B: RuntimeBus>(
         &mut self,
@@ -692,9 +691,12 @@ impl<B: RuntimeBus> Gpu<B> {
         self.heap.free(program.buffer)
     }
     fn submit_compute_words(&mut self, words: &[u32]) -> Result<(), Error> {
-        let result = self
-            .compute
-            .compute(&mut self.heap, words, self.properties.xccs, false);
+        let result = self.compute.compute(
+            &mut self.heap,
+            words,
+            self.properties.xccs,
+            self.options.bulk_compute,
+        );
         if let Err(error) = &result {
             self.error = Some(error.to_string());
         }

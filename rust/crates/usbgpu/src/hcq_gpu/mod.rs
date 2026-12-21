@@ -40,6 +40,7 @@ impl<B: HcqBus> HcqGpu<B> {
             asic,
             Options {
                 double_buffer_weights: true,
+                bulk_compute: true,
                 compute_ring_bytes: Some(1 << 20),
                 wait: crate::gpu::WaitPolicy {
                     timeout: WAIT_TIMEOUT,

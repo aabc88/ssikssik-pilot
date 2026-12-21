@@ -28,6 +28,34 @@ impl Ring {
         io.memory_barrier()?;
         io.doorbell(doorbell)
     }
+    // Single-XCC PM4 ring in mapped VRAM. Publish only after both sides
+    // of a wrap have been transferred, with the pointer still in dwords.
+    pub(crate) fn submit_compute_bulk(
+        &mut self,
+        io: &mut impl RingIo,
+        commands: &[u32],
+    ) -> Result<(), Error> {
+        self.valid()?;
+        let words = self.bytes / 4;
+        if commands.len() > words {
+            return Err(Error::Contract("compute command exceeds ring"));
+        }
+        let next = self
+            .put
+            .checked_add(commands.len() as u64)
+            .ok_or(Error::Contract("compute ring pointer overflow"))?;
+        let offset = (self.put % words as u64) as usize * 4;
+        let bytes: Vec<_> = commands.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let (tail, head) = bytes.split_at(bytes.len().min(self.bytes - offset));
+        if !tail.is_empty() {
+            io.write_bytes(offset, tail)?;
+        }
+        if !head.is_empty() {
+            io.write_bytes(0, head)?;
+        }
+        self.put = next;
+        self.signal(io, next)
+    }
     pub fn submit_compute(
         &mut self,
         io: &mut impl RingIo,
@@ -165,5 +193,85 @@ impl Ring {
             .checked_sub(1)
             .ok_or(Error::Contract("empty initial AQL submission"))?;
         self.signal(io, doorbell)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Capture {
+        bytes: [u8; 32],
+        writes: usize,
+        fail: Option<usize>,
+        events: Vec<(&'static str, u64)>,
+    }
+    impl RingIo for Capture {
+        fn write_word(&mut self, offset: usize, value: u32) -> Result<(), Error> {
+            self.write_bytes(offset, &value.to_le_bytes())
+        }
+        fn write_bytes(&mut self, offset: usize, bytes: &[u8]) -> Result<(), Error> {
+            assert!(self.events.is_empty());
+            self.writes += 1;
+            if self.fail == Some(self.writes) {
+                return Err(Error::Contract("USB write failed"));
+            }
+            self.bytes[offset..offset + bytes.len()].copy_from_slice(bytes);
+            Ok(())
+        }
+        fn write_pointer(&mut self, value: u64) -> Result<(), Error> {
+            self.events.push(("pointer", value));
+            Ok(())
+        }
+        fn memory_barrier(&mut self) -> Result<(), Error> {
+            self.events.push(("barrier", 0));
+            Ok(())
+        }
+        fn doorbell(&mut self, value: u64) -> Result<(), Error> {
+            self.events.push(("doorbell", value));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn bulk_compute_matches_word_writes_at_every_wrap_position() {
+        let commands = [0x12345678, 0xff, 3, 4, 5, 6, 7, 8];
+        for put in 0..24 {
+            for len in 1..=commands.len() {
+                let mut old = Ring {
+                    virtual_address: 0,
+                    bytes: 32,
+                    put,
+                };
+                let mut new = old.clone();
+                let mut a = Capture::default();
+                let mut b = Capture::default();
+                old.submit_compute(&mut a, &commands[..len], false, false)
+                    .unwrap();
+                new.submit_compute_bulk(&mut b, &commands[..len]).unwrap();
+                assert_eq!(a.bytes, b.bytes);
+                assert_eq!(a.events, b.events);
+                assert_eq!(old.put, new.put);
+                assert_eq!(b.writes, if put as usize % 8 + len > 8 { 2 } else { 1 });
+            }
+        }
+    }
+    #[test]
+    fn partial_bulk_write_never_notifies_gpu() {
+        for fail in [1, 2] {
+            let mut ring = Ring {
+                virtual_address: 0,
+                bytes: 32,
+                put: 7,
+            };
+            let mut io = Capture {
+                fail: Some(fail),
+                ..Default::default()
+            };
+            assert!(ring.submit_compute_bulk(&mut io, &[1, 2]).is_err());
+            assert!(io.events.is_empty());
+            assert_eq!(ring.put, 7);
+        }
     }
 }

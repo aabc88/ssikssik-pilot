@@ -1,9 +1,11 @@
 //! Source-matched AMD-only preparation, called solely by the recovery worker.
+mod probe;
 use crate::{
     usb_model::{Controls, UsbModel},
     Error,
 };
 use openpilot_usbgpu::{client::Launch, worker_artifact};
+use probe::{Probe, Step};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -126,7 +128,8 @@ impl Preparation {
         )?;
         let frames = vec![0; model.client.info.frame_size];
         let identity = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
-        for index in 0..5 {
+        let mut probe = Probe::default();
+        loop {
             if cancelled.load(Ordering::Acquire) {
                 return Err(openpilot_usbgpu::Error::Cancelled.into());
             }
@@ -139,8 +142,17 @@ impl Preparation {
             });
             let started = Instant::now();
             model.infer(&frames, &frames, [identity, identity])?;
-            if index >= 2 && started.elapsed() > Duration::from_millis(50) {
-                return Err(Error::Contract("eGPU recovery probe was missing or late"));
+            let elapsed = started.elapsed();
+            let step = probe.observe(elapsed);
+            eprintln!(
+                "eGPU probe frame={} inference_ms={:.2} state={step:?}",
+                probe.frames,
+                elapsed.as_secs_f64() * 1000.
+            );
+            if step == Step::Failed {
+                return Err(Error::Contract(
+                    "eGPU recovery probe exceeded 50ms three times",
+                ));
             }
             let delay = Instant::now();
             while delay.elapsed() < Duration::from_millis(50) {
@@ -148,6 +160,9 @@ impl Preparation {
                     return Err(openpilot_usbgpu::Error::Cancelled.into());
                 }
                 thread::sleep(Duration::from_millis(5));
+            }
+            if step == Step::Ready {
+                break;
             }
         }
         model.reset_after_probe()?;
