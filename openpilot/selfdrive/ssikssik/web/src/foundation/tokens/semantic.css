@@ -1,8 +1,7 @@
 /* Material roles, interaction states, focus and elevation. */
 :root {
-  /* Third design (user approved 2026-11-27 "이걸로 가자"): calm neutral surfaces, ink text, one carrot accent that
-     only marks what needs attention. Dark is the default; the light set below follows the phone on the pages that
-     are read rather than watched (Settings, Tools, Logs, car and branch pickers). Drive and Terminal stay dark. */
+  /* Settings, Tools, Logs and pickers can follow the phone's theme.
+     Drive and Terminal stay dark. */
   color-scheme: dark;
   --md-surface: #0b0b0b;
   --md-surface-cont: #171717;
@@ -18,10 +17,14 @@
   --md-stroke-soft: #3c3c3a;
   --md-stroke-strong: #9a9a96;
 
-  --md-primary: #ff8a3c;
-  --md-on-primary: #1f0d00;
-  --md-action-filled: #a8521e;
-  --md-on-action-filled: #fff4ec;
+  /* Use the logo colors for filled actions in both themes. Light surfaces
+     need a darker shade of the same green for text and thin marks. */
+  --ssikssik-green: #36db70;
+  --ssikssik-green-ink: #11612e;
+  --md-action-filled: var(--ssikssik-green);
+  --md-on-action-filled: #0b0f13;
+  --md-primary: var(--ssikssik-green);
+  --md-on-primary: var(--md-on-action-filled);
   --md-primary-state-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
   --md-primary-state: color-mix(in srgb, var(--md-primary) 18%, var(--md-surface-cont-h));
   --md-primary-state-strong: color-mix(in srgb, var(--md-primary) 22%, var(--md-surface-cont-hh));
@@ -102,10 +105,8 @@ html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-pa
   --md-stroke-soft: #d6d6d2;
   --md-stroke-strong: #8a8a86;
 
-  --md-primary: #e4580b;
+  --md-primary: var(--ssikssik-green-ink);
   --md-on-primary: #ffffff;
-  --md-action-filled: #e4580b;
-  --md-on-action-filled: #ffffff;
 
   --md-error: #c4271b;
   --md-on-error: #ffffff;
@@ -156,10 +157,8 @@ html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-pa
     --md-stroke-soft: #d6d6d2;
     --md-stroke-strong: #8a8a86;
 
-    --md-primary: #e4580b;
+    --md-primary: var(--ssikssik-green-ink);
     --md-on-primary: #ffffff;
-    --md-action-filled: #e4580b;
-    --md-on-action-filled: #ffffff;
 
     --md-error: #c4271b;
     --md-on-error: #ffffff;
@@ -207,6 +206,6 @@ html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-pa
     --md-outline-var: #9aa4b6;
     --md-stroke-soft: #959fb2;
     --md-stroke-strong: #d2d9e8;
-    --md-primary: #ffad75;
+    --md-primary: color-mix(in srgb, var(--ssikssik-green) 75%, white);
   }
 }

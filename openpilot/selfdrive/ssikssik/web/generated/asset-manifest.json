@@ -97,7 +97,7 @@
       "kind": "bundle",
       "source": "src/entries/design_tokens.css",
       "path": "css/generated/design-tokens.css",
-      "hash": "8bb3376fc8350e5997a065fca30473b1adb62c65d33501a73b3679d0a9de21c2"
+      "hash": "00de58ec4338404225e7df4c435e70f5d8da9a818485c66ea3f7ad471dffa041"
     },
     {
       "id": "design-system.styles",
@@ -125,7 +125,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.css",
       "path": "css/generated/settings.css",
-      "hash": "b7315dd5d7520a504b94c392d66aca5d53a23365522a2d49954b75a07b954fa0"
+      "hash": "b49927e36928ffea5b1b03a862fb84e860886987161155290be9e6ccecca3a4a"
     },
     {
       "id": "tools.styles",

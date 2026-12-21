@@ -2,19 +2,12 @@
    Keep spacing tokens in layout_tokens.css; this file only applies them to
    the setting page's concrete screens and controls. */
 
-/* Settings-local palette.
-   Every value here is byte-identical to the literal it replaced, so naming
-   them changes nothing on screen — it only keeps raw hex out of rule bodies
-   and puts the one-off ramps in a single reviewable place. Colours that match
-   an existing role (info, success, primary) reference the shared token
-   instead and are absent from this block. Promote an entry into
-   foundation/tokens/semantic.css once a second feature needs it.
-   Declared on :root rather than .page--setting because the training guide
-   modal renders outside the settings page subtree. */
+/* Settings colors live on :root because the training guide modal renders
+   outside the settings page. */
 :root {
-  --setting-fab-accent: #ffab66;
-  --setting-fab-accent-pressed: #ff9c4a;
-  --setting-on-fab-accent: #111;
+  --setting-fab-accent: var(--md-action-filled);
+  --setting-fab-accent-pressed: color-mix(in srgb, var(--setting-fab-accent) 86%, var(--md-on-action-filled));
+  --setting-on-fab-accent: var(--md-on-action-filled);
   --setting-restored-ink: #a9e8b2;
   --setting-info-ink: #bae6fd;
 
@@ -268,7 +261,7 @@ body[data-page="setting"] .page-fab-layer--setting .setting-fab-menu {
   background: var(--setting-fab-accent);
   border-color: var(--setting-fab-accent);
   color: var(--setting-on-fab-accent);
-  box-shadow: 0 12px 28px rgba(255, 135, 58, 0.22);
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--setting-fab-accent) 22%, transparent);
   transition:
     background var(--motion-base) var(--ease-standard),
     border-color var(--motion-base) var(--ease-standard),
@@ -281,7 +274,7 @@ body[data-page="setting"] .page-fab-layer--setting .setting-fab-menu {
   background: var(--setting-fab-accent-pressed);
   border-color: var(--setting-fab-accent-pressed);
   color: var(--setting-on-fab-accent);
-  box-shadow: 0 12px 30px rgba(255, 135, 58, 0.3);
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--setting-fab-accent) 30%, transparent);
 }
 
 .fab--setting-menu:active {
@@ -289,7 +282,7 @@ body[data-page="setting"] .page-fab-layer--setting .setting-fab-menu {
 }
 
 .setting-fab-menu.is-open .fab--setting-menu {
-  box-shadow: 0 16px 34px rgba(255, 135, 58, 0.34);
+  box-shadow: 0 16px 34px color-mix(in srgb, var(--setting-fab-accent) 34%, transparent);
 }
 
 /* 터치/클릭 시 가벼운 바운스 (JS 가 is-bouncing 을 토글) */
