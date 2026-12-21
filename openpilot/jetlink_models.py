@@ -143,7 +143,7 @@ def base_sha(sha: str | None) -> str | None:
 
 def effective_sha(params, sha: str) -> str:
   base = base_sha(sha)
-  if base == SPRINGBOCK and parallax_requested(params):
+  if base == SPRINGBOCK and (parallax_requested(params) or params.get("JetlinkOrinNooV8") is True):
     return PARALLAX_SHA
   return base
 
@@ -192,6 +192,9 @@ class DrivingModels(Models):
   local_selection = True
 
   # The local selector owns this slot. Never overwrite it with another host's last pick.
+  def orin_noo_v8(self):
+    return selected_sha(self.op) == PARALLAX_SHA and self.op.get("JetlinkOrinNooV8") is True
+
   def selected_model(self):
     sha = selected_sha(self.op)
     name, size, _ = lookup(sha)

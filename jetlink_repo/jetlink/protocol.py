@@ -122,6 +122,7 @@ class Flag(IntEnum):
   FRAME_PRELOADED = 1 << 3  # on INFER_REQ: the frame came as FRAME_PARTs; no image in the payload
   NAV_MAP = 1 << 4        # ssikssik_n16 v1: 256x256 uint8 after packed, before any final pieces
   REUSE_MAP = 1 << 5      # identical map on a reliable stream only. Neither flag clears it.
+  ORIN_NOO_V8 = 1 << 6  # V3 Springbok controls, route, command and a complete 256x256 map
   PADDED = 1 << 7         # one pad byte follows the payload; see PACKET_MULTIPLE
 
 

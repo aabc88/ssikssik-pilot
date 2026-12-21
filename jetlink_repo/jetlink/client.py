@@ -82,6 +82,9 @@ def _default_name() -> str:
 
 
 class JetlinkClient:
+  request_noo_v8 = False
+  orin_noo_v8 = False
+
   def __init__(self, transport: Transport, deadline: float = FRAME_TIMEOUT,
                name: str | None = None, want_hidden: bool | None = None):
     self.t = transport
@@ -250,6 +253,9 @@ class JetlinkClient:
     and the server's (PickStore)."""
     seq = self._next_seq()
     client = {'nonce': self.nonce, 'name': self.name, **P.N16_HELLO}
+    self.orin_noo_v8 = False
+    if self.request_noo_v8:
+      client['ssikssik_noo_v8'] = PARALLAX_SHA
     if self.name == 'modeld':
       client['ssikssik_host_ip'] = 1
     self.host_sample = self.last_state = None
@@ -273,7 +279,12 @@ class JetlinkClient:
     self.frames_lost = 0
     self.t.send_json(P.Msg.HELLO_REQ, seq, {'client': client})
     resp = json.loads(bytes(self._expect(P.Msg.HELLO_RESP, seq, timeout).payload))
-    self._take_datagrams(resp)
+    if self.request_noo_v8:
+      if resp.get('ssikssik_noo_v8') != PARALLAX_SHA:
+        raise LinkError('JetLink V3 NOO v8 is unavailable on this host')
+      self.orin_noo_v8 = True
+    else:
+      self._take_datagrams(resp)
     self.frame_parts = bool(resp.get('frame_parts'))
     self.n16 = P.supports_n16(resp)
     return resp
@@ -418,6 +429,12 @@ class JetlinkClient:
         raise LinkError("wrong Parallax layout")
     elif 'nav_map' in spec.input_shapes or 'navigation' in spec.input_shapes:
       raise LinkError("unknown navigation model")
+    if self.request_noo_v8 and (not self.orin_noo_v8 or sha256 != PARALLAX_SHA or spec.frame_skip != 4 or
+                                spec.input_shapes.get('new_img') != (2, 6, 128, 256) or
+                                spec.input_shapes.get('desire') != (8,) or
+                                spec.input_shapes.get('traffic_convention') != (1, 2) or
+                                spec.input_shapes.get('action_t') != (1, 2) or spec.packed_nbytes != 48):
+      raise LinkError("unnegotiated Orin NOO v8 graph")
     self.spec = spec
     self._force_hidden = sha256 == PARALLAX_SHA
     return spec
@@ -514,7 +531,7 @@ class JetlinkClient:
   def infer_begin(self, warped: np.ndarray | None, packed: np.ndarray, frame_id: int = 0,
                   reset: bool = False, want_state: bool = False, deadline: float | None = None,
                   skip_if_busy: bool = False, preloaded: bool = False, last_pieces=None,
-                  total: int = 0, nav_map: bytes | None = None) -> int | None:
+                  total: int = 0, nav_map: bytes | None = None, noo_v8: bytes | None = None) -> int | None:
     """Send a frame and return immediately with its sequence number.
 
     Split from infer_end so the caller can work while the Jetson is busy;
@@ -532,6 +549,8 @@ class JetlinkClient:
     where a lost one is a frame the server never answers, and the next reply
     takes it out of flight (_take_reply).
     """
+    if self.request_noo_v8 != self.orin_noo_v8:
+      raise LinkError("unnegotiated Orin NOO v8 frame")
     if self.spec is None:
       raise LinkError("ensure_engine() first")
     if self.dead:
@@ -542,6 +561,13 @@ class JetlinkClient:
     packed = _as_bytes(packed, self.spec.packed_nbytes, 'packed')
     flags = ((P.Flag.RESET_QUEUES if reset else 0) | (P.Flag.WANT_STATE if want_state else 0)
              | (P.Flag.WANT_HIDDEN if (self.want_hidden or self._force_hidden) else 0))
+    if self.orin_noo_v8:
+      if (self.spec.sha256 != PARALLAX_SHA or nav_map is not None or self.t.datagrams or
+          not isinstance(noo_v8, bytes) or len(noo_v8) != 52 * 4 + 65536):
+        raise LinkError("invalid Orin NOO v8 frame")
+      flags |= P.Flag.ORIN_NOO_V8 | P.Flag.WANT_HIDDEN
+    elif noo_v8 is not None:
+      raise LinkError("unexpected Orin NOO v8 frame")
     include_map = False
     if nav_map is not None:
       if not self.n16 or self.spec.sha256 not in NAV_SHAS or not isinstance(nav_map, bytes) or len(nav_map) != 65536:
@@ -554,6 +580,8 @@ class JetlinkClient:
       parts = (P.pack_infer_req(frame_id, flags | P.Flag.FRAME_PRELOADED), packed)
     else:
       parts = (P.pack_infer_req(frame_id, flags), _as_bytes(warped, self.spec.warped_nbytes, 'warped'), packed)
+    if noo_v8 is not None:
+      parts = (*parts, memoryview(noo_v8))
     if include_map:
       parts = (*parts, memoryview(nav_map))
     if preloaded and last_pieces:
@@ -677,6 +705,8 @@ class JetlinkClient:
       raise LinkError(f'inference response frame {fid}, expected {frame_id}')
     whole = bool(flags & P.Flag.WANT_HIDDEN)
     n = self.spec.output_nelem if whole else self.spec.reply_nelem
+    if flags & P.Flag.ORIN_NOO_V8:
+      n += 166
     end = P.INFER_RESP_SIZE + n * 4
     if msg.payload.nbytes < end:
       self.dead = True
@@ -699,7 +729,8 @@ class JetlinkClient:
                   'server gpu %.1f queue %.1f total %.1f ms', fid,
                   receive['prepare'] * 1e3, receive['read_wait'] * 1e3, receive['handoff'] * 1e3,
                   gpu_us / 1e3, queue_us / 1e3, total_us / 1e3)
-    self.last_output = _whole_output(self.spec, np.frombuffer(msg.payload, np.float32, n, P.INFER_RESP_SIZE), whole)
+    row = np.frombuffer(msg.payload, np.float32, n, P.INFER_RESP_SIZE)
+    self.last_output = row if flags & P.Flag.ORIN_NOO_V8 else _whole_output(self.spec, row, whole)
     return self.last_output
 
   def infer(self, warped: np.ndarray, packed: np.ndarray, frame_id: int = 0,

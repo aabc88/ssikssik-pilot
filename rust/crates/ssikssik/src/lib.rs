@@ -110,7 +110,8 @@ fn library_with_storage(
 ) -> Result<(), Error> {
     let active = catalog::selected_with_additions(p, storage)?.map(|m| m.sha);
     let requested = identity_entry(&slot(p, NEXT)?, storage).map(|m| m.sha);
-    let parallax_on = catalog::parallax_requested(p);
+    let parallax_on = catalog::parallax_graph_requested(p);
+    value["orin_noo_v8"] = json!(p.get_bool("JetlinkOrinNooV8")?);
     let next = if let Some(req) = requested {
         let effective = catalog::effective_sha(p, &req);
         (active.as_deref() != Some(effective)).then(|| effective.to_owned())
@@ -556,6 +557,21 @@ mod tests {
         assert_eq!(web["orin_model"], SPRINGBOCK_SHA);
         assert_eq!(web["orin_next_model"], Value::Null);
         assert_eq!(web["orin_models"].as_array().unwrap().len(), MODELS.len());
+
+        assert_eq!(web["orin_noo_v8"], false);
+        p.put_bool("JetlinkOrinNooV8", true).unwrap();
+        library(&p, &mut web, false).unwrap();
+        assert_eq!(web["orin_noo_v8"], true);
+        assert_eq!(web["orin_next_model"], PARALLAX_SHA);
+        assert!(selection.update(&p, false).unwrap());
+        assert_eq!(selected(&p).unwrap().unwrap().0, PARALLAX_SHA);
+        assert!(!catalog::parallax_requested(&p));
+        assert!(!selection.update(&p, true).unwrap());
+        p.put_bool("JetlinkOrinNooV8", false).unwrap();
+        assert!(!selection.update(&p, true).unwrap());
+        assert_eq!(selected(&p).unwrap().unwrap().0, PARALLAX_SHA);
+        assert!(selection.update(&p, false).unwrap());
+        assert_eq!(selected(&p).unwrap().unwrap().0, SPRINGBOCK_SHA);
 
         // Offroad: enabling CarrotCruiseMode=1 shows PARALLAX_SHA as next and right after Springbok,
         // and promotes ACTIVE on update even without re-choosing model.

@@ -599,7 +599,15 @@ ssikssik Web의 **도구 → Nav Map / 내비 지도**에서 지도를 보고 �
 
 내부 모델은 CD210, Cheddar, Scarab, DTR6, K-model Nav 중에서 선택합니다. K-model Nav는 콤마 내부에서 경로 지도를 사용합니다. `NavModelCommand`를 켜면 회전 안내도 입력받습니다. 외부 JetLink 모델 선택은 그대로 유지됩니다. K-model Nav가 없거나 부팅 전 파일 검사에 실패하면 검증을 통과한 CD210을 이번 부팅에만 사용합니다.
 
-[외부 모델 변경](ssikssik-web.md)에서 선택하는 **Springbok NOO v8**은 서명된 서버와 모델이 있는 JetLink V2용 실험 기능입니다. L4T 36.4.7과 TensorRT 10.3이 필요합니다. JetLink V3에서는 기존 Orin 선택을 유지하며 Parallax V4.2.0은 콤마에서 실행합니다. eGPU에서는 기본 Springbok으로 작동합니다. 실제 도로에서 검증되지 않았습니다.
+**JetLink V3에서 Springbok NOO v8 사용하기(실험)**
+
+Jetson Orin NX의 기본 TensorRT 10.16.2.10은 카메라 모델을 실행합니다. 별도로 설치하는 NOO v8 보조 서비스는 전용 폴더의 TensorRT 10.3으로 회전과 연석 보정을 계산합니다. Parallax는 콤마에서 실행됩니다. 기존 서버 0.6에는 이 기능이 없습니다.
+
+1. P단에 정차하고 시동을 끈 상태에서 [젯슨 설치 안내](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8)에 따라 0.7 서버와 보조 서비스를 준비하고 동시 추론 시험을 통과했는지 확인하세요.
+2. JetLink USB를 켜고 젯슨 모델에서 **Springbok**을 선택하세요. 크루즈·차간 → 씩씩 크루즈에서 **JetLink V3 · Springbok NOO v8 (실험)**을 켜세요. 일반 좌우회전 안내는 **내비 모델 안내 명령** 1이 필요합니다.
+3. 정차 상태에서 젯슨과 콤마를 재시작하세요. ‘NOO v8 요청됨’은 설정값입니다. 엔진이 응답하지 않으면 해당 연결의 외부 추론을 중단합니다. 기존 V3로 돌아가려면 옵션을 끄고 다시 시작하세요.
+
+기본값은 꺼짐입니다. 씩씩 크루즈 모드 0에서도 경로 보정을 요청할 수 있습니다. 조향 결과가 달라질 수 있으며 실제 도로에서 검증하지 않았습니다. 기존 **Springbok NOO v8** 모델 항목은 서명된 JetLink V2용입니다. eGPU는 일반 Springbok을 실행합니다.
 
 # 앞차 브레이크등 관찰 (시험)
 

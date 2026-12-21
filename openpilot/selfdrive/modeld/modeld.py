@@ -581,6 +581,12 @@ def main(demo=False):
         if px_sensors is None:
           from openpilot.selfdrive.modeld.parallax.sensors import Sensors
           px_sensors = Sensors(messaging, cloudlog)
+        noo = getattr(model, 'orin_noo', None)
+        if noo is not None:
+          noo.motion = None
+          if parallax.valid_input(1, sm, meta_main, meta_extra, px_calibrated, inference_started):
+            noo.motion = (meta_main.frame_id, meta_main.timestamp_eof, parallax.motion_speed(sm['carState']),
+                          sm['controlsState'].curvature)
         req = parallax.sample(px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started, traffic_convention)
         audio = px_sensors.read_audio(active=req is not None)
         if req is not None:

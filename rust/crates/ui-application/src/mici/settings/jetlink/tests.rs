@@ -1877,7 +1877,7 @@ fn parallax_models_lookup_selection_detail_and_catalog_parity() {
     assert_eq!(group_detail(&groups[1], PARALLAX_SHA), "4 models");
     assert_eq!(
         model_detail(SPRINGBOCK, 766_137_036, PARALLAX_SHA, "Nov - Dec"),
-        "NOO 미지원\n선택됨"
+        "NOO v8 선택 가능\n선택됨 · 호환 V3 서버 필요"
     );
     assert_eq!(
         model_detail(FAIRY, 766_137_036, PARALLAX_SHA, "Nov - Dec"),
@@ -1894,9 +1894,13 @@ fn parallax_models_lookup_selection_detail_and_catalog_parity() {
         .unwrap();
     assert_eq!(selected_sha_with(context.params.as_ref(), &[]), PARALLAX_SHA);
 
-    // effective_sha promotes Springbok to Parallax only when CarrotCruiseMode is 1, 2 or 3.
+    // NOO v8 may use the graph while Parallax cruise stays off.
     context.params.put("CarrotCruiseMode", b"0").unwrap();
     assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), SPRINGBOCK);
+    context.params.put_bool("JetlinkOrinNooV8", true).unwrap();
+    assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), PARALLAX_SHA);
+    assert_eq!(effective_sha(context.params.as_ref(), FAIRY), FAIRY);
+    context.params.put_bool("JetlinkOrinNooV8", false).unwrap();
     let park_requests = Cell::new(0usize);
     assert!(choose_model_with(
         &context.params,

@@ -436,3 +436,44 @@ test('show Parallax cautions for an Orin V3 model independently of eGPU selectio
   renderLibrary({ ...library, orin_model: 'a', orin_next_model: 'b' });
   assertModelCard(editor);
 });
+
+test('V3 Springbok v8 is opt-in and the saved request never labels a running host', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { root, editor } = setupDocument();
+  const base = '833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432';
+  const graph = '74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9';
+  const models = [[base, 'Springbok', base], [graph, 'Springbok + Parallax', graph], ['n16', 'N16', 'n16']];
+  const library = { ...data, orin_models: models, orin_enabled: true, orin_editable: true,
+    orin_model: graph, orin_noo: ['n16'] };
+  const host = { sha256: graph, state: 'ready' };
+  const badge = () => editor.children[0].querySelectorAll('span').find(el => el.className === 'model-choice__badge')?.textContent;
+  renderLibrary(library, false, host);
+  assert.equal(badge(), 'NOO not supported');
+  renderLibrary({ ...library, orin_noo_v8: false }, false, host);
+  assert.equal(badge(), 'NOO v8 off');
+  renderLibrary({ ...library, orin_noo_v8: true }, false, host);
+  assert.equal(badge(), 'NOO v8 requested');
+  assert.ok(editor.children[0].querySelectorAll('p').some(el => /JetLink V3.*0\.7.*helper process.*restart/.test(el.textContent)));
+  assert.match(root.querySelector('p').textContent, /host running.*Springbok/);
+  assert.doesNotMatch(root.querySelector('p').textContent, /NOO/);
+  renderLibrary({ ...library, orin_noo_v8: true, orin_model: 'n16', orin_next_model: base });
+  assert.equal(badge(), 'NOO v8 requested');
+  renderLibrary({ ...library, orin_noo_v8: true, orin_model: 'n16' });
+  assert.equal(badge(), 'NOO supported');
+  assert.ok(editor.querySelector('select').children.every(el => !el.textContent.includes('v8 requested')));
+  renderLibrary({ ...library, orin_noo_v8: true, orin_enabled: false });
+  assert.equal(badge(), undefined);
+});
+
+test('JetLink V3 uses a dedicated disabled-by-default Springbok toggle', () => {
+  const { menu, params } = JSON.parse(readFileSync(new URL('../../../ssikssik_settings.json', import.meta.url)));
+  const cruise = menu.flatMap(category => category.groups).find(group => group.id === 'CRUISE');
+  const keys = cruise.groups.find(group => group.id === 'CRUISE_CARROT').params;
+  const entry = params.find(param => param.name === 'JetlinkOrinNooV8');
+  assert.ok(keys.includes(entry.name));
+  assert.deepEqual([entry.min, entry.max, entry.default, entry.control, entry.risk], [0, 1, 0, 'toggle', 'high']);
+  for (const language of ['', 'e', 'c']) {
+    assert.match(entry[language + 'descr'], /JetLink V3.*0\.7.*NOO v8/);
+  }
+});

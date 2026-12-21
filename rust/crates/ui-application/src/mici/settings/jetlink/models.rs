@@ -525,7 +525,12 @@ pub fn base_sha(sha: &str) -> &str {
 
 pub fn effective_sha<'a>(params: &impl Read, sha: &'a str) -> &'a str {
     let base = base_sha(sha);
-    if base == SPRINGBOCK && parallax_requested(params) {
+    if base == SPRINGBOCK
+        && (parallax_requested(params)
+            || params
+                .bytes("JetlinkOrinNooV8")
+                .is_ok_and(|v| v.as_deref() == Some(b"1")))
+    {
         PARALLAX_SHA
     } else {
         base
@@ -646,6 +651,8 @@ pub fn model_detail(sha: &str, size: u64, current_sha: &str, group: &str) -> Str
     };
     if needs_n16_server(sha) {
         format!("NOO 지원\n{detail} · N16 서버")
+    } else if base_sha(sha) == SPRINGBOCK {
+        format!("NOO v8 선택 가능\n{detail} · 호환 V3 서버 필요")
     } else if matches!(group, "Archive" | "Exports") {
         format!("NOO 미지원\n{detail} · 시험")
     } else {

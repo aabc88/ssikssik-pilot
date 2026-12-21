@@ -951,6 +951,7 @@ mod tests {
                 shared_input: false,
                 parallax: None,
                 noo_v8: None,
+                ssikssik_noo_v8: None,
             };
             let mut reply = vec![b'J'];
             reply.extend(serde_json::to_vec(&hello).unwrap());

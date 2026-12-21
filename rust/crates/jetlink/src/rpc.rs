@@ -33,6 +33,8 @@ pub struct Hello {
         skip_serializing_if = "Option::is_none"
     )]
     pub noo_v8: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssikssik_noo_v8: Option<String>,
 }
 /// Cleared after a slot could not be set up, so later connections in this
 /// process copy frames over the socket instead of failing again.
@@ -159,7 +161,12 @@ impl ProxyClient {
             hello.spec,
             crate::wire::Version::from_u16(hello.protocol)?,
         )?;
-        let session = if let Some(pin) = hello.noo_v8 {
+        let session = if let Some(graph) = hello.ssikssik_noo_v8 {
+            if hello.noo_v8.is_some() || hello.parallax.is_some() {
+                return Err(Error::Contract("invalid V3 NOO v8 owner capability"));
+            }
+            session.with_orin_noo_v8(&graph)?
+        } else if let Some(pin) = hello.noo_v8 {
             if pin != crate::parallax::PARALLAX_SPEC_SHA
                 || hello.parallax.is_some()
                 || (std::path::Path::new("/TICI").is_file()
@@ -171,6 +178,15 @@ impl ProxyClient {
         } else {
             session
         };
+        if session.version == crate::wire::Version::V3
+            && session.spec.is_parallax()
+            && std::path::Path::new("/TICI").is_file()
+            && session.orin_noo_v8() != crate::noo_v8::orin_requested()?
+        {
+            return Err(Error::Contract(
+                "Jetlink daemon V3 NOO v8 selection mismatch",
+            ));
+        }
         if session.spec.is_parallax()
             && !session.noo_v8
             && hello.parallax.as_deref() != Some(crate::parallax::PARALLAX_SPEC_SHA)

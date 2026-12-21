@@ -245,7 +245,7 @@ fn merge_orin_additions(
     use openpilot_jetlink::jetson_pick::{LS2_SHAS, N16_SHAS};
 
     let additions = jetlink_catalog::additions_from(catalog_path);
-    let parallax_on = openpilot_ssikssik::catalog::parallax_requested(params);
+    let parallax_on = openpilot_ssikssik::catalog::parallax_graph_requested(params);
     let active = selected_sha_with_additions(params, &additions).ok();
     let requested = requested_sha_with_additions(params, &additions).ok().flatten();
     let next_model = if let Some(req) = requested {

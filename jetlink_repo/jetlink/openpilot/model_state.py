@@ -171,6 +171,12 @@ class JetlinkModelState:
     self.warp = warp
 
     self.input_shapes = spec.input_shapes
+    self.orin_noo = None
+    if getattr(client, 'orin_noo_v8', False) is True:
+      from openpilot.selfdrive.modeld.jetlink.orin_noo import OrinNavigation
+      self.orin_noo = OrinNavigation()
+      self.views = self.orin_noo.views
+      self.set_nav_metadata = self.orin_noo.set_metadata
     self.output_slices = spec.output_slices
     # from the spec, not ModelConstants: the server derives its history stride
     # from the same field
@@ -269,6 +275,8 @@ class JetlinkModelState:
     self.prev_desire[:] = desire
     self.npy['traffic_convention'][:] = inputs['traffic_convention']
     self.npy['action_t'][:] = inputs['action_t']
+    if self.orin_noo is not None:
+      self._nav_options['noo_v8'] = self.orin_noo.pack(inputs, self._need_reset)
     if 'navigation' in self.npy:
       self.npy['navigation'][:] = inputs.get('navigation', 0.)
       nav_map = inputs.get('nav_map')
@@ -384,7 +392,7 @@ class JetlinkModelState:
   @property
   def _can_hold(self) -> bool:
     """Is there an output to publish again instead of waiting (HOLD_FRAME)?"""
-    return bool(HOLD_FRAME) and self.client.last_output is not None
+    return self.orin_noo is None and bool(HOLD_FRAME) and self.client.last_output is not None
 
   @staticmethod
   def _hold_left(frame) -> float:
@@ -469,6 +477,7 @@ class JetlinkModelState:
     """The output as modeld reads it. An array parsed before (a held frame's)
     gives the same dict again: the parser's softmax works in place on it."""
     if self._parsed is not None and self._parsed[0] is model_output:
+      self._parsed[1].pop('_noo', None)
       self._parsed[1].pop('_parallax', None)
       self._parsed[1].pop('_parallax_scene', None)
       self._parsed[1].pop('_parallax_horn', None)
@@ -480,18 +489,26 @@ class JetlinkModelState:
     # are far from overflow
     if not np.isfinite(model_output.sum()):
       raise NotFinite(f"frame {self._frame_id}: the output is not finite")
+    raw = model_output
+    if self.orin_noo is not None:
+      model_output = self.orin_noo.merge(raw)
     outputs_dict = self.parser.parse_outputs(self.slice_outputs(model_output, self.output_slices))
     # a finite output can still parse to inf, by a parser that does not clip
     if not np.isfinite(sum(float(value.sum()) for value in outputs_dict.values())):
       raise NotFinite(f"frame {self._frame_id}: the parsed output is not finite")
     if self.spec.sha256 == PARALLAX_SHA:
       req, self._parallax_req = self._parallax_req, None
-      result = self._step_parallax(model_output, req, outputs_dict)
+      stock = model_output if self.orin_noo is None else raw[:22040]
+      result = self._step_parallax(stock, req, outputs_dict)
+      if self.orin_noo is not None:
+        correction = self.orin_noo.predict(result)
+        if correction is not None:
+          outputs_dict['_noo'] = correction
       if result is not None:
         outputs_dict['_parallax'] = result
     if SEND_RAW_PRED:
       outputs_dict['raw_pred'] = model_output.copy()
-    self._parsed = (model_output, outputs_dict)
+    self._parsed = (raw, outputs_dict)
     return outputs_dict
 
   def stop_ahead(self, wait: bool = True) -> None:

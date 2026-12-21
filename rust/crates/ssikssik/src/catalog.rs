@@ -49,6 +49,12 @@ pub fn parallax_entry() -> ModelEntry {
     }
 }
 
+/// The NOO turn engine needs the camera export even when Parallax controls are off.
+#[must_use]
+pub fn parallax_graph_requested(p: &Params) -> bool {
+    p.get_bool("JetlinkOrinNooV8").unwrap_or(false) || parallax_requested(p)
+}
+
 #[must_use]
 pub fn parallax_requested(p: &Params) -> bool {
     let Ok(Some(bytes)) = p.get("CarrotCruiseMode") else {
@@ -72,7 +78,7 @@ pub fn base_sha(sha: &str) -> &str {
 #[must_use]
 pub fn effective_sha<'a>(p: &Params, sha: &'a str) -> &'a str {
     let base = base_sha(sha);
-    if base == SPRINGBOCK_SHA && parallax_requested(p) {
+    if base == SPRINGBOCK_SHA && parallax_graph_requested(p) {
         PARALLAX_SHA
     } else {
         base

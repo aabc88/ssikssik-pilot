@@ -1,13 +1,10 @@
 """Boot-selected NOO map transport and v8 readout on the camera frame."""
-import hashlib
 import time
-from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 
 from jetlink import parallax_wire as px
-from .noo_readout import Readout
+from .noo_navigation import NavigationBase
 
 
 def warm_parallax(client):
@@ -39,17 +36,7 @@ def warm_parallax(client):
   return {'frames': 36, 'predictions': predictions, 'reset': True}
 
 
-class Navigation:
-  def __init__(self):
-    path = Path(__file__).parent
-    for name, digest in (('weights7.json', '7099e2e266b6cad00d964ffc809c2ab41458d5be9660e0082cd2da90cda16491'),
-                         ('weights8.json', 'c94e851e356e539e8b7e80667d463185040ca544353d06e9bc605e6780a1da32')):
-      if hashlib.sha256((path / name).read_bytes().replace(b'\r\n', b'\n')).hexdigest() != digest:
-        raise ValueError('NOO calibration mismatch')
-    self.off, self.on = Readout(path), Readout(path)
-    self.views = {'nav_map': np.zeros((256, 256), np.float32), 'navigation': np.zeros(47, np.float32)}
-    self.motion = self.route = None
-
+class Navigation(NavigationBase):
   def pack(self, wire, metadata, motion):
     self.motion = motion
     self.route = None
@@ -75,11 +62,4 @@ class Navigation:
     if row.shape != (px.REPLY,) or not np.isfinite(row).all():
       raise ValueError('Invalid NOO output')
     actual, _, curvature, _ = row[px.PREFIX:px.ACTION_END]
-    forecast = SimpleNamespace(curvature=float(curvature)) if actual == 2 else None
-    # Maintain a separate non-Parallax history. A missed deadline or a decel-only
-    # section must not inject an ineligible Parallax steering prediction.
-    base = self.off.select(*self.motion, row, None, self.route)
-    steering = self.on.select(*self.motion, row, forecast, self.route)
-    if not np.isfinite([base.curvature, steering.curvature]).all():
-      raise ValueError('Non-finite NOO readout')
-    return base.curvature if base.active else None, steering.curvature if steering.active else None, actual
+    return self.select(row, actual, curvature)

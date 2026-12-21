@@ -1,4 +1,4 @@
-//! Springbock NOO v8. Only the signed v2 host runs the map engines.
+//! Springbok NOO v8. Map engines run on a negotiated Orin host.
 //! Keep the two steering histories independent, as in noo_readout.py.
 use crate::{parallax, Error};
 use serde::Deserialize;
@@ -11,6 +11,47 @@ const ROUTE: usize = SPEED + 1;
 const COMMAND: usize = ROUTE + 4;
 pub const PIXELS: usize = COMMAND + 47;
 pub const PACKED: usize = PIXELS + 256 * 256 / 2;
+
+// V3 keeps the Parallax history on comma. The remote turn and curb heads
+// only need the controls, navigation context and one full 256x256 u8 map.
+pub const V3_CAPABILITY: &str = "ssikssik_noo_v8";
+pub const V3_FLAG: u32 = 1 << 6;
+pub const V3_CONTROLS: usize = 12 + PIXELS - SPEED;
+pub const V3_LATERAL: usize = 166;
+
+pub fn orin_requested() -> Result<bool, Error> {
+    if !std::path::Path::new("/TICI").is_file() {
+        return Ok(false);
+    }
+    openpilot_params::Params::for_runtime()
+        .and_then(|p| p.get_bool("JetlinkOrinNooV8"))
+        .map_err(|_| Error::Contract("Orin NOO v8 setting unavailable"))
+}
+
+pub fn v3_controls(packed: &[f32]) -> Result<[f32; V3_CONTROLS], Error> {
+    if packed.len() != PACKED || packed[SPEED] < 0. {
+        return Err(Error::Contract("V3 NOO v8 motion"));
+    }
+    let mut controls = [0.; V3_CONTROLS];
+    controls[..12].copy_from_slice(&packed[..12]);
+    controls[12..].copy_from_slice(&packed[SPEED..PIXELS]);
+    Ok(controls)
+}
+
+// The host returns corrected[noo_math.LATERAL] after the unmodified camera
+// row. Never feed these corrections back to the local Parallax head.
+pub fn merge_v3(reply: &mut [f32; parallax::REPLY_FLOATS], lateral: &[f32]) -> Result<(), Error> {
+    if lateral.len() != V3_LATERAL || !lateral.iter().all(|v| v.is_finite()) {
+        return Err(Error::Contract("V3 NOO v8 lateral output"));
+    }
+    for (column, channel) in [1, 4, 7, 11, 14].into_iter().enumerate() {
+        for i in 0..33 {
+            reply[917 + 15 * i + channel] = lateral[column * 33 + i];
+        }
+    }
+    reply[2062] = lateral[165];
+    Ok(())
+}
 
 /// Map words are independent of the camera warp. Keep the expiry with this
 /// frame and check it again at handoff, after both operations have finished.
@@ -441,6 +482,16 @@ mod tests {
         assert_eq!(&packed[ROUTE..COMMAND], &[65244., 47768., 30292., 12816.]);
         assert_eq!(compact_map(&packed).unwrap(), image);
         assert_eq!(nav.turn, Some(10));
+        let v3 = v3_controls(&packed).unwrap();
+        assert_eq!(v3.len(), 64);
+        assert_eq!(&v3[12..17], &[5., 65244., 47768., 30292., 12816.]);
+        assert_eq!(&v3[17..], &cmd);
+        let mut output = [0.; parallax::REPLY_FLOATS];
+        let lateral = std::array::from_fn::<_, V3_LATERAL, _>(|i| (i + 1) as f32);
+        merge_v3(&mut output, &lateral).unwrap();
+        assert_eq!((output[918], output[921], output[2062]), (1., 34., 166.));
+        assert!(output[parallax::PREFIX_FLOATS..].iter().all(|v| *v == 0.));
+        assert!(merge_v3(&mut output, &[f32::NAN; V3_LATERAL]).is_err());
         let row = vec![0.; parallax::REPLY_FLOATS];
         assert!(nav.predict(&row).unwrap().unwrap().0.is_some());
         for bad in [-1., 1.5, 65536., f32::NAN] {

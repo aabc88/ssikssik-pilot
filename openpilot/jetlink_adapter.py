@@ -199,7 +199,9 @@ def n16_map_active(params):
   from jetlink.openpilot.status import runtime
   from jetlink.spec import NAV_SHAS
   running = runtime()
-  return running.active and running.sha256 in NAV_SHAS
+  from jetlink.spec import PARALLAX_SHA
+  return running.active and (running.sha256 in NAV_SHAS or
+                             (running.sha256 == PARALLAX_SHA and params.get_bool("JetlinkOrinNooV8")))
 
 
 def diagnostics():

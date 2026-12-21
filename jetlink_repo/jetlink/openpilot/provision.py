@@ -232,6 +232,7 @@ class ProvisioningRun:
     what it costs, never speaks the protocol to learn it, and keeps the
     server's pick and whether it downloads for the comma (Models.heard)."""
     models = self.parts.models
+    self.client.request_noo_v8 = getattr(models, 'orin_noo_v8', lambda: False)() is True
     sent = models.hello_pick()
     hello = models.heard(self.client.hello(timeout=10.0, pick=sent), sent)
     if self.loan is not None:

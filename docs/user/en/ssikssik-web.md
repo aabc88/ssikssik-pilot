@@ -304,7 +304,15 @@ Jetson and eGPU choices are independent of the internal selection. A Jetson choi
 
 The 33 additional entries marked (SPT) are experimental sunnypilot builds for Chestnut. They are stored separately from similarly named models and leave JetLink unchanged. The selected download takes about 0.8–1.8 GB. The Rust worker checks the file and compares GPU results against the embedded test vectors before use. Failed checks block the model. Device speed and driving performance remain unverified.
 
-**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.0 on the comma. eGPU runs standard Springbok. Switching from v8 to an eGPU-only entry also restores standard Springbok on V2. Road behavior is unverified.
+**Springbok NOO v8 over JetLink V3 (experimental)**
+
+The Orin NX camera model runs on the system TensorRT 10.16.2.10. A separate process uses a private TensorRT 10.3 runtime for the turn and curb engines. Parallax runs on the comma.
+
+1. Park with the ignition off. Follow the [Jetson instructions](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) to prepare server 0.7 and the helper. Verify the combined inference benchmark. Stock server 0.6 lacks this capability.
+2. Enable JetLink USB and choose **Springbok** in Jetson models. Enable **JetLink V3 · Springbok NOO v8 (experimental)** under Cruise & Gap → ssikssik Cruise. Select navigation command mode 1 for ordinary turns.
+3. Restart both devices while parked. “NOO v8 requested” shows the setting. Failure to negotiate or receive a valid response ends external inference for that connection. To return to ordinary V3, turn the option off and restart.
+
+The option defaults to off and can request navigation corrections even with cruise mode 0. Steering may change. Road behavior is unverified. The separate **Springbok NOO v8** model entry is for signed JetLink V2. eGPU runs standard Springbok.
 
 The **Jetson models** list shows **NOO supported** or **NOO not supported** for each model. When you queue a model for the next drive, the badge follows the queued choice.
 On Jetson, the four N16 models and both LS2 Nav models accept route images and navigation inputs. On eGPU, only N16 Nav accepts these inputs. The label does not establish current route validity or driving performance.

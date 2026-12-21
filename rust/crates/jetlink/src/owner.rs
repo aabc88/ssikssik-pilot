@@ -376,10 +376,13 @@ fn serve(
                 parallax: (backend.session_contract().spec.is_parallax()
                     && !backend.session_contract().noo_v8)
                     .then(|| crate::parallax::PARALLAX_SPEC_SHA.to_owned()),
-                noo_v8: backend
+                noo_v8: (backend.session_contract().noo_v8
+                    && !backend.session_contract().orin_noo_v8())
+                .then(|| crate::parallax::PARALLAX_SPEC_SHA.to_owned()),
+                ssikssik_noo_v8: backend
                     .session_contract()
-                    .noo_v8
-                    .then(|| crate::parallax::PARALLAX_SPEC_SHA.to_owned()),
+                    .orin_noo_v8()
+                    .then(|| backend.session_contract().spec.sha256.clone()),
             };
             let mut reply = vec![b'J'];
             reply.extend(serde_json::to_vec(&info)?);

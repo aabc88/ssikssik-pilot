@@ -15,7 +15,10 @@ const EN = {
   px_changes: "Changes from V4.1.2",
   px_summary: "Training included more driver takeovers. The model reads forward and side camera features together. Parallax steering can use highway lane centering assistance.",
   px_watch: "Watch for · The model may drift on highways and does not reliably stop for pedestrians.",
-  v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson model for signed JetLink V2 hosts only. V3 keeps its Orin model. eGPU runs standard Springbok. Steering and speed changes are unverified on the road. Change only while parked.",
+  v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson choice for signed JetLink V2 hosts. For V3, choose Springbok in Jetson models and enable the V3 option under ssikssik Cruise. eGPU runs standard Springbok. Steering and speed changes are unverified on the road. Change only while parked.",
+  orin_v8_requested: "NOO v8 requested",
+  orin_v8_off: "NOO v8 off",
+  orin_v8_help: "Experimental. For JetLink V3, choose Springbok here and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise. Requires ssikssik server 0.7 or later and the NOO v8 helper process. Park, switch off the ignition and restart the comma and Jetson. This setting only shows your request.",
   orin_label: "Jetson models", orin_default: "Existing connection",
   orin_usb_off: "Stop in Park or turn off the ignition, then enable Jetlink USB in Setting → Device → Jetson.",
   orin_locked: "Stop in Park or turn off the ignition to select a Jetson model.",
@@ -72,6 +75,14 @@ export function hostModelName(library, host) {
     || library?.models?.find(model => model.jetson_sha256 === sha)?.name
     || (sha === CINQUE_V2 ? "Cinque v2" : sha.slice(0, 12));
 }
+// Both choices can use the same camera graph. Its SHA cannot confirm v8 is running.
+const SPRINGBOK = new Set([
+  "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432",
+  "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9",
+]);
+function v8Choice(library, sha) {
+  return typeof library.orin_noo_v8 === "boolean" && SPRINGBOK.has(sha);
+}
 function jetsonBadge(library, sha, listed = true) {
   if (!sha) return "";
   if (listed && Array.isArray(library.orin_noo)) {
@@ -88,6 +99,7 @@ function hostModel(library, host) {
   if (!name) return "";
   const sha = host.sha256.toLowerCase();
   const listed = library.orin_models?.some(([, , hash]) => hash === sha) ?? false;
+  if (v8Choice(library, sha)) return name;
   const badge = jetsonBadge(library, sha, listed);
   return badge ? `${name} · ${badge}` : name;
 }
@@ -138,7 +150,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("btnCloseModelLibrary").setAttribute("aria-label", t("close"));
   const signature = JSON.stringify([library.models, library.selected, library.effective,
     library.effective_name, library.effective_noo, library.reboot_required, internalName, library.internal_selection, library.internal_noo, library.internal_failed,
-    library.orin_models, library.orin_noo, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, hostReady, host?.severity, t("title")]);
+    library.orin_models, library.orin_noo, library.orin_noo_v8, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, hostReady, host?.severity, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   const guideOpen = editor.querySelector("details")?.open;
@@ -165,6 +177,7 @@ export function renderLibrary(library, force = false, host = null) {
   }
 
   let jetsonCard;
+  let showV8Guide = typeof library.orin_noo_v8 === "boolean";
   if (orinChoice) {
     const title = `${t("orin_label")} (${choices.length})`;
     const nextChoice = choices.find(([id]) => id === library.orin_next_model);
@@ -174,7 +187,9 @@ export function renderLibrary(library, force = false, host = null) {
     orin.setAttribute("aria-label", title);
     for (const [id, name, sha] of choices) {
       const label = id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name;
-      const badge = jetsonBadge(library, sha);
+      const badge = v8Choice(library, sha)
+        ? (id === displayChoice[0] && library.orin_enabled ? t(library.orin_noo_v8 ? "orin_v8_requested" : "orin_v8_off") : "")
+        : jetsonBadge(library, sha);
       const option = text("option", badge ? `${label} · ${badge}` : label);
       option.value = id;
       if (id === displayChoice[0]) {
@@ -187,6 +202,10 @@ export function renderLibrary(library, force = false, host = null) {
     if (library.orin_models) orin.disabled = !(library.orin_can_schedule ?? library.orin_editable) || !library.orin_enabled;
     orin.addEventListener("change", () => save("orin", orin.value));
     jetsonCard = modelCard(t("orin_label"), orin, choiceName, { badge: choiceBadge });
+    if (v8Choice(library, displayChoice[2])) {
+      note(jetsonCard, t("orin_v8_help"));
+      showV8Guide = false;
+    }
     if (orin.disabled) note(jetsonCard, t(library.orin_enabled ? "orin_locked" : "orin_usb_off"));
     else if (library.orin_can_schedule && !library.orin_editable) note(jetsonCard, t("orin_schedule_help"));
     if (library.orin_progress) note(jetsonCard, library.orin_progress, "pending");
@@ -261,6 +280,9 @@ export function renderLibrary(library, force = false, host = null) {
   const guide = part("details", "model-guide");
   guide.open = !!guideOpen;
   guide.append(text("summary", t("guide")), text("p", t("help")), text("p", t("shared")));
+  if (showV8Guide) {
+    guide.append(text("p", t("orin_v8_help")));
+  }
   if (internal?.models) guide.append(text("p", t("internal_help")));
   editor.append(guide);
   const orinParallax = library.orin_enabled && [library.orin_model, library.orin_next_model].some(id =>

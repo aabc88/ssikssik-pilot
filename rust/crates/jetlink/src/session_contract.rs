@@ -44,6 +44,23 @@ impl SessionContract {
         self.packed = crate::noo_v8::PACKED;
         Ok(self)
     }
+    pub(crate) fn with_orin_noo_v8(mut self, graph: &str) -> Result<Self, Error> {
+        if self.version != Version::V3
+            || !self.spec.is_parallax()
+            || graph != crate::parallax::PARALLAX_SHA
+            || self.spec.sha256 != graph
+        {
+            return Err(Error::Contract(
+                "NOO v8 requires the matching V3 Orin graph",
+            ));
+        }
+        self.noo_v8 = true;
+        self.packed = crate::noo_v8::PACKED;
+        Ok(self)
+    }
+    pub fn orin_noo_v8(&self) -> bool {
+        self.version == Version::V3 && self.noo_v8
+    }
     pub fn raw(&self) -> &Value {
         &self.raw
     }
@@ -51,7 +68,9 @@ impl SessionContract {
         self.packed
     }
     pub fn wire_packed_count(&self) -> Result<usize, Error> {
-        if self.noo_v8 {
+        if self.orin_noo_v8() {
+            Ok(crate::noo_v8::V3_CONTROLS)
+        } else if self.noo_v8 {
             // The optional image follows the scalar block as bytes.
             Ok(crate::noo_v8::PIXELS)
         } else if self.version == Version::V2 && self.raw == contract::contract()? {

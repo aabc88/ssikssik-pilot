@@ -148,7 +148,7 @@ def jetson_library():
       fraction = progress.get("frac")
       if isinstance(fraction, (int, float)) and 0 <= fraction <= 1:
         result["orin_progress"] = f"{progress['stage']} {int(100 * fraction)}%"
-    result.update(orin_model=active, orin_next_model=next_model,
+    result.update(orin_noo_v8=params.get_bool("JetlinkOrinNooV8"), orin_model=active, orin_next_model=next_model,
                   orin_models=orin_models, orin_noo=sorted(NAV_SHAS), orin_enabled=enabled,
                   orin_editable=editable, orin_can_schedule=editable or params.get_bool('IsOnroad'))
   return result
