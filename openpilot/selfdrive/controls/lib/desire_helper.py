@@ -233,6 +233,9 @@ class DesireHelper:
     self.params = Params()
     # carrot-wip's KickOutput path (CANFD_BLINKER_KICK harness only); modeld does not pass it on this branch, so False
     self.ev4_lane_checks = fingerprint == "KIA_EV4"
+    self.ev4_pass_diagnostic = 0
+    self._diagnostic_clear = 0.
+    self._diagnostic_last = None
     self.ev4_lane_watch = False
     self.ev4_receding_at_start = False
     self.kick_supported = kick_supported
@@ -892,6 +895,18 @@ class DesireHelper:
 
   def _auto_overtake_left_safe(self, carstate, modeldata, radarState, *, passing=True) -> bool:
     """Confirm the target lane is clear before an automatic overtake."""
+    left_rear_dist = float(getattr(carstate, "leftRearLongDist", 0.0) or 0.0)
+    # HDA-off object evidence applies only to zero slots on the observed side.
+    # saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
+    if self.ev4_lane_checks and (
+      not getattr(carstate, "tbtRearInputsAvailable", False)
+      or not _ev4_rear_gap_clear(left_rear_dist, getattr(carstate, "ev4RearDisplayActive", False),
+                                 self.left.rear_far_receded_out, passing and getattr(carstate, "ev4RearObjectClear", 0) in (1, 3))
+    ):
+      return False
+    return self._left_traffic_clear(carstate, modeldata, radarState)
+
+  def _left_traffic_clear(self, carstate, modeldata, radarState):
     if not self.left.lane_change_available or not self.left.lane_available:
       return False
     if self.left.lane_line_info_mod not in (0, 5):
@@ -912,14 +927,6 @@ class DesireHelper:
     if 0.0 < left_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
       return False
     left_rear_dist = float(getattr(carstate, "leftRearLongDist", 0.0) or 0.0)
-    # HDA-off object evidence applies only to zero slots on the observed side.
-    # saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
-    if self.ev4_lane_checks and (
-      not getattr(carstate, "tbtRearInputsAvailable", False)
-      or not _ev4_rear_gap_clear(left_rear_dist, getattr(carstate, "ev4RearDisplayActive", False),
-                                 self.left.rear_far_receded_out, passing and getattr(carstate, "ev4RearObjectClear", 0) in (1, 3))
-    ):
-      return False
     if 0.0 < left_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
       return False
     if (time.monotonic() < self.auto_overtake_rear_block_until["left"] or self.left.rear_far_blocked or
@@ -1245,6 +1252,9 @@ class DesireHelper:
   def _update_auto_overtake(self, carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
                             carrotMan, radarState, driver_enabled, stalk_press, remote, driver_st=BLINKER_NONE,
                             modeldata=None, route_blocks_overtake=False, atc_valid=False):
+    previous_diagnostic = self._diagnostic_clear
+    self._diagnostic_clear = 0.
+    self.ev4_pass_diagnostic = 1 if self.ev4_lane_checks else 0
     self.auto_overtake_cooldown = max(0.0, self.auto_overtake_cooldown - DT_MDL)
 
     now = time.monotonic()
@@ -1411,6 +1421,23 @@ class DesireHelper:
     left_clear = self.auto_overtake_left_clear_timer + 1e-6 >= (0.8 if self.ev4_lane_checks else AUTO_OVERTAKE_LEFT_CLEAR_S)
     fast_ready = left_clear and self.auto_overtake_fast_timer + 1e-6 >= AUTO_OVERTAKE_FAST_CONFIRM_S
     slow_ready = left_clear and self.auto_overtake_slow_timer + 1e-6 >= slow_time_s
+    if self.ev4_lane_checks:
+      if fast_ready or slow_ready:
+        self.ev4_pass_diagnostic = 6
+      elif not (slow_candidate or fast_candidate):
+        self.ev4_pass_diagnostic = 2
+      elif self.auto_overtake_left_clear_timer > 0:
+        self.ev4_pass_diagnostic = 4
+      elif (getattr(carstate, "ev4RearDiagnostic", 0) == 5 and getattr(carstate, "ev4RearObjectClear", 0) == 0 and
+            not getattr(carstate, "ev4RearDisplayActive", False) and getattr(carstate, "leftRearLongDist", None) == 0 and
+            getattr(carstate, "tbtRearInputsAvailable", False) and self._left_traffic_clear(carstate, modeldata, radarState)):
+        continuous = self._diagnostic_last is not None and 0 <= now - self._diagnostic_last <= .15
+        self._diagnostic_last = now
+        self._diagnostic_clear = (previous_diagnostic if continuous else 0.) + DT_MDL
+        timed = self.auto_overtake_fast_timer + 1e-6 >= AUTO_OVERTAKE_FAST_CONFIRM_S or self.auto_overtake_slow_timer + 1e-6 >= slow_time_s
+        self.ev4_pass_diagnostic = 5 if self._diagnostic_clear + 1e-6 >= .8 and timed else 4
+      else:
+        self.ev4_pass_diagnostic = 3
     if fast_ready or slow_ready:
       self.ssikssik_lane_change_count = pulse_frames
       self.ssikssik_blinker_state = BLINKER_LEFT

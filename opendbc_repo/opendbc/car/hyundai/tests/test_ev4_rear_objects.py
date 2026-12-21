@@ -176,3 +176,15 @@ def test_continuous_corner_stream_keeps_alignment_after_one_minute_but_loss_requ
     p = scan(i)
     o.update(p)
   assert o.mask(p[-1][0]) == 0
+
+
+def test_diagnostic_never_authorizes_an_unaligned_window():
+  o = Ev4RearObjects()
+  for i in range(26):
+    o.update(scan(i, witness=False))
+    assert o.mask(o.stamp) == 0
+  assert o.left_diagnostic(o.stamp) == 5
+  assert o.left_diagnostic(o.stamp + 150_000_001) == 1
+  o.update([(o.stamp + 50_000_000, [corner(46, 18)])])
+  assert o.left_diagnostic(o.stamp + 50_000_000) == 2
+  assert o.mask(o.stamp + 50_000_000) == 0

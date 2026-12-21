@@ -300,6 +300,9 @@ impl Default for DesireHelper {
 }
 
 impl DesireHelper {
+    pub fn ev4_pass_diagnostic(&self) -> u8 {
+        if self.ev4_enabled { self.ev4.pass_diagnostic } else { 0 }
+    }
     pub fn ev4_prepare_direction(&self) -> u8 {
         self.ev4.prepare_direction
     }

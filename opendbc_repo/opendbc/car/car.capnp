@@ -369,6 +369,10 @@ struct CarState {
 
   ev4RearObjectClear @178 :UInt8; # HDA off, validated ECAN object window. Left=1, right=2, unavailable=0.
 
+  # Observation only, never a gap mask. HDA-off left pass, 0 unavailable, 1 stale,
+  # 2 ECAN corner, 3 OEM BSD, 4 tracking/occupancy, 5 waiting for alignment only, 6 aligned clear.
+  ev4RearDiagnostic @179 :UInt8;
+
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;
     leftCode @1 :UInt8; # OEM 0x161 display state, not a lane paint classification

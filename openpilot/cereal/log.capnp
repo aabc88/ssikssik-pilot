@@ -1238,6 +1238,9 @@ struct ModelDataV2 {
       sensorEstimate @43 :Bool;
       confidencePercent @44 :UInt8;
     }
+    # EV4 left pass telemetry only. 0 unavailable, 1 policy inactive, 2 lead/speed,
+    # 3 gap blocked, 4 timing, 5 candidate if aligned, 6 actual policy candidate.
+    ev4PassDiagnostic @46 :UInt8;
     keepRightLaneChange @45 :Bool; # Display only: timed lane 1 to lane 2 return, latched at steering start.
 
 

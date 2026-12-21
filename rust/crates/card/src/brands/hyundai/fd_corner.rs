@@ -150,6 +150,7 @@ pub fn update(state: &State, mut ret: car_state::Builder<'_>) -> Result<(), Erro
             && setting_int(&state.settings, "EnableCornerRadar")? > 0
         {
             ret.set_ev4_rear_object_clear(state.rear_objects.mask(latest));
+            ret.set_ev4_rear_diagnostic(state.rear_objects.left_diagnostic(latest));
         }
         ev4_rear_targets(
             &state.inputs,

@@ -210,6 +210,7 @@ pub(super) fn road(
         rear_available: c.get_tbt_rear_inputs_available(),
         rear_display_active: c.get_ev4_rear_display_active(),
         rear_object_clear: c.get_ev4_rear_object_clear(),
+        rear_diagnostic: c.get_ev4_rear_diagnostic(),
         // The schema has only tbtRightRearBlocked. Left OEM BSD is
         // already in oem_blind, not a second independent TBT warning.
         rear_block: [false, c.get_tbt_right_rear_blocked()],

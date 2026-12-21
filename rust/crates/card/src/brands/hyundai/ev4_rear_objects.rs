@@ -224,17 +224,35 @@ impl RearObjects {
         self.pending = 0;
         self.stamp = now;
     }
+    fn inputs_fresh(&self, now: u64) -> bool {
+        self.pending == 0
+            && self.corner_fresh(now)
+            && self.stamp != 0
+            && now >= self.stamp
+            && now - self.stamp <= 150_000_000
+            && self.bsd_stamp != 0
+            && now >= self.bsd_stamp
+            && now - self.bsd_stamp <= 100_000_000
+    }
+
+    /// Observation only, distinct from the directional permission mask.
+    pub(super) fn left_diagnostic(&self, now: u64) -> u8 {
+        if !self.inputs_fresh(now) {
+            1
+        } else if self.corner & 1 != 0 {
+            2
+        } else if self.bsd & 1 != 0 {
+            3
+        } else if self.count[0] != 21 {
+            4
+        } else if self.mask(now) & 1 == 0 {
+            5
+        } else {
+            6
+        }
+    }
     pub(super) fn mask(&self, now: u64) -> u8 {
-        if self.pending != 0
-            || !self.corner_fresh(now)
-            || self.stamp == 0
-            || now < self.stamp
-            || now - self.stamp > 150_000_000
-            || self.bsd_stamp == 0
-            || now < self.bsd_stamp
-            || now - self.bsd_stamp > 100_000_000
-            || (self.witness[0] == 0 && self.witness[1] == 0)
-        {
+        if !self.inputs_fresh(now) || (self.witness[0] == 0 && self.witness[1] == 0) {
             return 0;
         }
         let mut mask = 0;
@@ -406,5 +424,26 @@ mod tests {
         assert_eq!(state.stamp, t2);
         assert_eq!(state.mask(t2), 0);
         assert_ne!(state.witness[1], 0);
+    }
+
+    #[test]
+    fn diagnostics_report_an_unaligned_gap_without_authorizing_a_pass() {
+        let t = 5_000_000_000;
+        let mut state = RearObjects {
+            stamp: t,
+            bsd_stamp: t,
+            corner_stamp: t,
+            count: [21, 21],
+            ..Default::default()
+        };
+        assert_eq!(state.left_diagnostic(t), 5);
+        assert_eq!(state.mask(t), 0);
+        assert_eq!(state.left_diagnostic(t + 100_000_001), 1);
+        state.corner = 1;
+        assert_eq!(state.left_diagnostic(t), 2);
+        state.corner = 0;
+        state.bsd = 1;
+        assert_eq!(state.left_diagnostic(t), 3);
+        assert_eq!(state.mask(t), 0);
     }
 }

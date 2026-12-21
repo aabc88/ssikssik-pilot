@@ -119,10 +119,25 @@ class Ev4RearObjects:
     self.stamp = now
     self.pending.clear()
 
+  def _inputs_fresh(self, now):
+    return (not self.pending and 0 < self.corner_stamp <= now <= self.corner_stamp + 100_000_000 and
+            0 < self.stamp <= now <= self.stamp + 150_000_000 and
+            0 < self.bsd_stamp <= now <= self.bsd_stamp + 100_000_000)
+
+  def left_diagnostic(self, now):
+    """Read-only status, distinct from the directional permission mask."""
+    if not self._inputs_fresh(now):
+      return 1
+    if self.corner & 1:
+      return 2
+    if self.bsd & 1:
+      return 3
+    if self.clear[0] != 21:
+      return 4
+    return 6 if self.mask(now) & 1 else 5
+
   def mask(self, now):
-    if (self.pending or not 0 < self.corner_stamp <= now <= self.corner_stamp + 100_000_000 or
-        not 0 < self.stamp <= now <= self.stamp + 150_000_000 or
-        not 0 < self.bsd_stamp <= now <= self.bsd_stamp + 100_000_000):
+    if not self._inputs_fresh(now):
       return 0
     aligned = self.witness[0] > 0 or self.witness[1] > 0
     if not aligned:

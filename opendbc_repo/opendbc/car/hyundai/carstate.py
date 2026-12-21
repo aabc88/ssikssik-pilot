@@ -4219,6 +4219,7 @@ class CarState(CarStateBase):
             rear_input_fresh(cp_cam, "ADRV_0x1ea", 0x1EA, 32, now) and
             rear_input_fresh(cp_cam, "BLINDSPOTS_REAR_CORNERS", 0x1BA, 24, now)):
           ret.ev4RearObjectClear = self.ev4_rear_objects.mask(now)
+          ret.ev4RearDiagnostic = self.ev4_rear_objects.left_diagnostic(now)
         self.lr_distance, self.rr_distance = ret.leftRearLongDist, ret.rightRearLongDist
       else:
         ret.leftRearLongDist = self.lr_distance = corner_max("LR_DETECT_DISTANCE")

@@ -169,6 +169,8 @@ pub struct Road {
     #[serde(default)]
     pub rear_display_active: bool,
     pub rear_object_clear: u8,
+    #[serde(default)]
+    pub rear_diagnostic: u8,
     pub rear_block: [bool; 2],
     pub rear: [f64; 2],
     pub front: [f64; 2],
@@ -341,6 +343,8 @@ fn rear_gap_clear(distance: f64, display_active: bool, receded_out: bool) -> boo
 
 #[derive(Default)]
 pub struct Policy {
+    pub(crate) pass_diagnostic: u8,
+    diagnostic_clear: f64,
     traffic: traffic::Traffic,
     pass: u8,
     fast_triggered: bool,
@@ -849,6 +853,9 @@ impl Policy {
         turning: bool,
     ) -> Request {
         let cfg = &config.ev4;
+        self.pass_diagnostic = 1;
+        // Any early return interrupts the diagnostic window, even if the real policy is queued.
+        let previous_diagnostic = std::mem::take(&mut self.diagnostic_clear);
         self.prepare_direction = 0;
         let Some(r) = &i.ev4 else {
             self.cancel();
@@ -1210,7 +1217,24 @@ impl Policy {
         };
         let slow_ready = self.slow + 1e-6 >= f64::from(cfg.slow_time);
         let fast_ready = self.fast + 1e-6 >= 0.8;
-        if self.clear + 1e-6 >= 0.8 && (fast_ready || slow_ready) {
+        // Only record a hypothetical left pass. No changes to request, cooldown or steering.
+        let live_ready = self.clear + 1e-6 >= 0.8 && (fast_ready || slow_ready);
+        self.pass_diagnostic = if live_ready {
+            6
+        } else if !(slow || fast) {
+            2
+        } else if allowed {
+            4
+        } else if r.rear_diagnostic == 5 && r.rear_object_clear == 0
+            && !r.rear_display_active && r.rear[0] == 0.
+            && self.side_traffic_clear(i, r, sides[0], 0, Move::Overtake, true)
+        {
+            self.diagnostic_clear = if continuous { previous_diagnostic + DT } else { DT };
+            if self.diagnostic_clear + 1e-6 >= 0.8 && (fast_ready || slow_ready) { 5 } else { 4 }
+        } else {
+            3
+        };
+        if live_ready {
             self.fast_triggered = fast_ready && !slow_ready;
             self.queued_track = (!slow_ready).then_some(self.track);
             self.cooldown = f64::from(cfg.cooldown);
@@ -1683,6 +1707,26 @@ impl Policy {
         purpose: Move,
         ev4_strict: bool,
     ) -> bool {
+        // The HDA-off fallback applies only to zero slots and the observed side.
+        // saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
+        if ev4_strict
+            && matches!(purpose, Move::Overtake | Move::KeepRight)
+            && !(r.rear[s] == 0. && r.rear_object_clear <= 3 && r.rear_object_clear & (1 << s) != 0)
+            && !rear_gap_clear(r.rear[s], r.rear_display_active, side.rear.receded_out)
+        {
+            return false;
+        }
+        self.side_traffic_clear(i, r, side, s, purpose, ev4_strict)
+    }
+    fn side_traffic_clear(
+        &self,
+        i: &Input,
+        r: &Road,
+        side: &SideState,
+        s: usize,
+        purpose: Move,
+        ev4_strict: bool,
+    ) -> bool {
         let passing = matches!(purpose, Move::Overtake | Move::KeepRight);
         let now = i.indicator.now;
         let check_approach = ev4_strict || purpose == Move::Overtake;
@@ -1694,12 +1738,6 @@ impl Policy {
             || side.side_object_detected
             || side.bsd_hold_counter > 0
             || i.car.steering_pressed
-            // The HDA-off fallback applies only to zero slots and the observed side.
-            // saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
-            || (ev4_strict
-                && matches!(purpose, Move::Overtake | Move::KeepRight)
-                && !(r.rear[s] == 0. && r.rear_object_clear <= 3 && r.rear_object_clear & (1 << s) != 0)
-                && !rear_gap_clear(r.rear[s], r.rear_display_active, side.rear.receded_out))
             || (ev4_strict && !r.rear_available)
             || (r.rear_available && r.rear_block[s])
             || r.legacy_blind[s]
@@ -2184,6 +2222,34 @@ mod tests {
         assert_eq!(p.unverified_lamp, 2);
         p.verify_lamp(&i, 2, 2, 2);
         assert_eq!(p.unverified_lamp, 0);
+    }
+
+    #[test]
+    fn startup_diagnostic_has_no_request_or_timer_credit() {
+        let (mut i, cfg, sides) = scene();
+        let mut policy = Policy::default();
+        let mut baseline = Policy::default();
+        for (code, frames, diagnostic) in [(5, 32, 5), (2, 1, 3), (5, 15, 4), (5, 1, 5), (6, 16, 6)] {
+            for frame in 1..=frames {
+                i.indicator.now += DT;
+                let r = i.ev4.as_mut().unwrap();
+                r.rear_display_active = false;
+                r.rear[0] = 0.;
+                r.rear_object_clear = u8::from(code == 6);
+                r.rear_diagnostic = code;
+                let run = |p: &mut Policy, i: &Input| {
+                    p.update(i, &cfg, [&sides[0], &sides[1]], State::Off, false, false)
+                };
+                let observed = run(&mut policy, &i);
+                i.ev4.as_mut().unwrap().rear_diagnostic = 0;
+                let normal = run(&mut baseline, &i);
+                assert_eq!((normal.side, normal.passing), (observed.side, observed.passing));
+                assert_eq!(policy.cooldown, baseline.cooldown);
+                assert_eq!(policy.clear, baseline.clear);
+                assert_eq!(observed.side, u8::from(code == 6 && frame == 16));
+            }
+            assert_eq!(policy.pass_diagnostic, diagnostic);
+        }
     }
 
     #[test]

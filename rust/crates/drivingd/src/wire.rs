@@ -191,6 +191,7 @@ pub fn apply_desire(
     meta.set_auto_turn_signal(direction(helper.auto_turn_signal)?);
     meta.set_auto_turn_signal_lane_change(helper.auto_turn_signal_lane_change);
     meta.set_atc_lane_change(helper.atc_lane_change);
+    meta.set_ev4_pass_diagnostic(helper.ev4_pass_diagnostic());
     meta.set_auto_overtake_direction(direction(helper.auto_overtake_direction)?);
     meta.set_keep_right_lane_change(helper.keep_right_lane_change);
     meta.set_lane_change_double(helper.lane_change_double);
