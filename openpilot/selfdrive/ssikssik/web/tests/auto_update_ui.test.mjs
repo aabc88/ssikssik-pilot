@@ -205,16 +205,59 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   await requested;
   cancel.onclick();
 
+  const target = "b".repeat(40);
   let downloaded = 0;
+  const applied = [];
+  let failApply = true;
   globalThis.getJson = async () => ({ state: "ok", download_only: true, behind: 1, commits: [{ hash: "abcd123", subject: "Update" }] });
-  openGitPreview(() => { pulls++; return Promise.resolve(false); }, async () => {}, action => errors.push(action), () => { downloaded++; });
+  openGitPreview(
+    () => { pulls++; return Promise.resolve(false); },
+    async () => {},
+    action => errors.push(action),
+    async report => {
+      downloaded++;
+      report({ progress: 40 });
+      return { downloaded_head: target, behind: 1 };
+    },
+    async sha => {
+      applied.push(sha);
+      if (failApply) { failApply = false; throw new Error("prebuilt pending"); }
+    },
+  );
   await Promise.resolve();
   assert.match(get("gitPreviewStatus").textContent, /commits/);
   assert.ok(!pull.disabled);
-  pull.onclick();
+  await pull.onclick();
   assert.equal(downloaded, 1);
   assert.equal(pulls, 4);
-  assert.ok(!dialog.open);
+  assert.ok(dialog.open);
+  assert.equal(pull.textContent, "Apply and reboot");
+  assert.equal(cancel.textContent, "Later");
+  assert.match(get("gitPreviewDetail").textContent, /immediately disengage/);
+  await pull.onclick();
+  assert.deepEqual(applied, [target]);
+  assert.deepEqual(errors, ["reboot", "git_apply_reboot"]);
+  assert.ok(dialog.open);
+  assert.equal(pull.textContent, "Apply and reboot");
+  await pull.onclick();
+  assert.deepEqual(applied, [target, target]);
+  assert.ok(dialog.open && pull.hidden);
+  assert.equal(cancel.textContent, "Close");
+  cancel.onclick();
+
+  globalThis.getJson = async () => ({ state: "ok", download_only: true, behind: 1, commits: [{ hash: "abcd123", subject: "Update" }] });
+  openGitPreview(
+    () => Promise.resolve(false),
+    async () => {},
+    action => errors.push(action),
+    async () => ({ downloaded_head: target, behind: 0, prebuilt_pending: true }),
+    async () => { applied.push("unexpected"); },
+  );
+  await Promise.resolve();
+  await pull.onclick();
+  assert.ok(dialog.open && pull.hidden);
+  assert.match(get("gitPreviewMessage").textContent, /still building/);
+  assert.equal(applied.length, 2);
 });
 
 test("onroad Get only downloads, and a separate confirmation pins apply and reboot", async () => {

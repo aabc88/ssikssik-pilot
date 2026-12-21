@@ -1389,8 +1389,13 @@ function initToolsPage() {
 
   const pullAction = document.getElementById("btnGitPullAction");
   bindOnce("btnGitPull", () => {
-    if (!pullAction.disabled) openGitPreview(pullUpdate, progress => runTool("reboot", { after_git_pull: true }, progress),
-      showError, () => getUpdate(true));
+    if (!pullAction.disabled) openGitPreview(
+      pullUpdate,
+      progress => runTool("reboot", { after_git_pull: true }, progress),
+      showError,
+      progress => runTool("git_download", {}, progress),
+      (target, progress) => runTool("git_apply_reboot", { target }, progress),
+    );
   });
   bindOnce("btnGitPullAction", () => getUpdate(pullAction.dataset.downloadOnly === "1"));
 
