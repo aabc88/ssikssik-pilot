@@ -57,34 +57,7 @@ fn fresh_topic(topic: &Topic, started_frame: i64) -> bool {
     topic.valid && topic.alive && topic.receive_frame >= started_frame
 }
 
-fn section_uses_control(section: u8) -> bool {
-    matches!(section, 1 | 3..=5)
-}
-
-fn section_label(section: u8, active: bool, cruise: bool) -> Option<(&'static str, [u8; 3])> {
-    match section {
-        2 => None, // explicitly disabled, even with conventional cruise engaged
-        1 | 3..=5 if active => Some(("Carrot", [0, 255, 0])),
-        1 | 3..=6 => Some(("Carrot", [180, 180, 180])),
-        0 if cruise => Some(("Carrot", [0, 255, 0])),
-        _ => None,
-    }
-}
-
-#[test]
-fn section_label_needs_actual_actuator_use() {
-    let standby = Some(("Carrot", [180, 180, 180]));
-    let active = Some(("Carrot", [0, 255, 0]));
-    for section in [1, 3, 4, 5] {
-        assert_eq!(section_label(section, false, true), standby);
-        assert_eq!(section_label(section, true, true), active);
-    }
-    assert_eq!(section_label(6, true, true), standby);
-    assert_eq!(section_label(0, false, true), active);
-    assert_eq!(section_label(0, true, false), None);
-    assert_eq!(section_label(2, true, true), None);
-    assert_eq!(section_label(7, true, true), None);
-}
+use crate::onroad::hud::common::{section_label, section_uses_control};
 
 pub struct Hud {
     state: WidgetState,

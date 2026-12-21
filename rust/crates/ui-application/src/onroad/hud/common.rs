@@ -66,6 +66,51 @@ pub fn gear(context: &Context) -> Result<String, crate::Error> {
     })
 }
 
+pub(crate) fn section_uses_control(section: u8) -> bool {
+    matches!(section, 1 | 3..=5)
+}
+
+pub(crate) fn section_label(section: u8, active: bool, cruise: bool) -> Option<(&'static str, [u8; 3])> {
+    match section {
+        2 => None, // explicitly disabled, even with conventional cruise engaged
+        1 | 3..=5 if active => Some(("Carrot", [0, 255, 0])),
+        1 | 3..=6 => Some(("Carrot", [180, 180, 180])),
+        0 if cruise => Some(("Carrot", [0, 255, 0])),
+        _ => None,
+    }
+}
+
+#[test]
+fn section_label_needs_actual_actuator_use() {
+    let standby = Some(("Carrot", [180, 180, 180]));
+    let active = Some(("Carrot", [0, 255, 0]));
+    for section in [1, 3, 4, 5] {
+        assert_eq!(section_label(section, false, true), standby);
+        assert_eq!(section_label(section, true, true), active);
+    }
+    assert_eq!(section_label(6, true, true), standby);
+    assert_eq!(section_label(0, false, true), active);
+    assert_eq!(section_label(0, true, false), None);
+    assert_eq!(section_label(2, true, true), None);
+    assert_eq!(section_label(7, true, true), None);
+}
+
+pub(super) fn cruise_label(sm: &openpilot_messaging::state::State) -> Result<Option<(&'static str, [u8; 3])>, Error> {
+    let fresh = |name: &str| sm.topic(name).is_ok_and(|t| t.alive && t.valid);
+    if !fresh("carState") {
+        return Ok(None);
+    }
+    let car = messages::car_state(sm)?;
+    if car.get_brake_hold_active() || car.get_soft_hold_active() != 0 {
+        return Ok(None);
+    }
+    let section = car.get_parallax_auto_state();
+    let applied = section_uses_control(section)
+        && fresh("carControl")
+        && messages::car_control(sm)?.get_actuators().map_err(crate::Error::from)?.get_parallax_active();
+    Ok(section_label(section, applied, car.get_carrot_cruise() > 0))
+}
+
 pub fn driving_mode(context: &Context) -> Result<(String, u32), crate::Error> {
     let messages = context.messages.borrow();
     let (text, tint) = match messages::longitudinal_plan(&messages.state)?.get_my_driving_mode() {

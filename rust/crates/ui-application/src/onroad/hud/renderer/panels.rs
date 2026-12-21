@@ -291,10 +291,13 @@ impl Hud {
                 [1.0, 4.0],
             )?;
         }
-        let (mode, tint) = if self.debug_speed {
-            ("safe".into(), color(255, 165, 0, 230))
+        let (mode, tint, size, ink) = if self.debug_speed {
+            ("safe".into(), color(255, 165, 0, 230), 32.0, common::WHITE)
+        } else if let Some((label, [r, g, b])) = common::cruise_label(&sm.state)? {
+            (label.into(), color(0, 0, 0, 166), 28.0, color(r, g, b, 230))
         } else {
-            common::driving_mode(&self.context)?
+            let (label, background) = common::driving_mode(&self.context)?;
+            (label, background, 32.0, common::WHITE)
         };
         if !mode.is_empty() {
             Self::box_(
@@ -312,8 +315,8 @@ impl Hud {
                 draw,
                 &mode,
                 [x - 50.0, y + 173.0],
-                32.0,
-                common::WHITE,
+                size,
+                ink,
                 [2.0, 4.0],
             )?;
             if messages::gps_location(&sm.state)?.get_has_fix() {
