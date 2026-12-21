@@ -82,7 +82,7 @@ test("a flick glides past release in either direction and saves only the settled
       assert.ok((ui.raw() - 137) * direction > 5);
       assert.deepEqual(ui.writes, []);
       ui.settle(ms);
-      assert.equal((ui.raw() - released) * direction, 12, "55 px in 48 ms coasts another 12 ticks");
+      assert.equal((ui.raw() - released) * direction, 20, "55 px in 48 ms coasts another 20 ticks");
       assert.deepEqual(ui.writes, [ui.raw()]);
       return ui.raw();
     });

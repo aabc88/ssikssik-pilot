@@ -72,7 +72,7 @@ A full reset or a backup from another vehicle can change many values at once. Sa
 
 Use switches directly in the list. Tap any other setting row to open its editor. Select an option, drag the numeric ruler or enter a value. Open history or additional settings from the editor. The detail screen includes Description, Popular and History tabs.
 
-The faster you flick the numeric ruler, the farther it glides. Drag slowly or move just one tick to stop where you lift your finger. Touch the moving ruler to stop it immediately, then drag for fine adjustments. Only the final value is saved once you lift your finger and the ruler stops. Closing the editor while the ruler is moving cancels the change.
+A fast flick can move the numeric ruler another 20 ticks or more after you lift your finger, depending on the swipe speed. Drag slowly or move just one tick to stop where you lift your finger. Touch the moving ruler to stop it immediately, then drag for fine adjustments. Only the final value is saved once you lift your finger and the ruler stops. Closing the editor while the ruler is moving cancels the change.
 
 - **Description** first uses the setting guide for the current language from the validated GitHub published content.
 - Content is shown only when both the published index and guide-page hashes match.

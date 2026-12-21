@@ -1432,7 +1432,7 @@ function bindSettingSheetRuler(state, valueNode, commitValue) {
     // time, not frame count, so 60 Hz and 120 Hz screens stop at the same value.
     const start = drag.x - event.clientX;
     const speed = Math.min(Math.abs(velocity), 2.4);
-    const duration = 192 + 144 * speed;
+    const duration = 300 + 240 * speed;
     const travel = Math.sign(velocity) * speed * duration / 3;
     const end = Math.round((start + travel) / SETTING_RULER_PX) * SETTING_RULER_PX;
     const began = performance.now();
