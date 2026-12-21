@@ -52,7 +52,7 @@ def test_version_order():
 @pytest.mark.parametrize("code,expected", [(0, "ready"), (75, "deferred"), (1, "fallback")])
 def test_noo_parked_lease(root, code, expected, monkeypatch):
   # Model the installed symlink and run a real child without sudo or hardware.
-  folder = root / (receiver.PREFIX + "9")
+  folder = root / (receiver.PREFIX + "9.1")
   (root / "current").rename(folder)
   (root / "current").symlink_to(folder)
   (folder / "VERSION").write_text(folder.name)
@@ -60,7 +60,7 @@ def test_noo_parked_lease(root, code, expected, monkeypatch):
   helper.parent.mkdir()
   helper.write_text(f'[[ $1 == --parked && $# == 1 ]] || exit 1\nexit {code}\n')
   replies = []
-  monkeypatch.setattr(receiver, "receive", lambda _: "noo-v8-2")
+  monkeypatch.setattr(receiver, "receive", lambda _: "noo-v8-3")
   monkeypatch.setattr(receiver, "send", replies.append)
   monkeypatch.setattr(receiver, "poll_noo", lambda: receiver.time.sleep(.01) is None)
   with patch.object(receiver, "trusted_release") as network:
@@ -76,21 +76,21 @@ def test_noo_only_allow_pinned_request_and_parked_heartbeat(root, monkeypatch):
   with patch.object(receiver.subprocess, "Popen") as child:
     receiver.maintain_noo(receiver.PREFIX + "7")
     assert replies == ["deferred"]
-    folder = root / (receiver.PREFIX + "9")
+    folder = root / (receiver.PREFIX + "9.1")
     (root / "current").rename(folder)
     (root / "current").symlink_to(folder)
     (folder / "VERSION").write_text(folder.name)
     with patch.object(receiver, "poll_noo", return_value=False):
       receiver.maintain_noo(folder.name)
     assert replies[-1] == "pending"
-    for invalid in ("noo-v8-1", "noo-v8-2 /tmp/other", "../noo-v8-2"):
+    for invalid in ("noo-v8-1", "noo-v8-2", "noo-v8-3 /tmp/other", "../noo-v8-3"):
       with patch.object(receiver, "receive", return_value=invalid), pytest.raises(ValueError):
         receiver.main()
     child.assert_not_called()
 
 
-@pytest.mark.parametrize("packet,expected", [(b"poll noo-v8-2\n", True), (b"", False),
-                                             (b"poll noo-v8-2", False), (b"poll noo-v8-1\n", False)])
+@pytest.mark.parametrize("packet,expected", [(b"poll noo-v8-3\n", True), (b"", False),
+                                             (b"poll noo-v8-3", False), (b"poll noo-v8-2\n", False)])
 def test_noo_poll_only_accepts_complete_heartbeat(packet, expected, monkeypatch):
   import os
   rd, wr = os.pipe()

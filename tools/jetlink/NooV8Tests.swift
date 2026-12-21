@@ -14,7 +14,7 @@ extension N16Tests {
         inputs.append(NamedShape("state_\(name)_features_q", [128, 1, 64]))
         results.append(NamedShape("next_state_\(name)_features_q", [128, 1, 64]))
       }
-      return ModelSpec(sha256: sha, nbytes: 840876396, frameSkip: 4,
+      return ModelSpec(sha256: sha, nbytes: 840876760, frameSkip: 4,
                        inputShapes: inputs, outputShapes: results,
                        outputSlices: [NamedSlice("hidden_state", 2066..<18450), NamedSlice("parallax_vision", 18452..<22040),
                                       NamedSlice("noo_lateral", 22040..<22206),
@@ -22,6 +22,11 @@ extension N16Tests {
     }
     let request: Wire.Flag = [.wantHidden, .nooV8]
     #expect(request.rawValue == 68)
+    #expect(NooV8.integrated == "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030")
+    #expect(!NooV8.accepts(request, spec: graph("8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97")))
+    #expect(NooV8.isIntegrated(NooV8.previous))
+    #expect(NooV8.isIntegrated(NooV8.integrated))
+    #expect(!NooV8.isIntegrated(NooV8.graph))
     #expect(NooV8.accepts(request, spec: graph()))
     #expect(NooV8.accepts([request, .framePreloaded, .wantState, .resetQueues], spec: graph()))
     #expect(!NooV8.accepts(.wantHidden, spec: graph()))

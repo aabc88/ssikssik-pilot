@@ -5,8 +5,11 @@ import Foundation
 final class NooV8 {
   static let key = "ssikssik_noo_v8"
   static let graph = "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9"
-  static let integrated = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
-  static let bytes: Int64 = 840876396
+  static let integrated = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030"
+  // Keep cached r1 models out of ordinary camera sessions after upgrading.
+  static let previous = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
+  static func isIntegrated(_ sha: String) -> Bool { sha == integrated || sha == previous }
+  static let bytes: Int64 = 840876760
   static let stockBytes: Int64 = 766236295
   static let trt = "10.16.2.10"
   static let stock = 22_040
@@ -52,7 +55,7 @@ final class NooV8 {
             (attrs[.ownerAccountID] as? NSNumber)?.intValue == 0,
             let mode = attrs[.posixPermissions] as? NSNumber, mode.intValue & 0o022 == 0 else { return false }
     }
-    return (try? String(contentsOfFile: marker, encoding: .utf8)) == "2\n"
+    return (try? String(contentsOfFile: marker, encoding: .utf8)) == "3\n"
   }
 
   static func probePacked() -> [Float] {

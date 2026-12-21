@@ -311,11 +311,11 @@ index d06f5c3..295c526 100644
 +      "loaded": wireLoaded(),
        "frames_served": frames,
 -      "cached_models": host.cache.inventory(),
-+      "cached_models": host.cache.inventory().filter { $0 != NooV8.integrated },
++      "cached_models": host.cache.inventory().filter { !NooV8.isIntegrated($0) },
        "telemetry": host.telemetry.read(),
        // 0 unless the host really suspends: the comma then holds the gadget
        // for the whole park instead of letting go for a box that never sleeps.
-@@ -390,6 +401,17 @@ final class Session: @unchecked Sendable {
+@@ -390,6 +401,18 @@ final class Session: @unchecked Sendable {
        "frame_parts": true,
        Self.n16Key(hello): 1,
      ]
@@ -327,6 +327,7 @@ index d06f5c3..295c526 100644
 +      response["loaded"] = wireLoaded()
 +      response["cached_models"] = [NooV8.graph]
 +      response["ssikssik_noo_v8_graph"] = NooV8.integrated
++      response["ssikssik_update_v1"] = USBUpdate.version
 +      response[NooV8.key] = NooV8.graph
 +    }
 +    #endif
@@ -347,7 +348,7 @@ index d06f5c3..295c526 100644
 +  /// let an ordinary camera engine stand in for the integrated graph.
 +  private func wireLoaded() -> Any {
 +    let sha = host.loadedSHA()
-+    if !requestsNoo, let sha, sha != NooV8.integrated { return sha }
++    if !requestsNoo, let sha, !NooV8.isIntegrated(sha) { return sha }
 +    if noo != nil && sha == NooV8.integrated { return NooV8.graph }
 +    return NSNull()
 +  }
@@ -369,7 +370,7 @@ index d06f5c3..295c526 100644
 +      }
 +      request = try Request(sha256: NooV8.integrated, nbytes: NooV8.bytes, frameSkip: skip)
 +    } else {
-+      guard sha != NooV8.integrated else {
++      guard !NooV8.isIntegrated(sha) else {
 +        try error(message.seq, "bad_request", "NOO v8 requires a negotiated session")
 +        return
 +      }

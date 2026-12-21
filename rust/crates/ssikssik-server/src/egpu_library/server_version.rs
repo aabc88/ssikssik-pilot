@@ -41,7 +41,7 @@ pub(super) fn read(path: Option<&Path>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jetson_version::BRIDGE;
+    use jetson_version::{BRIDGE, PATCH_BRIDGE};
     const LEGACY: &str = "0.10.4-ssikssik-n16.4";
 
     #[test]
@@ -82,16 +82,19 @@ mod tests {
             (TARGET, "", true, "updated"),
             (LEGACY, TARGET, false, "pending"),
             (LEGACY, BRIDGE, false, "confirming"),
-            (BRIDGE, TARGET, false, "confirming"),
+            (BRIDGE, PATCH_BRIDGE, false, "confirming"),
             ("0.10.4-ssikssik-0.5", "", false, "pending"),
-            ("0.10.4-ssikssik-0.5", TARGET, false, "confirming"),
+            ("0.10.4-ssikssik-0.5", PATCH_BRIDGE, false, "confirming"),
             ("0.10.4-ssikssik-0.6", "", true, "pending"),
-            ("0.10.4-ssikssik-0.6", TARGET, false, "confirming"),
+            ("0.10.4-ssikssik-0.6", PATCH_BRIDGE, false, "confirming"),
             ("0.10.4-ssikssik-0.7", "", true, "pending"),
-            ("0.10.4-ssikssik-0.7", TARGET, false, "confirming"),
-            ("0.10.4-ssikssik-0.8", TARGET, false, "confirming"),
+            ("0.10.4-ssikssik-0.7", PATCH_BRIDGE, false, "confirming"),
+            ("0.10.4-ssikssik-0.8", PATCH_BRIDGE, false, "confirming"),
             ("0.10.4-ssikssik-0.8.1", "", false, "pending"),
-            ("0.10.4-ssikssik-0.9.1", "", false, "newer"),
+            ("0.10.4-ssikssik-0.8", TARGET, false, "pending"),
+            (PATCH_BRIDGE, "", true, "pending"),
+            (PATCH_BRIDGE, TARGET, false, "confirming"),
+            ("0.10.4-ssikssik-0.9.2", "", false, "newer"),
             ("0.10.4-ssikssik-0.10", "", false, "newer"),
             ("0.10.4-ssikssik-0.4", "", false, "unsupported"),
             ("0.10.4-ssikssik-n16.9", "", false, "unsupported"),

@@ -18,7 +18,7 @@ use std::{
 
 const PATCH_BRIDGE_SHA256: &str =
     "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28";
-const TARGET_SHA256: &str = PATCH_BRIDGE_SHA256;
+const TARGET_SHA256: &str = "e8dbd42107cb81465a6b51a4f816922184be66b75c10c8cb375319d89cda70aa";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -41,16 +41,26 @@ fn release(current: &str) -> Option<Release> {
     Some(Release { version, digest })
 }
 
-const INTEGRATED: &str = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97";
+const R1: &str = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97";
+const INTEGRATED: &str = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030";
 
-// V3 retains the Parallax wire layout. Only legacy 0.7/0.8 sidecar hosts
-// may omit the physical graph identity during setup.
+// 0.7 through 0.9 omit their version outside provisioning. Only ordinary
+// sessions may reuse a legacy sidecar or the original integrated graph.
 pub(super) fn supports_noo(hello: &Value, require_integrated: bool) -> bool {
-    hello[crate::noo_v8::V3_CAPABILITY] == crate::parallax::PARALLAX_SHA
-        && match hello.get("ssikssik_noo_v8_graph") {
-            Some(graph) => graph == INTEGRATED,
-            None => !require_integrated,
+    if hello[crate::noo_v8::V3_CAPABILITY] != crate::parallax::PARALLAX_SHA {
+        return false;
+    }
+    let version = hello.get("ssikssik_update_v1");
+    match hello.get("ssikssik_noo_v8_graph") {
+        Some(graph) if graph == INTEGRATED => true,
+        Some(graph) => {
+            !require_integrated && graph == R1 && version.is_none_or(|v| v == PATCH_BRIDGE)
         }
+        None => {
+            !require_integrated
+                && version.is_none_or(|v| v == "0.10.4-ssikssik-0.7" || v == "0.10.4-ssikssik-0.8")
+        }
+    }
 }
 
 const CHECK_RETRY: Duration = Duration::from_secs(60);
@@ -410,7 +420,7 @@ impl<T: Transport> Client<T> {
 
     fn prepare_noo(&mut self, params: &Params) -> Result<(), Error> {
         let start = Instant::now();
-        let mut line = "start noo-v8-2";
+        let mut line = "start noo-v8-3";
         self.report("loading", "noo-v8", None, None);
         if let Ok(mut status) = self.status.lock() {
             status["preparation"]["message"] = json!("NOO v8 통합 모델 준비 및 추론 검사 중");
@@ -424,8 +434,8 @@ impl<T: Transport> Client<T> {
             self.require_noo(params)?;
             match reply.as_str() {
                 "ready" => return Ok(()),
-                "pending" => line = "poll noo-v8-2",
-                "busy" if line == "start noo-v8-2" && start.elapsed() < Duration::from_secs(60) => {
+                "pending" => line = "poll noo-v8-3",
+                "busy" if line == "start noo-v8-3" && start.elapsed() < Duration::from_secs(60) => {
                 }
                 "deferred" | "fallback" | "busy" | "failed" => {
                     return self.restore_v3(params, &reply);
@@ -485,8 +495,16 @@ mod tests {
 
     #[test]
     fn bridge_and_downgrade_policy() {
-        let target = release(OLD).unwrap();
-        assert_eq!(target.version, "0.10.4-ssikssik-0.9");
+        let bridge = release(OLD).unwrap();
+        assert_eq!(bridge.version, "0.10.4-ssikssik-0.9");
+        assert_eq!(
+            bridge.digest,
+            "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
+        );
+        let patch = release(bridge.version).unwrap();
+        assert_eq!(patch.version, "0.10.4-ssikssik-0.9.1");
+        assert_eq!(patch.digest, TARGET_SHA256);
+        assert_ne!(patch.digest, bridge.digest);
         assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
         for current in [
             BRIDGE,
@@ -495,11 +513,11 @@ mod tests {
             "0.10.4-ssikssik-0.8",
             "0.10.4-ssikssik-0.8.1",
         ] {
-            assert_eq!(release(current), Some(target));
+            assert_eq!(release(current), Some(bridge));
         }
         for current in [
             TARGET,
-            "0.10.4-ssikssik-0.9.1",
+            "0.10.4-ssikssik-0.9.2",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
             "0.10.4-ssikssik-n16.3",
@@ -566,7 +584,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.10.4-ssikssik-0.9" => "tls dGxz",
+                    "start 0.10.4-ssikssik-0.9.1" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -575,7 +593,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.10.4-ssikssik-0.9" => {
+                    "apply 0.10.4-ssikssik-0.9.1" => {
                         apply = true;
                         "queued"
                     }
@@ -616,6 +634,7 @@ mod tests {
         helper: std::collections::VecDeque<&'static str>,
         version: Option<&'static str>,
         ack: bool,
+        building: bool,
     }
     impl Transport for Usb {
         fn gadget(&self) -> bool {
@@ -637,9 +656,16 @@ mod tests {
             let mut body = json!({"protocol":3,"backend":"trt","device":"Orin","loaded":null});
             if self.name == "provision" {
                 body["ssikssik_update_v1"] = json!(self.version.unwrap_or(TARGET));
+                if self.building {
+                    body["engine_state"] = json!("building");
+                }
             } else if self.ack {
                 body[crate::noo_v8::V3_CAPABILITY] = json!(crate::parallax::PARALLAX_SHA);
-                body["ssikssik_noo_v8_graph"] = json!(INTEGRATED);
+                body["ssikssik_noo_v8_graph"] = json!(if self.version == Some(PATCH_BRIDGE) {
+                    R1
+                } else {
+                    INTEGRATED
+                });
             }
             if self.sent.last().unwrap().get("ssikssik_update").is_some() {
                 body = json!({"ssikssik_update":self.helper.pop_front().unwrap_or("verified")});
@@ -721,8 +747,46 @@ mod tests {
         hello["ssikssik_noo_v8_graph"] = json!(crate::parallax::PARALLAX_SHA);
         assert!(!supports_noo(&hello, false));
         assert!(!supports_noo(&hello, true));
-        hello["ssikssik_noo_v8_graph"] = json!(INTEGRATED);
-        assert!(supports_noo(&hello, true));
+        hello["ssikssik_noo_v8_graph"] = json!(R1);
+        assert!(supports_noo(&hello, false));
+        assert!(!supports_noo(&hello, true));
+        hello["ssikssik_update_v1"] = json!(PATCH_BRIDGE);
+        assert!(supports_noo(&hello, false));
+        for version in [TARGET, "0.10.4-ssikssik-0.9.2"] {
+            hello["ssikssik_update_v1"] = json!(version);
+            hello["ssikssik_noo_v8_graph"] = json!(R1);
+            assert!(!supports_noo(&hello, false));
+            hello
+                .as_object_mut()
+                .unwrap()
+                .remove("ssikssik_noo_v8_graph");
+            assert!(!supports_noo(&hello, false));
+            hello["ssikssik_noo_v8_graph"] = json!(INTEGRATED);
+            assert!(supports_noo(&hello, true));
+            assert!(supports_noo(&hello, false));
+        }
+    }
+
+    #[test]
+    fn deferred_patch_keeps_r1_without_requesting_r2() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = requested(dir.path());
+        let mut c = client(dir.path());
+        c.transport.version = Some(PATCH_BRIDGE);
+        c.transport.building = true;
+        c.transport.ack = true;
+        let hello = json!({"protocol":3,"backend":"trt","device":"Orin"});
+        let payload = json!({"client":{"name":"jetlinkd-rs","nonce":"nonce","ssikssik_noo_v8":crate::parallax::PARALLAX_SHA}});
+        let packet = serde_json::to_vec(&payload).unwrap();
+        let restored = c
+            .check_before_model(&hello, &packet, Some(&params))
+            .unwrap()
+            .unwrap();
+        assert!(supports_noo(&restored, false));
+        assert!(!supports_noo(&restored, true));
+        assert_eq!(c.transport.sent.len(), 2);
+        assert_eq!(c.transport.sent[1], payload["client"]);
+        assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
     }
 
     #[test]
@@ -748,7 +812,7 @@ mod tests {
         for (packet, expected) in
             c.transport.sent[1..4]
                 .iter()
-                .zip(["start noo-v8-2", "start noo-v8-2", "poll noo-v8-2"])
+                .zip(["start noo-v8-3", "start noo-v8-3", "poll noo-v8-3"])
         {
             assert_eq!(
                 packet,
@@ -756,7 +820,7 @@ mod tests {
             );
         }
         assert_eq!(c.transport.sent[4], payload["client"]);
-        c.transport.version = Some("0.10.4-ssikssik-0.9.1");
+        c.transport.version = Some("0.10.4-ssikssik-0.9.2");
         c.transport.helper = ["ready"].into();
         c.transport.ack = false;
         assert!(c

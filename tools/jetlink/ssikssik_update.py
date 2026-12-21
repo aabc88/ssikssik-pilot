@@ -135,7 +135,7 @@ def queue(folder):
                  check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=5)
 
 
-NOO_REQUEST = "noo-v8-2"
+NOO_REQUEST = "noo-v8-3"
 NOO_LEASE = 8
 NOO_LIMIT = 2300
 

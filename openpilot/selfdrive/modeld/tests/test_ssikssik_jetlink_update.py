@@ -11,8 +11,10 @@ from openpilot import jetlink_update as u
 from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
-NEW = "0.10.4-ssikssik-0.9"
-INTEGRATED = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
+PATCH_BRIDGE = "0.10.4-ssikssik-0.9"
+NEW = PATCH_BRIDGE + ".1"
+R1 = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
+INTEGRATED = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030"
 
 
 @pytest.fixture
@@ -83,27 +85,30 @@ def test_check_again_before_activation(setup, monkeypatch, cancel):
   assert b"".join(base64.b64decode(s[5:]) for s in commands[2:4]) == b"x" * 70000
 
 
-def test_two_automatic_hops_with_separate_hashes(setup, monkeypatch):
+def test_three_automatic_hops_with_separate_hashes(setup, monkeypatch):
   _, op, client = setup
   download, transfer = Mock(), Mock()
   monkeypatch.setattr(u, "download", download)
   monkeypatch.setattr(u, "transfer", transfer)
-  for current, wanted, sha in [(OLD, u.BRIDGE, u.BRIDGE_SHA256), (u.BRIDGE, NEW, u.SHA256)]:
+  for current, wanted, sha in [
+    (OLD, u.BRIDGE, u.BRIDGE_SHA256), (u.BRIDGE, PATCH_BRIDGE, u.PATCH_BRIDGE_SHA256), (PATCH_BRIDGE, NEW, u.SHA256),
+  ]:
     assert u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
     assert download.call_args.args[2:] == (wanted, sha)
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
-  assert u.next_release(u.PREFIX + "5") == (NEW, u.SHA256)
-  assert u.next_release(u.PREFIX + "6") == (NEW, u.SHA256)
-  assert u.next_release(u.PREFIX + "7") == (NEW, u.SHA256)
+  assert u.SHA256 == "e8dbd42107cb81465a6b51a4f816922184be66b75c10c8cb375319d89cda70aa"
+  assert u.PATCH_BRIDGE_SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
+  for minor in ("5", "6", "7", "8"):
+    assert u.next_release(u.PREFIX + minor) == (PATCH_BRIDGE, u.PATCH_BRIDGE_SHA256)
+  assert u.next_release(PATCH_BRIDGE) == (NEW, u.SHA256)
   assert u.next_release(NEW) is None
   assert u.next_release(u.PREFIX + "10") is None
   monkeypatch.setattr(u, "TARGET", u.PREFIX + "9.10")
   monkeypatch.setattr(u, "SHA256", "f" * 64)
-  assert u.next_release(u.PREFIX + "8") == (NEW, u.PATCH_BRIDGE_SHA256)
-  assert u.next_release(u.BRIDGE) == (NEW, u.PATCH_BRIDGE_SHA256)
+  assert u.next_release(u.PREFIX + "8") == (PATCH_BRIDGE, u.PATCH_BRIDGE_SHA256)
+  assert u.next_release(u.BRIDGE) == (PATCH_BRIDGE, u.PATCH_BRIDGE_SHA256)
   assert u.next_release(u.PREFIX + "9.2") == (u.TARGET, u.SHA256)
   assert u.next_release(u.PREFIX + "9.11") is None
   monkeypatch.setattr(u, "TARGET", u.PREFIX + "10")
@@ -168,7 +173,7 @@ def test_restart_skips_engine_request():
   parts.models.adopt.assert_not_called()
 
 
-@pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6", u.PREFIX + "7", u.PREFIX + "8", u.PREFIX + "8.1"])
+@pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6", u.PREFIX + "7", u.PREFIX + "8", u.PREFIX + "8.1", PATCH_BRIDGE])
 def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous):
   _, op, client = setup
   monkeypatch.setattr(u, "transfer", Mock())
@@ -182,6 +187,11 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
   fresh = SimpleNamespace(model_root=op.model_root)
   u.observe_version(fresh, previous)
   assert u.server_status(fresh)["state"] == "confirming"
+  if previous != PATCH_BRIDGE:
+    u.observe_version(fresh, PATCH_BRIDGE)
+    assert u.server_status(fresh)["state"] == "pending"
+    assert u.update(op, client, {"ssikssik_update_v1": PATCH_BRIDGE}, lambda: False, Mock())
+    assert u.server_status(fresh)["state"] == "confirming"
   for _ in range(2):
     u.observe_version(fresh, NEW)
     result = u.server_status(fresh)
@@ -192,8 +202,8 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
 
 @pytest.mark.parametrize("version, state", [(None, "unknown"), ([], "unknown"), ("10.6", "unknown"), (NEW, "installed"),
                                            (OLD, "pending"), (u.BRIDGE, "pending"), (u.PREFIX + "10", "newer"),
-                                           (NEW + ".1", "newer"), (NEW + ".01", "unknown"), (NEW + ".0", "unknown"),
-                                           (NEW + ".1.2", "unknown"), (OLD + ".1", "unknown"),
+                                           (PATCH_BRIDGE + ".2", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
+                                           (NEW + ".2", "unknown"), (OLD + ".1", "unknown"),
                                            ("0.10.4-ssikssik-n16.3", "unsupported")])
 def test_version_from_usb_provisioning_only(setup, version, state):
   from openpilot.jetlink_adapter import _adapter_class
@@ -302,21 +312,63 @@ def helper(setup, monkeypatch):
   return session
 
 
-@pytest.mark.parametrize("version", [NEW, NEW + ".1"])
+@pytest.mark.parametrize("version,graph,ok", [
+  (None, None, True), (None, R1, True), (None, INTEGRATED, True),
+  (u.PREFIX + "7", None, True), (u.PREFIX + "8", R1, False),
+  (PATCH_BRIDGE, R1, True), (PATCH_BRIDGE, None, False),
+  (NEW, R1, False), (NEW, None, False), (NEW, INTEGRATED, True),
+  (PATCH_BRIDGE + ".2", R1, False), (PATCH_BRIDGE + ".2", INTEGRATED, True),
+])
+def test_noo_session_graph_depends_on_server_version(helper, version, graph, ok):
+  from jetlink.client import NooUnavailable
+
+  if version is None:
+    del helper.hello["ssikssik_update_v1"]
+  else:
+    helper.hello["ssikssik_update_v1"] = version
+  helper.integrated = graph
+  if ok:
+    helper.worker.hello()
+  else:
+    with pytest.raises(NooUnavailable):
+      helper.worker.hello()
+  assert helper.worker.client.orin_noo_v8 is ok
+  helper.op.put.assert_not_called()
+
+
+@pytest.mark.parametrize("deferred", ["building", "throttled", "offline"])
+def test_bridge_keeps_verified_graph_without_requesting_r2(helper, deferred, monkeypatch):
+  helper.hello["ssikssik_update_v1"] = PATCH_BRIDGE
+  helper.integrated = R1
+  if deferred == "building":
+    helper.hello["engine_state"] = "building"
+  elif deferred == "throttled":
+    u._mark_attempt(NEW)
+  else:
+    monkeypatch.setattr(u, "download", Mock(side_effect=OSError("offline")))
+  assert helper.worker.provision()
+  assert helper.commands == (["version", "version", "noo"] if deferred == "offline" else ["version", "noo"])
+  assert helper.worker.client.orin_noo_v8
+  helper.op.put.assert_not_called()
+
+
+@pytest.mark.parametrize("version", [NEW, PATCH_BRIDGE + ".2"])
 def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version):
   helper.hello["ssikssik_update_v1"] = version
   helper.replies = ["busy", "pending", "pending", "ready"]
   assert helper.worker.provision()
-  assert helper.commands == ["version", "start noo-v8-2", "start noo-v8-2", "poll noo-v8-2", "poll noo-v8-2", "noo"]
+  assert helper.commands == ["version", "start noo-v8-3", "start noo-v8-3", "poll noo-v8-3", "poll noo-v8-3", "noo"]
   assert helper.elapsed == pytest.approx(3.)
   assert helper.worker.client.orin_noo_v8
   helper.op.put.assert_not_called()
 
 
-@pytest.mark.parametrize("result", ["deferred", "fallback", "busy", "failed", "wrong_graph", "bad_integrated", "missing_integrated", "timeout"])
+@pytest.mark.parametrize("result", ["deferred", "fallback", "busy", "failed", "wrong_graph", "bad_integrated", "missing_integrated", "r1", "timeout"])
 def test_helper_fallback_disables_noo_before_standard_reconnect(helper, result, monkeypatch):
   if result == "timeout":
     monkeypatch.setattr(u, "NOO_TIMEOUT", .5)
+  elif result == "r1":
+    helper.integrated = R1
   elif result == "wrong_graph":
     helper.accepted = "invalid"
   elif result in ("bad_integrated", "missing_integrated"):
@@ -352,7 +404,7 @@ def test_helper_cancellation_never_churns_settings(helper, change):
   helper.interrupt = interrupt
   with pytest.raises(InterruptedError):
     helper.worker.provision()
-  assert helper.commands == ["version", "start noo-v8-2"]
+  assert helper.commands == ["version", "start noo-v8-3"]
   assert helper.elapsed == pytest.approx(.1)
   helper.op.put.assert_not_called()
 

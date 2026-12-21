@@ -54,7 +54,8 @@ FRAME_TIMEOUT = 3.0
 
 # The wire layout still uses the Parallax identity. New Orin servers also
 # declare the full model behind it. Legacy sidecar servers omit this field.
-NOO_INTEGRATED_SHA = '8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97'
+NOO_R1_SHA = '8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97'
+NOO_INTEGRATED_SHA = '0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030'
 
 StopFn = Callable[[], bool]
 
@@ -70,6 +71,18 @@ class Sent(NamedTuple):
   frame_id: int
   flags: int
   sent_at: float
+
+
+def _noo_graph_matches(resp: dict) -> bool:
+  # Earlier servers omit their version outside provisioning. Only ordinary
+  # sessions may reuse the original 0.9 graph or a 0.7/0.8 sidecar.
+  version = resp.get('ssikssik_update_v1')
+  if 'ssikssik_noo_v8_graph' not in resp:
+    return 'ssikssik_update_v1' not in resp or version in ('0.10.4-ssikssik-0.7', '0.10.4-ssikssik-0.8')
+  graph = resp['ssikssik_noo_v8_graph']
+  if graph == NOO_R1_SHA:
+    return 'ssikssik_update_v1' not in resp or version == '0.10.4-ssikssik-0.9'
+  return graph == NOO_INTEGRATED_SHA
 
 
 class NooUnavailable(LinkError):
@@ -288,8 +301,7 @@ class JetlinkClient:
     self.t.send_json(P.Msg.HELLO_REQ, seq, {'client': client})
     resp = json.loads(bytes(self._expect(P.Msg.HELLO_RESP, seq, timeout).payload))
     if self.request_noo_v8:
-      if (resp.get('ssikssik_noo_v8') != PARALLAX_SHA or
-          resp.get('ssikssik_noo_v8_graph', NOO_INTEGRATED_SHA) != NOO_INTEGRATED_SHA):
+      if resp.get('ssikssik_noo_v8') != PARALLAX_SHA or not _noo_graph_matches(resp):
         raise NooUnavailable('JetLink V3 NOO v8 is unavailable on this host')
       self.orin_noo_v8 = True
     else:

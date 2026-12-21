@@ -17,13 +17,13 @@ cp "$here/NooV8.swift" "$here/JetsonAddresses.swift" "$here/USBUpdate.swift" "$h
 cp "$here/NooV8Tests.swift" "$here/JetsonAddressesTests.swift" "$here/TrtSpaceTests.swift" "$src/JetlinkKit/Tests/JetlinkServerTests/"
 cp "$here/ssikssik_update.py" "$here/ssikssik_wifi.py" "$src/"
 cd "$src"
-export JETLINK_VERSION=0.10.4-ssikssik-0.9
+export JETLINK_VERSION=0.10.4-ssikssik-0.9.1
 if [[ ${2:-} == --source-only ]]; then exit 0; fi
 curl -fsSL --retry 3 https://raw.githubusercontent.com/ssikssik/ssikssik-jetson/2bfc8edc0db6379c7fb0c9f65b3dc57773bf9e78/install-n16.sh -o usb-install.sh
 echo '4e11e96962b51222c3004da32fe05959bc021e71c2782e708d15d6f63b38220d  usb-install.sh' | sha256sum -c -
 # The signed-off server digest covers the receiver and the complete opt-in
 # installer. Fetch only reviewed sources. No TensorRT artifacts ship in it.
-helper_rev=be1907290e052486cd3484666db7d714ef74be26
+helper_rev=8d3605f0d9a043d14df1a20ba5b660842cd22b27
 git init -q helper-src
 git -C helper-src fetch --depth 1 https://github.com/ssikssik/ssikssik-jetson.git "$helper_rev"
 git -C helper-src checkout -q --detach "$helper_rev"

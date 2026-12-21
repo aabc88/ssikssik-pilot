@@ -1,7 +1,7 @@
 //! Keep the USB update policy and web status in sync. The initial release
 //! of a minor series is "0.9", subsequent fixes are "0.9.1", "0.9.2", etc.
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
-pub const TARGET: &str = PATCH_BRIDGE;
+pub const TARGET: &str = "0.10.4-ssikssik-0.9.1";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 
 fn number(s: &str) -> Option<u32> {
@@ -55,7 +55,8 @@ pub fn newer(version: &str) -> bool {
 }
 
 pub fn integrated_noo(version: &str) -> bool {
-    matches!(revision(version), Some((9, _)))
+    // 0.9 implements the original graph and only accepts noo-v8-2.
+    matches!(revision(version), Some((9, 1..)))
 }
 
 #[cfg(test)]
@@ -70,6 +71,9 @@ mod tests {
         assert_eq!(next_for(PATCH_BRIDGE, FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.2", FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.11", FIX), None);
+        assert_eq!(next(PATCH_BRIDGE), Some(TARGET));
+        assert_eq!(next(TARGET), None);
+        assert!(!integrated_noo(PATCH_BRIDGE));
         assert!(integrated_noo("0.10.4-ssikssik-0.9.1"));
         assert!(!integrated_noo("0.10.4-ssikssik-0.8.1"));
         assert!(!integrated_noo("0.10.4-ssikssik-0.10"));

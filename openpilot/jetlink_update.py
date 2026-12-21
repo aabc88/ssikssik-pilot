@@ -21,11 +21,11 @@ PREFIX = "0.10.4-ssikssik-0."
 # Up to 0.8 the receiver authenticates only two-part versions. 0.9 is
 # their final hop before the patch-capable metadata channel.
 PATCH_BRIDGE = PREFIX + "9"
-TARGET = PATCH_BRIDGE
-NOO_MODEL = "noo-v8-2"
+TARGET = PATCH_BRIDGE + ".1"
+NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
 PATCH_BRIDGE_SHA256 = "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
-SHA256 = PATCH_BRIDGE_SHA256
+SHA256 = "e8dbd42107cb81465a6b51a4f816922184be66b75c10c8cb375319d89cda70aa"
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
@@ -182,9 +182,11 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
   from openpilot.jetlink_models import selected_sha
 
   revision = _revision(hello.get("ssikssik_update_v1"))
-  if (not revision or revision[0] != 9 or client.name != "provision"
+  # 0.9 only understands noo-v8-2. If the server update was deferred,
+  # reconnect without sending a new install command or changing the opt-in.
+  if (not revision or revision[0] != 9 or revision[1] < 1 or client.name != "provision"
       or hello.get("protocol") != 3 or hello.get("backend") != "trt" or hello.get("device") != "Orin-sm87"):
-    return reconnect()  # Existing 0.7/0.8 installations can still use a verified sidecar.
+    return reconnect()
 
   def check():
     if not (permitted(op, stopped) and gadget.host_attached() and op.get("JetlinkOrinNooV8") is True
