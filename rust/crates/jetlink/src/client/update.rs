@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::{Read, Seek, Write},
-    net::{TcpStream, ToSocketAddrs},
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
     path::Path,
     sync::mpsc::{self, SyncSender},
     time::{Duration, Instant},
@@ -151,21 +151,48 @@ fn download(
     )
 }
 
-// The peer chooses neither a destination nor a URL. Only the TLS stream to
-// raw.githubusercontent.com:443 passes through this TCP connection.
-fn relay() -> Result<TcpStream, Error> {
-    let timeout = Duration::from_secs(3);
-    for addr in ("raw.githubusercontent.com", 443)
-        .to_socket_addrs()?
-        .take(4)
-    {
-        if let Ok(stream) = TcpStream::connect_timeout(&addr, timeout) {
-            stream.set_read_timeout(Some(timeout))?;
-            stream.set_write_timeout(Some(timeout))?;
+// DNS can return four IPv4 records before any IPv6 records (or vice
+// versa). Keep the resolver's preferred family first, but give both a
+// chance inside the original 12-second connection budget.
+fn connect_relay<T>(
+    addrs: impl Iterator<Item = SocketAddr>,
+    mut connect: impl FnMut(&SocketAddr, Duration) -> std::io::Result<T>,
+) -> Result<T, Error> {
+    let mut candidates = Vec::with_capacity(8);
+    for addr in addrs {
+        if !candidates.contains(&addr) {
+            candidates.push(addr);
+        }
+    }
+    let end = Instant::now() + Duration::from_secs(12);
+    let mut previous = None;
+    while !candidates.is_empty() {
+        let remaining = end.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let index = candidates
+            .iter()
+            .position(|a| Some(a.is_ipv4()) != previous)
+            .unwrap_or(0);
+        let addr = candidates.remove(index);
+        previous = Some(addr.is_ipv4());
+        if let Ok(stream) = connect(&addr, remaining.min(Duration::from_secs(3))) {
             return Ok(stream);
         }
     }
     Err(Error::Contract("Jetson release metadata unavailable"))
+}
+
+// The peer chooses neither a destination nor a URL. Only the TLS stream to
+// raw.githubusercontent.com:443 passes through this TCP connection.
+fn relay() -> Result<TcpStream, Error> {
+    let addrs = ("raw.githubusercontent.com", 443).to_socket_addrs()?;
+    let stream = connect_relay(addrs, TcpStream::connect_timeout)?;
+    let timeout = Duration::from_secs(3);
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(stream)
 }
 
 fn transfer(
@@ -547,6 +574,44 @@ mod tests {
         mark_attempt(&path, TARGET).unwrap();
         let previous = remaining(&path, TARGET).unwrap();
         assert!(previous > CHECK_RETRY && remaining(&path, TARGET).unwrap() <= previous);
+    }
+
+    #[test]
+    fn relay_tries_the_other_family_even_after_four_same_family_records() {
+        let v4: Vec<_> = (1..=4)
+            .map(|i| SocketAddr::from(([192, 0, 2, i], 443)))
+            .collect();
+        let v6: Vec<_> = (1..=4)
+            .map(|i| SocketAddr::from(([0x2001, 0xdb8, 0, 0, 0, 0, 0, i], 443)))
+            .collect();
+        for (bad, good) in [(&v4, &v6), (&v6, &v4)] {
+            let mut attempts = Vec::new();
+            let socket = connect_relay(bad.iter().chain(good).copied(), |addr, timeout| {
+                assert!(!timeout.is_zero() && timeout <= Duration::from_secs(3));
+                attempts.push(*addr);
+                if good.contains(addr) {
+                    Ok(*addr)
+                } else {
+                    Err(std::io::ErrorKind::NotConnected.into())
+                }
+            });
+            assert_eq!(socket.unwrap(), good[0]);
+            assert_eq!(attempts, [bad[0], good[0]]);
+        }
+    }
+
+    #[test]
+    fn relay_preserves_single_family_order_and_does_not_repeat_addresses() {
+        let a = SocketAddr::from(([192, 0, 2, 1], 443));
+        let b = SocketAddr::from(([192, 0, 2, 2], 443));
+        let mut attempted = Vec::new();
+        let result = connect_relay([a, a, b].into_iter(), |addr, _| {
+            attempted.push(*addr);
+            Err::<(), _>(std::io::ErrorKind::TimedOut.into())
+        });
+        assert!(result.is_err());
+        assert_eq!(attempted, [a, b]);
+        assert!(connect_relay(std::iter::empty(), |_, _| Ok(())).is_err());
     }
 
     struct Relay;
