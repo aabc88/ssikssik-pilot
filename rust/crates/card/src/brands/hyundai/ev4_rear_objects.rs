@@ -11,6 +11,9 @@ pub(super) struct RearObjects {
     bsd_stamp: u64,
     bsd_counter: Option<u8>,
     bsd: u8,
+    corner_stamp: u64,
+    corner_counter: Option<u8>,
+    corner: u8,
     witness: [u64; 2],
     hits: [u8; 2],
     front: Option<i32>,
@@ -30,7 +33,11 @@ fn checksum(addr: u32, data: &[u8]) -> u16 {
             crc = (crc << 1) ^ if crc & 0x8000 != 0 { 0x1021 } else { 0 };
         }
     }
-    crc ^ if data.len() == 24 { 0x819d } else { 0x9f5b }
+    crc ^ match data.len() {
+        16 => 0x041d,
+        24 => 0x819d,
+        _ => 0x9f5b,
+    }
 }
 
 fn bits(data: &[u8; 32], bit: usize, width: usize) -> i32 {
@@ -45,15 +52,45 @@ impl RearObjects {
             let now = p.mono_time;
             for f in &p.frames {
                 let bsd = f.bus == 2 && f.address == 0x1ba;
-                if !bsd && (f.bus != 0 || !(0x1db..=0x1de).contains(&f.address)) {
+                let corner = f.bus == 0 && f.address == 0x36a;
+                if !corner && !bsd && (f.bus != 0 || !(0x1db..=0x1de).contains(&f.address)) {
                     continue;
                 }
                 let d = &f.data;
-                if d.len() != (if bsd { 24 } else { 32 })
+                if d.len()
+                    != (if corner {
+                        16
+                    } else if bsd {
+                        24
+                    } else {
+                        32
+                    })
                     || now == 0
                     || checksum(f.address, d) != u16::from_le_bytes([d[0], d[1]])
                 {
                     *self = Self::default();
+                    continue;
+                }
+                if corner {
+                    // An ECAN corner warning can veto a gap, never establish rear coverage.
+                    if d[3] & !0x18 != 2
+                        || self.corner_counter.is_some_and(|c| {
+                            d[2] != c.wrapping_add(1)
+                                || now <= self.corner_stamp
+                                || now - self.corner_stamp > 100_000_000
+                        })
+                    {
+                        *self = Self::default();
+                        continue;
+                    }
+                    self.corner_stamp = now;
+                    self.corner_counter = Some(d[2]);
+                    self.corner = ((d[3] >> 4) & 1) | ((d[3] >> 2) & 2);
+                    for s in 0..2 {
+                        if self.corner & (1 << s) != 0 {
+                            self.count[s] = 0;
+                        }
+                    }
                     continue;
                 }
                 if bsd {
@@ -111,6 +148,9 @@ impl RearObjects {
         }
     }
 
+    fn corner_fresh(&self, now: u64) -> bool {
+        self.corner_stamp != 0 && now >= self.corner_stamp && now - self.corner_stamp <= 100_000_000
+    }
     fn complete(&mut self, now: u64) {
         if self.bsd_stamp == 0 || now < self.bsd_stamp || now - self.bsd_stamp > 100_000_000 {
             *self = Self::default();
@@ -167,11 +207,13 @@ impl RearObjects {
             if self.hits[s] == 5 {
                 self.witness[s] = now;
             }
-            self.count[s] = if live && (occupied | self.bsd) & bit == 0 {
-                (self.count[s] + 1).min(21)
-            } else {
-                0
-            };
+            self.count[s] =
+                if live && self.corner_fresh(now) && (occupied | self.bsd | self.corner) & bit == 0
+                {
+                    (self.count[s] + 1).min(21)
+                } else {
+                    0
+                };
         }
         self.front = front;
         self.pending = 0;
@@ -179,6 +221,7 @@ impl RearObjects {
     }
     pub(super) fn mask(&self, now: u64) -> u8 {
         if self.pending != 0
+            || !self.corner_fresh(now)
             || self.stamp == 0
             || now < self.stamp
             || now - self.stamp > 150_000_000
@@ -224,6 +267,7 @@ mod tests {
             let mut state = RearObjects {
                 stamp: t - 100_000_000,
                 bsd_stamp: t,
+                corner_stamp: t,
                 witness: [t - 10_000_000_000, 0],
                 count: [21, 21],
                 ..Default::default()
@@ -245,6 +289,39 @@ mod tests {
             assert_eq!(state.mask(t), 0);
             state.update(&[packet]);
             assert_eq!(state.witness, [0; 2]);
+        }
+    }
+
+    #[test]
+    fn corner_flag_interrupts_only_its_side_and_bad_counter_revokes_both() {
+        let t = 20_000_000_000;
+        for (flags, expected) in [(2, 3), (18, 2), (10, 1), (26, 0), (0, 0)] {
+            let mut state = RearObjects {
+                stamp: t,
+                bsd_stamp: t,
+                corner_stamp: t,
+                corner_counter: Some(255),
+                witness: [t; 2],
+                count: [21; 2],
+                ..Default::default()
+            };
+            let mut data = vec![0; 16];
+            data[3] = flags;
+            let crc = checksum(0x36a, &data);
+            data[..2].copy_from_slice(&crc.to_le_bytes());
+            let mut packet = Packet {
+                mono_time: t + 50_000_000,
+                frames: vec![Frame {
+                    address: 0x36a,
+                    bus: 0,
+                    data,
+                }],
+            };
+            state.update(std::slice::from_ref(&packet));
+            assert_eq!(state.mask(packet.mono_time), expected);
+            packet.mono_time += 10_000_000;
+            state.update(&[packet]);
+            assert_eq!(state.mask(t + 60_000_000), 0);
         }
     }
 }

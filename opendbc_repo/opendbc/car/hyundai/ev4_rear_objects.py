@@ -13,6 +13,9 @@ class Ev4RearObjects:
     self.stamp = self.start = self.bsd_stamp = 0
     self.counter = self.bsd_counter = None
     self.bsd = 0
+    self.corner_stamp = 0
+    self.corner_counter = None
+    self.corner = 3
     self.witness = [0, 0]
     self.hits = [0, 0]
     self.clear = [0, 0]
@@ -23,12 +26,26 @@ class Ev4RearObjects:
     for now, frames in packets:
       for addr, data, bus in frames:
         bsd = bus == 2 and addr == 0x1BA
-        if not bsd and (bus != 0 or not 0x1DB <= addr <= 0x1DE):
+        corner = bus == 0 and addr == 0x36A
+        if not corner and not bsd and (bus != 0 or not 0x1DB <= addr <= 0x1DE):
           continue
-        size, xor = (24, 0x819D) if bsd else (32, 0x9F5B)
+        size, xor = (16, 0x041D) if corner else (24, 0x819D) if bsd else (32, 0x9F5B)
         if (len(data) != size or now <= 0 or
             crc_hqx(data[2:] + addr.to_bytes(2, "little"), 0) ^ xor != int.from_bytes(data[:2], "little")):
           self.__init__()
+          continue
+        if corner:
+          # ECAN 0x36A can veto a gap. Its silence cannot establish rear coverage.
+          if (data[3] & ~0x18 != 2 or
+              (self.corner_counter is not None and
+               (data[2] != (self.corner_counter + 1) % 256 or not 0 < now - self.corner_stamp <= 100_000_000))):
+            self.__init__()
+            continue
+          self.corner_stamp, self.corner_counter = now, data[2]
+          self.corner = ((data[3] >> 4) & 1) | ((data[3] >> 2) & 2)
+          for s in (0, 1):
+            if self.corner & (1 << s):
+              self.clear[s] = 0
           continue
         if bsd:
           if (data[3] & 63 != 3 or data[3] >> 6 > 1 or data[4] & 3 > 1 or data[8] != 3 or data[17] & 3 != 1 or data[23] != 15 or
@@ -86,18 +103,20 @@ class Ev4RearObjects:
     if live and front != self.front:
       self.front_changed = now
     live = live and self.front_changed > 0 and now - self.front_changed <= 1_000_000_000
+    live = live and 0 < self.corner_stamp <= now <= self.corner_stamp + 100_000_000
     for s in (0, 1):
       bit = 1 << s
       self.hits[s] = min(5, self.hits[s] + 1) if rear & self.bsd & bit else 0
       if self.hits[s] == 5:
         self.witness[s] = now
-      self.clear[s] = min(21, self.clear[s] + 1) if live and not (occupied | self.bsd) & bit else 0
+      self.clear[s] = min(21, self.clear[s] + 1) if live and not (occupied | self.bsd | self.corner) & bit else 0
     self.front = front
     self.stamp = now
     self.pending.clear()
 
   def mask(self, now):
-    if (self.pending or not 0 < self.stamp <= now <= self.stamp + 150_000_000 or
+    if (self.pending or not 0 < self.corner_stamp <= now <= self.corner_stamp + 100_000_000 or
+        not 0 < self.stamp <= now <= self.stamp + 150_000_000 or
         not 0 < self.bsd_stamp <= now <= self.bsd_stamp + 100_000_000):
       return 0
     return sum(1 << s for s in (0, 1) if self.clear[s] == 21 and 0 < self.witness[s] <= now <= self.witness[s] + 60_000_000_000)
