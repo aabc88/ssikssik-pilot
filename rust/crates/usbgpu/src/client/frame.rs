@@ -1,4 +1,4 @@
-use super::{protocol::receive, Client, Frame};
+use super::{protocol::receive, Client, Frame, FIRST_RUN_TIMEOUT};
 use crate::Error;
 use std::{
     fs::File,
@@ -104,7 +104,11 @@ impl Client {
             .ok_or(Error::Contract("missing worker output"))?;
         let response = receive(
             stdout,
-            Duration::from_secs(if self.first { 20 } else { 1 }),
+            if self.first {
+                FIRST_RUN_TIMEOUT
+            } else {
+                Duration::from_secs(1)
+            },
             &self.cancelled,
         )?;
         // '0': no new output this cycle (Rust worker: prepare only; carrot's

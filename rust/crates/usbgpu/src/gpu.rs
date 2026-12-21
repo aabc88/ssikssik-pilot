@@ -120,6 +120,8 @@ impl QueueBinding {
         };
         let buffer = heap.allocate(ring_bytes, options, pool)?;
         let gart = heap.allocate(256, options, pool)?;
+        // `!gmmu` allocations reuse unzeroed VRAM; clear stale read/write pointers before setup.
+        zero_queue_gart(heap, gart)?;
         let catalog = &heap.asic.hw.catalog;
         let (_, read_offset) = catalog.field("struct_amd_queue_s", &["read_dispatch_id"])?;
         let (_, write_offset) = catalog.field("struct_amd_queue_s", &["write_dispatch_id"])?;
@@ -329,9 +331,9 @@ impl<B: RuntimeBus> Gpu<B> {
             &mut system,
         )?;
         let timeline = signals.view(240, 16)?;
-        heap.write_scalar(timeline, 8, 0)?;
+        heap.write(timeline, &[0; 16])?;
         let shadow_timeline = signals.view(224, 16)?;
-        heap.write_scalar(shadow_timeline, 8, 0)?;
+        heap.write(shadow_timeline, &[0; 16])?;
         let arguments = heap.allocate(
             8192,
             BufferOptions {
@@ -470,7 +472,19 @@ impl<B: RuntimeBus> Gpu<B> {
         if let Err(error) =
             self.wait_signal(self.timeline, self.next_timeline - 1, self.options.wait)
         {
-            self.error = Some(error.to_string());
+            // Emit zero-USB context first in case subsequent readbacks stall on a dead bus.
+            eprintln!(
+                "eGPU synchronize failed: {error} (next_timeline={}, staging_timeline={}, ring_put={})",
+                self.next_timeline, self.staging_timeline, self.compute.ring.put
+            );
+            let compute_read = self.heap.read_scalar(self.compute.read, 8).ok();
+            let compute_write = self.heap.read_scalar(self.compute.write, 8).ok();
+            let detail = format!(
+                "{error} (next_timeline={}, staging_timeline={}, ring_put={}, compute_read={compute_read:?}, compute_write={compute_write:?})",
+                self.next_timeline, self.staging_timeline, self.compute.ring.put
+            );
+            eprintln!("eGPU synchronize queue state: {detail}");
+            self.error = Some(detail.clone());
             self.heap.asic.handle_interrupts()?;
             if self.heap.asic.recover(true)? {
                 self.compute.ring.put = 0;
@@ -485,7 +499,7 @@ impl<B: RuntimeBus> Gpu<B> {
                     .write_scalar(self.timeline, 8, u64::from(self.next_timeline - 1))?;
                 self.error = None;
             }
-            return Err(Error::Protocol("Device hang detected".into()));
+            return Err(Error::Protocol(format_hang_error(&detail)));
         }
         if self.next_timeline > 1 << 31 {
             std::mem::swap(&mut self.timeline, &mut self.shadow_timeline);
@@ -791,5 +805,170 @@ impl<B: RuntimeBus> Gpu<B> {
     }
 }
 
+fn zero_cpu_region<B: RuntimeBus>(
+    bus: &mut B,
+    location: crate::runtime_bus::CpuLocation,
+    len: usize,
+) -> Result<(), Error> {
+    location.write(bus, &vec![0u8; len])
+}
+
+fn zero_queue_gart<B: RuntimeBus>(heap: &mut Heap<B>, gart: Buffer) -> Result<(), Error> {
+    let location = heap.cpu(gart)?;
+    zero_cpu_region(&mut heap.asic.hw.bus, location, 256)
+}
+
+/// Preserve the exact terminal `"Device hang detected"` line expected by failure
+/// classifiers (`terminal.rs`, `precompiled_model.py`) while keeping wait diagnostics.
+fn format_hang_error(detail: &str) -> String {
+    format!("{detail}\nDevice hang detected")
+}
+
 mod batch;
 pub(crate) use batch::{Batch, Launch};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model_delivery::failure::{gpu_restart_failure, VERIFIED_USB_RUNTIMES};
+
+    #[test]
+    fn hang_error_keeps_wait_diagnostics_and_exact_terminal_line() {
+        let detail = "Wait timeout: 15000 ms! (the signal is not set to 42, but 41) \
+                      (next_timeline=43, staging_timeline=40, ring_put=0, compute_read=Some(0), compute_write=Some(0))";
+        let error = format_hang_error(detail);
+        assert!(error.contains("Wait timeout: 15000 ms!"));
+        assert!(error.contains("compute_write=Some(0)"));
+        assert!(error.ends_with("\nDevice hang detected"));
+        assert!(gpu_restart_failure(&error, VERIFIED_USB_RUNTIMES[0]));
+    }
+
+    #[test]
+    fn queue_gart_and_signal_zeroing_clears_stale_vram() {
+        use crate::{
+            amd_bus::Bus,
+            amd_metadata::Catalog,
+            runtime_bus::CpuLocation,
+        };
+        struct StaleBus {
+            vram: Vec<u8>,
+        }
+        impl Bus for StaleBus {
+            fn mmio_words(&self) -> u64 {
+                0
+            }
+            fn vram_bar_size(&self) -> u64 {
+                self.vram.len() as u64
+            }
+            fn read_register(&mut self, _: u64) -> Result<u32, Error> {
+                Ok(0)
+            }
+            fn write_register(&mut self, _: u64, _: u32) -> Result<(), Error> {
+                Ok(())
+            }
+            fn read_vram(&mut self, address: u64, size: usize) -> Result<Vec<u8>, Error> {
+                let start = address as usize;
+                Ok(self.vram[start..start + size].to_vec())
+            }
+            fn write_vram(&mut self, address: u64, data: &[u8]) -> Result<(), Error> {
+                let start = address as usize;
+                self.vram[start..start + data.len()].copy_from_slice(data);
+                Ok(())
+            }
+            fn read_vram_scalar(&mut self, address: u64, size: u8) -> Result<u64, Error> {
+                let mut bytes = [0u8; 8];
+                let data = self.read_vram(address, usize::from(size))?;
+                bytes[..data.len()].copy_from_slice(&data);
+                Ok(u64::from_le_bytes(bytes))
+            }
+            fn write_vram_scalar(
+                &mut self,
+                address: u64,
+                size: u8,
+                value: u64,
+            ) -> Result<(), Error> {
+                self.write_vram(address, &value.to_le_bytes()[..usize::from(size)])
+            }
+            fn write_doorbell(&mut self, _: u64, _: u64) -> Result<(), Error> {
+                Ok(())
+            }
+            fn read_config(&mut self, _: u16, _: u8) -> Result<u32, Error> {
+                Ok(0)
+            }
+            fn write_config(&mut self, _: u16, _: u8, _: u32) -> Result<(), Error> {
+                Ok(())
+            }
+            fn alloc_sram(&mut self, _: usize) -> Result<(u64, u64), Error> {
+                Ok((0, 0))
+            }
+            fn write_sram(&mut self, _: u64, _: &[u8]) -> Result<(), Error> {
+                Ok(())
+            }
+            fn read_sram(&mut self, _: u64, size: usize) -> Result<Vec<u8>, Error> {
+                Ok(vec![0; size])
+            }
+            fn now(&self) -> Duration {
+                Duration::ZERO
+            }
+            fn sleep(&mut self, _: Duration) {}
+        }
+        impl RuntimeBus for StaleBus {
+            fn custom_bridge(&self) -> bool {
+                true
+            }
+            fn cache_doorbells(&mut self) -> Result<(), Error> {
+                Ok(())
+            }
+            fn cache_vram(&mut self, _: u64, _: u64) -> Result<(), Error> {
+                Ok(())
+            }
+            fn read_controller(&mut self, _: u64, size: usize) -> Result<Vec<u8>, Error> {
+                Ok(vec![0xAA; size])
+            }
+            fn write_controller(&mut self, _: u64, _: &[u8]) -> Result<(), Error> {
+                Ok(())
+            }
+            fn arm_staging_read(&mut self, _: usize) -> Result<(), Error> {
+                Ok(())
+            }
+        }
+        let catalog = Catalog::bundled().expect("bundled catalog");
+        let (_, read_off) = catalog
+            .field("struct_amd_queue_s", &["read_dispatch_id"])
+            .unwrap();
+        let (_, write_off) = catalog
+            .field("struct_amd_queue_s", &["write_dispatch_id"])
+            .unwrap();
+        let mut bus = StaleBus {
+            vram: vec![0xAA; 4096],
+        };
+        let gart = CpuLocation::Vram(512);
+        // Before zeroing, stale VRAM looks like a huge non-zero write pointer.
+        assert_eq!(
+            gart.offset(write_off as u64)
+                .unwrap()
+                .read_scalar(&mut bus, 8)
+                .unwrap(),
+            0xAAAAAAAAAAAAAAAA
+        );
+        zero_cpu_region(&mut bus, gart, 256).unwrap();
+        assert_eq!(
+            gart.offset(read_off as u64)
+                .unwrap()
+                .read_scalar(&mut bus, 8)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            gart.offset(write_off as u64)
+                .unwrap()
+                .read_scalar(&mut bus, 8)
+                .unwrap(),
+            0
+        );
+        assert!(bus.vram[512..768].iter().all(|&b| b == 0));
+        // Surrounding VRAM outside the 256-byte queue descriptor stays untouched.
+        assert_eq!(bus.vram[511], 0xAA);
+        assert_eq!(bus.vram[768], 0xAA);
+    }
+}

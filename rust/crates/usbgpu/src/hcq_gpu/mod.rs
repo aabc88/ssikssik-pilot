@@ -17,6 +17,8 @@ use std::{
     time::Duration,
 };
 
+pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub struct HcqGpu<B: HcqBus> {
     gpu: Gpu<B>,
     buffers: Vec<Option<Buffer>>,
@@ -38,6 +40,10 @@ impl<B: HcqBus> HcqGpu<B> {
             asic,
             Options {
                 compute_ring_bytes: Some(1 << 20),
+                wait: crate::gpu::WaitPolicy {
+                    timeout: WAIT_TIMEOUT,
+                    ..crate::gpu::WaitPolicy::default()
+                },
                 ..Options::default()
             },
         )?;
@@ -66,7 +72,9 @@ impl<B: HcqBus> HcqGpu<B> {
         Ok(())
     }
     pub fn warp(&mut self, frames: &[u8], transforms: &[u8]) -> Result<(), Error> {
-        self.gpu.refresh_compute_position()?;
+        self.gpu.refresh_compute_position().inspect_err(|error| {
+            eprintln!("eGPU warp sub-stage=refresh_compute_position failed: {error}");
+        })?;
         self.warp
             .as_ref()
             .ok_or(Error::Contract("HCQ warp is not loaded"))?
@@ -263,12 +271,29 @@ impl<B: HcqBus> Device for HcqGpu<B> {
                     return Err(Error::Cancelled);
                 }
                 if self.gpu.heap.asic.hw.bus.now().saturating_sub(started) >= self.timeout {
-                    return Err(Error::Protocol("HCQ model signal wait timed out".into()));
+                    let completed = self.gpu.heap.read_scalar(buffer.view(0, 8)?, 8).ok();
+                    let detail = format!(
+                        "HCQ model signal wait timed out (completed={completed:?}, submitted={value}, timeout_ms={})",
+                        self.timeout.as_millis()
+                    );
+                    eprintln!("eGPU {detail}");
+                    return Err(Error::Protocol(detail));
                 }
                 self.gpu.heap.asic.hw.bus.sleep(Duration::from_micros(100));
             }
         }
         self.deadline = self.gpu.heap.asic.hw.bus.now() + self.timeout;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WAIT_TIMEOUT;
+    use crate::client::FIRST_RUN_TIMEOUT;
+
+    #[test]
+    fn hcq_wait_timeout_fires_before_client_first_run_timeout() {
+        assert!(WAIT_TIMEOUT < FIRST_RUN_TIMEOUT);
     }
 }

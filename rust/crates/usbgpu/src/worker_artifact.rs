@@ -92,6 +92,14 @@ fn package(model: &Path, root: &Path) -> Result<Identity, Error> {
 }
 
 fn bind_python_fallback(model: &Path, root: &Path) -> Result<Option<Binding>, Error> {
+    bind_python_fallback_with_override(model, root, false)
+}
+
+fn bind_python_fallback_with_override(
+    model: &Path,
+    root: &Path,
+    allow_native_override: bool,
+) -> Result<Option<Binding>, Error> {
     let directory = model
         .parent()
         .ok_or_else(|| Error::Invalid("installed model has no directory".into()))?;
@@ -108,7 +116,7 @@ fn bind_python_fallback(model: &Path, root: &Path) -> Result<Option<Binding>, Er
         .as_str()
         .ok_or_else(|| Error::Invalid("installed catalog URL missing".into()))?;
     let catalog = Catalog::parse(&bytes, digest, url)?;
-    if !precompiled::allows_python_fallback(&catalog, root) {
+    if !allow_native_override && !precompiled::allows_python_fallback(&catalog, root) {
         return Ok(None);
     }
     let runtime_dir = format!("runtime-{}", &catalog.runtime.sha256[..16]);
@@ -146,6 +154,11 @@ pub fn bind(model: &Path, root: &Path) -> Result<Binding, Error> {
             manifest_sha256: package.manifest_sha256,
             python_fallback: false,
         });
+    }
+    if crate::client::python_worker_override() {
+        if let Some(binding) = bind_python_fallback_with_override(model, root, true)? {
+            return Ok(binding);
+        }
     }
     match package(model, root) {
         Ok(Identity { package, .. }) => Ok(Binding {
@@ -259,5 +272,56 @@ mod tests {
         // Missing extracted runtime directory rejects fallback binding.
         fs::remove_dir(model_dir.join(format!("runtime-{}", &"b".repeat(16)))).unwrap();
         assert!(bind(&model, &assets_dir).is_err());
+    }
+
+    #[test]
+    fn python_worker_override_binds_cached_native_model_and_rejects_missing_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let model_dir = dir.path().join("precompiled/springbock");
+        let assets_dir = dir.path().join("assets");
+        fs::create_dir_all(&assets_dir).unwrap();
+        let runtime_sha = "b".repeat(64);
+        let runtime_dir = format!("runtime-{}", &runtime_sha[..16]);
+        fs::create_dir_all(model_dir.join(&runtime_dir)).unwrap();
+        let model = model_dir.join("model.pkl");
+        fs::write(&model, vec![0u8; 64]).unwrap();
+        let sha = crate::model_delivery::assets::SPRINGBOCK_SHA256;
+        fs::write(
+            model_dir.join("installed.json"),
+            json!({
+                "protocol": 1,
+                "format": "comma-generic-onnx",
+                "serialization": "persistent-buffer-v1",
+                "model_sha256": sha,
+                "model_checkpoint": "83fa09bf",
+                "gpu_arch": "gfx1200",
+                "frame_skip": 4,
+                "camera_resolutions": [[1928, 1208], [1344, 760]],
+                "pickle": {"url": "https://nas.example/models/model.pkl", "size": 64, "sha256": sha},
+                "runtime": {"url": "https://nas.example/models/runtime.tar.gz", "size": 128, "sha256": runtime_sha},
+                "runtime_directory": runtime_dir,
+                "catalog_url": "https://nas.example/models/precompiled.json",
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        // Default policy stays native-only for staged native models.
+        assert!(bind_python_fallback_with_override(&model, &assets_dir, false)
+            .unwrap()
+            .is_none());
+        // Explicit override binds the cached Python runtime when valid.
+        let binding = bind_python_fallback_with_override(&model, &assets_dir, true)
+            .unwrap()
+            .expect("explicit override binds cached Python runtime");
+        assert!(binding.is_python_fallback());
+        assert!(binding.manifest_sha256().starts_with("python-precompiled:"));
+
+        // Truncated model or missing runtime directory still fails closed.
+        fs::write(&model, vec![0u8; 32]).unwrap();
+        assert!(bind_python_fallback_with_override(&model, &assets_dir, true).is_err());
+        fs::write(&model, vec![0u8; 64]).unwrap();
+        fs::remove_dir(model_dir.join(&runtime_dir)).unwrap();
+        assert!(bind_python_fallback_with_override(&model, &assets_dir, true).is_err());
     }
 }

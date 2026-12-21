@@ -99,8 +99,13 @@ impl Warp {
             if view.bytes != Some(bytes.len() as u64) {
                 return Err(Error::Contract("warp input byte size mismatch"));
             }
-            gpu.upload(self.graph.view(*view)?, bytes)?;
+            gpu.upload(self.graph.view(*view)?, bytes)
+                .inspect_err(|error| {
+                    eprintln!("eGPU warp sub-stage=upload_{name} failed: {error}");
+                })?;
         }
-        self.graph.run(gpu)
+        self.graph.run(gpu).inspect_err(|error| {
+            eprintln!("eGPU warp sub-stage=graph_run failed: {error}");
+        })
     }
 }

@@ -65,8 +65,16 @@ pub struct Client {
     python: bool,
 }
 
+pub(crate) const FIRST_RUN_TIMEOUT: Duration = Duration::from_secs(20);
+
 fn native_worker_forced() -> bool {
     std::env::var_os("USBGPU_NATIVE_WORKER").is_some_and(|value| value == "1")
+}
+
+/// Explicit opt-in switch to run the cached Python tinygrad worker even when a
+/// native Rust runtime package is staged for the model.
+pub(crate) fn python_worker_override() -> bool {
+    std::env::var_os("USBGPU_PYTHON_WORKER").is_some_and(|value| value == "1")
 }
 
 pub const PYTHON_WORKER_UNAVAILABLE: &str = "precompiled Python eGPU worker unavailable";
@@ -87,13 +95,23 @@ fn worker_repository(worker: &Path) -> Option<&Path> {
 }
 
 fn python_worker_script(worker: &Path, model: &Path) -> Option<(PathBuf, PathBuf)> {
+    python_worker_script_with_override(worker, model, python_worker_override())
+}
+
+fn python_worker_script_with_override(
+    worker: &Path,
+    model: &Path,
+    allow_native_override: bool,
+) -> Option<(PathBuf, PathBuf)> {
     let directory = model.parent()?;
     let installed: serde_json::Value =
         serde_json::from_slice(&std::fs::read(directory.join("installed.json")).ok()?).ok()?;
-    // Old caches can still contain tinygrad even after the native upgrade.
-    if installed["pickle"]["sha256"]
-        .as_str()
-        .is_some_and(crate::model_delivery::assets::native_model)
+    // Old caches can still contain tinygrad even after the native upgrade;
+    // keep native Rust selection unless USBGPU_PYTHON_WORKER=1 is explicit.
+    if !allow_native_override
+        && installed["pickle"]["sha256"]
+            .as_str()
+            .is_some_and(crate::model_delivery::assets::native_model)
     {
         return None;
     }
@@ -577,8 +595,15 @@ mod worker_choice_tests {
         let (_, python) =
             worker_command_with_fallback(&worker, &springbock_model, false, false).unwrap();
         assert!(!python);
+        assert!(super::python_worker_script_with_override(&worker, &springbock_model, false).is_none());
+        let (chosen, repo) =
+            super::python_worker_script_with_override(&worker, &springbock_model, true)
+                .expect("explicit override selects cached Python worker");
+        assert_eq!(chosen, script);
+        assert_eq!(repo, repository);
         // A legacy Python binding still requires its worker.
         fs::remove_file(&script).unwrap();
+        assert!(super::python_worker_script_with_override(&worker, &springbock_model, true).is_none());
         assert!(worker_command_with_fallback(&worker, &oob_model, true, true).is_err());
     }
 

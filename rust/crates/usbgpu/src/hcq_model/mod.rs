@@ -267,7 +267,9 @@ impl<D: Device> Model<D> {
                 .ok_or(Error::Contract("HCQ input binding missing"))?;
             let lock = model.device.bus_lock();
             let _guard = lock.as_ref().map(|lock| lock.enter()).transpose()?;
-            model.device.synchronize()?;
+            model.device.synchronize().inspect_err(|error| {
+                eprintln!("eGPU prepare_input({name}) sub-stage=sync failed: {error}");
+            })?;
             action(&mut model.device, model.bindings[index])
         })
     }
