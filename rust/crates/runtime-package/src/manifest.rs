@@ -133,7 +133,7 @@ impl Manifest {
             }
         }
         if workers > 1 {
-            self.verify_parallel(&root, workers)?;
+            Self::verify_parallel(&self.files, &root, workers)?;
         }
         for required in required_executables {
             if !entries
@@ -171,7 +171,7 @@ impl Manifest {
         Ok(())
     }
 
-    fn verify_parallel(&self, root: &Path, workers: usize) -> Result<(), Error> {
+    fn verify_parallel(files: &[Artifact], root: &Path, workers: usize) -> Result<(), Error> {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         // Claim files dynamically: small metadata files and large models are interleaved.
@@ -182,16 +182,16 @@ impl Manifest {
             let mut buffer = vec![0; BOOT_READ_BYTES];
             loop {
                 let index = next.fetch_add(1, Ordering::Relaxed);
-                let artifact = self.files.get(index)?;
+                let artifact = files.get(index)?;
                 if let Err(error) = artifact.verify_buffered(root, &mut buffer) {
-                    next.store(self.files.len(), Ordering::Relaxed);
+                    next.store(files.len(), Ordering::Relaxed);
                     return Some((index, error));
                 }
             }
         };
         std::thread::scope(|scope| {
             let mut readers = Vec::new();
-            for _ in 1..workers.min(self.files.len()) {
+            for _ in 1..workers.min(files.len()) {
                 // If threads are scarce the caller still drains the same queue.
                 match std::thread::Builder::new().spawn_scoped(scope, check) {
                     Ok(reader) => readers.push(reader),
@@ -221,21 +221,32 @@ impl Manifest {
     pub fn verify_artifacts(&self, root: &Path, paths: &[&str]) -> Result<(), Error> {
         self.verify_header()?;
         let root = root.canonicalize()?;
-        for wanted in paths {
-            let mut found = self
-                .files
-                .iter()
-                .filter(|artifact| artifact.path == Path::new(wanted));
-            match (found.next(), found.next()) {
-                (Some(artifact), None) => artifact.verify(&root)?,
-                _ => {
-                    return Err(Error::Configuration(format!(
-                        "runtime artifact absent or duplicate in manifest: {wanted}"
-                    )))
+        // Walk the manifest once, retaining its large-first order. Never
+        // accept a missing or ambiguous entry, even for a library alias.
+        let mut wanted: BTreeMap<&Path, bool> =
+            paths.iter().map(|p| (Path::new(p), false)).collect();
+        let invalid = |path: &Path| {
+            Error::Configuration(format!(
+                "runtime artifact absent or duplicate in manifest: {}",
+                path.display()
+            ))
+        };
+        let mut selected = Vec::with_capacity(wanted.len());
+        for file in &self.files {
+            if let Some(found) = wanted.get_mut(file.path.as_path()) {
+                if *found {
+                    return Err(invalid(&file.path));
                 }
+                *found = true;
+                selected.push(file.clone());
             }
         }
-        Ok(())
+        if let Some((path, _)) = wanted.iter().find(|(_, found)| !**found) {
+            return Err(invalid(path));
+        }
+        // Keep this pool small: the full verification runs at the same time.
+        let readers = std::thread::available_parallelism().map_or(1, |n| n.get().min(2));
+        Self::verify_parallel(&selected, &root, readers)
     }
 }
 
@@ -364,6 +375,49 @@ mod tests {
         manifest.files.pop();
         manifest.agnos_version = "19.8".into();
         assert!(error(&manifest, "rust/bin/tool").contains("AGNOS"));
+    }
+
+    #[test]
+    fn precheck_verifies_every_alias_and_rejects_partial_sets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let payload = vec![9; BOOT_READ_BYTES + 1];
+        fs::write(root.join("real"), &payload).unwrap();
+        fs::hard_link(root.join("real"), root.join("hard")).unwrap();
+        std::os::unix::fs::symlink("real", root.join("link")).unwrap();
+        let paths = ["link", "real", "hard"];
+        let mut manifest = Manifest {
+            schema: 1,
+            source_commit: "a".repeat(40),
+            agnos_version: "20.8".into(),
+            files: paths
+                .iter()
+                .rev()
+                .map(|path| Artifact {
+                    path: PathBuf::from(path),
+                    executable: false,
+                    sha256: format!("{:x}", Sha256::digest(&payload)),
+                })
+                .collect(),
+        };
+        manifest.verify_artifacts(root, &paths).unwrap();
+        for i in 0..manifest.files.len() {
+            let original = std::mem::replace(&mut manifest.files[i].sha256, "0".repeat(64));
+            let error = manifest
+                .verify_artifacts(root, &paths)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("digest mismatch")
+                    && error.contains(manifest.files[i].path.to_str().unwrap())
+            );
+            manifest.files[i].sha256 = original;
+        }
+        manifest.files.push(manifest.files[0].clone());
+        assert!(manifest.verify_artifacts(root, &paths).is_err());
+        manifest.files.pop();
+        manifest.files.pop();
+        assert!(manifest.verify_artifacts(root, &paths).is_err());
     }
 
     #[test]

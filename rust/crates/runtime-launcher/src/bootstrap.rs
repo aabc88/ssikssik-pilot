@@ -157,13 +157,6 @@ fn spinner_files_verified(repository: &std::path::Path, manifest: &Manifest) -> 
         let Some(relative_str) = relative.to_str() else {
             return false;
         };
-        if !manifest
-            .files
-            .iter()
-            .any(|artifact| artifact.path == relative)
-        {
-            return false;
-        }
         if !paths.iter().any(|existing| existing == relative_str) {
             paths.push(relative_str.to_owned());
         }
