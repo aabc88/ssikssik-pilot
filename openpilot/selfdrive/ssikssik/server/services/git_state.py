@@ -1,13 +1,14 @@
 import json
 import os
-import re
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 from ..config import SSIKSSIK_GIT_STATE_PATH, SSIKSSIK_STATE_DIR
 
 
 AUTO_UPDATE_HISTORY_LIMIT = 20
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 
 
 def read_git_state() -> Dict[str, Any]:
@@ -46,11 +47,25 @@ def read_custom_meta_value(name: str) -> Optional[str]:
     return None
 
 
+def _boot_id() -> str:
+  try:
+    return BOOT_ID_PATH.read_text().strip()
+  except OSError:
+    return ""
+
+
+def git_reboot_pending() -> bool:
+  # A browser reload or server restart is still the same device boot.
+  boot = _boot_id()
+  return bool(boot) and read_git_state().get("git_pull_boot_id") == boot
+
+
 def write_git_pull_time(ts: Optional[int] = None) -> None:
   value = int(ts if ts is not None else time.time())
   data = read_git_state()
   data["git_pull_time"] = value
   data["git_pull_ok"] = True
+  data["git_pull_boot_id"] = _boot_id()
   write_git_state(data)
 
 
@@ -100,15 +115,5 @@ def write_auto_update_event(status: str, **fields: Any) -> Dict[str, Any]:
   return state if write_git_state(data) else {}
 
 
-def did_git_pull_update(output: str) -> bool:
-  body = str(output or "").strip().lower()
-  if not body:
-    return False
-  if "already up to date" in body or "already up-to-date" in body:
-    return False
-  return (
-    "fast-forward" in body or
-    "merge made by" in body or
-    "updating " in body or
-    bool(re.search(r"[0-9]+\s+files?\s+changed", body))
-  )
+def did_git_pull_update(before: str, after: str) -> bool:
+  return bool(before and after and before != after)

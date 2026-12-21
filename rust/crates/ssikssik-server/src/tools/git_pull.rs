@@ -93,8 +93,11 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
                 .map_err(|error| crate::Error::Source(error.to_string()))?;
         }
     }
+    let updated = ok && before_sha != effective_target;
     let summary = if ok {
-        context.record_staged_update()?;
+        if updated {
+            context.record_staged_update()?;
+        }
         Some(super::git_summary::build(context, before_sha, &effective_target, &output).await?)
     } else {
         None
@@ -117,7 +120,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
         "staged_commit",
         Value::text(&effective_target),
     )?;
-    set(&mut reply.value, "reboot_required", Value::Bool(ok))?;
+    set(&mut reply.value, "reboot_required", Value::Bool(updated))?;
     Ok(reply)
 }
 
@@ -454,6 +457,8 @@ mod tests {
         assert_eq!(reply.value.get("staged"), &Value::Bool(false));
         assert_eq!(reply.value.get("reboot_required"), &Value::Bool(false));
         assert!(reply.value.get("staged_commit").text_eq(&c1));
+        let state = crate::git_state::Store::new(temp.path().join("state"));
+        assert!(!state.reboot_pending());
         assert_eq!(
             reply.value.get("update_summary").get("updated"),
             &Value::Bool(false)
@@ -479,6 +484,7 @@ mod tests {
         assert_eq!(reply.value.get("staged"), &Value::Bool(true));
         assert_eq!(reply.value.get("reboot_required"), &Value::Bool(true));
         assert!(reply.value.get("staged_commit").text_eq(&c2));
+        assert!(state.reboot_pending());
         assert_eq!(
             reply.value.get("update_summary").get("updated"),
             &Value::Bool(true)
@@ -491,6 +497,14 @@ mod tests {
             )),
             "{recorded}"
         );
+
+        // After reboot the newest usable prebuilt can still be c2.
+        run_git(&device, &["merge", "--ff-only", &c2]);
+        let previous = Value::object([("git_pull_boot_id", Value::text("previous-boot"))]);
+        assert!(state.write(&previous));
+        let current = super::run(&ctx).await.unwrap();
+        assert_eq!(current.value.get("reboot_required"), &Value::Bool(false));
+        assert!(!state.reboot_pending());
     }
 
     #[tokio::test]

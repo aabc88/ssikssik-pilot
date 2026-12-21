@@ -78,6 +78,7 @@ fn payload(
         ("available", Value::Bool(status.available)),
         ("state", Value::text(state)),
         ("counts_known", Value::Bool(status.counts_known)),
+        ("reboot_pending", Value::Bool(store.reboot_pending())),
         ("behind", Value::integer(status.behind)),
         ("ahead", Value::integer(status.ahead)),
         ("branch", Value::text(&status.branch)),
@@ -297,7 +298,23 @@ mod tests {
         let onroad = payload(status.clone(), None, &store, true);
         assert_eq!(onroad.get("state").string().ok().as_deref(), Some("ok"));
         assert_eq!(onroad.get("download_only"), &Value::Bool(true));
+        assert_eq!(onroad.get("reboot_pending"), &Value::Bool(false));
+        store
+            .write_pull_time(
+                &Value::Null,
+                &crate::git_state::Time {
+                    seconds: Value::integer(100),
+                    nanoseconds: Value::integer(0),
+                },
+            )
+            .unwrap();
         let offroad = payload(status, None, &store, false);
+        assert_eq!(offroad.get("reboot_pending"), &Value::Bool(true));
+        assert!(store.write(&Value::object([(
+            "git_pull_boot_id",
+            Value::text("previous-boot")
+        )])));
+        assert!(!store.reboot_pending());
         assert_eq!(offroad.get("head"), &Value::text("ready"));
         assert_eq!(offroad.get("active_head"), &Value::text("running"));
         assert_eq!(offroad.get("staged_head"), &Value::text("ready"));

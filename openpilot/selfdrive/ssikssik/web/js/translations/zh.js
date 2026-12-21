@@ -57,6 +57,8 @@ window.SsikssikTranslations.register("zh", {
     tools_theme_dark: "深色",
     tools_theme_note: "仅保存在此浏览器。驾驶和终端画面始终为深色。",
     tools_power: "电源",
+    tools_power_pending: "需要重启",
+    tools_power_update_ready: "请重启设备以应用更新。",
     tools_power_prompt: "重启或关闭设备。openpilot 接管时不可用。",
     tools_power_reboot_sent: "设备正在重启。",
     tools_power_off_sent: "设备正在关机。",

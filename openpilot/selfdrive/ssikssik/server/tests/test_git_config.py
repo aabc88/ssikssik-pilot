@@ -9,7 +9,7 @@ import types
 
 import pytest
 
-from openpilot.selfdrive.ssikssik.server.services import git_config, git_status, git_transfer
+from openpilot.selfdrive.ssikssik.server.services import git_config, git_state, git_status, git_transfer
 from openpilot.selfdrive.ssikssik.server.services.git_config import (
   fetch_all_commands, fetch_branch_commands, prepare_git_pull, repair_git_config, list_remote_refs,
 )
@@ -244,7 +244,10 @@ def web_dispatcher(tmp_path, monkeypatch):
     loaded[name] = module
   dispatcher = loaded["dispatcher"]
   monkeypatch.setattr(dispatcher.jobs, "persist_changed", lambda: None)
-  monkeypatch.setattr(dispatcher, "write_git_pull_time", lambda: None)
+  monkeypatch.setattr(git_state, "SSIKSSIK_STATE_DIR", str(tmp_path))
+  monkeypatch.setattr(git_state, "SSIKSSIK_GIT_STATE_PATH", str(tmp_path / "git.json"))
+  monkeypatch.setattr(git_state, "BOOT_ID_PATH", tmp_path / "boot_id")
+  git_state.BOOT_ID_PATH.write_text("first-boot\n")
   monkeypatch.setattr(dispatcher, "clear_recovered_git_ref_error", lambda: None)
   real_run = subprocess.run
   commands = []
@@ -387,6 +390,34 @@ def test_web_reset_head_only_uses_local_checkout(web_dispatcher, api, mode):
   assert not any(cmd[:2] in (["git", "fetch"], ["git", "ls-remote"]) for cmd in commands)
   assert git(device, "show-ref") == before
   assert (device / "version.txt").read_text() == ("old\n" if mode == "hard" else "user change\n")
+
+
+@pytest.mark.parametrize("api", ["job", "sync"])
+def test_pull_reboot_notice_follows_device_boot_even_when_remote_is_offline(web_dispatcher, api, monkeypatch):
+  from openpilot.selfdrive.ssikssik.server.features.tools import routes
+  dispatcher, _, _ = web_dispatcher
+
+  async def offline(**kwargs):
+    return {"state": "fetch_error"}
+
+  monkeypatch.setattr(routes, "get_git_status", offline)
+
+  def pending():
+    response = asyncio.run(routes.api_tools_git_status(types.SimpleNamespace(query={})))
+    return json.loads(response.body)["reboot_pending"]
+
+  assert git_state.write_git_state({"git_pull_ok": True, "git_pull_time": 123})
+  assert not pending()
+  assert dispatch(dispatcher, api, "git_pull")["ok"]
+  assert pending()
+  assert dispatch(dispatcher, api, "git_pull")["ok"]
+  assert pending()
+  git_state.BOOT_ID_PATH.write_text("second-boot\n")
+  assert not pending()
+  assert dispatch(dispatcher, api, "git_pull")["ok"]
+  assert not pending()
+  git_state.BOOT_ID_PATH.unlink()
+  assert not pending()
 
 
 @pytest.mark.parametrize("api", ["job", "sync"])

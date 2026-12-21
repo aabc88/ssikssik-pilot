@@ -10,6 +10,13 @@ use std::{
 
 pub const HISTORY_LIMIT: usize = 20;
 
+fn boot_id() -> String {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
 pub struct Store {
     directory: PathBuf,
     path: PathBuf,
@@ -60,6 +67,11 @@ impl Store {
         crate::param_changes::text::stripped(value, false).ok()
     }
 
+    pub fn reboot_pending(&self) -> bool {
+        let boot = boot_id();
+        !boot.is_empty() && self.read().get("git_pull_boot_id").text_eq(&boot)
+    }
+
     pub fn write_pull_time(&self, timestamp: &Value, clock: &Time) -> Result<(), Error> {
         let timestamp = if matches!(timestamp, Value::Null) {
             &clock.seconds
@@ -70,6 +82,7 @@ impl Store {
         let mut data = self.read();
         crate::json_fields::set(&mut data, "git_pull_time", value)?;
         crate::json_fields::set(&mut data, "git_pull_ok", Value::Bool(true))?;
+        crate::json_fields::set(&mut data, "git_pull_boot_id", Value::text(&boot_id()))?;
         self.write(&data);
         Ok(())
     }

@@ -362,7 +362,7 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       clear_git_status_cache()
       if rc == 0:
         clear_recovered_git_ref_error()
-      if rc == 0 and did_git_pull_update(job.get("log") or ""):
+      if rc == 0 and did_git_pull_update(before_head, after_head):
         write_git_pull_time()
       update_summary = await _build_git_update_summary_async(repo_dir, before_head, after_head, job.get("log") or "") if rc == 0 else None
       result = jobs.result_from_log(job, rc, update_summary=update_summary, summary_key="git_result_pull_done") if update_summary else jobs.result_from_log(job, rc)
@@ -920,7 +920,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       clear_git_status_cache()
       if rc == 0:
         clear_recovered_git_ref_error()
-      if rc == 0 and did_git_pull_update(out):
+      if rc == 0 and did_git_pull_update(before_head, after_head):
         write_git_pull_time()
       update_summary = _build_git_update_summary_sync(REPO_DIR, before_head, after_head, out) if rc == 0 else None
       payload = {"ok": rc == 0, "rc": rc, "out": out, "summary_key": "git_result_pull_done"}

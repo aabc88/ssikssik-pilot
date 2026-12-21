@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { POWER_ACTIONS, powerErrorMessage, powerMenuDialog, runPowerMenu } from "../src/features/tools/power_menu.js";
+import { POWER_ACTIONS, powerErrorMessage, powerMenuDialog, renderPowerNotice, runPowerMenu } from "../src/features/tools/power_menu.js";
 
 const text = (key, fallback) => `${key}|${fallback}`;
 
@@ -25,6 +25,32 @@ function harness(choice, postImpl = async () => ({ ok: true })) {
   };
   return { calls, button, deps };
 }
+
+test("a pending update labels the power button until a confirmed restart, even after cancelling the menu", async () => {
+  const { calls, button, deps } = harness(null);
+  const notice = { hidden: true };
+  const classes = new Set();
+  button.classList = {
+    toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
+    contains: name => classes.has(name),
+  };
+  button.querySelector = selector => selector === "#toolsPowerPending" ? notice : null;
+  button.setAttribute = (name, value) => { button[name] = value; };
+  renderPowerNotice(button, true, text);
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /^tools_power_pending\|/);
+  assert.match(button["aria-label"], /tools_power_pending/);
+  await runPowerMenu(deps);
+  assert.match(calls.dialogs[0].message, /^tools_power_update_ready.*\n\ntools_power_prompt/);
+  assert.deepEqual(calls.posts, []);
+  renderPowerNotice(button, undefined, text);
+  assert.equal(notice.hidden, false);
+  renderPowerNotice(button, false, text);
+  assert.equal(notice.hidden, true);
+  assert.equal(button["aria-label"], text("tools_power", "Power"));
+  await runPowerMenu(deps);
+  assert.match(calls.dialogs[1].message, /^tools_power_prompt/);
+});
 
 test("the menu offers reboot and a red power off, with cancel", () => {
   const dialog = powerMenuDialog(text);
@@ -96,11 +122,12 @@ test("the button sits in the Tools title row and is bound and labelled", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const head = html.slice(html.indexOf('<header class="tools-head">'), html.indexOf("</header>", html.indexOf('<header class="tools-head">')));
   assert.match(head, /class="tools-head__top"[\s\S]*id="toolsHeadTitle"[\s\S]*id="btnToolsPower"/);
+  assert.match(head, /id="btnToolsPower"[^>]*>\s*<span id="toolsPowerPending" hidden>/);
   const runtime = readFileSync(new URL("../src/features/tools/runtime.js", import.meta.url), "utf8");
   assert.match(runtime, /bindOnce\("btnToolsPower"/);
   for (const lang of ["ko", "en", "zh"]) {
     const strings = readFileSync(new URL(`../js/translations/${lang}.js`, import.meta.url), "utf8");
-    for (const key of ["tools_power", "tools_power_prompt", "tools_power_reboot_sent", "tools_power_off_sent", "tools_power_engaged", "tools_power_state_unknown"]) {
+    for (const key of ["tools_power", "tools_power_pending", "tools_power_update_ready", "tools_power_prompt", "tools_power_reboot_sent", "tools_power_off_sent", "tools_power_engaged", "tools_power_state_unknown"]) {
       assert.match(strings, new RegExp(`\\b${key}:`), `${lang} ${key}`);
     }
   }

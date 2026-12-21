@@ -57,6 +57,8 @@ window.SsikssikTranslations.register("en", {
     tools_theme_dark: "Dark",
     tools_theme_note: "Saved on this browser only. Drive and Terminal always stay dark.",
     tools_power: "Power",
+    tools_power_pending: "Restart needed",
+    tools_power_update_ready: "Restart the device to apply the update.",
     tools_power_prompt: "Restart or turn off the device. Not while openpilot is engaged.",
     tools_power_reboot_sent: "Rebooting the device.",
     tools_power_off_sent: "Turning the device off.",

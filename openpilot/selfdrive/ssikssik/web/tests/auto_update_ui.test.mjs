@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { renderPowerNotice } from "../src/features/tools/power_menu.js";
 
 globalThis.window = globalThis;
 
@@ -57,7 +58,18 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   };
   const start = toolsRuntimeSource.indexOf("function renderGitPullStatus(");
   const end = toolsRuntimeSource.indexOf("async function refreshGitPullStatus(", start);
-  const render = new Function("document", "getUIText", `${toolsRuntimeSource.slice(start, end)}; return renderGitPullStatus;`)(document, (_, fallback) => fallback);
+  const render = new Function("document", "getUIText", "renderPowerNotice", `${toolsRuntimeSource.slice(start, end)}; return renderGitPullStatus;`)(
+    document, (_, fallback) => fallback, renderPowerNotice);
+  const power = document.getElementById("btnToolsPower");
+  const notice = { hidden: true };
+  power.querySelector = () => notice;
+  power.setAttribute = () => {};
+  render({ state: "ok", behind: 0, reboot_pending: true });
+  assert.equal(notice.hidden, false);
+  render({ state: "error" });
+  assert.equal(notice.hidden, false);
+  render({ state: "fetch_error", reboot_pending: false });
+  assert.equal(notice.hidden, true);
   render({ state: "ok", head: "old", target_head: "new", counts_known: false, behind: 0, auto_update: { status: "error" } });
   assert.equal(elements.get("gitPullBadge").dataset.state, "changed");
   assert.equal(elements.get("gitPullBadge").textContent, "↑");
@@ -97,16 +109,22 @@ test("only the commit label previews updates, and both Get actions run the same 
   const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
   const end = toolsRuntimeSource.indexOf('bindOnce("btnGitSync"', start);
   const bind = new Function("document", "bindOnce", "openGitPreview", "runTool", "refreshToolsMetaInfo",
-    "refreshGitPullStatus", "didGitPullUpdate", "showError", toolsRuntimeSource.slice(start, end));
+    "refreshGitPullStatus", "didGitPullUpdate", "showError", "renderPowerNotice", "getUIText", toolsRuntimeSource.slice(start, end));
+  const notices = [];
+  let changed = false;
   bind({ getElementById: () => action }, (id, fn) => buttons.set(id, fn),
     (confirm) => { calls.push("preview"); confirmPull = confirm; },
-    (name) => calls.push(name), () => {}, () => {}, () => false);
+    (name) => calls.push(name), () => {}, () => Promise.reject(new Error("offline")), () => changed,
+    undefined, (_, pending) => notices.push(pending), (_, fallback) => fallback);
 
   await buttons.get("btnGitPullAction")();
   assert.deepEqual(calls, ["git_pull"]);
   await buttons.get("btnGitPull")();
   assert.deepEqual(calls, ["git_pull", "preview"]);
-  await confirmPull();
+  assert.deepEqual(notices, []);
+  changed = true;
+  assert.equal(await confirmPull(), true);
+  assert.deepEqual(notices, [true]);
   assert.deepEqual(calls, ["git_pull", "preview", "git_pull"]);
   assert.equal(action.disabled, false);
 });

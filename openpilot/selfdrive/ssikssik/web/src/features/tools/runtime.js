@@ -6,7 +6,7 @@ import { openAssistantDialog } from "./assistant.js";
 "use strict";
 
 import { handleWebAutoUpdateStatus, openWebSettingsDialog } from "./web_settings/controller.js";
-import { runPowerMenu } from "./power_menu.js";
+import { renderPowerNotice, runPowerMenu } from "./power_menu.js";
 import {
   bindToolsDeviceInfoCopy,
   buildToolsDeviceInfoDialog,
@@ -294,6 +294,7 @@ function toolsLogNotice(message, options = {}) {
 }
 
 function renderGitPullStatus(status = {}) {
+  renderPowerNotice(document.getElementById("btnToolsPower"), status.reboot_pending, getUIText);
   const button = document.getElementById("btnGitPull");
   const badge = document.getElementById("gitPullBadge");
   const navButton = (typeof btnTools !== "undefined" && btnTools) ? btnTools : document.getElementById("btnTools");
@@ -873,6 +874,8 @@ function syncToolsMetaStatusLocale() {
 
 function rerenderPageLangUi() {
   syncToolsMetaStatusLocale();
+  const power = document.getElementById("btnToolsPower");
+  renderPowerNotice(power, power?.classList.contains("is-reboot-pending"), getUIText);
   renderToolsMeta();
   renderToolsShortcuts();
   globalThis.SsikssikEgpuModel?.render?.();
@@ -1382,9 +1385,11 @@ function initToolsPage() {
 
   async function pullUpdate(onProgress) {
     const result = await runTool("git_pull", {}, onProgress);
+    const updated = didGitPullUpdate(result);
+    if (updated) renderPowerNotice(document.getElementById("btnToolsPower"), true, getUIText);
     // A metadata refresh failure must not turn a completed pull into a retry.
     await Promise.allSettled([refreshToolsMetaInfo(), refreshGitPullStatus({ force: true })]);
-    return didGitPullUpdate(result);
+    return updated;
   }
 
   const pullAction = document.getElementById("btnGitPullAction");
