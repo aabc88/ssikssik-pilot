@@ -225,7 +225,7 @@ window.SsikssikTranslations.register("ko", {
     model_library_no_noo: "NOO 미지원",
     model_library_orin_v8_requested: "NOO v8 요청됨",
     model_library_orin_v8_off: "NOO v8 꺼짐",
-    model_library_orin_v8_help: "실험 기능입니다. 젯슨에서 Springbok을 선택하고 크루즈·차간 → 씩씩 크루즈에서 Springbok NOO v8을 켜세요. P단 정차 후 시동을 끄고 두 기기를 인터넷과 USB에 연결하세요. 서버 0.9.1이 NOO v8 r2 통합 모델을 자동으로 준비하고 검사합니다. 검증에 실패하면 기존 V3로 복귀합니다. 여기에는 요청 여부만 표시됩니다.",
+    model_library_orin_v8_help: "실험 기능입니다. 젯슨에서 Springbok을 선택하고 크루즈·차간 → 씩씩 크루즈에서 Springbok NOO v8을 켜세요. P단 정차 후 시동을 끄고 두 기기를 인터넷과 USB에 연결하세요. 서버 0.9.2가 NOO v8 r2 통합 모델을 자동으로 준비하고 검사합니다. 검증에 실패하면 기존 V3로 복귀합니다. 여기에는 요청 여부만 표시됩니다.",
     model_library_orin_label: "젯슨 모델",
     model_library_orin_default: "기존 연결 방식",
     model_library_orin_trial: "시험",

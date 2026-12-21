@@ -64,7 +64,8 @@ jobs:
           fi
           git diff --cached --check
           git diff --cached --exit-code HEAD -- launch_env.sh openpilot/system/hardware/tici/agnos.json .github/workflows tools/agnos/c4_bluetooth jetlink_repo \
-            tools/jetlink/build-jetson.sh tools/jetlink/ssikssik_wifi.py openpilot/jetlink_{adapter,models,wifi}.py
+            tools/jetlink/build-jetson.sh tools/jetlink/ssikssik_{wifi,update}.py tools/jetlink/usb_sc7 \
+            openpilot/jetlink_{adapter,models,wifi,sc7,update}.py
           echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
@@ -77,6 +78,9 @@ jobs:
         run: |
           pip install pytest pytest-mock pytest-subtests numpy pycapnp cffi setproctitle requests pycryptodome zstandard pyserial parameterized jeepney pyzmq cryptography
           bash tools/agnos/c4_bluetooth/test-slots.sh
+          python -m pytest -c /dev/null --noconftest -q \
+            tools/jetlink/usb_sc7/test_watch.py \
+            openpilot/selfdrive/modeld/tests/test_ssikssik_jetlink_sc7.py
           python tools/signal_validation/run.py \
             openpilot/selfdrive/ssikssik/tests/test_lane_change_fast_accel.py \
             openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py \

@@ -455,7 +455,7 @@ test('V3 Springbok v8 is opt-in and the saved request never labels a running hos
   assert.equal(badge(), 'NOO v8 off');
   renderLibrary({ ...library, orin_noo_v8: true }, false, host);
   assert.equal(badge(), 'NOO v8 requested');
-  assert.ok(editor.children[0].querySelectorAll('p').some(el => /JetLink V3.*0\.9\.1.*NOO v8 r2 integrated model automatically.*restores ordinary V3/.test(el.textContent)));
+  assert.ok(editor.children[0].querySelectorAll('p').some(el => /JetLink V3.*0\.9\.2.*NOO v8 r2 integrated model automatically.*restores ordinary V3/.test(el.textContent)));
   assert.match(root.querySelector('p').textContent, /host running.*Springbok/);
   assert.doesNotMatch(root.querySelector('p').textContent, /NOO/);
   renderLibrary({ ...library, orin_noo_v8: true, orin_model: 'n16', orin_next_model: base });
@@ -475,6 +475,6 @@ test('JetLink V3 uses a dedicated disabled-by-default Springbok toggle', () => {
   assert.ok(keys.includes(entry.name));
   assert.deepEqual([entry.min, entry.max, entry.default, entry.control, entry.risk], [0, 1, 0, 'toggle', 'high']);
   for (const language of ['', 'e', 'c']) {
-    assert.match(entry[language + 'descr'], /JetLink V3.*0\.9\.1.*NOO v8 r2.*120/);
+    assert.match(entry[language + 'descr'], /JetLink V3.*0\.9\.2.*NOO v8 r2.*120/);
   }
 });

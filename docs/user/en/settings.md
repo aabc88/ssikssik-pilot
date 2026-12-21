@@ -587,9 +587,11 @@ Internal choices include CD210, Cheddar, Scarab, DTR6 and K-model Nav. K-model N
 
 **Springbok NOO v8 over JetLink V3 (experimental)**
 
-Server 0.9.1 runs Springbok NOO v8 r2. It uses the system TensorRT 10.16.2.10 on Orin NX to run camera, turn and curb inference in a single model. No separate service is required. Parallax runs on the comma.
+USB parking sleep requires separate setup on a paired EV4 and a host-only Jetson. After five minutes parked in P with ignition off and all doors closed, the comma requests sleep over USB. A powered comma can wake the Jetson when a door opens. Neither operation requires Wi-Fi.
 
-1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.9.1 and transfers it over USB. Servers running 0.5–0.8 or n16.5 first update to 0.9. Version n16.4 goes through n16.5 first.
+Server 0.9.2 runs Springbok NOO v8 r2. It uses the system TensorRT 10.16.2.10 on Orin NX to run camera, turn and curb inference in a single model. No separate service is required. Parallax runs on the comma.
+
+1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.9.2 and transfers it over USB. Servers running 0.5–0.8 or n16.5 first update to 0.9. Version n16.4 goes through n16.5 first.
 2. Choose **Springbok** in Jetson models. Enable **JetLink V3 · Springbok NOO v8 (experimental)** under Cruise & Gap → ssikssik Cruise. Select navigation command mode 1 for ordinary turns.
 3. Connect the Jetson to the internet and restart the comma. Keep power and USB connected. The Jetson downloads about 802 MiB on first use of r2 and needs at least 12 GiB free on its data partition to build the engine. Engine compilation can take several minutes. A 120-second inference test with synthetic inputs follows installation or upgrade.
 4. Check for **Springbok NOO v8** in the live JetLink session. The request and server version alone cannot confirm a connection. A reported installation or test failure while parked turns the option off and restores ordinary V3. Check connectivity and storage using the [Jetson instructions](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) before enabling it again. Installation is disabled while driving.

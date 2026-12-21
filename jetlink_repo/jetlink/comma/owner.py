@@ -169,6 +169,10 @@ class Owner:
     # mode(), offroad() and marks(): the link setting, whether the car is
     # parked, and when the pick and the built model last changed
     self.settings = settings
+    park = getattr(getattr(settings, 'keys', None), 'usb_park', None)
+    self.usb_park = park() if park else None
+    self.parking = False
+    self.next_park = 0.0
     self.transport = None
     self.stop = False
     self.dormant = False
@@ -216,8 +220,7 @@ class Owner:
     self.last_configured = 0.0
     self.published = 0.0
     self.status_error: str | None = None
-    # what this process never speaks the protocol to learn: the fields of the
-    # server's last hello, which every borrower passes on over its loan
+    # The server's last hello, which every borrower passes on over its loan
     # (lending.SERVER_FIELDS), and whether the last run left work undone, from
     # its exit status
     self.server: dict | None = None
@@ -252,7 +255,7 @@ class Owner:
 
   def lendable(self) -> bool:
     """Is the gadget in a state a borrower can take the endpoints over from?"""
-    return self.transport is not None and self.transport.lendable
+    return not self.parking and self.transport is not None and self.transport.lendable
 
   def cable_mode(self) -> bool:
     """Is the link a phone's dial rather than the endpoint files? On a gadget
@@ -293,8 +296,8 @@ class Owner:
   def open_link(self) -> bool:
     """Present the gadget so a Jetson can enumerate whenever it powers on.
 
-    The transport, not a client: this end never speaks the protocol, and
-    jetlink.client would bring numpy with it.
+    No model client: the optional USB park hook speaks only provision HELLO
+    on the idle transport, without importing jetlink.client or numpy.
     """
     if self.transport is not None:
       return True
@@ -418,11 +421,44 @@ class Owner:
 
   # -- the parked car -------------------------------------------------------
 
-  def go_dormant(self) -> None:
+  def park_usb(self) -> None:
+    """Reserve the idle endpoints before rechecking the lease. A concurrent
+    borrower sets lent before asking lendable(), so it either preempts us or
+    waits for the next step. Keep USB bound if approval fails."""
+    if time.monotonic() < self.next_park:
+      return
+
+    def eligible():
+      return (not self.stop and not self.shutting_down and not self.unfinished and not self.lender.lent
+              and self.worker is None and not self.built_ios and gadget.pending_shutdown() is None
+              and self.usb_park.allowed(self.settings.params, self.server) and not self.wanted())
+
+    self.parking = True
+    try:
+      if not eligible():
+        return
+      self.next_park = time.monotonic() + 10.
+      if not self.usb_park.approve(self.transport, eligible):
+        return
+      # This PID is how the door monitor finds the sleeping owner. Never
+      # release ep0 if the marker is unavailable or the lease changed.
+      if not gadget.claim_dormant():
+        return
+      try:
+        if eligible():
+          self.go_dormant(marked=True)
+      finally:
+        if not self.dormant:
+          gadget.set_dormant(False)
+    finally:
+      self.parking = False
+
+  def go_dormant(self, *, marked: bool = False) -> None:
     """Release the gadget so the Jetson can sleep. The marker goes first so
     present() never blinks. Never on the cable: see step()."""
     gadget.log.warning("jetlink: nothing left to do, releasing the gadget so the jetson can sleep")
-    gadget.set_dormant(True)
+    if not marked:
+      gadget.set_dormant(True)
     self.close_link()
     self.dormant = True
     self.had_host = False
@@ -775,7 +811,8 @@ class Owner:
         and not self.lender.lent and not self.shutting_down and gadget.pending_shutdown() is None):
       if not self.dormant:
         self.port.recover_jetson(lambda: recovery(self.settings.params))
-      elif offroad and recovery(self.settings.params) and self.port.take_jetson_wake():
+      elif (offroad and recovery(self.settings.params)
+            and ((self.usb_park and self.usb_park.wake()) or self.port.take_jetson_wake())):
         # Present the gadget first. The next awake steps must verify the
         # Jetson continuously and check park again before requesting a hold.
         return self.hold(ios)
@@ -855,6 +892,8 @@ class Owner:
         self.open_link()
       return
     if sleeps and time.monotonic() - self.idle_since >= DORMANT_HOLD:
+      if self.usb_park is not None:
+        return self.park_usb()
       self.go_dormant()
     else:
       self.settle()

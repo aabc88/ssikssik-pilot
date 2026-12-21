@@ -53,6 +53,49 @@ fn restore_input() -> std::io::Result<bool> {
     usb_helper(&["--usb-power-restore"])
 }
 
+const SC7_OPT_IN: &str = "/data/etc/ssikssik-sc7/usb-v1";
+const SC7_ALLOW: &str = "/dev/shm/ssikssik-sc7-allow";
+const SC7_WAKE: &str = "/dev/shm/ssikssik-sc7-wake";
+
+fn sc7_ready(status: &serde_json::Value, speed: &str) -> bool {
+    let peer = &status["peer"];
+    speed == "super-speed"
+        && status["state"] == "ready"
+        && peer["device"] == "Orin-sm87"
+        && peer["backend"] == "trt"
+        && peer["protocol"] == 3
+        && peer["sleep_after"].as_f64() == Some(lifecycle::DORMANT_HOLD_S)
+}
+
+// These hints are local to the owner and never authorize suspend on their own.
+// A positive decision also requires a challenge signed by the vehicle monitor.
+fn sc7_hint(path: &Path, now_ns: u64) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|meta| {
+        meta.is_file()
+            && meta.uid() == rustix::process::geteuid().as_raw()
+            && meta.mode() & 0o022 == 0
+            && (1..=20).contains(&meta.len())
+    }) {
+        return false;
+    }
+    let mut value = String::new();
+    file.take(21).read_to_string(&mut value).is_ok()
+        && value.bytes().all(|b| b.is_ascii_digit())
+        && value
+            .parse::<u64>()
+            .ok()
+            .and_then(|at| now_ns.checked_sub(at))
+            .is_some_and(|age| age < 900_000_000)
+}
+
 fn parked(params: &Params) -> bool {
     openpilot_jetlink::park::in_park()
         || (params.get("IsOffroad").ok().flatten().as_deref() == Some(b"1")
@@ -685,9 +728,13 @@ fn run() -> Result<(), EntryError> {
     };
     let mut presence = PresenceHold::default();
     let mut dormancy = Dormancy::default();
+    let agnos = Path::new("/AGNOS").is_file();
+    let usb_park = agnos
+        && matches!(transport_mode, TransportMode::Usb | TransportMode::Auto)
+        && Path::new(SC7_OPT_IN).is_file();
+    let mut sc7_retry = Instant::now();
     let mut persisted_server = lifecycle::read_server_record(server_path);
     let mut server_sleeps = lifecycle::persisted_server_sleeps(server_path);
-    let agnos = Path::new("/AGNOS").is_file();
     let mut tuned = false;
     let mut tune_retry_at = Instant::now();
     let mut draw_restored = false;
@@ -819,7 +866,8 @@ fn run() -> Result<(), EntryError> {
             && !ios_composite
             && matches!(transport_mode, TransportMode::Usb | TransportMode::Auto)
             && params.get_bool(openpilot_ssikssik::USB).unwrap_or(false)
-            && recovery.take_jetson_wake(|| recovery::observe(offroad, false));
+            && ((usb_park && sc7_hint(Path::new(SC7_WAKE), openpilot_jetlink::now_ns()))
+                || recovery.take_jetson_wake(|| recovery::observe(offroad, false)));
         // An opt-in NOO installation can span a camera build and a 120 s
         // benchmark. Keep the USB lease alive while the parked owner polls.
         // This is not a driving client and must not block shutdown below.
@@ -828,7 +876,7 @@ fn run() -> Result<(), EntryError> {
                 .lock()
                 .is_ok_and(|s| s["state"] == "loading" && s["preparation"]["stage"] == "noo-v8")
         });
-        match dormancy.step(
+        let action = dormancy.step(
             now,
             DormancyInput {
                 offroad,
@@ -840,10 +888,53 @@ fn run() -> Result<(), EntryError> {
                 shutdown_requested,
                 model_selection: selected_model.as_deref(),
             },
-        ) {
+        );
+        let action = if usb_park && action == DormancyAction::GoDormant {
+            let allowed = || {
+                let stamp = openpilot_jetlink::now_ns();
+                sc7_hint(Path::new(SC7_ALLOW), stamp)
+                    && !sc7_hint(Path::new(SC7_WAKE), stamp)
+                    && !stop.load(Ordering::Acquire)
+                    && Path::new(SC7_OPT_IN).is_file()
+                    && !lifecycle::shutdown_requested(shutdown_path)
+                    && params.get_bool(openpilot_ssikssik::USB).unwrap_or(false)
+                    && params.get("IsOffroad").ok().flatten().as_deref() == Some(b"1")
+                    && params.get("IsOnroad").ok().flatten().as_deref() == Some(b"0")
+                    && params.get("IsEngaged").ok().flatten().as_deref() == Some(b"0")
+                    && link.as_ref().is_some_and(|l| {
+                        l.server.as_ref().is_some_and(|s| !s.has_client())
+                            && !l.tcp.load(Ordering::Acquire)
+                            && l.session.configured().unwrap_or(false)
+                            && l.session.speed().is_ok_and(|speed| {
+                                l.status.lock().is_ok_and(|s| sc7_ready(&s, &speed))
+                            })
+                    })
+            };
+            if Instant::now() >= sc7_retry
+                && allowed()
+                && {
+                    sc7_retry = Instant::now() + Duration::from_secs(10);
+                    openpilot_jetlink::sc7::approve()
+                }
+                && allowed()
+                // The door monitor needs the owner's PID to request a wake.
+                && lifecycle::set_dormant_marker(Path::new(lifecycle::DORMANT_PATH), true)
+            {
+                eprintln!("jetlink: paired USB park acknowledged");
+                action
+            } else {
+                dormancy.defer_suspend();
+                DormancyAction::None
+            }
+        } else {
+            action
+        };
+        match action {
             DormancyAction::GoDormant => {
                 retrying = None;
-                lifecycle::set_dormant_marker(Path::new(lifecycle::DORMANT_PATH), true);
+                if !usb_park {
+                    lifecycle::set_dormant_marker(Path::new(lifecycle::DORMANT_PATH), true);
+                }
                 if owner.enabled() {
                     if let Some(current) = link.as_mut() {
                         owner.disable(|| current.teardown())?;
@@ -1335,6 +1426,51 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sc7_only_accepts_the_paired_orin_configuration_at_superspeed() {
+        let mut status = serde_json::json!({
+            "state": "ready",
+            "peer": {"device":"Orin-sm87","backend":"trt","protocol":3,"sleep_after":300}
+        });
+        assert!(sc7_ready(&status, "super-speed"));
+        assert!(!sc7_ready(&status, "high-speed"));
+        for field in ["device", "backend", "protocol", "sleep_after"] {
+            let mut incomplete = status.clone();
+            incomplete["peer"].as_object_mut().unwrap().remove(field);
+            assert!(!sc7_ready(&incomplete, "super-speed"));
+        }
+        status["state"] = serde_json::json!("loading");
+        assert!(!sc7_ready(&status, "super-speed"));
+    }
+
+    #[test]
+    fn sc7_hints_require_a_fresh_private_regular_file() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hint");
+        let now = 2_000_000_000;
+        assert!(!sc7_hint(&file, now));
+        for invalid in [
+            "",
+            "1100000000",
+            "2000000001",
+            "-1",
+            "2000000000 ",
+            "000000000002000000000",
+        ] {
+            fs::write(&file, invalid).unwrap();
+            assert!(!sc7_hint(&file, now));
+        }
+        fs::write(&file, "1100000001").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(sc7_hint(&file, now));
+        let alias = dir.path().join("alias");
+        symlink(&file, &alias).unwrap();
+        assert!(!sc7_hint(&alias, now));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(!sc7_hint(&file, now));
+    }
+
     #[test]
     fn controller_conflict_can_recover_after_adb_releases_without_hot_retry() {
         assert_eq!(

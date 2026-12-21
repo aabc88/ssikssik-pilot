@@ -267,7 +267,7 @@ test("Jetson version shows the last reported release and keeps queued installs u
     if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, remove() {} } });
     return elements.get(id);
   } };
-  const target = "0.10.4-ssikssik-0.9.1";
+  const target = "0.10.4-ssikssik-0.9.2";
   const previous = "0.10.4-ssikssik-0.9";
   const checked = new Date(2026, 11, 14, 17, 2).getTime() / 1000;
   const render = (state, version) => SsikssikEgpuModel.render({
@@ -275,14 +275,14 @@ test("Jetson version shows the last reported release and keeps queued installs u
     library: { orin_server: { state, version, target, checked: version && checked } },
   });
   render("pending", previous);
-  assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9 → 0.9.1");
+  assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9 → 0.9.2");
   assert.equal(elements.get("jetlinkVersion").dataset.state, "pending");
   render("confirming", previous);
-  assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9 → 0.9.1");
+  assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9 → 0.9.2");
   assert.equal(elements.get("jetlinkVersionState").textContent, "Awaiting confirmation");
   assert.match(elements.get("jetlinkVersionDetail").textContent, /2026\.12\.14 17:02/);
   render("installed", target);
-  assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9.1");
+  assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9.2");
   assert.equal(elements.get("jetlinkVersionState").textContent, "Installed");
   render("updated", target);
   assert.equal(elements.get("jetlinkVersionState").textContent, "Auto-update confirmed");

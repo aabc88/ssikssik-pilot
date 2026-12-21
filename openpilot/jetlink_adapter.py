@@ -83,6 +83,15 @@ def _adapter_class():
     noo_option = "JetlinkOrinNooV8"
 
     @staticmethod
+    def usb_park():
+      from jetlink.comma import root
+      if root.AGNOS:
+        from openpilot import jetlink_sc7
+        if jetlink_sc7.OPT_IN.is_file():
+          return jetlink_sc7
+      return None
+
+    @staticmethod
     def usb_recovery(params):
       # Settings.offroad() treats missing params at boot as parked. Recovery
       # needs a positive signal, or a fresh stationary, disengaged P sample.

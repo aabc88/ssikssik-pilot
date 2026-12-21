@@ -425,6 +425,21 @@ def link_configured() -> bool:
     return False
 
 
+def claim_dormant() -> bool:
+  """A paired park needs a new marker, never an old file or a symlink."""
+  try:
+    f = DORMANT.open("x")
+  except OSError:
+    return False
+  try:
+    with f:
+      f.write(str(os.getpid()))
+    return True
+  except OSError:
+    set_dormant(False)
+    return False
+
+
 def set_dormant(on: bool) -> None:
   _write(DORMANT, str(os.getpid()) if on else None, "update the dormant marker")
 

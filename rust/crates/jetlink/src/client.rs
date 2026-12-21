@@ -73,6 +73,7 @@ pub struct Client<T: Transport> {
     n16_image: fn() -> Option<Vec<u8>>,
     ssikssik_n16: bool,
     idle_at: u64,
+    sc7_quiet_until: u64,
     hello_timeout: Duration,
     hello_check: Option<HelloCheck>,
     source_sof: u64,
@@ -209,6 +210,7 @@ impl<T: Transport> Client<T> {
             n16_image: route_map::image,
             ssikssik_n16: false,
             idle_at: 0,
+            sc7_quiet_until: 0,
             hello_timeout: Duration::from_secs(5),
             hello_check: None,
             source_sof: 0,
@@ -386,8 +388,85 @@ impl<T: Transport> Client<T> {
         }
         result
     }
+    fn park_eligible(&self) -> bool {
+        self.ready
+            && !self.dead
+            && self.orin_peer
+            && self.transport.gadget()
+            && self.transport.version() == wire::Version::V3
+            && self
+                .app
+                .as_ref()
+                .is_some_and(|app| (app.parked)() && (app.connected)())
+    }
+
+    fn sc7_hello(&mut self, line: &str, deadline: Deadline) -> Result<String, Error> {
+        let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
+        let packet = serde_json::to_vec(
+            &json!({"client":{"name":"provision","nonce":nonce,"ssikssik_update":line}}),
+        )?;
+        if !self.park_eligible() || deadline.remaining()? < Duration::from_millis(300) {
+            return Err(Error::Closed);
+        }
+        let sequence = self.send(1, &packet, deadline)?;
+        // A provision greeting resets Session.greet's model/NOO request. If
+        // the park is aborted, resume_owner re-establishes it before use.
+        self.provisioning = true;
+        if let Some(app) = &mut self.app {
+            app.released = true;
+        }
+        let message = self.expect_setup(2, sequence, deadline)?;
+        let body: Value = serde_json::from_slice(&message.payload)?;
+        body["ssikssik_update"]
+            .as_str()
+            .filter(|s| s.len() <= 80)
+            .map(str::to_owned)
+            .ok_or(Error::Contract("invalid USB park reply"))
+    }
+
+    fn sc7_park(
+        &mut self,
+        deadline: Deadline,
+        sign: impl FnOnce(&str, Deadline) -> Result<String, Error>,
+    ) -> Result<(), Error> {
+        if self.provisioning
+            || !self.park_eligible()
+            || deadline.remaining()? < Duration::from_millis(850)
+        {
+            return Err(Error::Closed);
+        }
+        let start = self.sc7_hello("start ssikssik-sc7-v1", deadline)?;
+        let challenge = crate::sc7::hex_field(&start, "challenge ")?;
+        if !self.park_eligible() {
+            return Err(Error::Closed);
+        }
+        let proof = sign(challenge, deadline)?;
+        crate::sc7::hex_field(&proof, "proof ")?;
+        let result = self.sc7_hello(&proof, deadline)?;
+        if crate::sc7::hex_field(&result, "armed ")? != challenge || !self.park_eligible() {
+            return Err(Error::Contract("USB park not acknowledged"));
+        }
+        deadline.remaining()?;
+        self.sc7_quiet_until = crate::now_ns().saturating_add(5_000_000_000);
+        Ok(())
+    }
+
     fn idle_inner(&mut self) -> Result<(), Error> {
-        self.poll_wifi()?;
+        if crate::now_ns() < self.sc7_quiet_until {
+            return Ok(());
+        }
+        if let Some(request) = crate::sc7::take() {
+            let result = self.sc7_park(request.deadline, crate::sc7::sign);
+            let _ = request.reply.send(result.is_ok());
+            // On denial normal idle processing will restore the owner.
+            return Ok(());
+        }
+        if self.wifi.is_some() {
+            self.poll_wifi()?;
+        } else {
+            // USB-only parking must recover even if the Wi-Fi service is absent.
+            self.resume_owner()?;
+        }
         if self.ready {
             self.publish_hud(Deadline::after(Duration::from_secs(1))?)?;
         }
@@ -598,6 +677,7 @@ impl<T: Transport> Client<T> {
     /// while parked (daemon.py `if not requested: ... ensure_engine`). Runs
     /// outside every frame deadline.
     pub fn session_start(&mut self) -> Result<(), Error> {
+        self.sc7_quiet_until = 0;
         if let Some(host) = &mut self.parallax_host {
             host.reset();
         }
@@ -2075,6 +2155,122 @@ mod tests {
             payload,
         }
     }
+    fn sc7_fixture(armed: &str) -> Client<AppWire> {
+        let transport = AppWire {
+            version: wire::Version::V3,
+            replies: vec![
+                json_reply(
+                    2,
+                    1,
+                    json!({"ssikssik_update":format!("challenge {}", "a".repeat(64))}),
+                ),
+                json_reply(2, 2, json!({"ssikssik_update":format!("armed {armed}")})),
+            ]
+            .into(),
+            sent: vec![],
+            closed: false,
+        };
+        let mut client = Client::app(transport, std::path::PathBuf::new());
+        client.ready = true;
+        client.orin_peer = true;
+        client.client_nonce = Some("01020304".into());
+        client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
+        client
+    }
+    #[test]
+    fn sc7_usb_ack_is_challenge_bound_and_quiet() {
+        let expected = "a".repeat(64);
+        for nonce in [&expected, &"b".repeat(64)] {
+            let mut client = sc7_fixture(nonce);
+            let deadline = Deadline::after(Duration::from_secs(2)).unwrap();
+            let accepted = client
+                .sc7_park(deadline, |challenge, _| {
+                    assert_eq!(challenge, expected);
+                    Ok(format!("proof {}", "3".repeat(64)))
+                })
+                .is_ok();
+            assert_eq!(accepted, *nonce == expected);
+            if accepted {
+                client.idle().unwrap();
+            }
+            assert_eq!(client.transport.sent.len(), 2);
+            for (frame, line) in client.transport.sent.iter().zip([
+                "start ssikssik-sc7-v1".to_string(),
+                format!("proof {}", "3".repeat(64)),
+            ]) {
+                let header =
+                    Header::decode_version(frame[..32].try_into().unwrap(), wire::Version::V3)
+                        .unwrap();
+                assert_eq!(header.kind, 1);
+                let msg: Value =
+                    serde_json::from_slice(&frame[32..32 + header.length as usize]).unwrap();
+                assert_eq!(
+                    msg,
+                    json!({"client":{"name":"provision","nonce":"01020304","ssikssik_update":line}})
+                );
+            }
+            assert!(client.app.as_ref().unwrap().released);
+            assert!(!client.transport.closed);
+        }
+    }
+    #[test]
+    fn sc7_denial_restores_owner_without_wifi() {
+        let mut client = sc7_fixture(&"b".repeat(64));
+        let deadline = Deadline::after(Duration::from_secs(2)).unwrap();
+        assert!(client
+            .sc7_park(deadline, |_, _| Ok(format!("proof {}", "3".repeat(64))))
+            .is_err());
+        assert!(client.provisioning);
+        assert!(client.wifi.is_none());
+        client.transport.replies.push_back(json_reply(
+            2,
+            3,
+            json!({"protocol":3,"backend":"trt","device":"Orin-sm87"}),
+        ));
+        client.idle_at = u64::MAX;
+        client.idle().unwrap();
+        assert!(!client.provisioning);
+        assert_eq!(client.transport.sent.len(), 3);
+        assert!(!client.transport.closed);
+    }
+
+    #[test]
+    fn sc7_usb_only_parked_and_not_late() {
+        for case in 0..6 {
+            let mut client = sc7_fixture(&"a".repeat(64));
+            let mut deadline = Deadline::after(Duration::from_secs(2)).unwrap();
+            match case {
+                0 => client.provisioning = true,
+                1 => client.orin_peer = false,
+                2 => client.ready = false,
+                3 => client.transport.version = wire::Version::V2,
+                4 => client.app.as_mut().unwrap().parked = std::sync::Arc::new(|| false),
+                _ => deadline = Deadline(0),
+            }
+            assert!(client.sc7_park(deadline, |_, _| panic!()).is_err());
+            assert!(client.transport.sent.is_empty());
+        }
+    }
+    #[test]
+    fn sc7_usb_ignition_during_signing_blocks_proof() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        let mut client = sc7_fixture(&"a".repeat(64));
+        let off = Arc::new(AtomicBool::new(true));
+        let seen = off.clone();
+        client.app.as_mut().unwrap().parked = Arc::new(move || seen.load(Ordering::Acquire));
+        let deadline = Deadline::after(Duration::from_secs(2)).unwrap();
+        assert!(client
+            .sc7_park(deadline, |_, _| {
+                off.store(false, Ordering::Release);
+                Ok(format!("proof {}", "3".repeat(64)))
+            })
+            .is_err());
+        assert_eq!(client.transport.sent.len(), 1);
+    }
+
     fn app_wire(spec: &Value, version: u16) -> AppWire {
         let hello = json!({"protocol":version,"backend":"ort","device":"coreml-Apple M4","runtime_version":"1.22.0","loaded":spec["sha256"],"telemetry":{"device_model":"Mac","android_api":"none","backend_requested":"coreml","app_version":"test"}});
         let mut transport = AppWire {

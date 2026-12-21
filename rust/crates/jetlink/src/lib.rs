@@ -27,6 +27,7 @@ pub mod recovery;
 pub mod route_map;
 pub mod rpc;
 pub mod runtime;
+pub mod sc7;
 pub mod selection;
 pub mod session_contract;
 pub mod shared_input;

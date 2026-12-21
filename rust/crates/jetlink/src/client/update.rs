@@ -4,7 +4,7 @@ use super::{model_cache, Client, Transport};
 use crate::{Deadline, Error};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use openpilot_params::Params;
-use openpilot_ssikssik::jetson_version::{self, BRIDGE, PATCH_BRIDGE, TARGET};
+use openpilot_ssikssik::jetson_version::{self, BRIDGE, LETTER_BRIDGE, PATCH_BRIDGE, TARGET};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,7 +18,9 @@ use std::{
 
 const PATCH_BRIDGE_SHA256: &str =
     "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28";
-const TARGET_SHA256: &str = "e8dbd42107cb81465a6b51a4f816922184be66b75c10c8cb375319d89cda70aa";
+const LETTER_BRIDGE_SHA256: &str =
+    "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
+const TARGET_SHA256: &str = LETTER_BRIDGE_SHA256;
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -35,6 +37,7 @@ fn release(current: &str) -> Option<Release> {
     let digest = match version {
         BRIDGE => "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220",
         PATCH_BRIDGE => PATCH_BRIDGE_SHA256,
+        LETTER_BRIDGE => LETTER_BRIDGE_SHA256,
         v if v == TARGET => TARGET_SHA256,
         _ => return None,
     };
@@ -502,8 +505,9 @@ mod tests {
             "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
         );
         let patch = release(bridge.version).unwrap();
-        assert_eq!(patch.version, "0.10.4-ssikssik-0.9.1");
+        assert_eq!(patch.version, "0.10.4-ssikssik-0.9.2");
         assert_eq!(patch.digest, TARGET_SHA256);
+        assert_eq!(release("0.10.4-ssikssik-0.9.1"), Some(patch));
         assert_ne!(patch.digest, bridge.digest);
         assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
         for current in [
@@ -517,7 +521,8 @@ mod tests {
         }
         for current in [
             TARGET,
-            "0.10.4-ssikssik-0.9.2",
+            "0.10.4-ssikssik-0.9.2a",
+            "0.10.4-ssikssik-0.9.3",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
             "0.10.4-ssikssik-n16.3",
@@ -584,7 +589,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.10.4-ssikssik-0.9.1" => "tls dGxz",
+                    "start 0.10.4-ssikssik-0.9.2" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -593,7 +598,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.10.4-ssikssik-0.9.1" => {
+                    "apply 0.10.4-ssikssik-0.9.2" => {
                         apply = true;
                         "queued"
                     }
@@ -752,7 +757,7 @@ mod tests {
         assert!(!supports_noo(&hello, true));
         hello["ssikssik_update_v1"] = json!(PATCH_BRIDGE);
         assert!(supports_noo(&hello, false));
-        for version in [TARGET, "0.10.4-ssikssik-0.9.2"] {
+        for version in [TARGET, "0.10.4-ssikssik-0.9.2a"] {
             hello["ssikssik_update_v1"] = json!(version);
             hello["ssikssik_noo_v8_graph"] = json!(R1);
             assert!(!supports_noo(&hello, false));
@@ -820,7 +825,7 @@ mod tests {
             );
         }
         assert_eq!(c.transport.sent[4], payload["client"]);
-        c.transport.version = Some("0.10.4-ssikssik-0.9.2");
+        c.transport.version = Some("0.10.4-ssikssik-0.9.2a");
         c.transport.helper = ["ready"].into();
         c.transport.ack = false;
         assert!(c

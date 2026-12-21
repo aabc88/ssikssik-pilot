@@ -21,11 +21,13 @@ PREFIX = "0.10.4-ssikssik-0."
 # Up to 0.8 the receiver authenticates only two-part versions. 0.9 is
 # their final hop before the patch-capable metadata channel.
 PATCH_BRIDGE = PREFIX + "9"
-TARGET = PATCH_BRIDGE + ".1"
+LETTER_BRIDGE = PATCH_BRIDGE + ".2"
+TARGET = LETTER_BRIDGE
 NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
 PATCH_BRIDGE_SHA256 = "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
-SHA256 = "e8dbd42107cb81465a6b51a4f816922184be66b75c10c8cb375319d89cda70aa"
+LETTER_BRIDGE_SHA256 = "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
+SHA256 = LETTER_BRIDGE_SHA256
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
@@ -37,8 +39,8 @@ def permitted(op, stopped):
 
 
 def _revision(version):
-  if isinstance(version, str) and (match := re.fullmatch(re.escape(PREFIX) + r"([1-9][0-9]{0,5})(?:\.([1-9][0-9]{0,5}))?", version)):
-    return int(match[1]), int(match[2] or 0)
+  if isinstance(version, str) and (match := re.fullmatch(re.escape(PREFIX) + r"([1-9][0-9]{0,5})(?:\.([1-9][0-9]{0,5})([a-z]?))?", version)):
+    return int(match[1]), int(match[2] or 0), match[3] or ""
   return None
 
 
@@ -46,9 +48,11 @@ def next_release(current):
   if current == LEGACY:
     return BRIDGE, BRIDGE_SHA256
   revision = _revision(current)
-  if current == BRIDGE or (revision and (5, 0) <= revision < _revision(PATCH_BRIDGE)):
+  if current == BRIDGE or (revision and (5, 0, "") <= revision < _revision(PATCH_BRIDGE)):
     return PATCH_BRIDGE, PATCH_BRIDGE_SHA256
   if revision and _revision(PATCH_BRIDGE) <= revision < _revision(TARGET):
+    if _revision(TARGET)[2] and revision < _revision(LETTER_BRIDGE):
+      return LETTER_BRIDGE, LETTER_BRIDGE_SHA256
     return TARGET, SHA256
   return None
 

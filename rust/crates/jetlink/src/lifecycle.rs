@@ -108,6 +108,11 @@ pub struct Dormancy {
 }
 
 impl Dormancy {
+    /// The existing USB owner is still live. Retry without restarting the idle clock.
+    pub fn defer_suspend(&mut self) {
+        self.dormant = false;
+    }
+
     pub fn is_dormant(&self) -> bool {
         self.dormant
     }
@@ -166,17 +171,25 @@ impl Dormancy {
     }
 }
 
-pub fn set_dormant_marker(path: &Path, on: bool) {
+pub fn set_dormant_marker(path: &Path, on: bool) -> bool {
     if on {
-        let pid = std::process::id().to_string();
-        if let Err(error) = fs::write(path, pid) {
-            eprintln!("jetlink: could not write dormant marker {}: {error}", path.display());
+        if let Err(error) = write_atomic_json(path, &Value::from(std::process::id())) {
+            eprintln!(
+                "jetlink: could not write dormant marker {}: {error}",
+                path.display()
+            );
+            return false;
         }
     } else if let Err(error) = fs::remove_file(path) {
         if error.kind() != ErrorKind::NotFound {
-            eprintln!("jetlink: could not remove dormant marker {}: {error}", path.display());
+            eprintln!(
+                "jetlink: could not remove dormant marker {}: {error}",
+                path.display()
+            );
+            return false;
         }
     }
+    true
 }
 
 pub fn shutdown_requested(path: &Path) -> bool {
@@ -587,6 +600,26 @@ mod tests {
     }
 
     #[test]
+    fn sc7_denial_keeps_owner_live_and_restarts_hold_on_ignition() {
+        let mut d = Dormancy::default();
+        let idle = DormancyInput {
+            offroad: true,
+            server_sleeps: true,
+            ..Default::default()
+        };
+        assert_eq!(d.step(0., idle), DormancyAction::None);
+        assert_eq!(d.step(300., idle), DormancyAction::GoDormant);
+        d.defer_suspend();
+        assert!(!d.is_dormant());
+        assert_eq!(d.step(310., idle), DormancyAction::GoDormant);
+        d.defer_suspend();
+        assert_eq!(d.step(311., DormancyInput::default()), DormancyAction::None);
+        assert_eq!(d.step(312., idle), DormancyAction::None);
+        assert_eq!(d.step(611., idle), DormancyAction::None);
+        assert_eq!(d.step(612., idle), DormancyAction::GoDormant);
+    }
+
+    #[test]
     fn dormant_marker_writes_pid_and_cleans_up() {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("jetlink-dormant");
@@ -594,7 +627,8 @@ mod tests {
         assert!(!marker.exists());
         assert!(!shutdown_requested(&shutdown));
 
-        set_dormant_marker(&marker, true);
+        assert!(!set_dormant_marker(dir.path(), true));
+        assert!(set_dormant_marker(&marker, true));
         assert_eq!(
             fs::read_to_string(&marker).unwrap(),
             std::process::id().to_string()

@@ -316,7 +316,11 @@ class FfsTransport(StreamTransport):
     state = self._udc_state()
     return f" (udc: {state})" if state else ''
 
-  def _ensure_epfiles(self) -> None:
+  def prepare_park(self, deadline: float) -> None:
+    """Bound even the first endpoint open to the idle owner's short exchange."""
+    self._ensure_epfiles(deadline)
+
+  def _ensure_epfiles(self, deadline: float | None = None) -> None:
     """Open ep1/ep2 and start the reader, once a host has enabled them.
 
     Never touch an endpoint file before that. ffs_epfile_io sleeps in
@@ -331,7 +335,8 @@ class FfsTransport(StreamTransport):
     with self._open_lock:
       if self.ep_out >= 0:
         return
-      deadline = time.monotonic() + EP_OPEN_TIMEOUT
+      if deadline is None:
+        deadline = time.monotonic() + EP_OPEN_TIMEOUT
       self._wait_configured(deadline)
       try:
         self.ep_out = os.open(os.path.join(self.mount, 'ep1'), os.O_RDWR)

@@ -11,6 +11,7 @@ import shutil
 import signal
 import sys
 import ssl
+import stat
 import subprocess
 import tempfile
 import time
@@ -25,13 +26,11 @@ MAX_BYTES = 64 << 20
 
 def revision(version):
   if version == BRIDGE:
-    return (4, 0)
-  if not re.fullmatch(re.escape(PREFIX) + r"[1-9][0-9]{0,5}(?:\.[1-9][0-9]{0,5})?", version):
+    return (4, 0, "")
+  match = re.fullmatch(re.escape(PREFIX) + r"([1-9][0-9]{0,5})(?:\.([1-9][0-9]{0,5})([a-z]?))?", version)
+  if not match or int(match[1]) < 5:
     raise ValueError("unsupported release")
-  minor, _, patch = version[len(PREFIX):].partition(".")
-  if int(minor) < 5:
-    raise ValueError("invalid revision")
-  return (int(minor), int(patch or "0"))
+  return (int(match[1]), int(match[2] or 0), match[3] or "")
 
 
 def receive(prefix):
@@ -92,6 +91,13 @@ def trusted_release():
 
 def parse_release(text):
   # Keep the old version/sha256 pair frozen for receivers before 0.9.
+  # Keep latest_* numeric for 0.9/0.9.1. A future letter release uses its own pair.
+  if re.search(r"^readonly letter_(?:version|sha256)=", text, re.M):
+    version, = re.findall(r"^readonly letter_version=(\S+)$", text, re.M)
+    digest, = re.findall(r"^readonly letter_sha256=([0-9a-f]{64})$", text, re.M)
+    if revision(version) <= revision(PREFIX + "9.2"):
+      raise ValueError("old release")
+    return version, digest
   version, = re.findall(r"^readonly latest_version=(\S+)$", text, re.M)
   digest, = re.findall(r"^readonly latest_sha256=([0-9a-f]{64})$", text, re.M)
   revision(version)
@@ -198,11 +204,26 @@ def maintain_noo(current):
           proc.kill()
 
 
+SC7_HELPER = Path("/usr/local/lib/ssikssik-sc7/approve.py")
+
+
+def approve_sc7():
+  # The separately paired, host-only installation owns this optional helper.
+  for path in (*SC7_HELPER.parents, SC7_HELPER):
+    info = path.lstat()
+    kind = stat.S_ISREG if path == SC7_HELPER else stat.S_ISDIR
+    if not kind(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+      raise ValueError("unsafe SC7 helper")
+  os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-u", str(SC7_HELPER)])
+
+
 def main():
   os.umask(0o077)
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
   current = (ROOT / "current/VERSION").read_text().strip()
   wanted = receive("start ")
+  if wanted == "ssikssik-sc7-v1":
+    return approve_sc7()
   if wanted == NOO_REQUEST:
     maintain_noo(current)
     return

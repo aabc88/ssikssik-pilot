@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+cd /data/etc/ssikssik-sc7
+test -f usb-v1 && test -f pair || exit 1
+if systemctl is-active --quiet ssikssik-sc7-wake.service; then exit 0; fi
+exec /usr/bin/systemd-run --quiet --collect --unit=ssikssik-sc7-wake --uid=comma --property=Restart=always --property=RestartSec=8 --property=Nice=10 --property=WorkingDirectory=/data/openpilot --property=TimeoutStopSec=8 -- /usr/bin/env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/data/openpilot /usr/local/venv/bin/python -u /data/etc/ssikssik-sc7/watch.py

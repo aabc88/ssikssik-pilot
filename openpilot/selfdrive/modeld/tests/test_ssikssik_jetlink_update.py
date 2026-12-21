@@ -12,7 +12,7 @@ from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
 PATCH_BRIDGE = "0.10.4-ssikssik-0.9"
-NEW = PATCH_BRIDGE + ".1"
+NEW = PATCH_BRIDGE + ".2"
 R1 = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
 INTEGRATED = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030"
 
@@ -98,11 +98,12 @@ def test_three_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "e8dbd42107cb81465a6b51a4f816922184be66b75c10c8cb375319d89cda70aa"
+  assert u.SHA256 == "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
   assert u.PATCH_BRIDGE_SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
   for minor in ("5", "6", "7", "8"):
     assert u.next_release(u.PREFIX + minor) == (PATCH_BRIDGE, u.PATCH_BRIDGE_SHA256)
   assert u.next_release(PATCH_BRIDGE) == (NEW, u.SHA256)
+  assert u.next_release(PATCH_BRIDGE + ".1") == (NEW, u.SHA256)
   assert u.next_release(NEW) is None
   assert u.next_release(u.PREFIX + "10") is None
   monkeypatch.setattr(u, "TARGET", u.PREFIX + "9.10")
@@ -202,7 +203,7 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
 
 @pytest.mark.parametrize("version, state", [(None, "unknown"), ([], "unknown"), ("10.6", "unknown"), (NEW, "installed"),
                                            (OLD, "pending"), (u.BRIDGE, "pending"), (u.PREFIX + "10", "newer"),
-                                           (PATCH_BRIDGE + ".2", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
+                                           (PATCH_BRIDGE + ".2a", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
                                            (NEW + ".2", "unknown"), (OLD + ".1", "unknown"),
                                            ("0.10.4-ssikssik-n16.3", "unsupported")])
 def test_version_from_usb_provisioning_only(setup, version, state):
@@ -317,7 +318,7 @@ def helper(setup, monkeypatch):
   (u.PREFIX + "7", None, True), (u.PREFIX + "8", R1, False),
   (PATCH_BRIDGE, R1, True), (PATCH_BRIDGE, None, False),
   (NEW, R1, False), (NEW, None, False), (NEW, INTEGRATED, True),
-  (PATCH_BRIDGE + ".2", R1, False), (PATCH_BRIDGE + ".2", INTEGRATED, True),
+  (PATCH_BRIDGE + ".2a", R1, False), (PATCH_BRIDGE + ".2a", INTEGRATED, True),
 ])
 def test_noo_session_graph_depends_on_server_version(helper, version, graph, ok):
   from jetlink.client import NooUnavailable
@@ -352,7 +353,7 @@ def test_bridge_keeps_verified_graph_without_requesting_r2(helper, deferred, mon
   helper.op.put.assert_not_called()
 
 
-@pytest.mark.parametrize("version", [NEW, PATCH_BRIDGE + ".2"])
+@pytest.mark.parametrize("version", [NEW, PATCH_BRIDGE + ".2a"])
 def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version):
   helper.hello["ssikssik_update_v1"] = version
   helper.replies = ["busy", "pending", "pending", "ready"]
@@ -446,3 +447,13 @@ def test_noo_toggle_wakes_owner_even_if_camera_model_does_not_change(tmp_path):
   before = settings.marks()
   (tmp_path / "JetlinkOrinNooV8").write_bytes(b"1")
   assert before["JetlinkOrinNooV8"] != settings.marks()["JetlinkOrinNooV8"]
+
+def test_letter_release_hop(monkeypatch):
+  monkeypatch.setattr(u, "TARGET", NEW + "a")
+  monkeypatch.setattr(u, "SHA256", "f"*64)
+  for current in (PATCH_BRIDGE, PATCH_BRIDGE + ".1"):
+    assert u.next_release(current) == (NEW, u.LETTER_BRIDGE_SHA256)
+  assert u.next_release(NEW) == (NEW + "a", u.SHA256)
+  for v in ("9.2a", "9.2b", "9.3", "10", "9a", "9.2aa", "9.2A", "9.02a"):
+    assert u.next_release(u.PREFIX + v) is None
+  assert u._revision(NEW) < u._revision(NEW + "a") < u._revision(NEW + "b") < u._revision(PATCH_BRIDGE + ".3")
