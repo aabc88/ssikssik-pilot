@@ -56,7 +56,11 @@
 }
 .carrot-bt-dialog .bt-row--switch[data-state="on"]::after,
 .carrot-bt-dialog .bt-switch:checked {
-  background: radial-gradient(circle 12px at 35px 15px, var(--bt-card) 11.5px, transparent 12.5px), var(--bt-ink);
+  background: radial-gradient(circle 12px at 35px 15px, var(--bt-card) 11.5px, transparent 12.5px), var(--md-action-filled);
+}
+.carrot-bt-dialog .bt-row--switch[data-state="on"]:disabled::after,
+.carrot-bt-dialog .bt-switch:checked:disabled {
+  background-color: var(--bt-ink);
 }
 .carrot-bt-dialog .bt-switch { appearance: none; -webkit-appearance: none; cursor: pointer; }
 .carrot-bt-dialog .bt-row--switch:active { background-color: var(--bt-fill); }

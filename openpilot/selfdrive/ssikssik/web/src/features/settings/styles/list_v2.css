@@ -147,7 +147,7 @@
 
 .page--setting .setting-changed-card__n {
   min-width: 46px;
-  color: var(--set-accent);
+  color: var(--md-primary-display);
   font-size: 34px;
   font-weight: 700;
   letter-spacing: -0.04em;
@@ -365,7 +365,7 @@
 }
 
 .page--setting .setting-fav.is-changed .setting-fav__v {
-  color: var(--set-accent);
+  color: var(--md-primary-display);
 }
 
 /* category labels */
@@ -882,7 +882,7 @@
 }
 
 .setting-sheet.is-changed .setting-sheet__control--stepper .val {
-  color: var(--set-accent);
+  color: var(--md-primary-display);
 }
 
 .setting-sheet__meta {
@@ -1101,7 +1101,7 @@
   height: 32px;
   margin-left: -1.5px;
   border-radius: 2px;
-  background: var(--set-accent);
+  background: var(--md-primary-display);
   pointer-events: none;
 }
 
@@ -1600,6 +1600,10 @@
 }
 
 .page--setting #deviceItems .device-toggle__input:checked + .device-toggle__slider {
+  background: var(--md-action-filled);
+}
+
+.page--setting #deviceItems .device-toggle__input:checked:disabled + .device-toggle__slider {
   background: var(--set-ink);
 }
 

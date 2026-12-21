@@ -938,7 +938,11 @@
 #pageTools .tools-list > .tools-row--switch.btn[data-state="on"]::after {
   background:
     radial-gradient(circle 12px at 35px 15px, var(--tl-card) 11.5px, transparent 12.5px),
-    var(--tl-ink);
+    var(--md-action-filled);
+}
+
+#pageTools .tools-list > .tools-row--switch.btn[data-state="on"]:disabled::after {
+  background-color: var(--tl-ink);
 }
 
 #pageTools .tools-list > .tools-row--switch.btn.active,

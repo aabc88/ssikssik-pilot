@@ -17,13 +17,15 @@
   --md-stroke-soft: #3c3c3a;
   --md-stroke-strong: #9a9a96;
 
-  /* Use the logo colors for filled actions in both themes. Light surfaces
-     need a darker shade of the same green for text and thin marks. */
+  /* Keep the logo green on filled controls. On light surfaces large values
+     and ruler marks can use a brighter shade than small text. */
   --ssikssik-green: #36db70;
-  --ssikssik-green-ink: #11612e;
+  --ssikssik-green-ink: #00883a;
+  --ssikssik-green-display: #00a846;
   --md-action-filled: var(--ssikssik-green);
   --md-on-action-filled: #0b0f13;
   --md-primary: var(--ssikssik-green);
+  --md-primary-display: var(--md-primary);
   --md-on-primary: var(--md-on-action-filled);
   --md-primary-state-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
   --md-primary-state: color-mix(in srgb, var(--md-primary) 18%, var(--md-surface-cont-h));
@@ -106,6 +108,7 @@ html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-pa
   --md-stroke-strong: #8a8a86;
 
   --md-primary: var(--ssikssik-green-ink);
+  --md-primary-display: var(--ssikssik-green-display);
   --md-on-primary: #ffffff;
 
   --md-error: #c4271b;
@@ -158,6 +161,7 @@ html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-pa
     --md-stroke-strong: #8a8a86;
 
     --md-primary: var(--ssikssik-green-ink);
+    --md-primary-display: var(--ssikssik-green-display);
     --md-on-primary: #ffffff;
 
     --md-error: #c4271b;

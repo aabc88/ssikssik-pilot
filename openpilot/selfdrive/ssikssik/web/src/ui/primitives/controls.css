@@ -37,7 +37,6 @@
   transition: background var(--motion-quick) var(--ease-standard);
 }
 
-/* Ink switches (2026-11-27 design): grey track and a white thumb when off, an ink track when on. */
 .c-switch__track::after {
   content: "";
   position: absolute;
@@ -54,6 +53,10 @@
 }
 
 .c-switch__input:checked + .c-switch__track {
+  background: var(--md-action-filled);
+}
+
+.c-switch__input:checked:where(:disabled) + .c-switch__track {
   background: var(--md-on-surface);
 }
 
