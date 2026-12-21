@@ -10,25 +10,31 @@ pub(super) async fn run(context: &mut Context, body: &Value) -> Result<Reply, Fa
         Ok(action) => action,
         Err(value) => return Ok(Reply { status: 400, value }),
     };
-    if (matches!(action, Action::Reboot) && body.get("after_git_pull").truth()
-        || matches!(
-            action,
-            Action::Pull
-                | Action::Branches
-                | Action::FactoryFetch
-                | Action::RemoteAdd
-                | Action::RemoteSet
-                | Action::Checkout
-                | Action::FactoryCheckout
-                | Action::Reset
-                | Action::Sync
-                | Action::Rebuild
-        ))
-        && !context
-            .config
-            .params
-            .as_ref()
-            .is_some_and(crate::git_status::offroad)
+    let road_known = |params: &openpilot_params::Params| {
+        crate::git_status::offroad(params) || crate::git_status::onroad(params)
+    };
+    if (matches!(action, Action::Pull)
+        || (matches!(action, Action::Reboot) && body.get("after_git_pull").truth()))
+        && !context.config.params.as_ref().is_some_and(road_known)
+    {
+        return Ok(Reply::error(409, super::download::ROAD_STATE_REQUIRED));
+    }
+    if matches!(
+        action,
+        Action::Branches
+            | Action::FactoryFetch
+            | Action::RemoteAdd
+            | Action::RemoteSet
+            | Action::Checkout
+            | Action::FactoryCheckout
+            | Action::Reset
+            | Action::Sync
+            | Action::Rebuild
+    ) && !context
+        .config
+        .params
+        .as_ref()
+        .is_some_and(crate::git_status::offroad)
     {
         return Ok(Reply::error(409, super::download::OFFROAD_REQUIRED));
     }

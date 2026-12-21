@@ -318,7 +318,7 @@ function renderGitPullStatus(status = {}) {
   badge.textContent = hasUpdates && !remoteChanged ? getUIText("tools_commit_count", "{count}", { count: label }) : label;
   const leadLabel = document.getElementById("btnGitPullLabel");
   if (leadLabel) {
-    if (downloadOnly) leadLabel.textContent = getUIText("tools_download_only", "Download only");
+    if (downloadOnly) leadLabel.textContent = getUIText("tools_download_only", "Manual update available while driving");
     else if (onroad) leadLabel.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
     else if (waiting) leadLabel.textContent = getUIText("tools_update_checking", "Checking for updates");
     else if (hasError) leadLabel.textContent = getUIText("tools_update_error", "Update check failed");
@@ -467,7 +467,7 @@ function startGitPullStatusPolling() {
 function getToolCommandPreview(action, payload = {}) {
   switch (action) {
     case "shell_cmd": return String(payload.cmd || "").trim() || "command";
-    case "git_download": return getUIText("tools_download_only", "Download only");
+    case "git_download": return getUIText("tools_download_only", "Manual update available while driving");
     case "git_apply_reboot": return getUIText("tools_apply_reboot", "Apply and reboot");
     case "git_pull": return "git pull";
     case "git_sync": return "git sync";
@@ -1402,10 +1402,11 @@ function initToolsPage() {
           return;
         }
         const count = getUIText("git_update_commit_count", "{count} commits", { count: result.behind });
-        const confirm = await appConfirm(getUIText("tools_park_to_apply", "Park in P and disengage assistance before applying."), {
+        const confirm = await appConfirm(getUIText("tools_park_to_apply", "Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?"), {
           title: [getActionLabel(action).done, count, target.slice(0, 10)].join(" · "),
           confirmLabel: getUIText("tools_apply_reboot", "Apply and reboot"),
           cancelLabel: getUIText("tools_preview_later", "Later"),
+          danger: true,
         });
         if (confirm) {
           action = "git_apply_reboot";

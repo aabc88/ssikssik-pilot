@@ -9,6 +9,7 @@ use std::collections::HashMap;
 pub(super) struct RepairOptions<'a> {
     pub remote: Option<&'a str>,
     pub upstream: bool,
+    pub allow_onroad: bool,
 }
 
 pub(super) fn run(
@@ -62,15 +63,28 @@ pub(super) fn run(
     }
     messages.push(format!("Checking Git configuration for {selected}."));
     let (runner, params) = repository.manual.ok_or_else(|| {
-        Failure::Caught("A manual update request in offroad mode is required.".into())
+        Failure::Caught(
+            if options.allow_onroad {
+                "A manual update request is required."
+            } else {
+                "A manual update request in offroad mode is required."
+            }
+            .into(),
+        )
     })?;
     // Configuration repair runs in spawn_blocking. Supervise both remote
-    // commands so timeout or ignition also stops Git's transport helpers.
+    // commands so timeout (or ignition for offroad-only actions) stops Git's helpers.
     let transfer = |args: &[&str], timeout| {
         let argv = args.iter().copied().map(str::to_owned).collect::<Vec<_>>();
-        let done = tokio::runtime::Handle::current()
-            .block_on(crate::tools::download::run(runner, params, &argv, timeout))
-            .map_err(|error| Failure::Caught(error.to_string()))?;
+        let handle = tokio::runtime::Handle::current();
+        let done = if options.allow_onroad {
+            handle.block_on(crate::tools::download::run_manual_pull(
+                runner, params, &argv, timeout,
+            ))
+        } else {
+            handle.block_on(crate::tools::download::run(runner, params, &argv, timeout))
+        }
+        .map_err(|error| Failure::Caught(error.to_string()))?;
         if done.code != 0 {
             return Err(Failure::Caught(done.output));
         }

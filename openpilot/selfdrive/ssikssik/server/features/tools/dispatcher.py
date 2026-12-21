@@ -39,7 +39,7 @@ from ...services.git_config import (
 )
 from ...services.git_state import did_git_pull_update, write_git_pull_time
 from ...services.git_status import clear_git_status_cache
-from ...services.git_transfer import git_offroad, local_git, run_transfer, transfer_thread
+from ...services.git_transfer import git_offroad, git_road_known, local_git, run_transfer, transfer_thread
 from ...services.params import HAS_PARAMS, Params, ParamKeyType, get_all_param_values_for_backup
 from . import jobs
 from .actions import normalize_action, validate_action, validate_shell_argv
@@ -313,7 +313,10 @@ async def run_tool_job(job: Dict[str, Any]) -> None:
         result = await git_download.run(action, job.get("payload") or {})
         jobs.finish(job, ok=True, result=result)
         return
-      if action.startswith("git_") and not git_offroad():
+      if action == "git_pull":
+        if not git_road_known():
+          raise RuntimeError("시동 상태를 확인할 수 없어 업데이트를 중단했습니다.")
+      elif action.startswith("git_") and not git_offroad():
         raise RuntimeError("Git operations require offroad")
       if action not in ("git_branch_list", "git_reset_repo_fetch"):
         await prepare_repo("/data/openpilot")
@@ -337,13 +340,11 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       return
 
     if action == "git_pull":
-      rc_config, out_config, target_head = await transfer_thread(prepare_git_pull, repo_dir)
+      rc_config, out_config, target_head = await transfer_thread(prepare_git_pull, repo_dir, allow_onroad=True)
       jobs.append(job, out_config + "\n")
       if rc_config:
         jobs.finish(job, ok=False, result=jobs.result_from_log(job, rc_config))
         return
-      if not git_offroad():
-        raise RuntimeError("Git operations require offroad")
       jobs.progress(job, message="git reset --hard", current=1, total=2)
       jobs.append(job, "$ git reset --hard\n")
       rc_reset = await jobs.stream_exec(job, ["git", "reset", "--hard"], cwd=repo_dir, timeout=120)
@@ -770,8 +771,8 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       return
 
     if action == "reboot":
-      if body.get("after_git_pull") and not git_offroad():
-        raise RuntimeError("시동 상태가 변경되어 재부팅하지 않았습니다.")
+      if body.get("after_git_pull") and not git_road_known():
+        raise RuntimeError("시동 상태를 확인할 수 없어 재부팅하지 않았습니다.")
       jobs.progress(job, message="request reboot", current=1, total=1)
       spawn_reboot()
       jobs.finish(job, ok=True, result={"ok": True, "out": "reboot requested"})
@@ -878,7 +879,10 @@ async def dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Respo
       if action in ("git_download", "git_apply_reboot"):
         result = await git_download.run(action, body)
         return web.json_response(result)
-      if action.startswith("git_") and not git_offroad():
+      if action == "git_pull":
+        if not git_road_known():
+          raise RuntimeError("시동 상태를 확인할 수 없어 업데이트를 중단했습니다.")
+      elif action.startswith("git_") and not git_offroad():
         raise RuntimeError("Git operations require offroad")
       if action not in ("git_branch_list", "git_reset_repo_fetch"):
         await prepare_repo("/data/openpilot")
@@ -903,12 +907,10 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
     REPO_DIR = "/data/openpilot"
 
     if action == "git_pull":
-      rc_config, out_config, target_head = await transfer_thread(prepare_git_pull, REPO_DIR)
+      rc_config, out_config, target_head = await transfer_thread(prepare_git_pull, REPO_DIR, allow_onroad=True)
       clear_git_status_cache()
       if rc_config != 0:
         return web.json_response({"ok": False, "rc": rc_config, "out": out_config})
-      if not git_offroad():
-        raise RuntimeError("Git operations require offroad")
       rc_before, before_out = run(["git", "rev-parse", "HEAD"], cwd=REPO_DIR)
       before_head = before_out.strip() if rc_before == 0 else ""
       rc, out = run(["git", "merge", "--ff-only", target_head], cwd=REPO_DIR)
@@ -1233,8 +1235,8 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       return web.json_response({"ok": True, "out": "\n".join(out_msg) or "calibration reset"})
 
     if action == "reboot":
-      if body.get("after_git_pull") and not git_offroad():
-        return web.json_response({"ok": False, "error": "시동 상태가 변경되어 재부팅하지 않았습니다."}, status=409)
+      if body.get("after_git_pull") and not git_road_known():
+        return web.json_response({"ok": False, "error": "시동 상태를 확인할 수 없어 재부팅하지 않았습니다."}, status=409)
       spawn_reboot()
       return web.json_response({"ok": True, "out": "reboot requested"})
 

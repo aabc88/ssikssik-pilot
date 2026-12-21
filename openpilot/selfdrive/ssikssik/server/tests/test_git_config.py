@@ -780,9 +780,26 @@ def test_non_offroad_blocks_status_and_manual_git_before_any_commands(web_dispat
     (tmp_path / "IsOffroad").write_bytes(off)
     (tmp_path / "IsOnroad").write_bytes(on)
     assert asyncio.run(git_status.get_git_status(force=True))["state"] == "onroad"
-    for action in ("git_branch_list", "git_reset_repo_fetch", "git_pull", "git_sync", "git_checkout"):
+    blocked = ("git_branch_list", "git_reset_repo_fetch", "git_sync", "git_checkout")
+    if (off, on) != (b"0", b"1"):
+      blocked = (*blocked, "git_pull")
+    for action in blocked:
       assert not dispatch(dispatcher, api, action)["ok"]
   assert not commands
+
+
+@pytest.mark.parametrize("api", ["job", "sync"])
+def test_onroad_manual_git_pull_and_reboot_allowed_while_unknown_blocked(web_dispatcher, tmp_path, monkeypatch, api):
+  dispatcher, device, reboots = onroad_checkout(web_dispatcher, tmp_path, monkeypatch)
+  result = dispatch(dispatcher, api, "git_pull")
+  assert result["ok"], result
+  assert (device / "version.txt").read_text() == "new\n"
+  assert dispatch(dispatcher, api, "reboot", after_git_pull=True)["ok"]
+  assert reboots == [True]
+  (tmp_path / "IsOffroad").write_bytes(b"1")
+  (tmp_path / "IsOnroad").write_bytes(b"1")
+  assert not dispatch(dispatcher, api, "reboot", after_git_pull=True)["ok"]
+  assert reboots == [True]
 
 
 def test_failed_status_checks_back_off_even_with_forced_refresh(monkeypatch, tmp_path):
@@ -935,8 +952,9 @@ def test_driving_download_is_isolated_and_offroad_pull_reuses_objects(web_dispat
   assert stored and dispatch(dispatcher, api, "git_download") == first
   assert {p: p.stat().st_mtime_ns for p in objects.rglob("*") if p.is_file()} == stored
   assert snapshot() == before
-  assert not dispatch(dispatcher, api, "reboot", after_git_pull=True)["ok"]
-  assert not reboots
+  assert dispatch(dispatcher, api, "reboot", after_git_pull=True)["ok"]
+  assert reboots == [True]
+  reboots.clear()
   (tmp_path / "IsOnroad").write_bytes(b"0")
   (tmp_path / "IsOffroad").write_bytes(b"1")
   status = asyncio.run(git_status.get_git_status(force=True))
@@ -973,9 +991,10 @@ def test_explicit_download_apply_and_reboot_guards(web_dispatcher, tmp_path, mon
     assert not asyncio.run(git_status.get_git_status())["download_only"]
     assert not dispatch(dispatcher, api, "git_download")["ok"]
   result = dispatch(dispatcher, api, "git_apply_reboot", target=target)
-  assert result["ok"] == (when == "parked"), result
-  assert reboots == ([True] if when == "parked" else [])
-  assert (device / "version.txt").read_text().strip() == ("new" if when in ("gear_changed", "parked") else "old")
+  allowed = when in ("moving", "gear_changed", "parked")
+  assert result["ok"] == allowed, result
+  assert reboots == ([True] if allowed else [])
+  assert (device / "version.txt").read_text().strip() == ("new" if allowed else "old")
 
 
 def test_parked_update_requires_fresh_valid_disengaged_and_stationary_signals():

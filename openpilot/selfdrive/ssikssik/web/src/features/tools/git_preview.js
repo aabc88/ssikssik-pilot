@@ -69,7 +69,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly) {
       if (data.state === "onroad") {
         list.replaceChildren();
         if (data.download_only === true && downloadOnly) {
-          status.textContent = getUIText("tools_download_only", "Download only");
+          status.textContent = getUIText("tools_download_only", "Manual update available while driving");
           pull.disabled = false;
           pull.onclick = () => {
             dialog.close();

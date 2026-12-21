@@ -189,11 +189,11 @@ When driver camera recording has produced a file, select `dcamera` in the segmen
 
 Update checks read the remote branch ID. When that version is missing locally, **Remote version changed** appears without a commit count or preview.
 With ignition on, **Get** saves Git files separately and shows the number of new commits. Only a passenger should use this while driving.
-With the car stopped in Park and assistance disengaged, select **Apply and reboot** without turning the ignition off. Reboot is blocked if the car state cannot be verified.
+After confirming the warning dialog, **Apply and reboot** can apply the update and reboot even while driving. Rebooting immediately disengages steering and longitudinal assistance. The device will not reboot if verification or merging fails.
 The Rust runtime package is downloaded and verified during application. If the selected build is unavailable, the device will not reboot.
 **Later** leaves the download unapplied. Select **Get** again to reuse Git files for the same version.
 With ignition off, **Get** applies the update and offers a separate reboot choice.
-Previous automatic download and reboot preferences are inactive. Repeated failures increase the wait between background checks.
+Previous automatic download and reboot preferences are inactive, and background automatic updates run only with ignition off. Repeated failures increase the wait between background checks.
 
 - `git pull`: fetch and integrate new commits for the current branch.
 - `git sync`: synchronize with the remote branch; local work may be cleaned up.

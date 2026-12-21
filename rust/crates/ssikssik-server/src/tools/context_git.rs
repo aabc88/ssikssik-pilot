@@ -104,7 +104,7 @@ impl Context {
             "--target".into(),
             target.into(),
         ];
-        let output = self.download(&args, 30).await?;
+        let output = self.download_manual_pull(&args, 30).await?;
         Ok(crate::git_status::parse_prebuilt_resolution(
             output.code,
             &output.output,
@@ -116,6 +116,27 @@ impl Context {
         branch: Option<&str>,
         detach: bool,
         ff_only: bool,
+    ) -> Result<Completed, Failure> {
+        self.stage_update_inner(target, branch, detach, ff_only, false)
+            .await
+    }
+    pub async fn stage_update_manual(
+        &self,
+        target: &str,
+        branch: Option<&str>,
+        detach: bool,
+        ff_only: bool,
+    ) -> Result<Completed, Failure> {
+        self.stage_update_inner(target, branch, detach, ff_only, true)
+            .await
+    }
+    async fn stage_update_inner(
+        &self,
+        target: &str,
+        branch: Option<&str>,
+        detach: bool,
+        ff_only: bool,
+        allow_onroad: bool,
     ) -> Result<Completed, Failure> {
         self.progress("prepare verified native source and package", 1, 1)?;
         let root = &self.config.paths.repository;
@@ -138,7 +159,11 @@ impl Context {
         if ff_only {
             args.push("--ff-only".into());
         }
-        let output = self.download(&args, 900).await?;
+        let output = if allow_onroad {
+            self.download_manual_pull(&args, 900).await?
+        } else {
+            self.download(&args, 900).await?
+        };
         self.append(&output.output)?;
         Ok(output)
     }

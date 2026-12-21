@@ -1,9 +1,10 @@
-//! Explicit Git/package transfers share one offroad gate and process group.
+//! Explicit Git/package transfers share one process-group guard.
+//! Transfers stay offroad-only unless manual git_pull opts into allow_onroad.
 use super::{
     context::Context,
     runner::{Command, Completed, Failure, Runner},
 };
-use crate::git_status::offroad;
+use crate::git_status::{offroad, onroad};
 use openpilot_params::Params;
 use std::{
     collections::HashSet,
@@ -15,11 +16,21 @@ use std::{
 
 pub(super) const OFFROAD_REQUIRED: &str =
     "주행 중이거나 시동 꺼짐을 확인할 수 없어 업데이트를 중단했습니다.";
+pub(super) const ROAD_STATE_REQUIRED: &str =
+    "시동 상태를 확인할 수 없어 업데이트를 중단했습니다.";
 
 fn blocked() -> Completed {
     Completed {
         code: 1,
         output: OFFROAD_REQUIRED.into(),
+        streams: None,
+    }
+}
+
+fn road_unknown() -> Completed {
+    Completed {
+        code: 1,
+        output: ROAD_STATE_REQUIRED.into(),
         streams: None,
     }
 }
@@ -35,6 +46,17 @@ impl Context {
         };
         run(&self.runner, params, argv, timeout).await
     }
+
+    pub(super) async fn download_manual_pull(
+        &self,
+        argv: &[String],
+        timeout: u64,
+    ) -> Result<Completed, Failure> {
+        let Some(params) = &self.config.params else {
+            return Ok(road_unknown());
+        };
+        run_manual_pull(&self.runner, params, argv, timeout).await
+    }
 }
 
 pub(crate) async fn run(
@@ -43,7 +65,30 @@ pub(crate) async fn run(
     argv: &[String],
     timeout: u64,
 ) -> Result<Completed, Failure> {
-    if !offroad(params) {
+    run_with_mode(runner, params, argv, timeout, false).await
+}
+
+pub(crate) async fn run_manual_pull(
+    runner: &Runner,
+    params: &Params,
+    argv: &[String],
+    timeout: u64,
+) -> Result<Completed, Failure> {
+    run_with_mode(runner, params, argv, timeout, true).await
+}
+
+async fn run_with_mode(
+    runner: &Runner,
+    params: &Params,
+    argv: &[String],
+    timeout: u64,
+    allow_onroad: bool,
+) -> Result<Completed, Failure> {
+    if allow_onroad {
+        if !(offroad(params) || onroad(params)) {
+            return Ok(road_unknown());
+        }
+    } else if !offroad(params) {
         return Ok(blocked());
     }
     let fetch = argv.first().is_some_and(|arg| arg == "git")
@@ -60,13 +105,17 @@ pub(crate) async fn run(
         // Runner::job always owns a separate session, including for sync HTTP.
         // Dropping the future kills its entire process group and reaps the leader.
         let task = runner.job(command, None);
-        tokio::pin!(task);
-        loop {
-            tokio::select! {
-                result = &mut task => break result,
-                () = tokio::time::sleep(Duration::from_millis(250)) => {
-                    if !offroad(params) {
-                        break Ok(blocked());
+        if allow_onroad {
+            task.await
+        } else {
+            tokio::pin!(task);
+            loop {
+                tokio::select! {
+                    result = &mut task => break result,
+                    () = tokio::time::sleep(Duration::from_millis(250)) => {
+                        if !offroad(params) {
+                            break Ok(blocked());
+                        }
                     }
                 }
             }

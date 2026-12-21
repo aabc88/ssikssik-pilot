@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Invoked under the checkout lock by both web servers. Only "get" is allowed
-# on a moving car. Never run code, hooks or worktree filters from the new tree.
+# Invoked under the checkout lock by both web servers for manual updates.
+# Never run code, hooks or worktree filters from the new tree.
 set -euo pipefail
 umask 077
 export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0 GIT_ALLOW_PROTOCOL=
@@ -63,7 +63,7 @@ case "$1" in
     cat "$cache/ready"
     ;;
   import)
-    # Called only after the server checks parking, or from an offroad pull.
+    # Called after the server checks road state for manual apply or pull.
     # A browser can only identify the exact, completed download for this checkout.
     [[ -f "$cache/ready" && $(cat "$cache/source") == "$key" ]] || fail 'Download again'
     read -r tip count < "$cache/ready"

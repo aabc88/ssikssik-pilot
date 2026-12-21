@@ -73,7 +73,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
         upstream_sha.to_owned()
     };
     let staged = context
-        .stage_update(&effective_target, None, false, true)
+        .stage_update_manual(&effective_target, None, false, true)
         .await?;
     let ok = staged.code == 0;
     let output = [
@@ -491,5 +491,163 @@ mod tests {
             )),
             "{recorded}"
         );
+    }
+
+    #[tokio::test]
+    async fn onroad_manual_pull_and_apply_allowed_while_other_git_actions_stay_blocked() {
+        let launcher = launcher_path();
+        assert!(launcher.is_file());
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let device = temp.path().join("device");
+        fs::create_dir(&source).unwrap();
+        let git = |args: &[&str]| run_git(&source, args);
+        git(&["init", "-b", "ssikssik-rust"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        fs::create_dir(source.join("scripts")).unwrap();
+        fs::write(
+            source.join("scripts/ssikssik_git_download.sh"),
+            include_bytes!("../../../../../scripts/ssikssik_git_download.sh"),
+        )
+        .unwrap();
+        git(&["add", "scripts/ssikssik_git_download.sh"]);
+        git(&["commit", "-m", "base"]);
+        let url = format!("file://{}", source.display());
+        run_git(temp.path(), &["clone", "--depth=1", &url, "device"]);
+        git(&["commit", "--allow-empty", "-m", "next"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+
+        let bin = device.join("rust/bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(device.join("rust/runtime-manifest.json"), b"{}\n").unwrap();
+        let installer = bin.join("openpilot-runtime-install");
+
+        let run_action = |body: Value, offroad: bool, onroad: bool| {
+            let (stop, mut ctx) = make_context(temp.path(), &device, &launcher);
+            let p = ctx.config.params.as_ref().unwrap();
+            p.put_bool("IsOffroad", offroad).unwrap();
+            p.put_bool("IsOnroad", onroad).unwrap();
+            async move {
+                let _keep = stop;
+                super::super::dispatch::run(&mut ctx, &body).await.unwrap()
+            }
+        };
+
+        // 1. Set confirmed onroad state: other git actions & rebuild stay 409 OFFROAD_REQUIRED.
+        let params = openpilot_params::Params::open(&temp.path().join("params"), "d").unwrap();
+        for action in [
+            "git_sync",
+            "git_reset",
+            "git_checkout",
+            "git_branch_list",
+            "rebuild_all",
+        ] {
+            let reply = run_action(
+                Value::object([("action", Value::text(action))]),
+                false,
+                true,
+            )
+            .await;
+            assert_eq!(reply.status, 409, "{action}");
+            assert_eq!(
+                reply.value.get("error").string().ok().as_deref(),
+                Some(super::super::download::OFFROAD_REQUIRED),
+                "{action}"
+            );
+        }
+
+        // 2. Download onroad and verify git_apply_reboot fails without DoReboot if unbuilt.
+        let dl_reply = run_action(
+            Value::object([("action", Value::text("git_download"))]),
+            false,
+            true,
+        )
+        .await;
+        assert_eq!(dl_reply.status, 200);
+        assert_eq!(dl_reply.value.get("downloaded_head"), &Value::text(&tip));
+
+        fs::write(
+            &installer,
+            "#!/bin/sh\nif [ \"$1\" = \"--resolve-prebuilt\" ]; then exit 0; fi\nexit 99\n",
+        )
+        .unwrap();
+        fs::set_permissions(&installer, fs::Permissions::from_mode(0o755)).unwrap();
+        let unbuilt = run_action(
+            Value::object([
+                ("action", Value::text("git_apply_reboot")),
+                ("target", Value::text(&tip)),
+            ]),
+            false,
+            true,
+        )
+        .await;
+        assert_eq!(unbuilt.status, 409, "{:?}", unbuilt.value);
+        assert!(
+            unbuilt
+                .value
+                .get("error")
+                .string()
+                .unwrap()
+                .contains("사전빌드"),
+            "{:?}",
+            unbuilt.value
+        );
+        assert!(!params.get_bool("DoReboot").unwrap());
+
+        // 3. With prebuilt ready, git_apply_reboot succeeds onroad and sets DoReboot=true.
+        fs::write(
+            &installer,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--resolve-prebuilt\" ]; then printf '%s\\n' '{}'; exit 0; fi\necho 'staged'\n",
+                tip
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&installer, fs::Permissions::from_mode(0o755)).unwrap();
+        let applied = run_action(
+            Value::object([
+                ("action", Value::text("git_apply_reboot")),
+                ("target", Value::text(&tip)),
+            ]),
+            false,
+            true,
+        )
+        .await;
+        assert_eq!(applied.status, 200, "{:?}", applied.value.encode());
+        assert!(params.get_bool("DoReboot").unwrap());
+
+        // 4. Direct manual git_pull also succeeds while confirmed onroad.
+        params.put_bool("DoReboot", false).unwrap();
+        let pull_reply = run_action(
+            Value::object([("action", Value::text("git_pull"))]),
+            false,
+            true,
+        )
+        .await;
+        assert_eq!(pull_reply.status, 200);
+        assert_eq!(pull_reply.value.get("staged"), &Value::Bool(true));
+        assert_eq!(pull_reply.value.get("reboot_required"), &Value::Bool(true));
+
+        // 5. Unknown/contradictory flags still block git_pull, git_apply_reboot, and reboot(after_git_pull).
+        for body in [
+            Value::object([("action", Value::text("git_pull"))]),
+            Value::object([
+                ("action", Value::text("git_apply_reboot")),
+                ("target", Value::text(&tip)),
+            ]),
+            Value::object([
+                ("action", Value::text("reboot")),
+                ("after_git_pull", Value::Bool(true)),
+            ]),
+        ] {
+            let reply = run_action(body, true, true).await;
+            assert_eq!(reply.status, 409);
+            assert_eq!(
+                reply.value.get("error").string().ok().as_deref(),
+                Some(super::super::download::ROAD_STATE_REQUIRED)
+            );
+        }
     }
 }

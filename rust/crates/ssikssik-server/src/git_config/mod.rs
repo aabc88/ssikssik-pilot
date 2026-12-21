@@ -33,6 +33,7 @@ pub fn repair_git_config(
     let options = repair::RepairOptions {
         remote,
         upstream: repair_upstream,
+        allow_onroad: false,
     };
     match repair::run(repository, options, &mut messages) {
         Ok(Some(message)) => Ok((0, message)),
@@ -46,7 +47,21 @@ pub fn repair_git_config(
 }
 
 pub fn prepare_git_pull(repository: &Repository<'_>) -> Result<(i32, String, String), Error> {
-    let (code, output) = repair_git_config(repository, None, true)?;
+    let mut messages = Vec::new();
+    let options = repair::RepairOptions {
+        remote: None,
+        upstream: true,
+        allow_onroad: true,
+    };
+    let (code, output) = match repair::run(repository, options, &mut messages) {
+        Ok(Some(message)) => (0, message),
+        Ok(None) => (0, messages.join("\n")),
+        Err(Failure::Caught(message)) => {
+            messages.push(format!("Git configuration repair failed: {message}"));
+            (1, messages.join("\n"))
+        }
+        Err(Failure::Boundary(error)) => return Err(error),
+    };
     if code != 0 {
         return Ok((code, output, String::new()));
     }

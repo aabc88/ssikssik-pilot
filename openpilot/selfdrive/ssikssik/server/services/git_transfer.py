@@ -17,6 +17,7 @@ from openpilot.common.repo_update import git_process_running
 
 PARAMS_DIR = Path("/data/params/d")
 _cancel: ContextVar[Event | None] = ContextVar("git_transfer_cancel", default=None)
+_allow_onroad: ContextVar[bool] = ContextVar("git_transfer_allow_onroad", default=False)
 
 
 def local_git(*args: str) -> list[str]:
@@ -42,10 +43,16 @@ def git_offroad() -> bool:
     return False
 
 
-async def transfer_thread(function, *args, **kwargs):
+def git_road_known() -> bool:
+  """Require a confirmed offroad or onroad state; reject boot/corrupt flags."""
+  return git_offroad() or git_onroad()
+
+
+async def transfer_thread(function, *args, allow_onroad: bool = False, **kwargs):
   """Signal cancellation to the worker and wait for all Git children before unlocking."""
   cancelled = Event()
   token = _cancel.set(cancelled)
+  onroad_token = _allow_onroad.set(allow_onroad)
   try:
     task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
     try:
@@ -55,6 +62,7 @@ async def transfer_thread(function, *args, **kwargs):
       await asyncio.shield(task)
       raise
   finally:
+    _allow_onroad.reset(onroad_token)
     _cancel.reset(token)
 
 
@@ -95,7 +103,8 @@ def run_transfer(repo_dir: str, argv: list[str], timeout: float) -> tuple[int, s
   def stopped():
     # During manual startup recovery the manager has not written these flags.
     # Every web operation uses transfer_thread, which supplies the guard.
-    return cancelled is not None and (cancelled.is_set() or not git_offroad())
+    # Manual git_pull opts in via allow_onroad while preserving cancel/timeout.
+    return cancelled is not None and (cancelled.is_set() or (not _allow_onroad.get() and not git_offroad()))
 
   if stopped():
     return 125, "Git transfer requires offroad"

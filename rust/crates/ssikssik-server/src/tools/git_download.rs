@@ -1,16 +1,13 @@
 //! Moving Get writes only to a sibling bare repository. Applying that exact
-//! download requires separate consent and fresh parked evidence through reboot.
-use super::git_parked::{parked_sample, SERVICES};
+//! download requires separate consent and atomic prebuilt staging before reboot.
 use super::{
     context::{Context, Reply},
     runner::{Command, Completed, Failure},
 };
 use crate::{git_status, Error, Value};
-use openpilot_messaging::runtime::SubMaster;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SCRIPT: &str = "scripts/ssikssik_git_download.sh";
-const PARK: &str = "P단 정차 및 주행 보조 해제 상태를 확인할 수 없습니다.";
 
 fn valid_target(sha: &str) -> bool {
     sha.len() == 40
@@ -19,31 +16,8 @@ fn valid_target(sha: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-async fn parked(context: &Context) -> bool {
-    let Some(params) = &context.config.params else {
-        return false;
-    };
-    if !git_status::onroad(params) {
-        return false;
-    }
-    let sample = tokio::task::spawn_blocking(|| {
-        let mut sm = SubMaster::for_runtime(&SERVICES, Default::default()).ok()?;
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(500) {
-            sm.update(Duration::from_millis(50)).ok()?;
-            if SERVICES
-                .iter()
-                .all(|name| sm.state.topic(name).is_ok_and(|s| s.seen))
-            {
-                let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-                let now = t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64;
-                return parked_sample(&sm.state, now);
-            }
-        }
-        None
-    })
-    .await;
-    matches!(sample, Ok(Some(true))) && git_status::onroad(params)
+fn road_known(params: &openpilot_params::Params) -> bool {
+    git_status::offroad(params) || git_status::onroad(params)
 }
 
 pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
@@ -80,56 +54,42 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
     ])))
 }
 
-// Cancel the installer's entire process group if parking evidence goes away.
-async fn parked_command(
+async fn run_command(
     context: &Context,
     args: &[&str],
     timeout: u64,
 ) -> Result<Completed, Failure> {
-    let blocked = || Completed {
-        code: 1,
-        output: PARK.into(),
-        streams: None,
-    };
-    if !parked(context).await {
-        return Ok(blocked());
-    }
     let argv = args.iter().copied().map(str::to_owned).collect::<Vec<_>>();
-    let job = context.runner.job(
-        Command {
-            argv: &argv,
-            cwd: Some(&context.config.paths.repository),
-            timeout: Some(Duration::from_secs(timeout)),
-        },
-        None,
-    );
-    tokio::pin!(job);
-    loop {
-        tokio::select! {
-            result = &mut job => return result,
-            () = tokio::time::sleep(Duration::from_millis(250)) => {
-                if !parked(context).await {
-                    return Ok(blocked());
-                }
-            }
-        }
-    }
+    context
+        .runner
+        .job(
+            Command {
+                argv: &argv,
+                cwd: Some(&context.config.paths.repository),
+                timeout: Some(Duration::from_secs(timeout)),
+            },
+            None,
+        )
+        .await
 }
 
 pub(super) async fn apply(context: &Context, body: &Value) -> Result<Reply, Failure> {
+    let Some(params) = context.config.params.as_ref().filter(|p| road_known(p)) else {
+        return Ok(Reply::error(409, super::download::ROAD_STATE_REQUIRED));
+    };
     let target = body.get("target").string().unwrap_or_default();
     let root = &context.config.paths.repository;
     if !valid_target(&target) || !git_status::is_prebuilt_runtime_repo(root) {
         return Ok(Reply::error(409, "Invalid download or runtime"));
     }
-    let imported = parked_command(context, &["bash", SCRIPT, "import", &target], 60).await?;
+    let imported = run_command(context, &["bash", SCRIPT, "import", &target], 60).await?;
     if imported.code != 0 {
         return Ok(Reply::error(409, &imported.output));
     }
     let installer = root.join("rust/bin/openpilot-runtime-install");
     let installer = installer.to_string_lossy();
     let root = root.to_string_lossy();
-    let check = parked_command(
+    let check = run_command(
         context,
         &[
             &installer,
@@ -154,7 +114,7 @@ pub(super) async fn apply(context: &Context, body: &Value) -> Result<Reply, Fail
         }
         Err(error) => return Ok(Reply::error(409, &error)),
     }
-    let stage = parked_command(
+    let stage = run_command(
         context,
         &[
             &installer,
@@ -173,14 +133,6 @@ pub(super) async fn apply(context: &Context, body: &Value) -> Result<Reply, Fail
     }
     context.clear_cache()?;
     context.record_staged_update()?;
-    if !parked(context).await {
-        return Ok(Reply::error(409, PARK));
-    }
-    let params = context
-        .config
-        .params
-        .as_ref()
-        .ok_or_else(|| Error::Source(PARK.into()))?;
     params
         .put_bool("DoReboot", true)
         .map_err(|e| Error::Source(e.to_string()))?;

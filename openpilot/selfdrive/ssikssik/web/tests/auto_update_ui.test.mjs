@@ -49,7 +49,7 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   assert.equal(elements.get("gitPullBadge").dataset.state, "download");
   assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("btnGitPullAction").dataset.downloadOnly, "1");
-  assert.equal(elements.get("btnGitPullLabel").textContent, "Download only");
+  assert.equal(elements.get("btnGitPullLabel").textContent, "Manual update available while driving");
   render({ state: "busy", behind: 3 });
   assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("gitPullBadge").dataset.state, "waiting");
@@ -194,6 +194,7 @@ test("onroad Get only downloads, and a separate confirmation pins apply and rebo
       return { downloaded_head: target, behind };
     }, (_, fallback) => fallback, () => ({ done: "downloaded" }), async (_message, options) => {
       assert.match(options.title, /aaaaaaaaaa/);
+      assert.equal(options.danger, true);
       return accept;
     }, () => { alerts++; }, (_action, error) => { throw error; });
   const press = buttons.get("btnGitPullAction");
