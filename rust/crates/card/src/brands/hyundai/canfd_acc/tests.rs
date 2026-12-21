@@ -266,3 +266,62 @@ fn ev4_pedal_transition_packets() {
         i.value_last = next;
     }
 }
+
+#[test]
+fn ev4_gas_tok_while_accelerating_restores_pre_tap_demand() {
+    let mut writer = writer();
+    let original = stock(&writer);
+    let mut s = state(&original);
+    s.v_ego = 15.5;
+    s.v_ego_raw = 15.5;
+    s.wheels = [15.5; 4];
+    let mut i = AccInput {
+        ev4_alt2: true,
+        stopping: false,
+        accel: 1.16,
+        value_last: 1.16,
+        jerk_u: 1.,
+        jerk_l: 1.,
+        carrot_cruise: 0,
+        ..input(1.16)
+    };
+    let mut pedals = super::super::ev4_pedals::Ev4Pedals::default();
+    let mut controller = CanfdStopping::default();
+
+    // Active acceleration records pre-tap value (1.16).
+    let (pkt, next) = camera_acc(&mut writer, &s, Some(&mut controller), &i, &mut pedals).unwrap();
+    let pkt = pkt.unwrap();
+    assert_eq!(signal(&writer, &pkt, "ACCMode"), 1.);
+    assert!((signal(&writer, &pkt, "aReqValue") - 1.16).abs() < 1e-6);
+    i.value_last = next;
+
+    // 60 ms gas tap keeps ACCMode=2 and zero demand untouched.
+    s.gas = true;
+    i.gas_override = true;
+    for _ in 0..6 {
+        pedals.observe(15.5, true, true, false);
+    }
+    let (pkt, next) = camera_acc(&mut writer, &s, Some(&mut controller), &i, &mut pedals).unwrap();
+    let pkt = pkt.unwrap();
+    assert_eq!(signal(&writer, &pkt, "ACCMode"), 2.);
+    assert_eq!(signal(&writer, &pkt, "aReqRaw"), 0.);
+    assert_eq!(signal(&writer, &pkt, "aReqValue"), 0.);
+    i.value_last = next;
+
+    // Release with 1-frame delayed gas_override, then resume at min(1.16, 1.04).
+    s.gas = false;
+    i.accel = 1.04;
+    pedals.observe(15.5, true, false, false);
+    let (pkt, next) = camera_acc(&mut writer, &s, Some(&mut controller), &i, &mut pedals).unwrap();
+    assert_eq!(signal(&writer, &pkt.unwrap(), "ACCMode"), 2.);
+    i.value_last = next;
+
+    i.gas_override = false;
+    pedals.observe(15.5, true, false, false);
+    let (pkt, _) = camera_acc(&mut writer, &s, Some(&mut controller), &i, &mut pedals).unwrap();
+    let pkt = pkt.unwrap();
+    assert_eq!(signal(&writer, &pkt, "ACCMode"), 1.);
+    assert!((signal(&writer, &pkt, "aReqValue") - 1.04).abs() < 1e-6);
+    assert!((signal(&writer, &pkt, "aReqRaw") - 1.04).abs() < 1e-6);
+    assert!((signal(&writer, &pkt, "JerkUpperLimit") - 5.).abs() < 1e-6);
+}

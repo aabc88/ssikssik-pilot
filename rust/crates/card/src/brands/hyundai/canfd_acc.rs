@@ -121,6 +121,7 @@ pub fn camera_acc(
         if let Some(controller) = controller {
             controller.reset();
         }
+        pedals.clear_gas_tok();
         return Ok((None, input.value_last));
     };
     let has_controller = controller.is_some();
@@ -163,18 +164,30 @@ pub fn camera_acc(
         }
         _ => {}
     }
-    let jerk_u = if input.stopping || soft_hold {
+    let mut jerk_u = if input.stopping || soft_hold {
         SCC_STOP_JERK_UPPER
     } else {
         input.jerk_u
     };
     let (raw, value) = if !enabled || effective_gas_override {
+        if !enabled || input.stopping || soft_hold || input.carrot_cruise != 0 {
+            pedals.clear_gas_tok();
+        }
         (0., 0.)
     } else {
-        let value = jerk_limit(accel, previous, [jerk_u, input.jerk_l]);
+        let mut restored = None;
+        if input.stopping || soft_hold || input.carrot_cruise != 0 {
+            pedals.clear_gas_tok();
+        } else {
+            let (target, next_jerk_u) = pedals.gas_tok_resume(previous, accel, jerk_u);
+            restored = target;
+            jerk_u = next_jerk_u;
+        }
+        let value = restored.unwrap_or_else(|| jerk_limit(accel, previous, [jerk_u, input.jerk_l]));
         let raw = if input.stopping || soft_hold || input.carrot_cruise != 0 {
             accel
         } else {
+            pedals.record_active(value);
             pedals.limit_raw(accel, value)
         };
         (raw, value)
