@@ -89,6 +89,7 @@ window.SsikssikTranslations.register("en", {
     tools_apply_reboot: "Apply and reboot",
     tools_park_to_apply: "Git files saved separately. Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?",
     tools_update_onroad: "Turn off the ignition to update",
+    tools_build_pending: "Build pending",
     tools_remote_changed: "Remote version changed",
     tools_remote_preview: "Select Get to download and apply this version.",
     tools_update_checking: "Checking for updates",

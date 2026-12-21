@@ -1,5 +1,6 @@
 import { localVoice } from "./local_voice.js";
 import { openGitHistory } from "./git_history.js";
+import { publicUpdate } from "./git_public.js";
 import { openGitPreview } from "./git_preview.js";
 import { openAssistantDialog } from "./assistant.js";
 "use strict";
@@ -431,8 +432,13 @@ async function refreshGitPullStatus(options = {}) {
   if (!force && hasFreshPageData(gitPullStatusLoadedAt, ttlMs)) return null;
 
   const url = `/api/tools/git_status${force ? "?force=1" : ""}`;
-  gitPullStatusPromise = getJson(url)
-    .then((status) => {
+  const request = getJson(url)
+    .then(async status => {
+      if (gitPullStatusPromise !== request) return null;
+      if (status.state === "ok" && status.counts_known === false) {
+        status = await publicUpdate(status);
+        if (gitPullStatusPromise !== request) return null;
+      }
       lastGitStatus = status;
       gitPullStatusLoadedAt = Date.now();
       renderGitPullStatus(status);
@@ -440,14 +446,16 @@ async function refreshGitPullStatus(options = {}) {
       return status;
     })
     .catch((error) => {
+      if (gitPullStatusPromise !== request) return null;
       console.log("[GitStatus] check failed:", error);
       renderGitPullStatus({ state: "error" });
       return null;
     })
     .finally(() => {
-      gitPullStatusPromise = null;
+      if (gitPullStatusPromise === request) gitPullStatusPromise = null;
     });
-  return gitPullStatusPromise;
+  gitPullStatusPromise = request;
+  return request;
 }
 
 function startGitPullStatusPolling() {

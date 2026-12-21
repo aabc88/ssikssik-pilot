@@ -1,3 +1,4 @@
+import { publicUpdate } from "./git_public.js";
 import { translatePreview } from "./git_translation.js";
 
 function commitRow(commit) {
@@ -19,7 +20,8 @@ function commitRow(commit) {
     }
   }
   const meta = document.createElement("small");
-  meta.textContent = [commit.hash, commit.date].filter(Boolean).join(" · ");
+  meta.textContent = [commit.hash, commit.date,
+    commit.building && getUIText("tools_build_pending", "Build pending")].filter(Boolean).join(" · ");
   row.append(meta);
   const translated = {};
   const toggle = document.createElement("button");
@@ -62,8 +64,11 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly) {
     pull.disabled = true;
     status.textContent = getUIText("tools_update_checking", "Checking for updates");
     try {
-      const offset = list.childElementCount;
-      const data = await getJson(`/api/tools/git_status?preview=1&offset=${offset}`);
+      const offset = list.childElementCount || 0;
+      let data = await getJson(`/api/tools/git_status?preview=1&offset=${offset}`);
+      if (data.state === "ok" && data.counts_known === false && dialog.open && more.onclick === load) {
+        data = await publicUpdate(data, offset);
+      }
       // Ignore responses left over from a previous opening of this dialog.
       if (!dialog.open || more.onclick !== load) return;
       if (data.state === "onroad") {

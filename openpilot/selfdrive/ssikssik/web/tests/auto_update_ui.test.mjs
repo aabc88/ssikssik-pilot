@@ -27,6 +27,26 @@ test("persistent automatic update failures surface once in Web and override stal
   assert.match(toolsRuntimeSource, /status\.auto_update/);
 });
 
+test("a delayed public preview cannot replace a newer onroad status", async () => {
+  const start = toolsRuntimeSource.indexOf("async function refreshGitPullStatus(");
+  const end = toolsRuntimeSource.indexOf("function startGitPullStatusPolling(", start);
+  const create = new Function("getJson", "publicUpdate", "renderGitPullStatus", `
+    let gitPullStatusPromise, gitPullStatusLoadedAt, lastGitStatus;
+    ${toolsRuntimeSource.slice(start, end)}
+    return refreshGitPullStatus;`);
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const responses = [{ state: "ok", counts_known: false }, { state: "onroad" }];
+  const rendered = [];
+  const refresh = create(async () => responses.shift(), () => pending, status => rendered.push(status));
+  const first = refresh({ force: true });
+  await Promise.resolve();
+  await refresh({ force: true });
+  finish({ state: "ok", counts_known: true, behind: 5 });
+  assert.equal(await first, null);
+  assert.deepEqual(rendered, [{ state: "onroad" }]);
+});
+
 test("Git contention shows waiting without a false error or up-to-date badge", () => {
   const elements = new Map();
   const document = {

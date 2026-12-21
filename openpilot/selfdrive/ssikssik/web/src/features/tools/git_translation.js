@@ -1,3 +1,5 @@
+import { publishedPage } from "./git_public.js";
+
 // Only text independently found in an anonymous public branch feed can reach MyMemory.
 // Neither the remote URL nor a branch/revision supplied by the device is interpolated into an external URL.
 const PUBLIC_COMMITS = "https://api.github.com/repos/ssikssik/ssikssik-pilot/commits";
@@ -117,14 +119,16 @@ export function translateHistoryBody(commit, index, status, active, update, page
     (_, field, text) => update(text), ["body"], pages);
 }
 
-async function translateCommits({ branch, commits }, offset, active, update, fields, pages = new Map()) {
+async function translateCommits(data, offset, active, update, fields, pages = new Map()) {
+  const { branch, commits } = data;
   const publicBranch = PUBLIC_BRANCHES.get(branch);
   if (!publicBranch || !commits.some(c => fields.some(field => paragraphs(c[field] || "").some(translatable)))) return;
   // Installed history starts after the pending commits and can straddle two public pages.
   const first = Math.floor(offset / PAGE_SIZE) + 1;
   const last = Math.floor((offset + commits.length - 1) / PAGE_SIZE) + 1;
-  const feed = [];
-  for (let page = first; page <= last; page++) {
+  const published = publishedPage(data);
+  const feed = published?.map(({ sha, message }) => ({ sha, commit: { message } })) || [];
+  for (let page = first; !published && page <= last; page++) {
     const pageKey = `${publicBranch}:${page}`;
     try {
       // Share in-flight lookups between the list and its details only while this dialog is open.
