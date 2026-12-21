@@ -260,10 +260,13 @@ if [[ "${SSIKSSIK_RUST_ALLOW_PYTHON:-0}" != "1" ]] &&
     prepare_agnos_device
   fi
   if [[ -f "$DIR/rust/tools/ssikssik_device_build.sh" ]]; then
-    head_sha="$(git -C "$DIR" rev-parse --verify HEAD 2>/dev/null || true)"
-    if [[ -f "$DIR/rust/.device-build-pending" ]] ||
-       [[ -f "$DIR/rust/.device-built" && -n $head_sha && "$(< "$DIR/rust/.device-built")" != "$head_sha" ]]; then
+    if [[ -f "$DIR/rust/.device-build-pending" ]]; then
       bash "$DIR/rust/tools/ssikssik_device_build.sh" --boot || true
+    elif [[ -f "$DIR/rust/.device-built" ]]; then
+      head_sha="$(git -C "$DIR" rev-parse --verify HEAD 2>/dev/null || true)"
+      if [[ -n $head_sha && "$(< "$DIR/rust/.device-built")" != "$head_sha" ]]; then
+        bash "$DIR/rust/tools/ssikssik_device_build.sh" --boot || true
+      fi
     fi
   fi
   launch_bin="$DIR/rust/bin/openpilot-launch"

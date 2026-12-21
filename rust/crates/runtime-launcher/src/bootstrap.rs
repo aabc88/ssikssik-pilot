@@ -60,7 +60,20 @@ fn verify_package_with(
         return Ok((format!("{:x}", sha2::Sha256::digest(commit)), None));
     }
     let (manifest, digest) = Manifest::read_with_digest(repository)?;
-    manifest.verify_identity(repository)?;
+    let spinner = spinner.filter(|s| s.is_enabled());
+    // Only a Git checkout without packaged metadata derives its metadata
+    // commit from HEAD. Check HEAD first, then overlap the remaining Git
+    // queries with read-only hashing. Never execute the spinner on failure.
+    let overlap = spinner.is_some()
+        && repository.join(".git").try_exists()?
+        && !repository
+            .join(openpilot_runtime_version::BUILD_METADATA_FILENAME)
+            .try_exists()?;
+    if overlap {
+        manifest.verify_git_head(repository)?;
+    } else {
+        manifest.verify_identity(repository)?;
+    }
     let verify_all = || {
         manifest.verify_for_boot(
             repository,
@@ -81,11 +94,26 @@ fn verify_package_with(
             ],
         )
     };
-    if let Some(spinner) = spinner.filter(|s| s.is_enabled()) {
+    if let Some(spinner) = spinner {
         // The spinner still has its own trust gate. Start reading the large
         // model files immediately, but join the full check before startup.
         thread::scope(|scope| -> Result<(), Error> {
             let start = Instant::now();
+            let metadata = if overlap {
+                let manifest = &manifest;
+                match thread::Builder::new().spawn_scoped(scope, move || {
+                    let result = manifest.verify_metadata(repository);
+                    (result, start.elapsed())
+                }) {
+                    Ok(handle) => Some(handle),
+                    Err(_) => {
+                        manifest.verify_metadata(repository)?;
+                        None
+                    }
+                }
+            } else {
+                None
+            };
             let worker = thread::Builder::new().spawn_scoped(scope, move || {
                 let result = verify_all();
                 (result, start.elapsed())
@@ -93,7 +121,14 @@ fn verify_package_with(
             let parallel = worker.is_ok();
             let trusted = spinner_files_verified(repository, &manifest);
             let precheck = start.elapsed();
-            if trusted {
+            let identity = match metadata {
+                Some(handle) => handle.join().map_err(|_| {
+                    Error::Configuration("metadata verification worker panicked".into())
+                }),
+                None => Ok((Ok(()), Duration::ZERO)),
+            };
+            let identity = identity.and_then(|(result, elapsed)| result.map(|()| elapsed));
+            if trusted && identity.is_ok() {
                 spinner.update("Verifying runtime...");
             }
             let (result, full) = match worker {
@@ -105,11 +140,13 @@ fn verify_package_with(
                     (verify_all(), serial.elapsed())
                 }
             };
+            let metadata_time = identity?;
             eprintln!(
-                "runtime launcher: spinner_check_ms={} full_check_ms={} parallel={}",
+                "runtime launcher: spinner_check_ms={} full_check_ms={} parallel={} async_metadata_ms={}",
                 precheck.as_millis(),
                 full.as_millis(),
-                parallel
+                parallel,
+                metadata_time.as_millis()
             );
             result
         })?;
@@ -700,6 +737,42 @@ mod tests {
             written.lines().collect::<Vec<_>>(),
             ["Verifying runtime..."]
         );
+
+        // A Git checkout must pass both HEAD and metadata validation before
+        // showing even a correctly hashed spinner.
+        fs::remove_file(&log).unwrap();
+        fs::remove_file(repo.join("build.json")).unwrap();
+        let head = init_git_repo(&repo);
+        let mut hidden = spinner();
+        let err = verify_with_progress(&paths, &mut hidden).unwrap_err();
+        assert!(err.to_string().contains("differs from Git HEAD"));
+        assert!(hidden.pid().is_none());
+        close(hidden);
+        let mut matched = Manifest::read(&repo).unwrap();
+        matched.source_commit = head;
+        fs::write(
+            repo.join("rust/runtime-manifest.json"),
+            serde_json::to_vec(&matched).unwrap(),
+        )
+        .unwrap();
+        // Missing version header fails the concurrent metadata check.
+        let mut hidden = spinner();
+        assert!(verify_with_progress(&paths, &mut hidden).is_err());
+        assert!(hidden.pid().is_none());
+        close(hidden);
+        assert!(!log.exists());
+        fs::create_dir_all(repo.join("openpilot/common")).unwrap();
+        fs::write(
+            repo.join("openpilot/common/version.h"),
+            r#"#define VERSION "test""#,
+        )
+        .unwrap();
+        fs::write(repo.join("RELEASES.md"), "test").unwrap();
+        let mut failed = spinner();
+        let err = verify_with_progress(&paths, &mut failed).unwrap_err();
+        assert!(err.to_string().contains("required executable absent"));
+        assert_eq!(shown(1), ["Verifying runtime..."]);
+        close(failed);
 
         // A device build has nothing to hash: no back-to-back lines, just "Starting".
         fs::remove_file(&log).unwrap();

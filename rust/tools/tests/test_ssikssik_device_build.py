@@ -244,6 +244,37 @@ class TestOnDeviceBuildScripts(unittest.TestCase):
       self.assertEqual(res.returncode, 0, res.stderr)
       self.assertIn("STALE=0 RC=0", res.stdout)
 
+  def test_prebuilt_boot_avoids_device_build_git_probe(self) -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+      root = Path(td)
+      (root / "rust/tools").mkdir(parents=True)
+      (root / "rust/tools/ssikssik_device_build.sh").write_text("echo build\n")
+      probe = root / "git"
+      probe.write_text("#!/bin/sh\necho probe >> probes; echo head\n")
+      probe.chmod(0o755)
+      # Exercise just the device-build decision, without running AGNOS setup.
+      text = LAUNCH.read_text()
+      begin = text.index('  if [[ -f "$DIR/rust/tools/ssikssik_device_build.sh" ]]; then')
+      end = text.index('  launch_bin="$DIR/rust/bin/openpilot-launch"', begin)
+      script = root / "decision.sh"
+      script.write_text('set -uo pipefail\nDIR="$PWD"\n' + text[begin:end])
+      env = {"PATH": f"{root}:{os.environ['PATH']}"}
+      for marker, stamp, probes, builds in [
+        (None, "", 0, 0), (".device-built", "head", 1, 0),
+        (".device-built", "stale", 1, 1), (".device-build-pending", "", 0, 1),
+      ]:
+        if marker:
+          (root / "rust" / marker).write_text(stamp)
+        result = subprocess.run(["bash", str(script)], env=env, cwd=root, text=True, capture_output=True, timeout=5, check=True)
+        trace = root / "probes"
+        self.assertEqual(trace.read_text().splitlines() if trace.exists() else [], ["probe"] * probes)
+        trace.unlink(missing_ok=True)
+        self.assertEqual(result.stdout.splitlines(), ["build"] * builds)
+        if marker:
+          (root / "rust" / marker).unlink()
+
   def test_launch_openpilot_clock_floor_runs_before_curl_and_advances_stale_clock(self) -> None:
     import re
     import tempfile

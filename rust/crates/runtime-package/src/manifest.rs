@@ -30,13 +30,22 @@ const BOOT_READ_BYTES: usize = 256 * 1024;
 
 impl Manifest {
     pub fn verify_identity(&self, root: &Path) -> Result<(), Error> {
-        if root.join(".git").exists()
-            && openpilot_runtime_version::git::get_head(Some(root))? != self.source_commit
-        {
+        if root.join(".git").try_exists()? {
+            self.verify_git_head(root)?;
+        }
+        self.verify_metadata(root)
+    }
+
+    pub(crate) fn verify_git_head(&self, root: &Path) -> Result<(), Error> {
+        if openpilot_runtime_version::git::get_head(Some(root))? != self.source_commit {
             return Err(Error::Configuration(
                 "runtime package source commit differs from Git HEAD".into(),
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn verify_metadata(&self, root: &Path) -> Result<(), Error> {
         let metadata = openpilot_runtime_version::get_build_metadata(root)?;
         if !metadata.openpilot.git_commit.text_eq(&self.source_commit) {
             return Err(Error::Configuration(
