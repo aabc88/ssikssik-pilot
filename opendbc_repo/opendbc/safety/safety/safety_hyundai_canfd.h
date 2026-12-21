@@ -1234,6 +1234,10 @@ static int hyundai_canfd_fwd_hook(CANPacket_t* to_send) {
     return -1;
   }
 
+  if ((addr == 0x1BB) && hyundai_ev4.enabled && hyundai_ev4_1bb_duplicate(to_send, now)) {
+    return -1;
+  }
+
   if (hyundai_canfd_cluster_rx_forwarding && (bus_num == 2)) {
     HyundaiCanfdCluster *cluster = hyundai_canfd_cluster_find(addr);
     if (cluster != NULL) {

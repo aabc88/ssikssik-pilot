@@ -32,6 +32,14 @@ typedef enum {
 } Ev4ResumeState;
 
 typedef struct {
+  uint32_t vehicle_us;
+  uint32_t camera_us;
+  uint8_t pairs;
+  bool pending;
+} HyundaiEv4Pair;
+
+typedef struct {
+  HyundaiEv4Pair pair_1bb;
   Ev4ResumeState resume;
   uint32_t resume_us;
   uint32_t tcs_us;
@@ -60,6 +68,50 @@ static void hyundai_ev4_init(uint16_t param) {
     .enabled = enabled,
     .always_lateral = enabled && GET_FLAG(param, HYUNDAI_PARAM_CANFD_EV4_ALWAYS_LATERAL),
   };
+}
+
+// Only the observed constant standard FD frame qualifies. The message's
+// semantics are unknown, so even a one-bit change restores normal forwarding.
+static bool hyundai_ev4_1bb_match(const CANPacket_t *pkt) {
+  bool match = !pkt->extended && (pkt->fd != 0U) && !pkt->returned && !pkt->rejected &&
+               (GET_LEN(pkt) == 32U) && (GET_BYTES(pkt, 0, 2) == 0xFFFFU);
+  for (int i = 2; match && (i < 32); i++) {
+    match = GET_BYTE(pkt, i) == 0U;
+  }
+  return match;
+}
+
+// Called only for EV4 0x1BB physical RX on buses 0 and 2. Require three
+// consecutive 20 Hz pairs. Never predict a future frame on the vehicle bus.
+static bool hyundai_ev4_1bb_duplicate(const CANPacket_t *pkt, uint32_t now) {
+  HyundaiEv4Pair *pair = &hyundai_ev4.pair_1bb;
+  bool duplicate = false;
+  if (!hyundai_ev4_1bb_match(pkt)) {
+    *pair = (HyundaiEv4Pair){0};
+  } else if (GET_BUS(pkt) == 0U) {
+    const uint32_t period = now - pair->vehicle_us;
+    if (pair->pending || (period < 40000U) || (period > 60000U)) {
+      pair->pairs = 0U;
+    }
+    pair->vehicle_us = now;
+    pair->pending = true;
+  } else {
+    const uint32_t period = now - pair->camera_us;
+    if (!pair->pending || ((now - pair->vehicle_us) > 5000U)) {
+      pair->pairs = 0U;
+    } else {
+      if ((period < 40000U) || (period > 60000U)) {
+        pair->pairs = 0U;
+      }
+      if (pair->pairs < 3U) {
+        pair->pairs++;
+      }
+      duplicate = pair->pairs == 3U;
+    }
+    pair->camera_us = now;
+    pair->pending = false;
+  }
+  return duplicate;
 }
 
 // The 1 Hz watchdog is too slow for a button release or a queued command.
