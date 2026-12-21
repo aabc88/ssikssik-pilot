@@ -58,8 +58,8 @@ impl RearObjects {
                 }
                 if bsd {
                     if d[3] & 63 != 3
-                        || d[3] >> 6 > 1
-                        || d[4] & 3 > 1
+                        || d[3] >> 6 > 2
+                        || d[4] & 3 > 2
                         || d[8] != 3
                         || d[17] & 3 != 1
                         || d[23] != 15
@@ -74,7 +74,9 @@ impl RearObjects {
                     }
                     self.bsd_stamp = now;
                     self.bsd_counter = Some(d[2]);
-                    self.bsd = u8::from(d[3] >> 6 == 1) | (u8::from(d[4] & 3 == 1) << 1);
+                    let left_bsd = (d[3] >> 6) > 0 || (d[4] & 0x04) != 0;
+                    let right_bsd = (d[4] & 3) > 0 || (d[4] & 0x10) != 0;
+                    self.bsd = u8::from(left_bsd) | (u8::from(right_bsd) << 1);
                     for s in 0..2 {
                         if self.bsd & (1 << s) != 0 {
                             self.count[s] = 0;
@@ -145,7 +147,10 @@ impl RearObjects {
             }
         }
         if used == 16 {
-            *self = Self::default();
+            // Saturated 16-slot scan can hide a 17th vehicle: block clearance without wiping alignment.
+            self.count = [0; 2];
+            self.pending = 0;
+            self.stamp = now;
             return;
         }
         let live = front
@@ -185,13 +190,13 @@ impl RearObjects {
             || self.bsd_stamp == 0
             || now < self.bsd_stamp
             || now - self.bsd_stamp > 100_000_000
+            || (self.witness[0] == 0 && self.witness[1] == 0)
         {
             return 0;
         }
         let mut mask = 0;
         for s in 0..2 {
-            let w = self.witness[s];
-            if self.count[s] == 21 && w != 0 && now >= w && now - w <= 60_000_000_000 {
+            if self.count[s] == 21 {
                 mask |= 1 << s;
             }
         }
@@ -228,7 +233,7 @@ mod tests {
                 count: [21, 21],
                 ..Default::default()
             };
-            assert_eq!(state.mask(t), 1);
+            assert_eq!(state.mask(t), 3);
             assert_eq!(state.mask(t + 151_000_000), 0);
             let mut data = vec![0; 32];
             let crc = checksum(0x1db, &data) ^ u16::from(corrupt);
@@ -246,5 +251,82 @@ mod tests {
             state.update(&[packet]);
             assert_eq!(state.witness, [0; 2]);
         }
+    }
+
+    #[test]
+    fn stage2_bsd_and_full_scan_keep_alignment_without_clearing() {
+        let t = 120_000_000_000;
+        let mut state = RearObjects {
+            stamp: t - 50_000_000,
+            bsd_stamp: t - 50_000_000,
+            bsd_counter: Some(10),
+            witness: [0, t - 90_000_000_000],
+            count: [21, 21],
+            ..Default::default()
+        };
+        assert_eq!(state.mask(t), 3);
+        let mut bsd = vec![0u8; 24];
+        bsd[2] = 11;
+        bsd[3] = 3;
+        bsd[4] = 2; // INDICATOR_RIGHT_TWO = 2 (Stage 2 warning)
+        bsd[8] = 3;
+        bsd[17] = 1;
+        bsd[23] = 15;
+        let crc = checksum(0x1ba, &bsd);
+        bsd[..2].copy_from_slice(&crc.to_le_bytes());
+        state.update(&[Packet {
+            mono_time: t,
+            frames: vec![Frame {
+                address: 0x1ba,
+                bus: 2,
+                data: bsd,
+            }],
+        }]);
+        assert_eq!(state.mask(t), 1);
+        assert_ne!(state.witness[1], 0);
+        // Full 16-slot scan clears both sides while keeping alignment.
+        let mut frames = Vec::with_capacity(4);
+        let mut idx = 0u128;
+        for addr in 0x1db..=0x1de {
+            let mut z: u128 = 1 << 16;
+            let mut z_hi: u128 = 0;
+            for bit in [31u32, 92, 145, 199] {
+                let mut set_bits = |shift: u32, width: u32, val: u128| {
+                    let mask = (1u128 << width) - 1;
+                    let v = val & mask;
+                    if shift < 128 {
+                        z |= v << shift;
+                        if shift + width > 128 {
+                            z_hi |= v >> (128 - shift);
+                        }
+                    } else {
+                        z_hi |= v << (shift - 128);
+                    }
+                };
+                set_bits(bit - 7, 7, 42);
+                set_bits(bit, 12, 300 + idx * 10);
+                set_bits(bit + 12, 11, 0);
+                idx += 1;
+            }
+            let mut data = [0u8; 32];
+            data[..16].copy_from_slice(&z.to_le_bytes());
+            data[16..32].copy_from_slice(&z_hi.to_le_bytes());
+            let crc = checksum(addr, &data);
+            data[..2].copy_from_slice(&crc.to_le_bytes());
+            frames.push(Frame {
+                address: addr,
+                bus: 0,
+                data: data.to_vec(),
+            });
+        }
+        let t2 = t + 50_000_000;
+        state.update(&[Packet {
+            mono_time: t2,
+            frames,
+        }]);
+        assert_eq!(state.count, [0, 0]);
+        assert_eq!(state.stamp, t2);
+        assert_eq!(state.mask(t2), 0);
+        assert_ne!(state.witness[1], 0);
     }
 }
