@@ -296,7 +296,7 @@ In **Tools → Change model**, choose Scarab (1.0), CD210, Cheddar, DTR6 or K-mo
 
 K-model Nav uses route maps on comma and accepts turn instructions when `NavModelCommand` is enabled. The external JetLink choice stays unchanged. If K-model Nav is missing or fails the startup file check, comma uses CD210 for that boot after verifying it.
 
-When either Springbok option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to see what changed in training. V4.1.3 supports the optional horn prediction display in [Display → On-screen Info](settings.md). The version shown comes from the software installed on comma.
+When either Springbok option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to see what changed in training. V4.2.0 supplies no horn predictions. The version shown comes from the software installed on comma.
 
 DTR6 is bundled and needs no separate download. The CD210 traffic light comparison stays off with DTR6. The internal driving model runs when no external model is active and serves as a fallback after an external model failure.
 
@@ -304,7 +304,7 @@ Jetson and eGPU choices are independent of the internal selection. A Jetson choi
 
 The 33 additional entries marked (SPT) are experimental sunnypilot builds for Chestnut. They are stored separately from similarly named models and leave JetLink unchanged. The selected download takes about 0.8–1.8 GB. The Rust worker checks the file and compares GPU results against the embedded test vectors before use. Failed checks block the model. Device speed and driving performance remain unverified.
 
-**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.1.3 on the comma. eGPU runs standard Springbok. Switching from v8 to an eGPU-only entry also restores standard Springbok on V2. Road behavior is unverified.
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.0 on the comma. eGPU runs standard Springbok. Switching from v8 to an eGPU-only entry also restores standard Springbok on V2. Road behavior is unverified.
 
 The **Jetson models** list shows **NOO supported** or **NOO not supported** for each model. When you queue a model for the next drive, the badge follows the queued choice.
 On Jetson, the four N16 models and both LS2 Nav models accept route images and navigation inputs. On eGPU, only N16 Nav accepts these inputs. The label does not establish current route validity or driving performance.

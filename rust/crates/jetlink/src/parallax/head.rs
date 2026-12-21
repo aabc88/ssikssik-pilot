@@ -1,11 +1,11 @@
-//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.1.3).
+//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.2.0).
 use super::npz::{NpyArray, NpyData};
 use std::collections::HashMap;
 
 const GEOMETRY_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
 const GEOMETRY_SHA: &str = "45b9986ce9d3df0a8e7a30869aa7e43d773edf1fc9d20ad4bc8162df7f0adbf2";
-pub const WEIGHTS_SHA256: &str = "3aa00cb6b93d56b1cf17c4e29a49a6dc76864bcab4c3157605359dfa94aa1d52";
+pub const WEIGHTS_SHA256: &str = "9a9f503c6e0e12f3a30549aeb10092e571b8e739652fe8c544e85c93e970d248";
 pub const WEIGHTS_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v4.npz");
 pub const EXPECTED_SCALE: [f32; 6] = [1.0, 5.0, 1.0, 2.0, 2.0, 10.0];
@@ -22,7 +22,6 @@ pub(super) struct Extras {
     pub distance_plan: DistancePlan,
     pub blinker: [[f32; 2]; 6],
     pub reverse: [f32; 6],
-    pub horn: [f32; 6],
 }
 
 fn sigmoid(x: f32) -> f32 {
@@ -272,7 +271,10 @@ pub struct Weights {
     lead: AuxHead,
     blink: AuxHead,
     reverse: AuxHead,
-    horn: AuxHead,
+    read_score: Linear,
+    read_where: Vec<f32>,
+    read_norm: LayerNorm,
+    read_out: Linear,
     lane_mean: [f32; 60],
     lane_std: [f32; 60],
     pub occ: OccWeights,
@@ -390,7 +392,10 @@ pub(super) fn load_weights_from_map(map: &HashMap<String, NpyArray>) -> Result<W
         lead: AuxHead::load(map, "lead", 256, 75)?,
         blink: AuxHead::load(map, "blink", 128, 12)?,
         reverse: AuxHead::load(map, "reverse", 64, 6)?,
-        horn: AuxHead::load(map, "horn", 64, 6)?,
+        read_score: take_linear(map, "read_score", 4, 36, true)?,
+        read_where: take_f32(map, "read_where", &[1, 4, 8, 178])?,
+        read_norm: take_norm(map, "read_out.0", 252)?,
+        read_out: take_linear(map, "read_out.2", MOTION_DIM, 252, false)?,
         lane_mean: take_fixed(map, "lane_mean")?,
         lane_std: take_fixed(map, "lane_std")?,
         gridout: take_linear(map, "gridout", MOTION_DIM, 256, false)?,
@@ -790,17 +795,61 @@ impl Head {
                 *value += 0.10 * sample;
             }
         }
-        let (mut features, mut out) = self.decode(&root, &signal);
+
         // Omit masked cells entirely. The softmax denominator then contains
         // precisely the available Big and side-view cells.
-        let spatial: Vec<_> = inputs
-            .cells
-            .iter()
-            .zip(edges)
-            .zip(inputs.history)
-            .filter(|(_, valid)| **valid)
-            .flat_map(|((main, extra), _)| main.iter().chain(extra))
-            .collect();
+        // Keep original slot indices for read_where even when history has gaps.
+        let mut spatial = Vec::with_capacity(8 * 178);
+        let mut saliency: [Vec<f32>; 4] = std::array::from_fn(|_| Vec::with_capacity(8 * 178));
+        let mut read = [0f32; 252];
+        read[144..].fill(f32::NEG_INFINITY);
+        for (slot, extra) in edges.iter().enumerate() {
+            if !inputs.history[slot] {
+                continue;
+            }
+            if !matches!(extra.len(), 0 | 50) {
+                return Err("invalid Parallax side cell count".into());
+            }
+            for (pos, cell) in inputs.cells[slot].iter().chain(extra).enumerate() {
+                spatial.push(cell);
+                let mut logits = [0.; 4];
+                self.w.read_score.apply_vec(cell, &mut logits);
+                for (h, scores) in saliency.iter_mut().enumerate() {
+                    scores.push((logits[h] + self.w.read_where[(h * 8 + slot) * 178 + pos]) * 4.);
+                }
+                if slot < 2 {
+                    let group = match pos {
+                        0..=127 => 0,
+                        128..=152 => 1,
+                        _ => 2,
+                    };
+                    for (dst, x) in read[144 + group * 36..].iter_mut().zip(cell) {
+                        *dst = dst.max(*x);
+                    }
+                }
+            }
+        }
+        for x in &mut read[144..] {
+            if *x == f32::NEG_INFINITY {
+                *x = 0.;
+            }
+        }
+        for (h, scores) in saliency.iter_mut().enumerate() {
+            softmax_in_place(scores);
+            for (&a, &cell) in scores.iter().zip(&spatial) {
+                for (dst, x) in read[h * 36..].iter_mut().zip(cell) {
+                    *dst += a * x;
+                }
+            }
+        }
+        let mut unit = [0.; 252];
+        self.w.read_norm.apply_vec(&read, &mut unit);
+        let mut content = [0.; MOTION_DIM];
+        self.w.read_out.apply_vec(&unit, &mut content);
+        for (value, term) in root.iter_mut().zip(content) {
+            *value += term;
+        }
+        let (mut features, mut out) = self.decode(&root, &signal);
         let mut scores = vec![0.0_f32; spatial.len()];
         for _ in 0..2 {
             let mut q_norm = [0.0_f32; FEATURES];
@@ -880,8 +929,6 @@ impl Head {
         let rev = self.w.reverse.forward(&features);
         let blinker = std::array::from_fn(|i| [sigmoid(blink[i * 2]), sigmoid(blink[i * 2 + 1])]);
         let reverse = std::array::from_fn(|i| sigmoid(rev[i]));
-        let logits = self.w.horn.forward(&features);
-        let horn = std::array::from_fn(|i| sigmoid(logits[i]));
         // UI only. Keep the order and units of parallax_wire.SCENE_FIELDS.
         let lane = self.w.lane.forward(&features);
         let lead = self.w.lead.forward(&features);
@@ -922,7 +969,6 @@ impl Head {
                 distance_plan,
                 blinker,
                 reverse,
-                horn,
             },
         ))
     }

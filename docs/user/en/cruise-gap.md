@@ -352,13 +352,15 @@ While ssikssik Cruise is active, 0 (default) keeps standard control. Mode 1 uses
 
 Select Springbok or Springbok NOO v8 and save mode 1, 2 or 3. Park, switch off the ignition and reboot both devices with internet access. A Jetson with boot updates prepares the signed runtime and model. Mode 0 disables Parallax. Standard Springbok returns to its regular runtime after both devices reboot. With v8 selected, navigation corrections remain available in mode 0. Parallax is unavailable on N16 Nav and eGPU.
 
-V4.1.3 trains on side views from the fleet stage and adds more driver takeovers. Horn prediction is optional and for display only. Existing driving settings carry over.
+On comma four running Rust in mode 3, a short press of LFA in button mode 2 toggles standby. Carrot is gray on standby, green during actual control and hidden when off. Brake hold and soft hold take priority.
 
-V4.1.3 uses the previous frame's model outputs and the sides of the wide camera image. The prediction head masks ego motion inputs, estimates motion from vision and reads blinker and blind spot histories. Input checks and control logic still use speed and curvature. The [upstream model card](https://github.com/commaai/openpilot/blob/3852f87377c944f8e1bab1f56464bd1103a13ead/openpilot/selfdrive/modeld/parallax/heads/model_card.json) reports slightly lower turning error in tests and a failure to stop for pedestrians in simulation. Watch for long waits for cross traffic and possible speed loss or lane drift on highways. Do not rely on pedestrian response. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late.
+V4.2.0 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.0 does not predict horn use. The display preference is retained for compatible data.
+
+Watch for highway drift and missed stops for pedestrians.
 
 In modes 1–3, JetLink V3 processes microphone features on the comma. V2 sends them over USB to Jetson. It sends no raw audio and can run without microphone input. V2 requires matching Parallax versions on both devices.
 
-**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.1.3 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.0 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 
 Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
 

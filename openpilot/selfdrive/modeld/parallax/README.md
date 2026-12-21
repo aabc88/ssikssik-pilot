@@ -1,31 +1,31 @@
-# Parallax V4.1.3 for ssikssik Cruise
+# Parallax V4.2.0 for ssikssik Cruise
 
 The [Korean guide](../../../../docs/carrot_parallax_guide.ko.md) covers setup, automatic sections and the onroad indicators. The two JetLink protocols run the same Parallax head in different places.
 
 | Connection | Jetson | comma |
 |---|---|---|
-| ssikssik JetLink V3 | Runs the existing Parallax camera engine and returns 22,040 floats for `WANT_HIDDEN` | Runs V4.1.3 locally, including history, sensor inputs, control candidates and scene geometry |
-| Signed JetLink V2 | Runs the camera engine and V4.1.3 policy and returns 2,220 floats | Prepares inputs, checks freshness and publishes the action and scene |
+| ssikssik JetLink V3 | Runs the existing Parallax camera engine and returns 22,040 floats for `WANT_HIDDEN` | Runs V4.2.0 locally, including history, sensor inputs, control candidates and scene geometry |
+| Signed JetLink V2 | Runs the camera engine and V4.2.0 policy and returns 2,214 floats | Prepares inputs, checks freshness and publishes the action and scene |
 | Signed JetLink V2 with Springbok NOO v8 | Also runs the signed turn and curb engines | Supplies navigation inputs and computes the steering corrections |
 
 ## Model selection
 
-While parked, choose Springbok on Jetson and select `CarrotCruiseMode` 1, 2 or 3. The effective name is **Springbok + Parallax V4.1.3**. Mode 0 stops policy requests. Restart both devices after changing the boot profile and wait for the selected model to become ready.
+While parked, choose Springbok on Jetson and select `CarrotCruiseMode` 1, 2 or 3. The effective name is **Springbok + Parallax V4.2.0**. Mode 0 stops policy requests. Restart both devices after changing the boot profile and wait for the selected model to become ready.
 
 V3 reuses the pinned Parallax camera ONNX and its compatible engine. Updating the local head alone requires no Jetson server replacement or engine rebuild. Ordinary Springbok uses a different graph without the necessary intermediate features. Springbok NOO v8 requires its own signed V2 release and is unavailable over V3.
 
 V2 verifies the selected release at boot. The pins in [parallax.json](../model_catalog/parallax.json) describe the camera graph. A matching camera hash alone cannot identify the policy. Both peers must negotiate the appropriate capability.
 
-- Standard Parallax uses `carrot_parallax_v413_horn`.
-- Springbok NOO v8 uses `carrot_springbock_noo_v8_px413_horn` and requires the matching signed server bundle.
+- Standard Parallax uses `carrot_parallax_v420_bsd`.
+- Springbok NOO v8 uses `carrot_springbock_noo_v8_px420_bsd` and requires the matching signed server bundle.
 
 ## Inputs and outputs
 
-The head reads the previous real camera frame, blinker and blind spot history, side strips and optional audio. V4.1.3 masks normalized motion inputs, while speed and curvature still participate in input checks. It ignores Big's plan and lane columns. Sixteen historical grids are sampled every eight frames relative to the source frame. A missing grid is masked. The PCA projection in `heads/parallax_v4.npz` is column-major. Shared occupancy statistics come from `heads/parallax_v2.npz`.
+The head reads the previous real camera frame, blinker and blind spot history, side strips and optional audio. V4.2.0 masks normalized motion inputs, while speed and curvature still participate in input checks. It ignores Big's plan and lane columns. Sixteen historical grids are sampled every eight frames relative to the source frame. A missing grid is masked. The PCA projection in `heads/parallax_v4.npz` is column-major. Shared occupancy statistics come from `heads/parallax_v2.npz`.
 
 The comma extracts two calibrated 80×80 wide-camera luma strips and up to 1.6 seconds of masked log-mel features. V3 processes them locally. V2 sends the features and side strips with the motion sample over USB. This path sends no raw audio or driver-camera frames. Missing or fully masked audio contributes zero. Set `CARROT_PARALLAX_AUDIO=0` before modeld starts to disable the microphone input.
 
-The standard V2 request adds 8,475 motion and sensor floats to the 12 controls. NOO v8 extends that request with speed, route, commands and optional packed map pixels. The compact reply contains 2,066 stock floats, four action fields (mode, acceleration, curvature and stop) 144 display values for lane lines, road edges and leads, and six horn probabilities. The optional display reads `modelV2.modelRequests` and never issues a horn command. The display fields are published separately in `modelV2.parallaxScene`. Planners retain the stock geometry. The head's time and distance plans, blinker and reverse predictions stay local to the policy.
+The standard V2 request adds 8,475 motion and sensor floats to the 12 controls. NOO v8 extends that request with speed, route, commands and optional packed map pixels. The compact reply contains 2,066 stock floats, four action fields (mode, acceleration, curvature and stop) and 144 display values for lane lines, road edges and leads, with no horn probabilities. The display fields are published separately in `modelV2.parallaxScene`. Planners retain the stock geometry. The head's time and distance plans, blinker and reverse predictions stay local to the policy.
 
 ## Eligibility and offline checks
 

@@ -409,8 +409,7 @@ function assertModelCard(editor) {
   assert.deepEqual(metadata.sections.map(section => section.title), ['better', 'watch for']);
   assert.equal(card.children.length, 2);
   assert.match(card.children[1].textContent, /driver takeovers/);
-  assert.match(card.children[1].textContent, /visual only and off by default/);
-  assert.ok(editor.children.some(e => e.textContent?.includes('cross traffic') && e.textContent.includes('pedestrians')));
+  assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
 }
 
 test('show the card for standard Springbock only inside the model editor and clear it after switching', () => {
@@ -425,7 +424,7 @@ test('show the card for standard Springbock only inside the model editor and cle
 
 test('show Parallax cautions for an Orin V3 model independently of eGPU selection', () => {
   const { editor } = setupDocument();
-  const models = [['a', 'N16', 'a'], ['b', 'Springbok + Parallax V4.1.3', 'b']];
+  const models = [['a', 'N16', 'a'], ['b', 'Springbok + Parallax V4.2.0', 'b']];
   const library = { ...data, orin_models: models, orin_enabled: true, orin_model: 'b' };
   renderLibrary(library);
   assertModelCard(editor);

@@ -20,6 +20,7 @@ use openpilot_modeld::{
 pub struct Publication {
     pub desire: DesireHelper,
     publish: PublishState,
+    lane_assist: crate::lane_assist::LaneAssist,
 }
 
 impl Publication {
@@ -27,6 +28,7 @@ impl Publication {
         Self {
             desire,
             publish: PublishState::default(),
+            lane_assist: Default::default(),
         }
     }
 }
@@ -111,6 +113,30 @@ impl Publication {
                     }
                 }
             }
+            let now = crate::clock::monotonic();
+            let fresh = parallax.state.topic("carControl").is_ok_and(|t| {
+                t.valid
+                    && t.alive
+                    && t.log_mono_time != 0
+                    && (0.0..0.15).contains(&(now - t.log_mono_time as f64 * 1e-9))
+            });
+            self.lane_assist.apply(
+                &mut action,
+                crate::lane_assist::Input {
+                    frame: parallax.frame.frame_id,
+                    eligible: fresh
+                        && sources.lateral_active
+                        && sources.car.get_can_valid()
+                        && !sources.car.get_steering_pressed()
+                        && self.desire.lane_change_state == openpilot_desire::types::State::Off,
+                    blink: sources.car.get_left_blinker() || sources.car.get_right_blinker(),
+                    speed: velocity,
+                    lanes: &output.prediction.lanes.mean,
+                    probs: &output.prediction.lane_prob,
+                },
+            );
+        } else {
+            self.lane_assist = Default::default();
         }
         let action_valid = state.complete_action(action, sources.live_lateral_delay);
         let mut model = model_wire::build(
@@ -153,7 +179,7 @@ impl Publication {
         };
         let mut data = data?;
         if action.parallax_mode != 0 {
-            data.set_parallax_head("V4.1.3");
+            data.set_parallax_head("V4.2.0");
             if let Some(horn) = &output.prediction.parallax_horn {
                 crate::parallax::publish_horn(data.reborrow(), horn)?;
             }

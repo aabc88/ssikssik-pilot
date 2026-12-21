@@ -13,8 +13,8 @@ const EN = {
   host_running: "Jetlink host running", app_pick: "Sent to Jetlink host",
   noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 Nav and internal K-model Nav accept navigation inputs. NOO v8 needs a signed JetLink V2 host. V3 keeps the Orin selection. eGPU runs standard Springbok.",
   px_changes: "Changes from V4.1.2",
-  px_summary: "Training now includes side views at the fleet stage and more driver takeovers. Upstream tests showed slightly lower turning error. The optional horn prediction is visual only and off by default.",
-  px_watch: "Watch for · The simulation showed no stop for pedestrians. Watch for long waits for cross traffic and possible speed loss or lane drift on highways.",
+  px_summary: "Training included more driver takeovers. The model reads forward and side camera features together. Parallax steering can use highway lane centering assistance.",
+  px_watch: "Watch for · The model may drift on highways and does not reliably stop for pedestrians.",
   v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson model for signed JetLink V2 hosts only. V3 keeps its Orin model. eGPU runs standard Springbok. Steering and speed changes are unverified on the road. Change only while parked.",
   orin_label: "Jetson models", orin_default: "Existing connection",
   orin_usb_off: "Stop in Park or turn off the ignition, then enable Jetlink USB in Setting → Device → Jetson.",
@@ -268,7 +268,7 @@ export function renderLibrary(library, force = false, host = null) {
   if (orinParallax || [library.selected, library.effective].some(id => id === V8_ID || id === "springbock")) {
     const card = part("details", "model-parallax");
     card.open = !!parallaxOpen;
-    card.append(text("summary", "Jetson Parallax V4.1.3 · 3aa00cb6b93d · " + t("px_changes")),
+    card.append(text("summary", "Jetson Parallax V4.2.0 · 9a9f503c6e0e · " + t("px_changes")),
       text("p", t("px_summary")));
     editor.append(card, text("p", t("px_watch")));
   }

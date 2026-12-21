@@ -25,6 +25,13 @@ struct Model {
     // while the worker can still read the previous pair.
     warped: Vec<u8>,
 }
+enum Task {
+    Model(Work),
+    Map(
+        (u64, u64, Vec<u8>),
+        SyncSender<Option<crate::noo_v8::PreparedMap>>,
+    ),
+}
 enum Work {
     Connect(PathBuf),
     Infer {
@@ -210,7 +217,7 @@ pub struct Runtime {
     peer: Peer,
     /// Re-read when a connected model differs from `peer`.
     selection: Option<openpilot_params::Params>,
-    work: Option<SyncSender<Work>>,
+    work: Option<SyncSender<Task>>,
     results: Receiver<Result<Complete, Error>>,
     worker: Option<JoinHandle<()>>,
     identity: Option<contract::Identity>,
@@ -238,7 +245,7 @@ pub struct Runtime {
     shadow_streak: u32,
     /// The connected graph takes N16 or NOO v8 navigation inputs.
     navigation_model: bool,
-    /// The connected graph is the pinned Parallax V4.1.3 export.
+    /// The connected graph is the pinned Parallax V4.2.0 export.
     parallax_model: bool,
     speed: SpeedGate,
     /// Stage times of the peer frame collected since the last `begin`.
@@ -256,14 +263,21 @@ impl Runtime {
     }
     /// Construct before assigning the realtime frame thread's scheduler/affinity.
     pub fn new(path: &Path) -> Result<Self, Error> {
-        let (work_tx, work_rx) = mpsc::sync_channel::<Work>(1);
+        let (work_tx, work_rx) = mpsc::sync_channel::<Task>(1);
         let (result_tx, results) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("jetlink-rpc".into())
             .spawn(move || {
                 crate::platform::frame_worker();
                 while let Ok(work) = work_rx.recv() {
-                    let result = execute(work);
+                    let result = match work {
+                        Task::Model(job) => execute(job),
+                        Task::Map(map, reply) => {
+                            // Warp failure drops this frame's private receiver.
+                            let _ = reply.send(crate::noo_v8::PreparedMap::new(map));
+                            continue;
+                        }
+                    };
                     if result_tx.send(result).is_err() {
                         break;
                     }
@@ -318,6 +332,9 @@ impl Runtime {
         })
     }
     fn send(&self, work: Work) -> Result<(), Error> {
+        self.enqueue(Task::Model(work))
+    }
+    fn enqueue(&self, work: Task) -> Result<(), Error> {
         self.work
             .as_ref()
             .ok_or(Error::Closed)?
@@ -523,7 +540,7 @@ impl Runtime {
     pub fn navigation_model(&self) -> bool {
         self.navigation_model
     }
-    /// Whether the pinned or connected Jetlink model is Parallax V4.1.3.
+    /// Whether the pinned or connected Jetlink model is Parallax V4.2.0.
     pub fn parallax_selected(&self) -> bool {
         self.parallax_model
             || self.selected_sha == crate::parallax::PARALLAX_SHA
@@ -634,6 +651,20 @@ impl Runtime {
         // cleared the phone's history every few frames whenever its answers
         // took longer than a frame period, and the published path shook.
         let _ = prepare_only;
+        // The RPC worker is idle until we hand it this frame. Prepare NOO
+        // pixels while the frame thread dispatches QCOM and copies its output.
+        let map_rx = if let Some(map) = noo_map.filter(|(_, expiry, _)| {
+            model.noo.is_some() && noo_motion.is_some() && crate::now_ns() < *expiry
+        }) {
+            let (tx, rx) = mpsc::sync_channel(1);
+            if let Err(e) = self.enqueue(Task::Map(map, tx)) {
+                self.lost(e);
+                return;
+            }
+            Some(rx)
+        } else {
+            None
+        };
         let prepared = warp(&mut model.warped).and_then(|()| {
             let mut packed = model.adapter.prepare_session(
                 &model.warped,
@@ -649,14 +680,17 @@ impl Runtime {
                 },
             )?;
             if let Some(noo) = &mut model.noo {
-                noo.pack(
-                    &mut packed,
-                    noo_motion,
-                    &navigation,
-                    noo_map
-                        .filter(|(_, expiry, _)| crate::now_ns() < *expiry)
-                        .map(|(id, _, img)| (id, img)),
-                )?;
+                let map = match map_rx {
+                    Some(rx) => {
+                        rx.recv_timeout(self.deadline.remaining()?)
+                            .map_err(|e| match e {
+                                mpsc::RecvTimeoutError::Timeout => Error::Deadline,
+                                mpsc::RecvTimeoutError::Disconnected => Error::Closed,
+                            })?
+                    }
+                    None => None,
+                };
+                noo.pack(&mut packed, noo_motion, &navigation, map)?;
             }
             Ok(packed)
         });
@@ -1121,6 +1155,30 @@ mod tests {
             noo_motion: None,
             noo_map: None,
             parallax_motion: None,
+        }
+    }
+
+    #[test]
+    fn map_preparation_survives_an_abandoned_frame() {
+        let runtime = Runtime::new(Path::new("/unused")).unwrap();
+        for i in 1..=2 {
+            let (tx, rx) = mpsc::sync_channel(1);
+            runtime
+                .work
+                .as_ref()
+                .unwrap()
+                .send(Task::Map((i, u64::MAX, vec![i as u8; 65536]), tx))
+                .unwrap();
+            if i == 1 {
+                drop(rx);
+                continue;
+            }
+            let map = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            let mut nav = crate::noo_v8::Navigation::new().unwrap();
+            let mut packed = vec![0.; crate::noo_v8::SPEED];
+            nav.pack(&mut packed, Some((2, 1, 2., 0.)), &[0.; 47], map)
+                .unwrap();
+            assert_eq!(crate::noo_v8::compact_map(&packed).unwrap(), vec![2; 65536]);
         }
     }
 

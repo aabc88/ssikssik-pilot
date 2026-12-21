@@ -409,6 +409,8 @@ def main(demo=False):
   parallax_enabled = parallax.prepare(cloudlog) if link is None else False
   px_sensors = None
   extra_services = ["controlsState"] if (link is not None or parallax_enabled) else []
+  from openpilot.selfdrive.modeld.lane_assist import LaneAssist
+  lane_assist = LaneAssist()
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl",
                   "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", "navMissingBranch",
                   "customReservedRawData2", *extra_services])
@@ -679,12 +681,14 @@ def main(demo=False):
           if steering is not None and actual == 2 and action.parallaxMode:
             action.parallaxCurvature = steering
         horn = model_output.pop('_parallax_horn', None)
+        lane_assist.apply(action, model_output, sm, meta_main.frame_id,
+                          DH.lane_change_state != log.LaneChangeState.off, time.monotonic())
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
           if horn is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_horn
             publish_horn(modelv2_send.modelV2, horn)
-          modelv2_send.modelV2.parallaxHead = 'V4.1.3'
+          modelv2_send.modelV2.parallaxHead = 'V4.2.0'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)

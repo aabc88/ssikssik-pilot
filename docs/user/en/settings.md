@@ -444,7 +444,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 
 C4 starts in the full-width Wayon view (1). In Display settings, **Driving screen** offers Wayon (1), Clock (2), and Robot (3). Changes apply while the UI is running. Turning off **Lead relative speed and distance** keeps the lead bar in Wayon mode.
 
-**Display → On-screen Info → Parallax horn prediction** (`ParallaxHorn`, off by default) shows the probability of driver horn use at the top of the comma camera view while Jetson Parallax V4.1.3 is active. `now` means the current moment. `2s` and `4s` mean within the next two and four seconds. The text brightens at 5% or more for any displayed horizon. It disappears during alerts or when fresh predictions are unavailable. This display does not sound the horn, trigger an alert or affect steering or speed.
+V4.2.0 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.0 does not predict horn use. The display preference is retained for compatible data.
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
 driving screen also shows adjacent-lane objects separately from control leads. Modes 1/2
@@ -583,7 +583,7 @@ The map is generated onroad with usable position and guidance. With vNAVI Route 
 
 Internal choices include CD210, Cheddar, Scarab, DTR6 and K-model Nav. K-model Nav uses route maps on comma and accepts turn instructions when `NavModelCommand` is enabled. The external JetLink choice stays unchanged. If K-model Nav is missing or fails the startup file check, comma uses CD210 for that boot after verifying it.
 
-**Springbok NOO v8** in [model selection](ssikssik-web.md) is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.1.3 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
+**Springbok NOO v8** in [model selection](ssikssik-web.md) is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.0 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 
 # Lead brake lamp observation (trial)
 

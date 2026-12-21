@@ -5,12 +5,43 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 
-pub const CAPABILITY: &str = "carrot_springbock_noo_v8_px413_horn";
+pub const CAPABILITY: &str = "carrot_springbock_noo_v8_px420_bsd";
 pub const SPEED: usize = 12 + parallax::MOTION_FLOATS;
 const ROUTE: usize = SPEED + 1;
 const COMMAND: usize = ROUTE + 4;
 pub const PIXELS: usize = COMMAND + 47;
 pub const PACKED: usize = PIXELS + 256 * 256 / 2;
+
+/// Map words are independent of the camera warp. Keep the expiry with this
+/// frame and check it again at handoff, after both operations have finished.
+pub(crate) struct PreparedMap {
+    expires: u64,
+    words: Vec<f32>,
+    nonblank: bool,
+}
+
+impl PreparedMap {
+    pub fn new((route, expires, image): (u64, u64, Vec<u8>)) -> Option<Self> {
+        if route == 0 || image.len() != 65536 {
+            return None;
+        }
+        let mut words = Vec::with_capacity(PACKED);
+        words.resize(PIXELS, 0.);
+        for (dest, shift) in words[ROUTE..COMMAND].iter_mut().zip([48, 32, 16, 0]) {
+            *dest = f32::from((route >> shift) as u16);
+        }
+        words.extend(
+            image
+                .chunks_exact(2)
+                .map(|pair| f32::from(u16::from_le_bytes([pair[0], pair[1]]))),
+        );
+        Some(Self {
+            expires,
+            words,
+            nonblank: image.iter().any(|&v| v != 0),
+        })
+    }
+}
 
 type Motion = (u32, u64, f32, f32);
 type Corrections = (Option<f64>, Option<f64>, u8);
@@ -103,17 +134,25 @@ impl Navigation {
         self.on = Readout::default();
     }
 
-    pub fn pack(
+    pub(crate) fn pack(
         &mut self,
         packed: &mut Vec<f32>,
         motion: Option<Motion>,
         command: &[f32; 47],
-        map: Option<(u64, Vec<u8>)>,
+        map: Option<PreparedMap>,
     ) -> Result<(), Error> {
         if packed.len() != SPEED {
             return Err(Error::Contract("NOO v8 motion size"));
         }
-        packed.resize(PACKED, 0.);
+        let map = map.filter(|m| motion.is_some() && crate::now_ns() < m.expires);
+        let nonblank = if let Some(mut m) = map {
+            m.words[..SPEED].copy_from_slice(packed);
+            *packed = m.words;
+            m.nonblank
+        } else {
+            packed.resize(PACKED, 0.);
+            false
+        };
         self.motion = motion;
         self.turn = None;
         let Some((_, _, v, k)) = motion else {
@@ -124,18 +163,9 @@ impl Navigation {
         }
         packed[SPEED] = v;
         packed[COMMAND..PIXELS].copy_from_slice(command);
-        let Some((route, image)) = map.filter(|(id, img)| *id != 0 && img.len() == 65536) else {
-            return Ok(());
-        };
-        for (dest, shift) in packed[ROUTE..COMMAND].iter_mut().zip([48, 32, 16, 0]) {
-            *dest = f32::from((route >> shift) as u16);
-        }
-        for (dest, pair) in packed[PIXELS..].iter_mut().zip(image.chunks_exact(2)) {
-            *dest = f32::from(u16::from_le_bytes([pair[0], pair[1]]));
-        }
         if command[..46].iter().filter(|&&v| v != 0.).count() == 1
             && (0.0..=1.0).contains(&command[46])
-            && image.iter().any(|&v| v != 0)
+            && nonblank
         {
             self.turn = [10, 15].into_iter().find(|&i| command[i] == 1.);
         }
@@ -405,7 +435,7 @@ mod tests {
             &mut packed,
             Some((1, 1_000_000_000, 5., 0.03)),
             &cmd,
-            Some((0xfedc_ba98_7654_3210, image.clone())),
+            PreparedMap::new((0xfedc_ba98_7654_3210, u64::MAX, image.clone())),
         )
         .unwrap();
         assert_eq!(&packed[ROUTE..COMMAND], &[65244., 47768., 30292., 12816.]);
@@ -420,6 +450,16 @@ mod tests {
         packed[PIXELS] = 1.;
         packed[ROUTE..COMMAND].fill(0.);
         assert!(compact_map(&packed).is_err());
+        packed.truncate(SPEED);
+        nav.pack(
+            &mut packed,
+            Some((2, 2_000_000_000, 5., 0.03)),
+            &cmd,
+            PreparedMap::new((1, 0, image.clone())),
+        )
+        .unwrap();
+        assert!(compact_map(&packed).unwrap().is_empty());
+        assert_eq!(nav.turn, None);
         packed.truncate(SPEED);
         nav.pack(&mut packed, None, &cmd, None).unwrap();
         assert!(packed.iter().all(|&v| v == 0.));

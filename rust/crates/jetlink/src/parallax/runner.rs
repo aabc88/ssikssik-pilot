@@ -26,7 +26,6 @@ pub struct Forecast {
     pub scene: [f32; super::SCENE_SIZE],
     pub blinker: [[f32; 2]; 6],
     pub reverse: [f32; 6],
-    pub horn: [f32; 6],
     pub distance_plan: super::head::DistancePlan,
     /// Rear-axle prediction, kept local.
     pub plan: Plan,
@@ -225,7 +224,6 @@ impl ParallaxRunner {
                 scene: extras.scene,
                 blinker: extras.blinker,
                 reverse: extras.reverse,
-                horn: extras.horn,
                 distance_plan: extras.distance_plan,
                 plan,
             }))
@@ -393,12 +391,6 @@ impl HostPolicy {
                     0.0
                 };
                 result[super::ACTION_END..super::SCENE_END].copy_from_slice(&pred.scene);
-                // The optional display field must never invalidate a driving frame.
-                if pred.horn.iter().all(|p| (0.0..=1.0).contains(p)) {
-                    result[super::SCENE_END..].copy_from_slice(&pred.horn);
-                } else {
-                    result[super::SCENE_END..].fill(-1.);
-                }
                 result[PREFIX_FLOATS + 3] = if pred.should_stop { 1.0 } else { 0.0 };
             }
             Ok(None) => {}

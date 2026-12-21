@@ -1,22 +1,21 @@
 {
-  "name": "V4.1.3",
-  "id": "3aa00cb6b93d",
+  "name": "V4.2.0",
+  "id": "9a9f503c6e0e",
   "date": "2026-12-20",
-  "summary": "Side view now trained from the fleet stage. Adds this morning's first drive.",
+  "summary": "Reads its camera features better, and today's takeovers are in.",
   "sections": [
     {
       "title": "better",
       "items": [
-        "Turn error a bit lower in tests"
+        "Uses the side view at stops",
+        "Slows more near walkers in sim"
       ]
     },
     {
       "title": "watch for",
       "items": [
-        "Does not stop for walkers in sim",
-        "Waits long when cross cars come",
-        "Highway: speed sag, lane drift?",
-        "Tell me: stops, gaps, lag alerts"
+        "Still does not stop for walkers",
+        "Highway lane wander"
       ]
     }
   ]

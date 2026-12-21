@@ -121,11 +121,16 @@ impl Audio {
         }
         self.last = time;
         let count = bytes.len() / 2;
+        // Window ends are anchored at the newest sample. A partial hop
+        // shifts the entire grid. Otherwise retain only windows still in range.
         if count % HOP != 0 {
             self.features.clear();
         } else {
-            self.features
-                .drain(..(count / HOP).min(self.features.len()));
+            // Several packets may arrive before fill(). Evict by PCM position,
+            // including any windows we have yet to compute.
+            let previous = (self.pcm.len() + HOP).saturating_sub(WIN) / HOP;
+            let evict = (previous + count / HOP).saturating_sub(FRAMES);
+            self.features.drain(..evict.min(self.features.len()));
         }
         let discard = (self.pcm.len() + count).saturating_sub(NEED);
         self.pcm.drain(..discard);
@@ -137,14 +142,20 @@ impl Audio {
     }
 
     fn fill(&mut self, now: u64, sample: &mut [f32]) {
-        if self.pcm.len() < NEED || now < self.last || now - self.last > 150_000_000 {
+        if self.pcm.len() < WIN || now < self.last || now - self.last > 150_000_000 {
             return;
         }
         static SPECTRUM: std::sync::OnceLock<Spectrum> = std::sync::OnceLock::new();
         let spectrum = SPECTRUM.get_or_init(Spectrum::new);
-        for i in self.features.len()..FRAMES {
+        let count = 1 + (self.pcm.len() - WIN) / HOP;
+        let start = (self.pcm.len() - WIN) % HOP;
+        for i in self.features.len()..count {
             self.features
-                .push_back(spectrum.frame(&self.pcm[i * HOP..][..WIN]));
+                .push_back(spectrum.frame(&self.pcm[start + i * HOP..][..WIN]));
+        }
+        // Warm the cache incrementally but expose no partial audio window.
+        if count < FRAMES {
+            return;
         }
         let intervals = self.finished.iter().copied().chain(self.interval(now));
         let frames = self.features.make_contiguous();
@@ -327,16 +338,48 @@ mod tests {
     }
 
     #[test]
+    fn warmup_and_partial_hops_match_uncached_frames() {
+        let mut audio = Audio::default();
+        let mut sample = vec![0.; 8475];
+        for i in 1..=38u64 {
+            let n = if i == 34 { 803 } else { 800 };
+            let bytes: Vec<_> = (0..n)
+                .flat_map(|j| ((i * 193 + j * 13) as i16).to_le_bytes())
+                .collect();
+            audio.push(i * 50000000, &bytes);
+            if i == 36 {
+                continue;
+            }
+            sample.fill(0.);
+            audio.fill(i * 50000000, &mut sample);
+            if i < 33 {
+                assert!(sample.iter().all(|v| *v == 0.));
+                assert_eq!(audio.features.len(), 1 + (audio.pcm.len() - WIN) / HOP);
+            } else {
+                let mut fresh = Audio::default();
+                fresh.push(
+                    audio.last,
+                    &audio
+                        .pcm
+                        .iter()
+                        .flat_map(|v| v.to_le_bytes())
+                        .collect::<Vec<_>>(),
+                );
+                let mut expected = vec![0.; 8475];
+                fresh.fill(audio.last, &mut expected);
+                assert_eq!(sample, expected);
+            }
+        }
+    }
+
+    #[test]
     fn overflow_drains_backlog_and_next_frame_recovers() {
         let mut queue: VecDeque<Vec<u8>> = (0..80).map(|i| vec![i as u8]).collect();
         let mut parsed = 0usize;
-        let overflow = drain_bounded(
-            &mut || Some(queue.pop_front()),
-            |_| {
-                parsed += 1;
-                Some(())
-            },
-        );
+        let overflow = drain_bounded(&mut || Some(queue.pop_front()), |_| {
+            parsed += 1;
+            Some(())
+        });
         assert_eq!(overflow, Some(true));
         assert_eq!(parsed, MAX_NORMAL_MESSAGES);
         assert!(queue.is_empty(), "backlog must be drained on overflow");
@@ -344,13 +387,10 @@ mod tests {
         // Next frame receives a fresh message cleanly without overflowing.
         queue.push_back(vec![99]);
         let mut recovered = Vec::new();
-        let next = drain_bounded(
-            &mut || Some(queue.pop_front()),
-            |bytes| {
-                recovered.push(bytes[0]);
-                Some(())
-            },
-        );
+        let next = drain_bounded(&mut || Some(queue.pop_front()), |bytes| {
+            recovered.push(bytes[0]);
+            Some(())
+        });
         assert_eq!(next, Some(false));
         assert_eq!(recovered, vec![99]);
 
