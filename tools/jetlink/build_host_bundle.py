@@ -15,6 +15,7 @@ PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/
          'openpilot/selfdrive/ssikssik/signal_display.py', 'openpilot/selfdrive/ssikssik/signal_mode.py',
          'openpilot/selfdrive/ssikssik/lead_brake_lights.py',
          'openpilot/selfdrive/ssikssik/cruise_display.py', 'openpilot/selfdrive/car/parallax_auto.py',
+         'openpilot/selfdrive/ssikssik/signal_camera.py',
          'openpilot/selfdrive/navigation/preview.py',
          'openpilot/selfdrive/controls/lib', 'openpilot/selfdrive/modeld/constants.py',
          'openpilot/selfdrive/modeld/parallax', 'openpilot/selfdrive/modeld/parse_model_outputs.py',

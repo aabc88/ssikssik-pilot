@@ -44,6 +44,24 @@ pub const FULL: (u32, u32) = (1928, 1208);
 pub const FULL_SCALED_HEIGHT: u32 = 842;
 pub const FULL_TOP: usize = 41;
 
+/// Classify the original frame before both paths become 1344x760 RGB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoadView {
+    DisplayOnly,
+    Native,
+}
+impl RoadView {
+    pub fn from_size(width: u32, height: u32) -> Self {
+        match (width, height) {
+            (1344, 760) => Self::Native,
+            _ => Self::DisplayOnly,
+        }
+    }
+    pub fn allows_assist(self) -> bool {
+        self == Self::Native
+    }
+}
+
 /// Borrow padded planes for conversion and return owned RGB. Caller rechecks
 /// the shared frame ID afterwards, retaining the source reuse window.
 pub fn copy_nv12_rgb(

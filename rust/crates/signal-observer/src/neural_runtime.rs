@@ -199,6 +199,7 @@ fn run_loaded<N: crate::neural_sequence::Network>(
     let mut sequence = Sequence::default();
     let mut brake_observer = crate::lead_brake::runtime::Runtime::default();
     let mut identity = session();
+    let mut previous_view = None;
     // Model construction and all three warmups finish before this subscription.
     let mut client = VisionClient::new("camerad", VisionStream::Road, true)?;
     let began = now();
@@ -252,19 +253,16 @@ fn run_loaded<N: crate::neural_sequence::Network>(
             }
             Capture::Process { gap, reset } => (gap, reset),
         };
-        if reset {
+        let width = meta.width.try_into()?;
+        let height = meta.height.try_into()?;
+        let view = worker::RoadView::from_size(width, height);
+        if previous_view.replace(view).is_some_and(|old| old != view) || reset {
             sequence = Sequence::default();
             identity = session();
         }
         let mut bytes = vec![0; meta.len];
         frame.copy_into(&mut bytes)?;
-        let rgb = worker::copy_nv12_rgb(
-            &bytes,
-            meta.width.try_into()?,
-            meta.height.try_into()?,
-            meta.stride,
-            meta.uv_offset,
-        )?;
+        let rgb = worker::copy_nv12_rgb(&bytes, width, height, meta.stride, meta.uv_offset)?;
         if frame.descriptor()?.buffer_frame_id != u64::from(meta.frame_id) {
             sequence = Sequence::default();
             identity = session();
@@ -276,10 +274,11 @@ fn run_loaded<N: crate::neural_sequence::Network>(
                 .as_array()
                 .ok_or("missing neural sequence tracks")?,
         )?;
-        let record = json!({"mode":"neural_display_only","neural":true,"backend":backend,"algorithm_sha256":algorithm,"stream":"road","reference_width":1344,"reference_height":760,"frame_id":meta.frame_id,"frame_gap":gap,"timestamp_eof":meta.timestamp_eof,"session":identity,"detected":result["detected"],"input_age_ms":(i128::from(input_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"result_age_ms":(i128::from(runtime::monotonic_ns())-i128::from(meta.timestamp_eof)) as f64/1e6,"recorded_monotonic_ns":runtime::monotonic_ns(),"work_ms":(now()-begin)*1000.,"cpu_ms":(cpu()-cpu_start)*1000.,"tracks":tracks,"start_guard_transport":observation_flag(config,"start_guard_enabled",mode())?,"control_permission":false,"assist_transport":false});
+        let record = json!({"mode":"neural_display_only","neural":true,"backend":backend,"algorithm_sha256":algorithm,"stream":"road","reference_width":1344,"reference_height":760,"frame_id":meta.frame_id,"frame_gap":gap,"timestamp_eof":meta.timestamp_eof,"session":identity,"detected":result["detected"],"input_age_ms":(i128::from(input_now)-i128::from(meta.timestamp_eof)) as f64/1e6,"result_age_ms":(i128::from(runtime::monotonic_ns())-i128::from(meta.timestamp_eof)) as f64/1e6,"recorded_monotonic_ns":runtime::monotonic_ns(),"work_ms":(now()-begin)*1000.,"cpu_ms":(cpu()-cpu_start)*1000.,"tracks":tracks,"start_guard_transport":view.allows_assist() && observation_flag(config,"start_guard_enabled",mode())?,"control_permission":false,"assist_transport":false});
         event("signalNeuralShadow", record.clone())?;
         publish(
             config,
+            view,
             &record,
             &mut |name| observation_flag(config, name, mode()),
             event,
@@ -290,7 +289,7 @@ fn run_loaded<N: crate::neural_sequence::Network>(
         }
         brake_observer.update(
             crate::lead_brake::runtime::Frame {
-                mode_enabled: mode().enabled(),
+                mode_enabled: view.allows_assist() && mode().enabled(),
                 rgb: &rgb,
                 frame_id: meta.frame_id,
                 stamp: meta.timestamp_eof as f64 / 1e9,
@@ -311,12 +310,13 @@ fn run_loaded<N: crate::neural_sequence::Network>(
 /// Neural publication phases; display failures remain ordinary worker failures.
 pub fn publish(
     config: &Config,
+    view: worker::RoadView,
     record: &Value,
     flag: &mut impl FnMut(&str) -> Result<bool, Error>,
     event: &mut impl FnMut(&str, Value) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let start = (|| {
-        if flag("start_guard_enabled")? {
+        if view.allows_assist() && flag("start_guard_enabled")? {
             transport::start(record)
                 .and_then(|payload| transport::write(&config.start, &payload, 32768))?;
         }
