@@ -2,12 +2,16 @@
 use crate::{activation::sync_directory, checkout_sha, identity, invalid, Options, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString,
+    ffi::{CStr, OsString},
     fs::{self, File, OpenOptions},
     io::Write,
-    os::unix::fs::MetadataExt,
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::fs::MetadataExt,
+    },
     path::{Path, PathBuf},
     process::Command,
+    time::Instant,
 };
 
 const READY: &str = ".runtime-update-ready.json";
@@ -300,11 +304,14 @@ fn verify_device_build_pending(root: &Path, ready: &Ready) -> Result<()> {
     Ok(())
 }
 fn verify(root: &Path, ready: &Ready) -> Result<()> {
+    verify_with(root, ready, 1)
+}
+fn verify_with(root: &Path, ready: &Ready, readers: usize) -> Result<()> {
     verify_git_checkout(root, ready)?;
     if ready.device_build {
         verify_device_build_pending(root, ready)
     } else {
-        super::check_installed(root, &ready.target_commit)
+        super::check_installed_with(root, &ready.target_commit, readers)
     }
 }
 fn hardlink_tree(src: &Path, dst: &Path) -> Result<()> {
@@ -1260,11 +1267,49 @@ pub fn activate(root: &Path, staging: &Path, params: &Path) -> Result<bool> {
 pub fn activate_with_spinner(
     root: &Path,
     staging: &Path,
-    _params: &Path,
+    params: &Path,
     exempt_spinner_pid: Option<u32>,
 ) -> Result<bool> {
-    if !staging.try_exists()? {
+    let Some((_lock, backup)) = activate_locked(root, staging, params, exempt_spinner_pid)? else {
         return Ok(false);
+    };
+    prune_old_backups(staging, &backup)?;
+    sync_directory(staging)?;
+    Ok(true)
+}
+
+/// Same as [`activate_with_spinner`], but only renames earlier rollback
+/// checkouts aside (`.pruning-old_openpilot.<nonce>`) under the transaction
+/// lock, so removing them does not delay startup. [`remove_pruned_backups`]
+/// deletes them later; until then they only use disk space. A rollback
+/// checkout made by a later activation is never renamed by this one.
+pub fn activate_deferring_prune(
+    root: &Path,
+    staging: &Path,
+    params: &Path,
+    exempt_spinner_pid: Option<u32>,
+) -> Result<bool> {
+    let Some((_lock, backup)) = activate_locked(root, staging, params, exempt_spinner_pid)? else {
+        return Ok(false);
+    };
+    // Activation already succeeded; a failure here only leaves the earlier
+    // rollback checkouts for the next activation.
+    if let Err(error) = set_aside_old_backups(staging, &backup) {
+        eprintln!("runtime update: earlier rollback checkouts left in place: {error}");
+    }
+    Ok(true)
+}
+
+/// Returns the transaction lock still held, so the caller can finish work on
+/// staging before another transaction starts.
+fn activate_locked(
+    root: &Path,
+    staging: &Path,
+    _params: &Path,
+    exempt_spinner_pid: Option<u32>,
+) -> Result<Option<(TransactionLock, PathBuf)>> {
+    if !staging.try_exists()? {
+        return Ok(None);
     }
     let root_identity = directory_identity(root)?;
     let staging_identity = directory_identity(staging)?;
@@ -1278,7 +1323,7 @@ pub fn activate_with_spinner(
             "source and staging must be separate real directories on the same filesystem",
         ));
     }
-    let _lock = acquire(staging)?;
+    let lock = acquire(staging)?;
     let journal = staging.join(JOURNAL);
     let finalized = staging.join("finalized");
     let pending = match fs::symlink_metadata(&journal) {
@@ -1303,7 +1348,7 @@ pub fn activate_with_spinner(
                             "native update rejected: invalid readiness marker at {}: {error}",
                             ready_path.display()
                         );
-                        return Ok(false);
+                        return Ok(None);
                     }
                 },
                 Ok(_) => {
@@ -1311,20 +1356,26 @@ pub fn activate_with_spinner(
                         "native update rejected: readiness marker is not a regular file: {}",
                         ready_path.display()
                     );
-                    return Ok(false);
+                    return Ok(None);
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
                 Err(e) => {
                     eprintln!(
                         "native update rejected: cannot inspect readiness marker at {}: {e}",
                         ready_path.display()
                     );
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
         }
     };
     let exchanged = recovering && read_ready(root).is_ok_and(|actual| actual == ready);
+    let readers = identity::activation_readers();
+    let started = Instant::now();
+    let mut verify_ms = 0;
+    let mut exchange_ms = 0;
+    // Set only when this call exchanged the checkout it verified.
+    let mut exchanged_candidate = None;
     if !exchanged {
         if checkout_sha(root)? != ready.previous_commit {
             if recovering {
@@ -1333,7 +1384,7 @@ pub fn activate_with_spinner(
                 ));
             }
             eprintln!("native update postponed: active source changed since staging");
-            return Ok(false);
+            return Ok(None);
         }
         if recovering && read_ready(&finalized)? != ready {
             return Err(invalid("native update readiness does not match journal"));
@@ -1342,17 +1393,19 @@ pub fn activate_with_spinner(
             Ok(identity) => identity,
             Err(error) if !recovering => {
                 eprintln!("native update rejected: invalid staged checkout: {error}");
-                return Ok(false);
+                return Ok(None);
             }
             Err(error) => return Err(error),
         };
-        if let Err(error) = verify(&finalized, &ready) {
+        let verify_started = Instant::now();
+        if let Err(error) = verify_with(&finalized, &ready, readers) {
             if recovering {
                 return Err(error);
             }
             eprintln!("native update rejected: staged checkout failed verification: {error}");
-            return Ok(false);
+            return Ok(None);
         }
+        verify_ms = verify_started.elapsed().as_millis();
         require_fresh_start(root, exempt_spinner_pid)?;
         if !recovering {
             write_json(&journal, &ready)?;
@@ -1363,6 +1416,7 @@ pub fn activate_with_spinner(
         unchanged_directory(root, root_identity)?;
         unchanged_directory(staging, staging_identity)?;
         unchanged_directory(&finalized, candidate_identity)?;
+        let exchange_started = Instant::now();
         rustix::fs::renameat_with(
             rustix::fs::CWD,
             root,
@@ -1376,10 +1430,28 @@ pub fn activate_with_spinner(
                 .ok_or_else(|| invalid("active root has no parent"))?,
         )?;
         sync_directory(staging)?;
+        exchange_ms = exchange_started.elapsed().as_millis();
+        exchanged_candidate = Some(candidate_identity);
     }
-    verify(root, &ready)?;
+    // Verify again at the active path: a staging-relative symlink can resolve
+    // differently after the exchange, and the new launcher runs before its own
+    // package check. The first pass left the files in page cache.
+    let post_started = Instant::now();
+    verify_with(root, &ready, readers)?;
+    if let Some(candidate) = exchanged_candidate {
+        unchanged_directory(root, candidate)?;
+    }
+    if read_ready(root)? != ready {
+        return Err(invalid(
+            "active checkout readiness does not match the update",
+        ));
+    }
+    let post_verify_ms = post_started.elapsed().as_millis();
     let backup = ready.backup(staging);
+    // The kept rollback checkout must be the real previous checkout, never a
+    // symlink: earlier rollback checkouts are removed next to it.
     if finalized.try_exists()? {
+        directory_identity(&finalized)?;
         if backup.try_exists()? || checkout_sha(&finalized)? != ready.previous_commit {
             return Err(invalid(
                 "conflicting native update backup; preserving both checkouts",
@@ -1387,13 +1459,194 @@ pub fn activate_with_spinner(
         }
         fs::rename(&finalized, &backup)?;
         sync_directory(staging)?;
-    } else if !backup.is_dir() {
+    } else if directory_identity(&backup).is_err()
+        || checkout_sha(&backup)? != ready.previous_commit
+    {
         return Err(invalid("native update backup is missing"));
     }
     fs::remove_file(journal)?;
-    prune_old_backups(staging, &backup)?;
     sync_directory(staging)?;
-    Ok(true)
+    eprintln!(
+        "runtime update: verify_ms={verify_ms} readers={readers} exchange_ms={exchange_ms} post_verify_ms={post_verify_ms} total_ms={}",
+        started.elapsed().as_millis()
+    );
+    Ok(Some((lock, backup)))
+}
+
+const PRUNING_PREFIX: &str = ".pruning-";
+
+fn set_aside_old_backups(staging: &Path, keep: &Path) -> Result<()> {
+    let keep_name = keep.file_name();
+    let mut left = 0;
+    for entry in fs::read_dir(staging)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if Some(name.as_os_str()) == keep_name
+            || !name.to_str().is_some_and(backup_name)
+            || !entry.file_type()?.is_dir()
+        {
+            continue;
+        }
+        let mut aside = OsString::from(PRUNING_PREFIX);
+        aside.push(&name);
+        match rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &entry.path(),
+            rustix::fs::CWD,
+            &staging.join(aside),
+            rustix::fs::RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => (),
+            // An unfinished removal of the same name; the next activation retries.
+            Err(rustix::io::Errno::EXIST) => left += 1,
+            Err(error) => return Err(std::io::Error::from(error).into()),
+        }
+    }
+    sync_directory(staging)?;
+    if left > 0 {
+        eprintln!("runtime update: {left} earlier rollback checkout(s) left for the next update");
+    }
+    Ok(())
+}
+
+/// Delete rollback checkouts renamed aside by [`activate_deferring_prune`],
+/// including removals a reboot interrupted. Returns how many were removed.
+pub fn remove_pruned_backups(staging: &Path) -> Result<usize> {
+    remove_pruned_backups_while(staging, || true).map(|(removed, _)| removed)
+}
+
+/// Same as [`remove_pruned_backups`], but stops between entries once
+/// `keep_going` returns false; a later call removes the rest. Also returns
+/// whether nothing is left. Needs no transaction lock: nothing else creates,
+/// reads or removes these names, so a staging updater is never kept waiting.
+///
+/// Removing a hard link changes the link count and ctime of files still shared
+/// with the active checkout, which package checks treat as a change. Run this
+/// only after the launcher's package check, and stop it before another starts.
+pub fn remove_pruned_backups_while(
+    staging: &Path,
+    mut keep_going: impl FnMut() -> bool,
+) -> Result<(usize, bool)> {
+    use rustix::{fs::OFlags, io::Errno};
+    // Work relative to directory descriptors opened without following symlinks,
+    // so replacing any path component with a symlink cannot redirect removal.
+    let staging_fd = match rustix::fs::open(
+        staging,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) => return Ok((0, true)),
+        Err(Errno::LOOP | Errno::NOTDIR) => {
+            return Err(invalid("native staging must be a real directory"))
+        }
+        Err(error) => return Err(std::io::Error::from(error).into()),
+    };
+    let mut aside = Vec::new();
+    for entry in rustix::fs::Dir::read_from(&staging_fd).map_err(std::io::Error::from)? {
+        let entry = entry.map_err(std::io::Error::from)?;
+        let pruning = entry
+            .file_name()
+            .to_str()
+            .ok()
+            .and_then(|name| name.strip_prefix(PRUNING_PREFIX))
+            .is_some_and(backup_name);
+        if pruning && entry_is_directory(staging_fd.as_fd(), &entry) {
+            aside.push(entry.file_name().to_owned());
+        }
+    }
+    let mut removed = 0;
+    let mut complete = true;
+    for name in aside {
+        if !remove_tree_at(staging_fd.as_fd(), &name, &mut keep_going)? {
+            complete = false;
+            break;
+        }
+        removed += 1;
+    }
+    rustix::fs::fsync(&staging_fd).map_err(std::io::Error::from)?;
+    Ok((removed, complete))
+}
+
+/// Never follows a symlink: a symlink entry is itself the thing removed.
+fn entry_is_directory(parent: BorrowedFd<'_>, entry: &rustix::fs::DirEntry) -> bool {
+    use rustix::fs::FileType;
+    match entry.file_type() {
+        FileType::Directory => true,
+        FileType::Unknown => rustix::fs::statat(
+            parent,
+            entry.file_name(),
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode as _) == FileType::Directory),
+        _ => false,
+    }
+}
+
+/// Remove `name` under `parent` without following symlinks. Returns false,
+/// leaving the rest, once `keep_going` does.
+fn remove_tree_at(
+    parent: BorrowedFd<'_>,
+    name: &CStr,
+    keep_going: &mut impl FnMut() -> bool,
+) -> Result<bool> {
+    use rustix::{
+        fs::{AtFlags, Mode, OFlags},
+        io::Errno,
+    };
+    let io = std::io::Error::from;
+    let dir = match rustix::fs::openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fd,
+        Err(Errno::NOENT) => return Ok(true),
+        // Replaced by a symlink or file after it was listed: remove only that entry.
+        Err(Errno::LOOP | Errno::NOTDIR) => {
+            return match rustix::fs::unlinkat(parent, name, AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => Ok(true),
+                Err(error) => Err(io(error).into()),
+            };
+        }
+        Err(error) => return Err(io(error).into()),
+    };
+    // Directory reads may skip entries removed during iteration; read again.
+    for _ in 0..3 {
+        for entry in rustix::fs::Dir::read_from(&dir).map_err(io)? {
+            let entry = entry.map_err(io)?;
+            let child = entry.file_name();
+            if matches!(child.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            if !keep_going() {
+                return Ok(false);
+            }
+            if entry_is_directory(dir.as_fd(), &entry) {
+                if !remove_tree_at(dir.as_fd(), child, keep_going)? {
+                    return Ok(false);
+                }
+            } else {
+                match rustix::fs::unlinkat(&dir, child, AtFlags::empty()) {
+                    Ok(()) | Err(Errno::NOENT) => (),
+                    Err(error) => return Err(io(error).into()),
+                }
+            }
+        }
+        match rustix::fs::unlinkat(parent, name, AtFlags::REMOVEDIR) {
+            Ok(()) | Err(Errno::NOENT) => return Ok(true),
+            Err(Errno::NOTEMPTY) => continue,
+            Err(error) => return Err(io(error).into()),
+        }
+    }
+    Err(invalid("rollback checkout kept changing during removal"))
+}
+
+fn backup_name(name: &str) -> bool {
+    name.strip_prefix("old_openpilot.").is_some_and(|nonce| {
+        !nonce.is_empty() && nonce.len() <= 32 && nonce.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
 }
 
 fn prune_old_backups(staging: &Path, keep: &Path) -> Result<()> {
@@ -1404,14 +1657,7 @@ fn prune_old_backups(staging: &Path, keep: &Path) -> Result<()> {
         if Some(name.as_os_str()) == keep_name {
             continue;
         }
-        let is_old_backup = name.to_str().is_some_and(|s| {
-            s.strip_prefix("old_openpilot.").is_some_and(|nonce| {
-                !nonce.is_empty()
-                    && nonce.len() <= 32
-                    && nonce.bytes().all(|b| b.is_ascii_alphanumeric())
-            })
-        });
-        if is_old_backup && entry.file_type()?.is_dir() {
+        if name.to_str().is_some_and(backup_name) && entry.file_type()?.is_dir() {
             fs::remove_dir_all(entry.path())?;
         }
     }
@@ -1687,6 +1933,175 @@ mod tests {
         assert!(!activate(&root2, &staging2, &params2).unwrap());
         assert_eq!(checkout_sha(&root2).unwrap(), v1_2);
         assert!(!staging2.join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn deferred_prune_sets_aside_only_earlier_backups_and_removes_them_later() {
+        let temp = tempfile::tempdir().unwrap();
+        let params = temp.path().join("params");
+        fs::create_dir_all(&params).unwrap();
+        let (root, _, staging, v1, v2, _) = stage_v1_to_v2(temp.path());
+        let older = staging.join("old_openpilot.olderA1");
+        fs::create_dir_all(older.join("rust/bin")).unwrap();
+        fs::write(older.join("rust/bin/payload"), b"old rollback").unwrap();
+        let unrelated = staging.join("old_openpilot.not-a-nonce");
+        fs::create_dir_all(&unrelated).unwrap();
+        // A symlinked "backup" is never followed, renamed or removed.
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep-me"), b"outside").unwrap();
+        let link = staging.join("old_openpilot.linkB2");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let link_aside = staging.join(".pruning-old_openpilot.linkC3");
+        std::os::unix::fs::symlink(&outside, &link_aside).unwrap();
+        // A removal that a reboot interrupted earlier.
+        let interrupted = staging.join(".pruning-old_openpilot.crashD4");
+        fs::create_dir_all(interrupted.join("rust")).unwrap();
+        let foreign = staging.join(".pruning-something-else");
+        fs::create_dir_all(&foreign).unwrap();
+
+        assert!(activate_deferring_prune(&root, &staging, &params, None).unwrap());
+        let keep = staging.join(format!(
+            "old_openpilot.{}",
+            read_ready(&root).unwrap().nonce
+        ));
+        assert_eq!(checkout_sha(&root).unwrap(), v2);
+        assert_eq!(checkout_sha(&keep).unwrap(), v1);
+        assert!(!staging.join(JOURNAL).exists());
+        // Activation only renamed the earlier rollback checkout aside.
+        assert!(!older.exists());
+        let older_aside = staging.join(".pruning-old_openpilot.olderA1");
+        assert!(older_aside.join("rust/bin/payload").is_file());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+
+        // A rollback checkout made by a later activation is not touched.
+        let newer = staging.join("old_openpilot.newerE5");
+        fs::create_dir_all(newer.join("rust")).unwrap();
+        // No transaction lock needed: a staging updater holding it does not block.
+        let held = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(staging.join(".runtime-update.lock"))
+            .unwrap();
+        held.try_lock().unwrap();
+        assert_eq!(remove_pruned_backups(&staging).unwrap(), 2);
+        held.unlock().unwrap();
+        assert!(!older_aside.exists() && !interrupted.exists());
+        assert!(newer.is_dir() && keep.is_dir());
+        assert!(
+            unrelated.is_dir() && foreign.is_dir(),
+            "only installer-named rollback checkouts are removed"
+        );
+        assert!(fs::symlink_metadata(&link_aside)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(outside.join("keep-me").is_file());
+        assert_eq!(checkout_sha(&keep).unwrap(), v1);
+        assert_eq!(checkout_sha(&root).unwrap(), v2);
+        // Nothing left; repeated calls keep the rollback checkout.
+        assert_eq!(remove_pruned_backups(&staging).unwrap(), 0);
+        assert!(keep.is_dir());
+    }
+
+    #[test]
+    fn set_aside_keeps_a_backup_whose_aside_name_is_taken() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("safe_staging");
+        let keep = staging.join("old_openpilot.keepA1");
+        let older = staging.join("old_openpilot.olderB2");
+        let taken = staging.join(".pruning-old_openpilot.olderB2");
+        let other = staging.join("old_openpilot.otherC3");
+        for dir in [&keep, &older, &taken, &other] {
+            fs::create_dir_all(dir.join("rust")).unwrap();
+        }
+        fs::write(older.join("rust/marker"), b"original").unwrap();
+        set_aside_old_backups(&staging, &keep).unwrap();
+        assert!(
+            older.join("rust/marker").is_file(),
+            "never replaces an existing name"
+        );
+        assert!(!other.exists());
+        assert!(staging.join(".pruning-old_openpilot.otherC3").is_dir());
+        assert_eq!(remove_pruned_backups(&staging).unwrap(), 2);
+        assert!(keep.is_dir() && older.is_dir() && !taken.exists());
+    }
+
+    #[test]
+    fn pruned_backup_removal_stops_resumes_and_never_follows_staging_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("safe_staging");
+        let aside = staging.join(".pruning-old_openpilot.olderA1");
+        for index in 0..5 {
+            let dir = aside.join(format!("dir{index}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("file"), b"rollback").unwrap();
+        }
+        // A symlink inside the tree is removed itself, never followed.
+        let target = temp.path().join("target");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("precious"), b"outside").unwrap();
+        std::os::unix::fs::symlink(&target, aside.join("dir0/escape")).unwrap();
+        let mut budget = 3;
+        let (removed, complete) = remove_pruned_backups_while(&staging, || {
+            budget -= 1;
+            budget >= 0
+        })
+        .unwrap();
+        assert_eq!((removed, complete), (0, false));
+        assert!(aside.is_dir(), "stopping leaves the rest for a later call");
+        assert_eq!(
+            remove_pruned_backups_while(&staging, || true).unwrap(),
+            (1, true)
+        );
+        assert!(!aside.exists());
+        assert!(target.join("precious").is_file());
+
+        // A staging path replaced by a symlink is refused; missing staging is empty.
+        let elsewhere = temp.path().join("elsewhere");
+        fs::create_dir_all(elsewhere.join(".pruning-old_openpilot.otherB2")).unwrap();
+        let linked = temp.path().join("linked_staging");
+        std::os::unix::fs::symlink(&elsewhere, &linked).unwrap();
+        assert!(remove_pruned_backups(&linked).is_err());
+        assert!(elsewhere.join(".pruning-old_openpilot.otherB2").is_dir());
+        assert_eq!(
+            remove_pruned_backups(&temp.path().join("missing")).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn recovery_refuses_a_symlinked_rollback_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let params = temp.path().join("params");
+        fs::create_dir_all(&params).unwrap();
+        let (root, _, staging, v1, v2, _) = stage_v1_to_v2(temp.path());
+        let finalized = staging.join("finalized");
+        let ready = read_ready(&finalized).unwrap();
+        let backup = ready.backup(&staging);
+        write_json(&staging.join(JOURNAL), &ready).unwrap();
+        rustix::fs::renameat_with(
+            rustix::fs::CWD,
+            &root,
+            rustix::fs::CWD,
+            &finalized,
+            rustix::fs::RenameFlags::EXCHANGE,
+        )
+        .unwrap();
+        // The real previous checkout sits under another rollback name and the
+        // kept name only links to it: removing "earlier" checkouts would lose it.
+        let real = staging.join("old_openpilot.realA1");
+        fs::rename(&finalized, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &backup).unwrap();
+        assert!(activate_deferring_prune(&root, &staging, &params, None).is_err());
+        assert!(staging.join(JOURNAL).exists());
+        assert_eq!(checkout_sha(&real).unwrap(), v1);
+        assert_eq!(checkout_sha(&root).unwrap(), v2);
     }
 
     #[test]

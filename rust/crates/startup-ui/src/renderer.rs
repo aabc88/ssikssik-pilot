@@ -131,10 +131,14 @@ impl Renderer {
         let font_root = assets.join("fonts");
         let mut fonts = HashMap::new();
         let mut coverage = HashMap::new();
+        // Boot timing: glyph atlas generation for large fonts is CPU work on C3/C4.
+        let fonts_started = std::time::Instant::now();
+        let mut font_times = Vec::new();
         for &name in font_names(config.big, spinner) {
             if fonts.contains_key(name) {
                 continue;
             }
+            let font_started = std::time::Instant::now();
             let source = resolve_font(&font_root, name);
             let spec = font_spec(name);
             let atlas = source.extension().is_some_and(|ext| ext == "fnt");
@@ -166,7 +170,13 @@ impl Renderer {
             let codepoints = surface.font_codepoints(id)?;
             coverage.insert(id, FontCoverage::from_codepoints(codepoints));
             fonts.insert(name, id);
+            font_times.push(format!("{name}={}", font_started.elapsed().as_millis()));
         }
+        eprintln!(
+            "startup-ui fonts: spinner={spinner} total_ms={} {}",
+            fonts_started.elapsed().as_millis(),
+            font_times.join(" ")
+        );
         let normal = *fonts
             .get(if config.big {
                 "Inter-Regular"

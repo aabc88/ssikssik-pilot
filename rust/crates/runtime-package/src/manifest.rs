@@ -32,6 +32,18 @@ impl Manifest {
     pub fn verify_identity(&self, root: &Path) -> Result<(), Error> {
         if root.join(".git").try_exists()? {
             self.verify_git_head(root)?;
+            // Without packaged metadata the checkout's metadata commit is this
+            // same HEAD. Skip the Git queries for branch, origin, date and dirty
+            // state, which nothing here compares, but still require the version
+            // header and release notes that the metadata reads.
+            if !root
+                .join(openpilot_runtime_version::BUILD_METADATA_FILENAME)
+                .try_exists()?
+            {
+                openpilot_runtime_version::get_version(root)?;
+                openpilot_runtime_version::get_release_notes(root)?;
+                return Ok(());
+            }
         }
         self.verify_metadata(root)
     }
@@ -443,6 +455,72 @@ impl Artifact {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_identity_checks_head_version_header_and_packaged_metadata() {
+        use std::process::Command;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "--quiet"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        fs::write(root.join("README.md"), "v1\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "--quiet", "-m", "v1"]);
+        let manifest = |source_commit: String| Manifest {
+            schema: 1,
+            source_commit,
+            agnos_version: "20.8".into(),
+            files: Vec::new(),
+        };
+        let head = manifest(git(&["rev-parse", "HEAD"]));
+
+        // No origin or upstream branch: HEAD and the version header decide.
+        assert!(
+            head.verify_identity(root).is_err(),
+            "version header is required"
+        );
+        fs::create_dir_all(root.join("openpilot/common")).unwrap();
+        fs::write(
+            root.join("openpilot/common/version.h"),
+            r#"#define VERSION "test""#,
+        )
+        .unwrap();
+        fs::write(root.join("RELEASES.md"), "notes").unwrap();
+        head.verify_identity(root).unwrap();
+        let other = manifest("b".repeat(40));
+        assert!(other
+            .verify_identity(root)
+            .unwrap_err()
+            .to_string()
+            .contains("Git HEAD"));
+
+        // Packaged metadata, when present, is still compared as well.
+        let build = root.join(openpilot_runtime_version::BUILD_METADATA_FILENAME);
+        let packaged = |commit: &str| {
+            fs::write(
+                &build,
+                format!(r#"{{"openpilot": {{"git_commit": "{commit}"}}}}"#),
+            )
+            .unwrap();
+        };
+        packaged(&"c".repeat(40));
+        let error = head.verify_identity(root).unwrap_err().to_string();
+        assert!(error.contains("checkout metadata"), "{error}");
+        packaged(&head.source_commit);
+        head.verify_identity(root).unwrap();
+    }
 
     #[test]
     fn verify_artifacts_checks_only_named_files_with_full_rules() {

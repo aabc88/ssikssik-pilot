@@ -61,19 +61,9 @@ fn verify_package_with(
     }
     let (manifest, digest) = Manifest::read_with_digest(repository)?;
     let spinner = spinner.filter(|s| s.is_enabled());
-    // Only a Git checkout without packaged metadata derives its metadata
-    // commit from HEAD. Check HEAD first, then overlap the remaining Git
-    // queries with read-only hashing. Never execute the spinner on failure.
-    let overlap = spinner.is_some()
-        && repository.join(".git").try_exists()?
-        && !repository
-            .join(openpilot_runtime_version::BUILD_METADATA_FILENAME)
-            .try_exists()?;
-    if overlap {
-        manifest.verify_git_head(repository)?;
-    } else {
-        manifest.verify_identity(repository)?;
-    }
+    // Git HEAD, plus packaged metadata when present. Never execute the spinner
+    // on failure.
+    manifest.verify_identity(repository)?;
     let verify_all = || {
         manifest.verify_for_boot(
             repository,
@@ -99,21 +89,6 @@ fn verify_package_with(
         // model files immediately, but join the full check before startup.
         thread::scope(|scope| -> Result<(), Error> {
             let start = Instant::now();
-            let metadata = if overlap {
-                let manifest = &manifest;
-                match thread::Builder::new().spawn_scoped(scope, move || {
-                    let result = manifest.verify_metadata(repository);
-                    (result, start.elapsed())
-                }) {
-                    Ok(handle) => Some(handle),
-                    Err(_) => {
-                        manifest.verify_metadata(repository)?;
-                        None
-                    }
-                }
-            } else {
-                None
-            };
             let worker = thread::Builder::new().spawn_scoped(scope, move || {
                 let result = verify_all();
                 (result, start.elapsed())
@@ -121,14 +96,7 @@ fn verify_package_with(
             let parallel = worker.is_ok();
             let trusted = spinner_files_verified(repository, &manifest);
             let precheck = start.elapsed();
-            let identity = match metadata {
-                Some(handle) => handle.join().map_err(|_| {
-                    Error::Configuration("metadata verification worker panicked".into())
-                }),
-                None => Ok((Ok(()), Duration::ZERO)),
-            };
-            let identity = identity.and_then(|(result, elapsed)| result.map(|()| elapsed));
-            if trusted && identity.is_ok() {
+            if trusted {
                 spinner.update("Verifying runtime...");
             }
             let (result, full) = match worker {
@@ -140,13 +108,11 @@ fn verify_package_with(
                     (verify_all(), serial.elapsed())
                 }
             };
-            let metadata_time = identity?;
             eprintln!(
-                "runtime launcher: spinner_check_ms={} full_check_ms={} parallel={} async_metadata_ms={}",
+                "runtime launcher: spinner_check_ms={} full_check_ms={} parallel={}",
                 precheck.as_millis(),
                 full.as_millis(),
-                parallel,
-                metadata_time.as_millis()
+                parallel
             );
             result
         })?;
@@ -231,7 +197,7 @@ fn ready(
     boot_clocks: BootClocksGuard,
     paths: &Paths,
     lock: &File,
-    stopped: &AtomicBool,
+    stopped: &Arc<AtomicBool>,
     signals: &mut signal_hook::iterator::Signals,
 ) -> Result<(), Error> {
     if stopped.load(Ordering::Relaxed) {
@@ -306,6 +272,10 @@ fn ready(
     // Restore saved clock modes and boot fan GPIO before post-boot background tasks and manager/hardwared start.
     drop(boot_clocks);
     model_update(paths)?;
+    // Earlier rollback checkouts renamed aside at activation, now that this
+    // package check has finished. Cancelled when the manager exits.
+    let _backup_removal =
+        overlay::defer_pruned_backup_removal(paths.data.join("safe_staging"), Arc::clone(stopped));
     let mut manager = manager_command(paths, &package_digest, startup_failed)?;
     let capture = capture::Capture::start(
         &mut manager,
@@ -744,8 +714,8 @@ mod tests {
             ["Verifying runtime..."]
         );
 
-        // A Git checkout must pass both HEAD and metadata validation before
-        // showing even a correctly hashed spinner.
+        // A Git checkout must pass both HEAD and version header validation
+        // before showing even a correctly hashed spinner.
         fs::remove_file(&log).unwrap();
         fs::remove_file(repo.join("build.json")).unwrap();
         let head = init_git_repo(&repo);
@@ -761,7 +731,7 @@ mod tests {
             serde_json::to_vec(&matched).unwrap(),
         )
         .unwrap();
-        // Missing version header fails the concurrent metadata check.
+        // Missing version header still fails the identity check.
         let mut hidden = spinner();
         assert!(verify_with_progress(&paths, &mut hidden).is_err());
         assert!(hidden.pid().is_none());

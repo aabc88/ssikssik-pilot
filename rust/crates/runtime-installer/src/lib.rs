@@ -822,12 +822,17 @@ pub(crate) fn checkout_sha(root: &Path) -> Result<String> {
 }
 
 fn check_installed(root: &Path, sha: &str) -> Result<()> {
+    check_installed_with(root, sha, 1)
+}
+
+/// `readers` above one only for the launcher's boot-time activation check.
+fn check_installed_with(root: &Path, sha: &str, readers: usize) -> Result<()> {
     if fs::symlink_metadata(root.join("rust/.runtime-active")).is_ok() {
         let generation = activation::active_generation(root)?;
         let descriptor: Descriptor =
             identity::read_json(&generation.join(".runtime-release.json"))?;
         descriptor.validate(sha)?;
-        let manifest = identity::verify_generation(&generation, &descriptor)?;
+        let manifest = identity::verify_generation_with(&generation, &descriptor, readers)?;
         for (path, expected) in [
             ("rust/bin", generation.join("rust/bin")),
             (
@@ -839,12 +844,12 @@ fn check_installed(root: &Path, sha: &str) -> Result<()> {
                 return Err(invalid("runtime paths do not refer to active generation"));
             }
         }
-        identity::verify_source_assets(root, &manifest)?;
+        identity::verify_source_assets_with(root, &manifest, readers)?;
         return Ok(());
     }
     let manifest: Manifest = identity::read_json(&root.join("rust/runtime-manifest.json"))?;
     manifest.validate(sha)?;
-    identity::verify_files(root, &manifest)
+    identity::verify_files_with(root, &manifest, readers)
 }
 
 fn ensure_space(root: &Path, reserve: u64, growth: u64) -> Result<()> {

@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::Read,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -566,6 +566,16 @@ pub(crate) fn digest(path: &Path) -> Result<String> {
     Ok(format!("{:x}", digest.finalize()))
 }
 pub(crate) fn verify_generation(root: &Path, descriptor: &Descriptor) -> Result<Manifest> {
+    verify_generation_with(root, descriptor, 1)
+}
+/// `readers` above one is reserved for the launcher's boot-time activation,
+/// before any service starts. Staging and repair may run while driving and keep
+/// the single serial reader.
+pub(crate) fn verify_generation_with(
+    root: &Path,
+    descriptor: &Descriptor,
+    readers: usize,
+) -> Result<Manifest> {
     let path = root.join("rust/runtime-manifest.json");
     if !fs::symlink_metadata(&path)?.is_file()
         || !fs::symlink_metadata(root.join(".runtime-release.json"))?.is_file()
@@ -579,7 +589,7 @@ pub(crate) fn verify_generation(root: &Path, descriptor: &Descriptor) -> Result<
     }
     let manifest: Manifest = read_json(&path)?;
     manifest.validate(descriptor.source_commit())?;
-    verify_files(root, &manifest)?;
+    verify_files_with(root, &manifest, readers)?;
     let mut source_bytes = 0_u64;
     for artifact in manifest.files.iter().filter(|f| source_asset(&f.path)) {
         source_bytes = source_bytes
@@ -612,26 +622,121 @@ pub(crate) fn verify_generation(root: &Path, descriptor: &Descriptor) -> Result<
     Ok(manifest)
 }
 pub(crate) fn verify_files(root: &Path, manifest: &Manifest) -> Result<()> {
+    verify_files_with(root, manifest, 1)
+}
+pub(crate) fn verify_files_with(root: &Path, manifest: &Manifest, readers: usize) -> Result<()> {
     let root = root.canonicalize()?;
     let expected: BTreeSet<_> = manifest.files.iter().map(|f| f.path.clone()).collect();
-    for artifact in &manifest.files {
-        verify_one_artifact(&root, artifact)?;
-    }
+    let files: Vec<_> = manifest.files.iter().collect();
+    verify_artifacts(&root, &files, readers)?;
     verify_tree(&root, Path::new("rust/bin"), &expected)
 }
 pub(crate) fn verify_source_assets(root: &Path, manifest: &Manifest) -> Result<()> {
-    let root = root.canonicalize()?;
-    for artifact in manifest.files.iter().filter(|f| source_asset(&f.path)) {
-        verify_one_artifact(&root, artifact)?;
-    }
-    Ok(())
+    verify_source_assets_with(root, manifest, 1)
 }
-fn verify_one_artifact(root: &Path, artifact: &Artifact) -> Result<()> {
-    let path = root.join(&artifact.path).canonicalize()?;
-    if !path.starts_with(root) {
-        return Err(invalid("artifact escapes package root"));
+pub(crate) fn verify_source_assets_with(
+    root: &Path,
+    manifest: &Manifest,
+    readers: usize,
+) -> Result<()> {
+    let root = root.canonicalize()?;
+    let files: Vec<_> = manifest
+        .files
+        .iter()
+        .filter(|f| source_asset(&f.path))
+        .collect();
+    verify_artifacts(&root, &files, readers)
+}
+/// Readers for the boot-time activation check, matching the launcher's own
+/// boot verification. Never use this while services or driving may be running.
+pub(crate) fn activation_readers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .clamp(1, 4)
+}
+const PARALLEL_READ_BYTES: usize = 256 * 1024;
+/// `root` must already be canonical. One reader keeps the original serial check.
+fn verify_artifacts(root: &Path, files: &[&Artifact], readers: usize) -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    if readers <= 1 {
+        for artifact in files {
+            verify_one_artifact(root, artifact)?;
+        }
+        return Ok(());
     }
-    let metadata = fs::metadata(&path)?;
+    // Equal digests only schedule candidates together. They never establish
+    // file identity. Bound each batch so independent copies can still fan out.
+    let mut jobs: Vec<Vec<usize>> = Vec::new();
+    let mut groups = BTreeMap::new();
+    for (index, artifact) in files.iter().enumerate() {
+        let job = *groups.entry(artifact.sha256.as_str()).or_insert(jobs.len());
+        if job == jobs.len() {
+            jobs.push(Vec::new());
+        }
+        jobs[job].push(index);
+        if jobs[job].len() == 8 {
+            groups.remove(artifact.sha256.as_str());
+        }
+    }
+    // Claim files dynamically: small files and large models are interleaved.
+    let next = AtomicUsize::new(0);
+    let check = || {
+        let mut buffer = vec![0; PARALLEL_READ_BYTES];
+        loop {
+            let job = jobs.get(next.fetch_add(1, Ordering::Relaxed))?;
+            let mut previous = None;
+            for &index in job {
+                if let Err(error) =
+                    verify_artifact_shared(root, files[index], &mut buffer, &mut previous)
+                {
+                    next.store(jobs.len(), Ordering::Relaxed);
+                    return Some((index, error));
+                }
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for _ in 1..readers.min(jobs.len()) {
+            // If threads are scarce the caller still drains the same queue.
+            match std::thread::Builder::new().spawn_scoped(scope, check) {
+                Ok(worker) => workers.push(worker),
+                Err(_) => break,
+            }
+        }
+        let mut failure = check();
+        for worker in workers {
+            let result = worker.join().unwrap_or_else(|_| {
+                Some((usize::MAX, invalid("runtime verification worker panicked")))
+            });
+            if let Some((index, error)) = result {
+                // Report the first failing manifest entry, independent of timing.
+                if failure.as_ref().is_none_or(|(first, _)| index < *first) {
+                    failure = Some((index, error));
+                }
+            }
+        }
+        failure.map_or(Ok(()), |(_, error)| Err(error))
+    })
+}
+struct VerifiedLink {
+    // Holding the file keeps its inode from being reused while it is compared.
+    _pin: File,
+    metadata: fs::Metadata,
+    sha256: String,
+}
+fn same_version(a: &fs::Metadata, b: &fs::Metadata) -> bool {
+    a.dev() == b.dev()
+        && a.ino() == b.ino()
+        && a.len() == b.len()
+        && a.ctime() == b.ctime()
+        && a.ctime_nsec() == b.ctime_nsec()
+        && a.mtime() == b.mtime()
+        && a.mtime_nsec() == b.mtime_nsec()
+        && a.mode() == b.mode()
+        && a.nlink() == b.nlink()
+}
+fn check_artifact_mode(metadata: &fs::Metadata, artifact: &Artifact) -> Result<()> {
     if !metadata.is_file()
         || metadata.permissions().mode() & 0o6000 != 0
         || (artifact.executable && metadata.permissions().mode() & 0o111 == 0)
@@ -641,6 +746,79 @@ fn verify_one_artifact(root: &Path, artifact: &Artifact) -> Result<()> {
             artifact.path.display()
         )));
     }
+    Ok(())
+}
+/// Same rules as `verify_one_artifact`. A hard link to the object hashed just
+/// before, with the same expected digest and unchanged inode version, is not
+/// read twice; every path still gets its own type, mode and ELF checks.
+fn verify_artifact_shared(
+    root: &Path,
+    artifact: &Artifact,
+    buffer: &mut [u8],
+    previous: &mut Option<VerifiedLink>,
+) -> Result<()> {
+    let path = root.join(&artifact.path).canonicalize()?;
+    if !path.starts_with(root) {
+        return Err(invalid("artifact escapes package root"));
+    }
+    let metadata = fs::metadata(&path)?;
+    check_artifact_mode(&metadata, artifact)?;
+    let mut file = File::open(&path)?;
+    let opened = file.metadata()?;
+    if !same_version(&metadata, &opened) {
+        return Err(invalid(format!(
+            "artifact changed while opening: {}",
+            artifact.path.display()
+        )));
+    }
+    let shared = opened.nlink() > 1
+        && previous
+            .as_ref()
+            .is_some_and(|p| p.sha256 == artifact.sha256 && same_version(&p.metadata, &opened));
+    if !shared {
+        #[cfg(target_os = "linux")]
+        if opened.len() >= 8 * 1024 * 1024 {
+            // A hint only; a kernel declining it is harmless.
+            let _ = rustix::fs::fadvise(&file, 0, None, rustix::fs::Advice::Sequential);
+        }
+        let mut digest = Sha256::new();
+        loop {
+            let n = file.read(buffer)?;
+            if n == 0 {
+                break;
+            }
+            digest.update(&buffer[..n]);
+        }
+        if format!("{:x}", digest.finalize()) != artifact.sha256 {
+            return Err(invalid(format!(
+                "artifact digest mismatch: {}",
+                artifact.path.display()
+            )));
+        }
+    }
+    verify_elf(&path, artifact.executable)?;
+    if !shared && opened.nlink() > 1 {
+        if !same_version(&opened, &file.metadata()?) {
+            return Err(invalid(format!(
+                "artifact changed while hashing: {}",
+                artifact.path.display()
+            )));
+        }
+        *previous = Some(VerifiedLink {
+            _pin: file,
+            metadata: opened,
+            sha256: artifact.sha256.clone(),
+        });
+    }
+    Ok(())
+}
+fn verify_one_artifact(root: &Path, artifact: &Artifact) -> Result<()> {
+    let path = root.join(&artifact.path).canonicalize()?;
+    if !path.starts_with(root) {
+        return Err(invalid("artifact escapes package root"));
+    }
+    let metadata = fs::metadata(&path)?;
+    check_artifact_mode(&metadata, artifact)?;
     if digest(&path)? != artifact.sha256 {
         return Err(invalid(format!(
             "artifact digest mismatch: {}",
@@ -768,6 +946,91 @@ mod tests {
         fs::write(&launch, &x86_elf).unwrap();
         manifest.files[0].sha256 = format!("{:x}", Sha256::digest(&x86_elf));
         assert!(verify_files(temp.path(), &manifest).is_err());
+    }
+
+    /// Adds a large model, a hard link to it and an independent copy, all with
+    /// the same expected digest, as the boot-time parallel check sees them.
+    fn add_shared_models(root: &Path, manifest: &mut Manifest) -> Vec<u8> {
+        let data: Vec<u8> = (0..(3 * PARALLEL_READ_BYTES + 17))
+            .map(|i| (i * 31 % 251) as u8)
+            .collect();
+        let sha256 = format!("{:x}", Sha256::digest(&data));
+        let models = root.join("rust/bin/usbgpu-assets");
+        fs::write(models.join("weights.bin"), &data).unwrap();
+        fs::hard_link(models.join("weights.bin"), models.join("weights-link.bin")).unwrap();
+        fs::write(models.join("weights-copy.bin"), &data).unwrap();
+        // Manifest order: the inode, its link, then the copy that follows them.
+        for name in ["weights-copy.bin", "weights-link.bin", "weights.bin"] {
+            manifest.files.insert(
+                0,
+                Artifact {
+                    path: PathBuf::from(format!("rust/bin/usbgpu-assets/{name}")),
+                    sha256: sha256.clone(),
+                    executable: false,
+                },
+            );
+        }
+        data
+    }
+
+    #[test]
+    fn parallel_boot_check_rejects_every_case_the_serial_check_rejects() {
+        let sha = "a".repeat(40);
+        let temp = tempfile::tempdir().unwrap();
+        let mut manifest = write_valid_tree(temp.path(), &sha);
+        let data = add_shared_models(temp.path(), &mut manifest);
+        manifest.validate(&sha).unwrap();
+        let models = temp.path().join("rust/bin/usbgpu-assets");
+        let both = |manifest: &Manifest| {
+            let serial = verify_files_with(temp.path(), manifest, 1);
+            let parallel = verify_files_with(temp.path(), manifest, 4);
+            assert_eq!(
+                serial.is_ok(),
+                parallel.is_ok(),
+                "{serial:?} vs {parallel:?}"
+            );
+            parallel
+        };
+        both(&manifest).unwrap();
+
+        // An independent copy sharing the expected digest is still read: a
+        // corrupted copy is caught even though its twin was hashed first.
+        let mut corrupt = data.clone();
+        corrupt[PARALLEL_READ_BYTES + 5] ^= 1;
+        fs::write(models.join("weights-copy.bin"), &corrupt).unwrap();
+        let error = both(&manifest).unwrap_err().to_string();
+        assert!(error.contains("weights-copy.bin"), "{error}");
+        fs::write(models.join("weights-copy.bin"), &data).unwrap();
+        both(&manifest).unwrap();
+
+        // Corrupting the shared inode fails through either link.
+        fs::write(models.join("weights.bin"), &corrupt).unwrap();
+        assert!(both(&manifest).is_err());
+        fs::write(models.join("weights.bin"), &data).unwrap();
+
+        // A missing model, a setuid alias and an unexpected member still fail.
+        fs::remove_file(models.join("weights-link.bin")).unwrap();
+        assert!(both(&manifest).is_err());
+        fs::hard_link(models.join("weights.bin"), models.join("weights-link.bin")).unwrap();
+        both(&manifest).unwrap();
+        let launch = temp.path().join("rust/bin/openpilot-launch");
+        fs::set_permissions(&launch, fs::Permissions::from_mode(0o4755)).unwrap();
+        assert!(both(&manifest).is_err());
+        fs::set_permissions(&launch, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(temp.path().join("rust/bin/rogue"), b"rogue").unwrap();
+        assert!(both(&manifest).is_err());
+        fs::remove_file(temp.path().join("rust/bin/rogue")).unwrap();
+
+        // Several failures report the first manifest entry, as the serial check does.
+        fs::write(models.join("weights-copy.bin"), &corrupt).unwrap();
+        fs::write(&launch, b"tampered").unwrap();
+        let serial = verify_files_with(temp.path(), &manifest, 1)
+            .unwrap_err()
+            .to_string();
+        let parallel = verify_files_with(temp.path(), &manifest, 4)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(serial, parallel);
     }
 
     #[test]
