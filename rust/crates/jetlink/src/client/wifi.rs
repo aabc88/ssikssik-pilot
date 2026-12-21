@@ -79,7 +79,7 @@ impl<T: Transport> Client<T> {
         self.resume_owner()
     }
 
-    pub(super) fn read_provision_version(&mut self) -> Result<(), Error> {
+    pub(super) fn read_provision_version(&mut self) -> Result<Value, Error> {
         let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
         let body =
             json!({"client":{"name":"provision","nonce":nonce,"ssikssik_n16":1,"ssik_n16":1}});
@@ -102,7 +102,8 @@ impl<T: Transport> Client<T> {
         self.observe_server_version(&hello);
         self.server_version_observed = true;
         self.update_after = 0;
-        self.update_if_needed(&hello)
+        self.update_if_needed(&hello)?;
+        Ok(hello)
     }
 
     pub(super) fn resume_owner(&mut self) -> Result<(), Error> {

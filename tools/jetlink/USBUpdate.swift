@@ -13,9 +13,9 @@ final class USBUpdate {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  init() throws {
+  init(maintainingNoo: Bool) throws {
     process.executableURL = URL(fileURLWithPath: "/usr/bin/timeout")
-    process.arguments = ["-k", "3", "90", "/usr/bin/python3", "-I", "-u", Self.helper]
+    process.arguments = ["-k", "30", maintainingNoo ? "2370" : "90", "/usr/bin/python3", "-I", "-u", Self.helper]
     process.standardInput = input
     process.standardOutput = output
     process.standardError = FileHandle.standardError

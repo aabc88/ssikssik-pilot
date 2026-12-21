@@ -58,6 +58,18 @@ final class NooV8 {
     return owner.intValue == 0 && mode.intValue & 0o022 == 0 && access.intValue & 0o007 == 0
   }
 
+  // A socket alone is not proof that the installed worker passed the timed
+  // camera + helper test. Only the CLI probe can connect before verification.
+  static func openVerified() -> NooV8? {
+    let marker = "/opt/ssikssik-noo-v8/verified-version"
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: marker),
+          attrs[.type] as? FileAttributeType == .typeRegular,
+          (attrs[.ownerAccountID] as? NSNumber)?.intValue == 0,
+          let mode = attrs[.posixPermissions] as? NSNumber, mode.intValue & 0o022 == 0,
+          (try? String(contentsOfFile: marker, encoding: .utf8)) == "1\n" else { return nil }
+    return open()
+  }
+
   static func open() -> NooV8? {
     connectLocal("/run/ssikssik-noo-v8/infer.sock", probeUID: nil)
   }

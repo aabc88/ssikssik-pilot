@@ -80,6 +80,7 @@ def _adapter_class():
   class SsikssikKeys(Keys):
     wifi_sync = WIFI_KEY
     usb_updates = True
+    noo_option = "JetlinkOrinNooV8"
 
     @staticmethod
     def usb_recovery(params):
@@ -104,6 +105,10 @@ def _adapter_class():
     def update_server(self, client, hello, stopped, progress):
       from openpilot.jetlink_update import update
       return update(self, client, hello, stopped, progress)
+
+    def provision_noo(self, client, hello, stopped, progress, reconnect):
+      from openpilot.jetlink_update import provision_noo
+      return provision_noo(self, client, hello, stopped, progress, reconnect)
 
     def sync_wifi(self, client, hello, stopped):
       if self.get(WIFI_KEY):

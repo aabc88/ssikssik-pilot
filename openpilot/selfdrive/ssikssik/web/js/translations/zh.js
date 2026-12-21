@@ -178,7 +178,7 @@ window.SsikssikTranslations.register("zh", {
     model_library_internal_missing: "此版本未包含",
     model_library_orin_v8_requested: "已请求 NOO v8",
     model_library_orin_v8_off: "NOO v8 已关闭",
-    model_library_orin_v8_help: "实验功能。使用 JetLink V3 时，请在此选择 Springbok，并在巡航与车距 → ssikssik 巡航中开启 Springbok NOO v8。需要 ssikssik 服务器 0.7 或更高版本及 NOO v8 辅助进程。请停车熄火后重启 comma 和 Jetson。此处仅显示请求状态。",
+    model_library_orin_v8_help: "实验功能。在 Jetson 上选择 Springbok，并在巡航与车距 → ssikssik 巡航中开启 Springbok NOO v8。停车熄火，保持两台设备联网并通过 USB 连接。服务器 0.8 会自动安装并测试辅助服务，验证失败时恢复普通 V3。此处仅显示请求状态。",
     model_library_orin_label: "Jetson 模型",
     model_library_orin_saved: "已保存 Jetson 模型选择。",
     model_library_orin_usb_off: "请停车挂入 P 挡或熄火，然后在设置 → 设备 → Jetson 中开启 Jetlink USB。",

@@ -173,17 +173,25 @@ class ProvisioningRun:
         if self.stop:
           return False
         hello = self.hello(update_probe=True)
-    if self.update_only:
-      parts.progress.clear()
-      return True
     sync = getattr(type(getattr(parts, 'op', None)), 'sync_wifi', None)
-    if sync and self.loan is not None and not self.loan.cable and parts.settings.mode() == 'usb':
+    if not self.update_only and sync and self.loan is not None and not self.loan.cable and parts.settings.mode() == 'usb':
       try:
         sync(parts.op, self.client, hello, lambda: self.stop)
       except Exception:
         self.log.warning("jetlink: Wi-Fi sync unavailable")
     if parked_update and getattr(parts.models, 'orin_noo_v8', lambda: False)() is True:
-      hello = self.hello()
+      helper = getattr(type(parts.op), 'provision_noo', None)
+      if helper:
+        hello = helper(parts.op, self.client, hello, lambda: self.stop or self.loan.closed, parts.progress, self.hello)
+        if hello is None:
+          # Release the loan before the manager publishes the regular V3 model.
+          self.restarting = True
+          return False
+      elif not self.update_only:
+        hello = self.hello()
+    if self.update_only:
+      parts.progress.clear()
+      return True
     self.log.warning("jetlink: server %s trt %s", hello.get('device'), hello.get('trt_version'))
     parts.models.adopt()
     entry = parts.models.selected_model()
@@ -348,7 +356,8 @@ class ProvisioningRun:
     settings = self.parts.settings
     wifi_key = getattr(getattr(settings, 'keys', None), 'wifi_sync', None)
     wifi = wifi_key and settings.mode() == 'usb' and self.parts.op.get(wifi_key)
-    if not self.update_only and not wifi and not self.has_work() and not (gadget.host_attached() and gadget.link_kind(settings.mode()) == 'usb'):
+    noo = settings.mode() == 'usb' and getattr(self.parts.models, 'orin_noo_v8', lambda: False)() is True
+    if not self.update_only and not wifi and not noo and not self.has_work() and not (gadget.host_attached() and gadget.link_kind(settings.mode()) == 'usb'):
       self.log.warning("jetlink: nothing to provision")
       return True
 

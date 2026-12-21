@@ -68,7 +68,7 @@
      ]
 +    #if os(Linux)
 +    if requestsNoo, transport is USBTransport, hello?[NooV8.key] as? String == NooV8.graph,
-+       host.backend.name == "trt", host.backend.describe()["trt_version"] == NooV8.trt, let helper = NooV8.open() {
++       host.backend.name == "trt", host.backend.describe()["trt_version"] == NooV8.trt, let helper = NooV8.openVerified() {
 +      noo = helper
 +      response[NooV8.key] = NooV8.graph
 +    }

@@ -3,6 +3,7 @@
 use super::{model_cache, Client, Transport};
 use crate::{Deadline, Error};
 use base64::{engine::general_purpose::STANDARD, Engine};
+use openpilot_params::Params;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TARGET: &str = "0.10.4-ssikssik-0.7";
+const TARGET: &str = "0.10.4-ssikssik-0.8";
 const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
@@ -33,10 +34,12 @@ fn release(current: &str) -> Option<Release> {
             version: BRIDGE,
             digest: "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220",
         }),
-        BRIDGE | "0.10.4-ssikssik-0.5" | "0.10.4-ssikssik-0.6" => Some(Release {
-            version: TARGET,
-            digest: "3cc124e735701f8bd660ef51ad99a04eca6a1964b463c0273e755e820c898709",
-        }),
+        BRIDGE | "0.10.4-ssikssik-0.5" | "0.10.4-ssikssik-0.6" | "0.10.4-ssikssik-0.7" => {
+            Some(Release {
+                version: TARGET,
+                digest: "41a05afa8ec992f2b4923762016a5ee1bb2ec0743489b4dd28b45cc499353823",
+            })
+        }
         _ => None,
     }
 }
@@ -260,13 +263,20 @@ impl<T: Transport> Client<T> {
         &mut self,
         hello: &Value,
         payload: &[u8],
+        noo: Option<&Params>,
     ) -> Result<Option<Value>, Error> {
         if !self.wifi_eligible(hello) || self.check_update_window().is_err() {
             return Ok(None);
         }
         // An old server cannot acknowledge NOO v8. Before rejecting that
         // selection, let the parked owner negotiate an update without NOO.
-        self.read_provision_version()?;
+        let probe = self.read_provision_version()?;
+        // Never let a peer enable this feature. Only a local V3 Springbok
+        // request may invoke the helper on the known USB updater version.
+        let helper = noo.filter(|_| probe["ssikssik_update_v1"] == TARGET);
+        if let Some(params) = helper {
+            self.prepare_noo(params)?;
+        }
         // Every provision HELLO clears the peer's model and NOO request.
         // Re-send the complete original selection, including its pick.
         self.require_setup()?;
@@ -278,6 +288,12 @@ impl<T: Transport> Client<T> {
         }
         if let Some(check) = &self.hello_check {
             check(&restored)?;
+        }
+        if let Some(params) = helper {
+            self.require_noo(params)?;
+            if restored[crate::noo_v8::V3_CAPABILITY] != crate::parallax::PARALLAX_SHA {
+                return self.restore_v3(params, "missing capability");
+            }
         }
         self.provisioning = false;
         Ok(Some(restored))
@@ -334,6 +350,85 @@ impl<T: Transport> Client<T> {
         Err(Error::Closed)
     }
 
+    fn update_packet(&mut self, line: &str) -> Result<String, Error> {
+        let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
+        let packet = serde_json::to_vec(
+            &json!({"client":{"name":"provision","nonce":nonce,"ssikssik_update":line}}),
+        )?;
+        self.check_update_window()?;
+        let seq = self.send(1, &packet, Deadline::after(Duration::from_secs(2))?)?;
+        let msg = self.expect_setup(2, seq, Deadline::after(Duration::from_secs(6))?)?;
+        let body: Value = serde_json::from_slice(&msg.payload)?;
+        body["ssikssik_update"]
+            .as_str()
+            .filter(|s| s.len() <= 100_000)
+            .map(str::to_owned)
+            .ok_or(Error::Contract("invalid Jetson update answer"))
+    }
+
+    fn require_noo(&self, params: &Params) -> Result<(), Error> {
+        self.check_update_window()?;
+        let selected = openpilot_ssikssik::selected(params).map_err(|_| Error::Closed)?;
+        if params.get_bool("JetlinkOrinNooV8").unwrap_or(false)
+            && selected.is_some_and(|m| m.0 == crate::parallax::PARALLAX_SHA)
+        {
+            Ok(())
+        } else {
+            Err(Error::Closed)
+        }
+    }
+
+    fn restore_v3<R>(&self, params: &Params, reason: &str) -> Result<R, Error> {
+        // Recheck immediately before the only settings write. A cancelled
+        // operation (including ignition) must not change the user's choice.
+        self.require_noo(params)?;
+        params
+            .put_bool("JetlinkOrinNooV8", false)
+            .map_err(|_| Error::Contract("cannot disable NOO v8"))?;
+        eprintln!(
+            "jetlink: NOO v8 {reason}. Disabled the option and reconnecting with standard V3."
+        );
+        // Only the manager publishes the active model. Reconnect for a
+        // fresh model slot and HELLO rather than mutating a live contract.
+        Err(Error::Contract(
+            "NOO v8 준비 실패로 옵션을 끄고 기본 V3로 다시 연결합니다",
+        ))
+    }
+
+    fn prepare_noo(&mut self, params: &Params) -> Result<(), Error> {
+        let start = Instant::now();
+        let mut line = "start noo-v8-1";
+        self.report("loading", "noo-v8", None, None);
+        if let Ok(mut status) = self.status.lock() {
+            status["preparation"]["message"] =
+                json!("NOO v8 보조 서비스 설치 및 동시 추론 검사 중");
+        }
+        loop {
+            self.require_noo(params)?;
+            if start.elapsed() >= Duration::from_secs(2400) {
+                return self.restore_v3(params, "timeout");
+            }
+            let reply = self.update_packet(line)?;
+            self.require_noo(params)?;
+            match reply.as_str() {
+                "ready" => return Ok(()),
+                "pending" => line = "poll noo-v8-1",
+                "busy" if line == "start noo-v8-1" && start.elapsed() < Duration::from_secs(60) => {
+                }
+                "deferred" | "fallback" | "busy" | "failed" => {
+                    return self.restore_v3(params, &reply);
+                }
+                _ => return Err(Error::Contract("invalid NOO v8 helper reply")),
+            }
+            // The Jetson cancels work when polls stop. Check ownership and
+            // offroad conditions while waiting, not just before each packet.
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(100));
+                self.check_update_window()?;
+            }
+        }
+    }
+
     fn serve_update(&mut self, events: mpsc::Receiver<Event>) -> Result<bool, Error> {
         let mut end = Instant::now() + Duration::from_secs(120);
         let mut started = false;
@@ -357,20 +452,8 @@ impl<T: Transport> Client<T> {
                         end = Instant::now() + Duration::from_secs(85);
                         self.report("loading", "upload", None, None);
                     }
-                    let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
-                    let packet = serde_json::to_vec(
-                        &json!({"client":{"name":"provision","nonce":nonce,"ssikssik_update":line}}),
-                    )?;
-                    self.check_update_window()?;
-                    let seq = self.send(1, &packet, Deadline::after(Duration::from_secs(2))?)?;
-                    let msg =
-                        self.expect_setup(2, seq, Deadline::after(Duration::from_secs(6))?)?;
-                    let body: Value = serde_json::from_slice(&msg.payload)?;
-                    let answer = body["ssikssik_update"]
-                        .as_str()
-                        .filter(|s| s.len() <= 100_000)
-                        .ok_or(Error::Contract("invalid Jetson update answer"))?;
-                    reply.send(answer.to_owned()).map_err(|_| Error::Closed)?;
+                    let answer = self.update_packet(&line)?;
+                    reply.send(answer).map_err(|_| Error::Closed)?;
                 }
             }
         }
@@ -391,14 +474,14 @@ mod tests {
     #[test]
     fn bridge_and_downgrade_policy() {
         let target = release(OLD).unwrap();
-        assert_eq!(target.version, "0.10.4-ssikssik-0.7");
+        assert_eq!(target.version, "0.10.4-ssikssik-0.8");
         assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
-        for current in [BRIDGE, "0.10.4-ssikssik-0.5"] {
+        for current in [BRIDGE, "0.10.4-ssikssik-0.5", "0.10.4-ssikssik-0.7"] {
             assert_eq!(release(current), Some(target));
         }
         for current in [
             TARGET,
-            "0.10.4-ssikssik-0.8",
+            "0.10.4-ssikssik-0.9",
             "0.10.4-ssikssik-0.06",
             "0.10.4-ssikssik-n16.3",
             "",
@@ -464,7 +547,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.10.4-ssikssik-0.7" => "tls dGxz",
+                    "start 0.10.4-ssikssik-0.8" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -473,7 +556,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.10.4-ssikssik-0.7" => {
+                    "apply 0.10.4-ssikssik-0.8" => {
                         apply = true;
                         "queued"
                     }
@@ -511,6 +594,9 @@ mod tests {
         name: String,
         sent: Vec<Value>,
         tcp: bool,
+        helper: std::collections::VecDeque<&'static str>,
+        version: Option<&'static str>,
+        ack: bool,
     }
     impl Transport for Usb {
         fn gadget(&self) -> bool {
@@ -531,10 +617,12 @@ mod tests {
         fn receive(&mut self, _: Deadline) -> Result<Message, Error> {
             let mut body = json!({"protocol":3,"backend":"trt","device":"Orin","loaded":null});
             if self.name == "provision" {
-                body["ssikssik_update_v1"] = json!(TARGET);
+                body["ssikssik_update_v1"] = json!(self.version.unwrap_or(TARGET));
+            } else if self.ack {
+                body[crate::noo_v8::V3_CAPABILITY] = json!(crate::parallax::PARALLAX_SHA);
             }
             if self.sent.last().unwrap().get("ssikssik_update").is_some() {
-                body = json!({"ssikssik_update":"verified"});
+                body = json!({"ssikssik_update":self.helper.pop_front().unwrap_or("verified")});
             }
             let payload = serde_json::to_vec(&body)?;
             Ok(Message {
@@ -568,19 +656,143 @@ mod tests {
         let payload = json!({"client":{"name":"jetlinkd-rs","nonce":"nonce","ssikssik_noo_v8":crate::parallax::PARALLAX_SHA}});
         let packet = serde_json::to_vec(&payload).unwrap();
         c.transport.tcp = true;
-        assert!(c.check_before_model(&hello, &packet).unwrap().is_none());
+        assert!(c
+            .check_before_model(&hello, &packet, None)
+            .unwrap()
+            .is_none());
         c.transport.tcp = false;
         c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| false);
         c.app.as_mut().unwrap().in_park = std::sync::Arc::new(|| true);
-        assert!(c.check_before_model(&hello, &packet).unwrap().is_none());
+        assert!(c
+            .check_before_model(&hello, &packet, None)
+            .unwrap()
+            .is_none());
         c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
-        assert!(c.check_before_model(&hello, &packet).unwrap().is_some());
+        assert!(c
+            .check_before_model(&hello, &packet, None)
+            .unwrap()
+            .is_some());
         assert_eq!(c.transport.sent.len(), 2);
         assert_eq!(c.transport.sent[0]["name"], "provision");
         assert_eq!(c.transport.sent[1], payload["client"]);
         assert!(!c.provisioning);
         let path = dir.path().join("server-version.json");
         assert_eq!(super::super::read_server_version(&path)["version"], TARGET);
+    }
+
+    fn requested(root: &Path) -> Params {
+        let params = Params::open(root, "d").unwrap();
+        params.put_bool(openpilot_ssikssik::USB, true).unwrap();
+        params.put_bool("JetlinkOrinNooV8", true).unwrap();
+        params
+            .put(
+                openpilot_ssikssik::ACTIVE,
+                &serde_json::to_vec(&json!({"sha256":crate::parallax::PARALLAX_SHA})).unwrap(),
+            )
+            .unwrap();
+        params
+    }
+
+    #[test]
+    fn noo_update_polls_until_ready_and_requires_fresh_ack() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = requested(dir.path());
+        let mut c = client(dir.path());
+        let hello = json!({"protocol":3,"backend":"trt","device":"Orin"});
+        let payload = json!({"client":{"name":"jetlinkd-rs","nonce":"nonce","ssikssik_noo_v8":crate::parallax::PARALLAX_SHA}});
+        let packet = serde_json::to_vec(&payload).unwrap();
+        c.transport.helper = ["busy", "pending", "ready"].into();
+        c.transport.ack = true;
+        let restored = c
+            .check_before_model(&hello, &packet, Some(&params))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            restored[crate::noo_v8::V3_CAPABILITY],
+            crate::parallax::PARALLAX_SHA
+        );
+        assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
+        assert_eq!(c.transport.sent.len(), 5);
+        for (packet, expected) in
+            c.transport.sent[1..4]
+                .iter()
+                .zip(["start noo-v8-1", "start noo-v8-1", "poll noo-v8-1"])
+        {
+            assert_eq!(
+                packet,
+                &json!({"name":"provision","nonce":"nonce","ssikssik_update":expected})
+            );
+        }
+        assert_eq!(c.transport.sent[4], payload["client"]);
+        c.transport.helper = ["ready"].into();
+        c.transport.ack = false;
+        assert!(c
+            .check_before_model(&hello, &packet, Some(&params))
+            .is_err());
+        assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
+    }
+
+    #[test]
+    fn noo_update_does_not_run_for_other_servers_models_or_disabled_option() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = requested(dir.path());
+        let mut c = client(dir.path());
+        let hello = json!({"protocol":3,"backend":"trt","device":"Orin"});
+        let packet = br#"{"client":{"name":"jetlinkd-rs","nonce":"nonce"}}"#;
+        c.transport.version = Some("0.10.4-ssikssik-0.9");
+        assert!(c
+            .check_before_model(&hello, packet, Some(&params))
+            .unwrap()
+            .is_some());
+        assert_eq!(c.transport.sent.len(), 2);
+        c.transport.version = Some(TARGET);
+        params.put_bool("JetlinkOrinNooV8", false).unwrap();
+        assert!(c.prepare_noo(&params).is_err());
+        params.put_bool("JetlinkOrinNooV8", true).unwrap();
+        params.put(openpilot_ssikssik::ACTIVE, b"{}").unwrap();
+        assert!(c.prepare_noo(&params).is_err());
+        assert_eq!(c.transport.sent.len(), 2);
+        assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
+    }
+
+    #[test]
+    fn noo_helper_failure_restores_v3_and_does_not_overwrite_active_model() {
+        for reply in ["fallback", "deferred", "failed"] {
+            let dir = tempfile::tempdir().unwrap();
+            let params = requested(dir.path());
+            let mut c = client(dir.path());
+            c.transport.helper = [reply].into();
+            assert!(c.prepare_noo(&params).is_err());
+            assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
+            assert!(params.get_bool(openpilot_ssikssik::USB).unwrap());
+            assert_eq!(
+                openpilot_ssikssik::selected(&params).unwrap().unwrap().0,
+                crate::parallax::PARALLAX_SHA
+            );
+            let mut manager = openpilot_ssikssik::DriveSelection::default();
+            assert!(manager.update(&params, false).unwrap());
+            assert_eq!(
+                openpilot_ssikssik::selected(&params).unwrap().unwrap().0,
+                openpilot_ssikssik::catalog::SPRINGBOCK_SHA
+            );
+        }
+    }
+
+    #[test]
+    fn noo_lost_park_cancels_poll_and_never_changes_preference() {
+        for reply in ["pending", "fallback", "deferred"] {
+            let dir = tempfile::tempdir().unwrap();
+            let params = requested(dir.path());
+            let mut c = client(dir.path());
+            c.transport.helper = [reply].into();
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            c.app.as_mut().unwrap().parked = std::sync::Arc::new(move || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3
+            });
+            assert!(matches!(c.prepare_noo(&params), Err(Error::Closed)));
+            assert_eq!(c.transport.sent.len(), 1);
+            assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
+        }
     }
 
     #[test]

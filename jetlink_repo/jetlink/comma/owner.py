@@ -484,7 +484,7 @@ class Owner:
     # A model tap during a long build still needs its own parked run.
     keys = getattr(self.settings, 'keys', None)
     key = keys.big_model if keys and keys.catalog is None else None
-    for setting in (key, getattr(keys, 'wifi_sync', None)):
+    for setting in (key, getattr(keys, 'wifi_sync', None), getattr(keys, 'noo_option', None)):
       if setting and setting in before and self.seen.get(setting) != before[setting]:
         self.seen[setting] = before[setting]
     return False

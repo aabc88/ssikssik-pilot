@@ -820,6 +820,14 @@ fn run() -> Result<(), EntryError> {
             && matches!(transport_mode, TransportMode::Usb | TransportMode::Auto)
             && params.get_bool(openpilot_ssikssik::USB).unwrap_or(false)
             && recovery.take_jetson_wake(|| recovery::observe(offroad, false));
+        // An opt-in NOO installation can span a camera build and a 120 s
+        // benchmark. Keep the USB lease alive while the parked owner polls.
+        // This is not a driving client and must not block shutdown below.
+        let helper_installing = link.as_ref().is_some_and(|peer| {
+            peer.status
+                .lock()
+                .is_ok_and(|s| s["state"] == "loading" && s["preparation"]["stage"] == "noo-v8")
+        });
         match dormancy.step(
             now,
             DormancyInput {
@@ -827,7 +835,7 @@ fn run() -> Result<(), EntryError> {
                 in_park,
                 ios_composite,
                 server_sleeps,
-                active_client,
+                active_client: active_client || helper_installing,
                 jetson_wake,
                 shutdown_requested,
                 model_selection: selected_model.as_deref(),

@@ -6,12 +6,14 @@ import io
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import sys
 import ssl
 import subprocess
 import tempfile
+import time
 
 ROOT = Path("/opt/jetlink")
 HOST = "raw.githubusercontent.com"
@@ -127,11 +129,77 @@ def queue(folder):
                  check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=5)
 
 
+NOO_REQUEST = "noo-v8-1"
+NOO_LEASE = 8
+NOO_LIMIT = 2300
+
+
+def poll_noo():
+  # One request, one reply. A partial packet must not extend the parked lease.
+  expected = b"poll " + NOO_REQUEST.encode() + b"\n"
+  end = time.monotonic() + NOO_LEASE
+  line = bytearray()
+  while len(line) < len(expected):
+    remaining = end - time.monotonic()
+    if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
+      return False
+    data = os.read(sys.stdin.fileno(), len(expected) - len(line))
+    if not data:
+      return False
+    line.extend(data)
+    if not expected.startswith(line):
+      return False
+  return True
+
+
+def maintain_noo(current):
+  # Only the authenticated server bundle supplies code, URLs and artifact hashes.
+  # Do not accept a package, a path, an arbitrary revision or a shell command over USB.
+  if current != PREFIX + "8":
+    send("deferred")
+    return
+  folder = (ROOT / "current").resolve(strict=True)
+  if folder != ROOT / current:
+    send("fallback")
+    return
+  script = folder / "bin/noo-v8/auto-helper.sh"
+  # Require a second offroad check before doing any work. EOF also cancels on
+  # a new HELLO, when the Swift USB session closes the updater's input pipe.
+  send("pending")
+  if not poll_noo():
+    return
+  deadline = time.monotonic() + NOO_LIMIT
+  with subprocess.Popen(["/bin/bash", script, "--parked"], stdin=subprocess.DEVNULL,
+                        stdout=sys.stderr, stderr=sys.stderr) as proc:
+    try:
+      while True:
+        if time.monotonic() >= deadline:
+          send("deferred")
+          return
+        result = proc.poll()
+        if result is not None:
+          send({0: "ready", 75: "deferred"}.get(result, "fallback"))
+          return
+        send("pending")
+        if not poll_noo():
+          return
+    finally:
+      if proc.poll() is None:
+        proc.terminate()
+        try:
+          proc.wait(timeout=25)
+        except subprocess.TimeoutExpired:
+          proc.kill()
+
+
 def main():
   os.umask(0o077)
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
   current = (ROOT / "current/VERSION").read_text().strip()
   wanted = receive("start ")
+  if wanted == NOO_REQUEST:
+    maintain_noo(current)
+    return
   if revision(wanted) <= revision(current):
     raise ValueError("not an upgrade")
   version, digest = trusted_release()

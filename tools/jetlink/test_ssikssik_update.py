@@ -47,3 +47,70 @@ def test_version_order():
   for invalid in ("0.10.4-ssikssik-n16.6", receiver.PREFIX + "05", receiver.PREFIX + "4", receiver.PREFIX + "6/"):
     with pytest.raises(ValueError):
       receiver.revision(invalid)
+
+
+@pytest.mark.parametrize("code,expected", [(0, "ready"), (75, "deferred"), (1, "fallback")])
+def test_noo_parked_lease(root, code, expected, monkeypatch):
+  # Model the installed symlink and run a real child without sudo or hardware.
+  folder = root / (receiver.PREFIX + "8")
+  (root / "current").rename(folder)
+  (root / "current").symlink_to(folder)
+  (folder / "VERSION").write_text(folder.name)
+  helper = folder / "bin/noo-v8/auto-helper.sh"
+  helper.parent.mkdir()
+  helper.write_text(f'[[ $1 == --parked && $# == 1 ]] || exit 1\nexit {code}\n')
+  replies = []
+  monkeypatch.setattr(receiver, "receive", lambda _: "noo-v8-1")
+  monkeypatch.setattr(receiver, "send", replies.append)
+  monkeypatch.setattr(receiver, "poll_noo", lambda: receiver.time.sleep(.01) is None)
+  with patch.object(receiver, "trusted_release") as network:
+    receiver.main()
+    network.assert_not_called()
+  assert replies[0] == "pending" and replies[-1] == expected
+  assert set(replies[:-1]) == {"pending"}
+
+
+def test_noo_only_allow_pinned_request_and_parked_heartbeat(root, monkeypatch):
+  replies = []
+  monkeypatch.setattr(receiver, "send", replies.append)
+  with patch.object(receiver.subprocess, "Popen") as child:
+    receiver.maintain_noo(receiver.PREFIX + "7")
+    assert replies == ["deferred"]
+    folder = root / (receiver.PREFIX + "8")
+    (root / "current").rename(folder)
+    (root / "current").symlink_to(folder)
+    (folder / "VERSION").write_text(folder.name)
+    with patch.object(receiver, "poll_noo", return_value=False):
+      receiver.maintain_noo(folder.name)
+    assert replies[-1] == "pending"
+    for invalid in ("noo-v8-2", "noo-v8-1 /tmp/other", "../noo-v8-1"):
+      with patch.object(receiver, "receive", return_value=invalid), pytest.raises(ValueError):
+        receiver.main()
+    child.assert_not_called()
+
+
+@pytest.mark.parametrize("packet,expected", [(b"poll noo-v8-1\n", True), (b"", False),
+                                             (b"poll noo-v8-1", False), (b"poll noo-v8-2\n", False)])
+def test_noo_poll_only_accepts_complete_heartbeat(packet, expected, monkeypatch):
+  import os
+  rd, wr = os.pipe()
+  with os.fdopen(rd, "rb") as stream, os.fdopen(wr, "wb", buffering=0) as source:
+    monkeypatch.setattr(receiver.sys, "stdin", stream)
+    monkeypatch.setattr(receiver, "NOO_LEASE", .05)
+    if packet:
+      source.write(packet)
+    else:
+      source.close()
+    assert receiver.poll_noo() == expected
+
+
+def test_noo_disconnect_stops_running_worker(root, monkeypatch):
+  current = receiver.PREFIX + "8"
+  (root / "current").rename(root / current)
+  (root / "current").symlink_to(root / current)
+  with patch.object(receiver, "poll_noo", side_effect=[True, False]), patch.object(receiver.subprocess, "Popen") as child:
+    proc = child.return_value.__enter__.return_value
+    proc.poll.return_value = None
+    receiver.maintain_noo(current)
+    proc.terminate.assert_called_once()
+    proc.wait.assert_called_once_with(timeout=25)

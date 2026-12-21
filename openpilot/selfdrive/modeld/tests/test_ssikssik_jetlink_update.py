@@ -11,7 +11,7 @@ from openpilot import jetlink_update as u
 from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
-NEW = "0.10.4-ssikssik-0.7"
+NEW = "0.10.4-ssikssik-0.8"
 
 
 @pytest.fixture
@@ -93,9 +93,10 @@ def test_two_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "3cc124e735701f8bd660ef51ad99a04eca6a1964b463c0273e755e820c898709"
+  assert u.SHA256 == "41a05afa8ec992f2b4923762016a5ee1bb2ec0743489b4dd28b45cc499353823"
   assert u.next_release(u.PREFIX + "5") == (NEW, u.SHA256)
   assert u.next_release(u.PREFIX + "6") == (NEW, u.SHA256)
+  assert u.next_release(u.PREFIX + "7") == (NEW, u.SHA256)
   assert u.next_release(NEW) is None
   assert u.next_release(u.PREFIX + "10") is None
   monkeypatch.setattr(u, "TARGET", u.PREFIX + "10")
@@ -160,7 +161,7 @@ def test_restart_skips_engine_request():
   parts.models.adopt.assert_not_called()
 
 
-@pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6"])
+@pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6", u.PREFIX + "7"])
 def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous):
   _, op, client = setup
   monkeypatch.setattr(u, "transfer", Mock())
@@ -236,3 +237,144 @@ def test_retry_before_and_after_first_download_bytes(setup, monkeypatch, partial
   monkeypatch.setattr(u.time, "time", lambda: started + delay + 1)
   with pytest.raises(OSError):
     u.update(*args)
+
+
+@pytest.fixture
+def helper(setup, monkeypatch):
+  from jetlink.client import JetlinkClient
+  from jetlink.spec import PARALLAX_SHA
+  from openpilot.jetlink_adapter import MODEL_KEY, _adapter_class
+
+  state, storage, _ = setup
+  state.update(JetlinkOrinNooV8=True, **{MODEL_KEY: {"sha256": PARALLAX_SHA}})
+  op = _adapter_class()()
+  op.get, op.model_root = state.get, storage.model_root
+  op.put = Mock(side_effect=lambda k, v, *, block: state.update({k: v}))
+  parts = Mock(op=op, models=op.model_picker())
+  parts.settings.mode.return_value = "usb"
+  parts.settings.offroad.return_value = True
+  worker = ProvisioningRun(parts)
+  worker.loan = Mock(cable=False, closed=False)
+  transport = Mock(datagrams=False)
+  transport.link_info.return_value = {}
+  worker.client = JetlinkClient(transport, name="provision")
+  worker.update_only = True  # No warp or inference is needed for a parked USB helper check.
+  session = SimpleNamespace(worker=worker, state=state, commands=[], replies=["pending", "ready"], op=op, elapsed=0.,
+                            hello={"protocol": 3, "device": "Orin-sm87", "backend": "trt", "ssikssik_update_v1": NEW},
+                            accepted=PARALLAX_SHA, attached=True, shutdown=None)
+  def send(msg, seq, data, **kwargs):
+    assert msg == u.P.Msg.HELLO_REQ and data["client"]["name"] == "provision"
+    assert data["client"]["nonce"] == worker.client.nonce
+    session.commands.append(data["client"].get("ssikssik_update") or ("noo" if "ssikssik_noo_v8" in data["client"] else "version"))
+
+  def recv(msg, seq, timeout):
+    assert msg == u.P.Msg.HELLO_RESP
+    command = session.commands[-1]
+    if command == "version":
+      reply = session.hello
+    elif command == "noo":
+      reply = {**session.hello, "ssikssik_noo_v8": session.accepted}
+    else:
+      reply = {"ssikssik_update": session.replies.pop(0)}
+    return SimpleNamespace(payload=json.dumps(reply).encode())
+
+  def sleep(seconds):
+    session.elapsed += seconds
+    if hasattr(session, "interrupt"):
+      session.interrupt()
+
+  transport.send_json.side_effect = send
+  worker.client._expect = Mock(side_effect=recv)
+  monkeypatch.setattr(u, "time", SimpleNamespace(monotonic=lambda: session.elapsed, sleep=sleep, time=u.time.time))
+  monkeypatch.setattr(u.gadget, "host_attached", lambda: session.attached)
+  monkeypatch.setattr(u.gadget, "pending_shutdown", lambda: session.shutdown)
+  return session
+
+
+def test_helper_provisioning_rechecks_version_and_noo_capability(helper):
+  helper.replies = ["busy", "pending", "pending", "ready"]
+  assert helper.worker.provision()
+  assert helper.commands == ["version", "start noo-v8-1", "start noo-v8-1", "poll noo-v8-1", "poll noo-v8-1", "noo"]
+  assert helper.elapsed == pytest.approx(3.)
+  assert helper.worker.client.orin_noo_v8
+  helper.op.put.assert_not_called()
+
+
+@pytest.mark.parametrize("result", ["deferred", "fallback", "busy", "failed", "wrong_graph", "timeout"])
+def test_helper_fallback_disables_noo_before_standard_reconnect(helper, result, monkeypatch):
+  if result == "timeout":
+    monkeypatch.setattr(u, "NOO_TIMEOUT", .5)
+  elif result == "wrong_graph":
+    helper.accepted = "invalid"
+  else:
+    helper.replies = ["pending", result]
+  assert not helper.worker.provision()
+  assert helper.worker.restarting
+  helper.op.put.assert_called_once_with("JetlinkOrinNooV8", False, block=True)
+  assert not helper.worker.client.orin_noo_v8
+  assert helper.worker.parts.progress.report.call_args.args[0] == "failed"
+  helper.commands.clear()
+  assert helper.worker.provision()
+  assert helper.commands == ["version"]
+
+
+@pytest.mark.parametrize("change", ["ignition", "usb", "shutdown", "model", "disabled", "detach", "owner", "stop"])
+def test_helper_cancellation_never_churns_settings(helper, change):
+  from openpilot.jetlink_adapter import MODEL_KEY
+
+  def interrupt():
+    if change == "shutdown":
+      helper.shutdown = "poweroff"
+    elif change == "detach":
+      helper.attached = False
+    elif change == "owner":
+      helper.worker.loan.closed = True
+    elif change == "stop":
+      helper.worker.request_stop()
+    else:
+      helper.state.update({"ignition": {"IsOnroad": True}, "usb": {u.USB_KEY: False},
+                           "model": {MODEL_KEY: {}}, "disabled": {"JetlinkOrinNooV8": False}}[change])
+  helper.interrupt = interrupt
+  with pytest.raises(InterruptedError):
+    helper.worker.provision()
+  assert helper.commands == ["version", "start noo-v8-1"]
+  assert helper.elapsed == pytest.approx(.1)
+  helper.op.put.assert_not_called()
+
+
+@pytest.mark.parametrize("key,value", [("protocol", 2), ("device", "Mac"), ("backend", "ort"), ("ssikssik_update_v1", u.PREFIX + "9")])
+def test_helper_refuses_other_hosts(helper, key, value):
+  helper.hello[key] = value
+  assert helper.worker.provision()
+  assert helper.commands == ["version", "noo"]
+  helper.op.put.assert_not_called()
+
+
+@pytest.mark.parametrize("condition", ["cable", "disabled", "model", "onroad", "manual"])
+def test_helper_only_runs_when_opted_in_and_offroad(helper, condition, monkeypatch):
+  from openpilot.jetlink_adapter import MODEL_KEY
+
+  if condition == "cable":
+    helper.worker.loan.cable = True
+  elif condition == "disabled":
+    helper.state.pop("JetlinkOrinNooV8")
+  elif condition == "model":
+    helper.state[MODEL_KEY] = {}
+  elif condition == "manual":
+    helper.hello["ssikssik_update_v1"] = u.PREFIX + "7"
+    monkeypatch.setattr(u, "update", lambda *args: False)
+  else:
+    helper.worker.parts.settings.offroad.return_value = False
+  assert helper.worker.provision()
+  assert all(cmd in ("noo", "version") for cmd in helper.commands)
+  helper.op.put.assert_not_called()
+
+
+def test_noo_toggle_wakes_owner_even_if_camera_model_does_not_change(tmp_path):
+  from jetlink.openpilot.settings import FileParams, Settings
+  from openpilot.jetlink_adapter import _adapter_class
+
+  settings = Settings(FileParams(tmp_path), _adapter_class().KEYS)
+  before = settings.marks()
+  (tmp_path / "JetlinkOrinNooV8").write_bytes(b"1")
+  assert before["JetlinkOrinNooV8"] != settings.marks()["JetlinkOrinNooV8"]

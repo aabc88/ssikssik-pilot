@@ -18,8 +18,11 @@ LEGACY = "0.10.4-ssikssik-n16.4"
 BRIDGE = "0.10.4-ssikssik-n16.5"
 BRIDGE_SHA256 = "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220"
 PREFIX = "0.10.4-ssikssik-0."
-TARGET = PREFIX + "7"
-SHA256 = "3cc124e735701f8bd660ef51ad99a04eca6a1964b463c0273e755e820c898709"
+TARGET = PREFIX + "8"
+NOO_SERVER = PREFIX + "8"
+NOO_HELPER = "noo-v8-1"
+NOO_TIMEOUT = 2400.
+SHA256 = "41a05afa8ec992f2b4923762016a5ee1bb2ec0743489b4dd28b45cc499353823"
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
@@ -153,6 +156,74 @@ def _mark_attempt(value):
   Path(mark.name).replace(ATTEMPT)
 
 
+def _exchange(client, line):
+  # Update packets never carry inference frames. A normal hello renegotiates
+  # model capabilities after a cancelled transfer or a server restart.
+  seq = client._next_seq()
+  fields = {"name": client.name, "nonce": client.nonce, "ssikssik_update": line}
+  client.t.send_json(P.Msg.HELLO_REQ, seq, {"client": fields}, timeout=2.)
+  msg = client._expect(P.Msg.HELLO_RESP, seq, 6.)
+  return json.loads(bytes(msg.payload))["ssikssik_update"]
+
+
+def provision_noo(op, client, hello, stopped, progress, reconnect):
+  """Maintain the versioned helper's parked lease, then negotiate a fresh V3 session."""
+  from jetlink.client import NooUnavailable
+  from jetlink.spec import PARALLAX_SHA
+  from openpilot.jetlink_models import selected_sha
+
+  if (hello.get("ssikssik_update_v1") != NOO_SERVER or client.name != "provision"
+      or hello.get("protocol") != 3 or hello.get("backend") != "trt" or hello.get("device") != "Orin-sm87"):
+    return reconnect()  # Includes 0.7 installations with a working manual helper.
+
+  def check():
+    if not (permitted(op, stopped) and gadget.host_attached() and op.get("JetlinkOrinNooV8") is True
+            and selected_sha(op) == PARALLAX_SHA):
+      # No more polls. The server cancels when the lease expires.
+      raise InterruptedError("left the parked NOO v8 installation window")
+
+  check()
+  progress.report("waiting", 0., "NOO v8 보조 서비스 버전 확인 중")
+  started = time.monotonic()
+  deadline = started + NOO_TIMEOUT
+  command = "start " + NOO_HELPER
+  while True:
+    check()
+    if time.monotonic() >= deadline:
+      result = "timeout"
+      break
+    result = _exchange(client, command)
+    check()
+    if result == "pending":
+      if command.startswith("start "):
+        progress.report("waiting", 0., "NOO v8 보조 서비스 설치 및 동시 추론 검사 중")
+      command = "poll " + NOO_HELPER
+    elif result != "busy" or not command.startswith("start ") or time.monotonic() - started >= 60.:
+      break
+    for _ in range(10):
+      time.sleep(.1)
+      check()
+
+  if result == "ready":
+    try:
+      response = reconnect()
+      check()
+      return response  # JetlinkClient.hello checked the negotiated graph.
+    except NooUnavailable:
+      result = "fallback"
+  if result not in ("fallback", "deferred", "timeout", "busy", "failed"):
+    raise ValueError("unexpected NOO v8 update reply")
+  # Do not write the active model slot. The manager selects the regular V3
+  # graph on the next offroad tick. A new opt-in is required to retry.
+  check()
+  op.put("JetlinkOrinNooV8", False, block=True)
+  if op.get("JetlinkOrinNooV8") is not False:
+    raise RuntimeError("could not disable NOO v8")
+  gadget.log.warning("JetLink NOO v8 %s, returning to V3", result)
+  progress.report("failed", 1., "NOO v8을 준비할 수 없어 기존 V3로 복귀합니다. 다시 켜면 재시도합니다.")
+  return None
+
+
 def update(op, client, hello, stopped, progress):
   release = next_release(hello.get("ssikssik_update_v1"))
   if release is None or not permitted(op, stopped):
@@ -171,13 +242,7 @@ def update(op, client, hello, stopped, progress):
 
   def exchange(line):
     check()
-    seq = client._next_seq()
-    # Update packets never carry inference frames. A normal hello renegotiates
-    # model capabilities after a cancelled transfer or a server restart.
-    fields = {"name": client.name, "nonce": client.nonce, "ssikssik_update": line}
-    client.t.send_json(P.Msg.HELLO_REQ, seq, {"client": fields}, timeout=2.)
-    msg = client._expect(P.Msg.HELLO_RESP, seq, 6.)
-    return json.loads(bytes(msg.payload))["ssikssik_update"]
+    return _exchange(client, line)
 
   progress.report("download", 0., "젯링크 서버 업데이트 확인 중")
   root = Path(op.model_root()) / "jetlink"

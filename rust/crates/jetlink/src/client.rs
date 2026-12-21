@@ -907,7 +907,14 @@ impl<T: Transport> Client<T> {
             && hello["backend"] == "trt"
             && crate::physical::legacy_usb_peer(&hello);
         if orin_peer && v3 {
-            if let Some(restored) = self.check_before_model(&hello, &payload)? {
+            let helper_params = if noo && self.update_gate.is_some() {
+                Some(openpilot_params::Params::for_runtime().map_err(|_| Error::Closed)?)
+            } else {
+                None
+            };
+            if let Some(restored) =
+                self.check_before_model(&hello, &payload, helper_params.as_ref())?
+            {
                 hello = restored;
             }
         }

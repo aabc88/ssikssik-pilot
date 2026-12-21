@@ -19,10 +19,10 @@
 +      host.lock.unlock()
 +      var result = "busy"
 +      if !busy {
-+        if line.hasPrefix("start ") { updater = try? USBUpdate() }
++        if line.hasPrefix("start ") { updater = try? USBUpdate(maintainingNoo: line == "start noo-v8-1") }
 +        result = (try? updater?.exchange(line)) ?? "failed"
 +      }
-+      if ["failed", "busy", "queued"].contains(result) { updater = nil }
++      if ["failed", "busy", "queued", "ready", "fallback", "deferred"].contains(result) { updater = nil }
 +      try sendJSON(.helloResp, seq: message.seq, ["ssikssik_update": result])
 +      return
 +    }
@@ -38,3 +38,10 @@
 +    }
      let previous = wifiChallenge
      wifiChallenge = nil
+--- a/scripts/build-linux.sh
++++ b/scripts/build-linux.sh
+@@ -228,3 +228,4 @@
+   strip -o "$stage/bin/jetlink-server" "$bin/jetlink-server"
+   cp "$ROOT/ssikssik_wifi.py" "$ROOT/ssikssik_update.py" "$ROOT/usb-install.sh" "$stage/bin/"
++  cp -R "$ROOT/noo-v8" "$stage/bin/"
+   # SwiftPM looks for a target's resources in a bundle beside the executable

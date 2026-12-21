@@ -211,7 +211,7 @@ window.SsikssikTranslations.register("en", {
     model_library_internal_failed: "K-model Nav could not start. Using CD210 for this boot.",
     model_library_orin_v8_requested: "NOO v8 requested",
     model_library_orin_v8_off: "NOO v8 off",
-    model_library_orin_v8_help: "Experimental. For JetLink V3, choose Springbok here and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise. Requires ssikssik server 0.7 or later and the NOO v8 helper process. Park, switch off the ignition and restart the comma and Jetson. This setting only shows your request.",
+    model_library_orin_v8_help: "Experimental. For JetLink V3, choose Springbok on Jetson and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise. Park, turn the ignition off and keep both devices online and connected by USB. Server 0.8 installs and tests the helper automatically. Failed verification restores ordinary V3. This label shows the request only.",
     model_library_orin_label: "Jetson models",
     model_library_orin_default: "Existing connection",
     model_library_orin_usb_off: "Stop in Park or turn off the ignition, then enable Jetlink USB in Setting → Device → Jetson.",

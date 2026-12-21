@@ -68,6 +68,10 @@ class Sent(NamedTuple):
   sent_at: float
 
 
+class NooUnavailable(LinkError):
+  """A fresh V3 HELLO did not confirm the requested Orin helper."""
+
+
 class EngineMissing(LinkError):
   """The server has no engine and this caller has no ONNX to upload.
 
@@ -281,7 +285,7 @@ class JetlinkClient:
     resp = json.loads(bytes(self._expect(P.Msg.HELLO_RESP, seq, timeout).payload))
     if self.request_noo_v8:
       if resp.get('ssikssik_noo_v8') != PARALLAX_SHA:
-        raise LinkError('JetLink V3 NOO v8 is unavailable on this host')
+        raise NooUnavailable('JetLink V3 NOO v8 is unavailable on this host')
       self.orin_noo_v8 = True
     else:
       self._take_datagrams(resp)
