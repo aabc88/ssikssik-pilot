@@ -13,6 +13,8 @@ CUTIN_ALERT_PROMOTION_MAX_VREL_MPS = 0.1
 CUTIN_ALERT_MEMORY_S = 3.0
 CUTIN_ALERT_MAX_ABS_VLAT_MPS = 4.0
 CUTIN_ALERT_MIN_V_EGO_MPS = 15.0 / 3.6
+CUTIN_ALERT_PULLING_AWAY_MIN_DREL_M = 10.0
+CUTIN_ALERT_PULLING_AWAY_MIN_VREL_MPS = 3.0
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ def promoted_cutin_candidates(
       and abs(candidate.y_rel - lead_two.y_rel) <= CUTIN_ALERT_PROMOTION_MAX_YREL_M
       and abs(candidate.v_rel - lead_two.v_rel) <= CUTIN_ALERT_PROMOTION_MAX_VREL_MPS
       and abs(candidate.v_lat) <= CUTIN_ALERT_MAX_ABS_VLAT_MPS  # crossing traffic, not a cut-in
+      and not (candidate.d_rel >= CUTIN_ALERT_PULLING_AWAY_MIN_DREL_M
+               and candidate.v_rel > CUTIN_ALERT_PULLING_AWAY_MIN_VREL_MPS)  # pulling away safely ahead
     )
   )
 

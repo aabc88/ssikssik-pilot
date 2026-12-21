@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 pub const CUTIN_ALERT_MEMORY_S: f64 = 3.0;
 pub const CUTIN_ALERT_MAX_ABS_VLAT_MPS: f64 = 4.0;
 pub const CUTIN_ALERT_MIN_V_EGO_MPS: f64 = 15.0 / 3.6;
+pub const CUTIN_ALERT_PULLING_AWAY_MIN_DREL_M: f64 = 10.0;
+pub const CUTIN_ALERT_PULLING_AWAY_MIN_VREL_MPS: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Candidate {
@@ -26,6 +28,8 @@ pub fn promoted(candidates: &[Candidate], lead_two: Option<Candidate>) -> Vec<Ca
                 && (candidate.y_rel - lead.y_rel).abs() <= 0.1
                 && (candidate.v_rel - lead.v_rel).abs() <= 0.1
                 && candidate.v_lat.abs() <= CUTIN_ALERT_MAX_ABS_VLAT_MPS
+                && !(candidate.d_rel >= CUTIN_ALERT_PULLING_AWAY_MIN_DREL_M
+                    && candidate.v_rel > CUTIN_ALERT_PULLING_AWAY_MIN_VREL_MPS)
         })
         .collect()
 }
@@ -131,6 +135,29 @@ mod tests {
         assert!(promoted(&[fast_pos], Some(fast_pos)).is_empty());
         let boundary = candidate(1987, 35.5, 0.39, -1.58, -4.0);
         assert_eq!(promoted(&[boundary], Some(boundary)), vec![boundary]);
+    }
+
+    #[test]
+    fn promoted_rejects_nonclose_pulling_away_and_alerts_if_slows() {
+        let mut tracker = Tracker::default();
+        for c in [
+            candidate(1611, 16.9, -2.52, 7.4, 0.7),
+            candidate(4311, 46.2, 2.15, 3.8, -0.9),
+            candidate(4374, 11.0, 2.7, 5.2, -0.3),
+        ] {
+            let out = promoted(&[c], Some(c));
+            assert!(out.is_empty());
+            assert!(!tracker.update(&out, true, Some(1.0)));
+        }
+        for c in [
+            candidate(50, 9.9, -0.5, 5.0, 0.0),
+            candidate(51, 10.0, -0.5, 3.0, 0.0),
+            candidate(52, 13.6, -1.0, -0.6, 0.0),
+        ] {
+            assert_eq!(promoted(&[c], Some(c)), vec![c]);
+        }
+        let slowed = candidate(1611, 16.9, -2.52, 2.8, 0.4);
+        assert!(tracker.update(&promoted(&[slowed], Some(slowed)), true, Some(1.2)));
     }
 
     #[test]

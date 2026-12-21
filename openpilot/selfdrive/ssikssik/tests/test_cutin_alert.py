@@ -121,3 +121,25 @@ def test_promoted_cutin_rejects_scc_track_zero() -> None:
   scc = candidate(0, 30.0, 0.5, -2.0)
 
   assert promoted_cutin_candidates((scc,), scc) == ()
+
+
+def test_promoted_cutin_rejects_nonclose_pulling_away_and_alerts_if_slows() -> None:
+  tracker = CutinAlertTracker()
+  # Real 00000494 pulling-away cases (seg 22, seg 88)
+  seg22 = CutinAlertCandidate(1611, 16.9, -2.52, 7.4, v_lat=0.7)
+  seg88_far = CutinAlertCandidate(4311, 46.2, 2.15, 3.8, v_lat=-0.9)
+  seg88_fast = CutinAlertCandidate(4374, 11.0, 2.7, 5.2, v_lat=-0.3)
+  for c in (seg22, seg88_far, seg88_fast):
+    assert promoted_cutin_candidates((c,), c) == ()
+    assert not tracker.update(promoted_cutin_candidates((c,), c), now_s=1.0)
+
+  # Boundary and safety-critical cases still alert immediately
+  close_fast = CutinAlertCandidate(50, 9.9, -0.5, 5.0)
+  at_limit = CutinAlertCandidate(51, 10.0, -0.5, 3.0)
+  seg87_closing = CutinAlertCandidate(52, 13.6, -1.0, -0.6)
+  for c in (close_fast, at_limit, seg87_closing):
+    assert promoted_cutin_candidates((c,), c) == (c,)
+
+  # Previously filtered track alerts immediately if it brakes down to v_rel <= 3.0
+  slowed = CutinAlertCandidate(1611, 16.9, -2.52, 2.8, v_lat=0.4)
+  assert tracker.update(promoted_cutin_candidates((slowed,), slowed), now_s=1.2)
