@@ -989,9 +989,23 @@ impl Navigation {
         } else if camera {
             self.camera_event.clone()
         } else {
+            // Keep EV4 freeway box previews for later warning matching without
+            // letting an unconfirmed box hide a subsequent fixed camera.
+            let road_only = self.ev4
+                && !any_section_active
+                && hda_fresh
+                && link_class == 1
+                && (80..=150).contains(&raw_hda_spd)
+                && input.hda.and_then(|h| h.get("MapSource")) == Some(&1.)
+                && matches!(self.ev4_navi_status, Some((80..=150, 0)))
+                && input.status_raw.is_some_and(|raw| raw[3] == 0);
             self.events
                 .iter()
-                .find(|event| event.kind == EventType::Camera && event.target > self.total_distance)
+                .find(|event| {
+                    event.kind == EventType::Camera
+                        && event.target > self.total_distance
+                        && !(road_only && event.subtype == 2 && event.speed >= 80.)
+                })
                 .cloned()
         };
         let mut has_camera = false;
@@ -1218,6 +1232,49 @@ mod tests {
             | (u64::from(path & 0x3f) << 48)
             | (u64::from(profile_type & 0x1f) << 54);
         raw.to_le_bytes()
+    }
+
+    #[test]
+    fn ev4_freeway_box_waits_for_warning_and_keeps_exact_target() {
+        for (value, code, expected) in [(0x112, 0, false), (0x110, 0, true), (0x112, 16, true)] {
+            let mut nav = Navigation::with(false, true, 4., 1, false);
+            let hda = values(&[("SPEED_LIMIT", 80.), ("LinkClass", 1.), ("MapSource", 1.)]);
+            let profile = values(&[
+                ("PROLONG_VALUE", f64::from(value)),
+                ("PROLONG_OFFSET", 1986.),
+                ("PROLONG_PATH_INDEX", 8.),
+                ("PROLONG_PROFILE_TYPE", 16.),
+            ]);
+            let mut status = [0; 24];
+            status[10] = code;
+            status[12] = 100; // cluster lags the 100 -> 80 transition
+            let mut input = Input {
+                hda: Some(&hda),
+                hda_timestamp: 1_000_000_000,
+                status_timestamp: 1_000_000_000,
+                status_raw: Some(status),
+                status_size: 24,
+                profile: Some(&profile),
+                profile_timestamp: 1_000_000_000,
+                last_update: 1_000_000_000,
+                metric: true,
+                ..Input::default()
+            };
+            let mut out = Output {
+                speed_limit: 80.,
+                ..Output::default()
+            };
+            assert_eq!(
+                nav.update_events(&input, &mut out, false).unwrap(),
+                expected
+            );
+            assert_eq!(nav.camera_target, expected.then_some(1986.));
+            let warning = values(&[("SPEED_LIMIT", 80.), ("LinkClass", 1.), ("MapSource", 2.)]);
+            input.hda = Some(&warning);
+            nav.total_distance = 1800.;
+            assert!(nav.update_events(&input, &mut out, true).unwrap());
+            assert_eq!(nav.camera_target, Some(1986.));
+        }
     }
 
     #[test]

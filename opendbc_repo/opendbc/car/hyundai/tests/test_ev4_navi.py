@@ -1734,3 +1734,49 @@ def test_ev4_mainline_preview_requires_projected_straight_at_this_fork(ev4, case
     turn = fork_sample(ev4, 2.6, 32., hda_frame, fork_guidance(778, 0x93, projected=True))
     assert turn.vehicleNaviForkPreview.guidanceMatches and turn.vehicleNaviForkPreview.side == 2
     assert not fork_sample(ev4, 2.7, 33., (0x099, FORK_RESET)).vehicleNaviForkPreview.distance
+
+@pytest.mark.parametrize('kind,limit,link,code,expected', [
+  (2, 80, 1, 0, False), (2, 100, 1, 0, False), (0, 80, 1, 0, True), (1, 80, 1, 0, True),
+  (2, 40, 1, 0, True), (2, 80, 3, 0, True), (2, 80, 1, 16, True), (2, 80, 1, None, True),
+])
+def test_ev4_box_preview_requires_warning_on_mainline(ev4, kind, limit, link, code, expected):
+  state, parsers, packer = ev4
+  state.controls_ready_count = 122
+  bus = parsers[Bus.pt].bus
+  profile = bytearray.fromhex('000000000000000012010000c2e7080cffffffffffffffff')
+  profile[8:12] = (((limit // 5 + 1) << 4) | kind).to_bytes(4, 'little')
+  hda = packer.make_can_msg(carstate.CANFD_HDA_INFO_MSG, bus, {'SPEED_LIMIT': limit, 'LinkClass': link, 'MapSource': 1})
+  frames = [hda, (0x93, bytes(profile), bus)]
+  if code is not None:
+    status = bytearray(24)
+    status[10], status[12] = code, limit
+    frames.append((0x380, bytes(status), parsers[Bus.alt].bus))
+  receive(state, parsers, 1., frames)
+  ret = SimpleNamespace(speedLimit=float(limit), vEgo=26.)
+  assert state._update_vehicle_navi_events(parsers[Bus.pt], ret, False, parsers[Bus.alt]) == expected
+  assert state.vehicleNaviCameraTarget == (1986. if expected else None)
+  assert ret.vehicleNaviRoadLimit == limit
+  if not expected:
+    state.totalDistance = 1800.
+    receive(state, parsers, 1.2, [_hda_frame(packer, bus, limit, map_source=2)])
+    assert state._update_vehicle_navi_events(parsers[Bus.pt], ret, True, parsers[Bus.alt])
+    assert state.vehicleNaviCameraTarget == 1986.
+
+
+def test_ev4_box_limit_transition_does_not_mask_next_fixed_camera(ev4):
+  state, parsers, packer = ev4
+  state.controls_ready_count = 122
+  bus = parsers[Bus.pt].bus
+  box = bytes.fromhex('000000000000000012010000c2e7080cffffffffffffffff')
+  fixed = bytes.fromhex('000000000000000010010000c8e70814ffffffffffffffff')
+  status = bytearray(24)
+  status[12] = 100  # cluster still shows 100 for ~100 ms after the mainline changes to 80
+  receive(state, parsers, 1., [_hda_frame(packer, bus, 80), (0x93, box, bus), (0x380, bytes(status), parsers[Bus.alt].bus)])
+  assert not school_output(state, parsers).vehicleNaviActive
+  status[3] = 0x40
+  receive(state, parsers, 1.1, [(0x380, bytes(status), parsers[Bus.alt].bus)])
+  assert school_output(state, parsers).vehicleNaviActive
+  status[3] = 0
+  receive(state, parsers, 1.2, [(0x93, fixed, bus), (0x380, bytes(status), parsers[Bus.alt].bus)])
+  assert school_output(state, parsers).vehicleNaviActive
+  assert state.vehicleNaviCameraTarget == 1992.

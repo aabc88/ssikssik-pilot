@@ -12,7 +12,7 @@ from opendbc.car.hyundai.ev4_fork_lane import Ev4ForkLane
 from opendbc.car.hyundai.ev4_fork_preview import Ev4ForkPreview
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.casper_scc import CasperSccMonitor
-from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
+from opendbc.car.hyundai.navi_speedcam import KIND_BOX, SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
@@ -3894,7 +3894,14 @@ class CarState(CarStateBase):
     elif self.canfd_wrapped_navi or alt_navi_arch:
       camera = self.vehicleNaviCameraStatusEvent if speed_limit_cam else None
     else:
-      camera = self.vehicleNaviCameraStatusEvent if speed_limit_cam else (cameras[0] if cameras else None)
+      # EV4 freeway box locations can be announced ~2 km ahead without a current
+      # warning. Keep them for later warning matching, never hide a subsequent fixed camera.
+      road_only = (self.canfd_ev4_navi and not any_section_active and hda_fresh and link_class == 1 and
+                   80 <= raw_hda_spd <= 150 and self.hda_info_4a3.get("MapSource") == 1 and
+                   self.ev4NaviStatus is not None and 80 <= self.ev4NaviStatus[0] <= 150 and
+                   self.ev4NaviStatus[1] == 0 and cp_alt.dat[0x380][3] == 0)
+      camera = self.vehicleNaviCameraStatusEvent if speed_limit_cam else next(
+        (event for event in cameras if not (road_only and event["kind"] == KIND_BOX and event["speed"] >= 80)), None)
     if camera is not None:
       self.vehicleNaviCameraTarget = camera["target"]
       ret.speedLimit = camera["speed"]
