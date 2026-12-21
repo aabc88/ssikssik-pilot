@@ -52,6 +52,7 @@ CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 ALLOW_THROTTLE_THRESHOLD = 0.5
 MIN_ALLOW_THROTTLE_SPEED = 2.5
 RESET_DECEL_RAMP_TIME = 2.0
+GAS_TOK_HOLD_TIME = 0.40  # matches cruise.py _gas_tok_timer (0.4 s)
 EV4_LANE_CHANGE_ACCEL_RISE_MPS3 = 0.90
 EV4_IGNORED_LEAD_ACCEL_MAX_MPS2 = 0.80
 
@@ -105,6 +106,8 @@ class LongitudinalPlanner:
     self.vCluRatio = 1.0
     self.reset_decel_timer = 0
     self.reset_decel_start_a = 0.0
+    self.gas_tok_hold_s = 0.0
+    self.was_long_active = False
 
     self.v_cruise_kph = 0.0
 
@@ -127,6 +130,33 @@ class LongitudinalPlanner:
     self.tesla_traffic_blended = False
     self._tesla_traffic_status = None
     self._tesla_traffic_log_ns = 0
+
+  def update_gas_tok_hold(self, *, base_reset, openpilot_long, enabled, gas_pressed,
+                          brake_pressed, standstill, force_slow_decel, soft_hold_active,
+                          v_cruise_initialized):
+    dt_valid = bool(np.isfinite(self.dt) and self.dt > 0.0)
+    eligible = (
+      openpilot_long
+      and enabled
+      and self.mpc.mode == 'acc'
+      and not brake_pressed
+      and not standstill
+      and not force_slow_decel
+      and not soft_hold_active
+      and v_cruise_initialized
+      and not self.output_should_stop
+      and not self.fcw
+      and dt_valid
+    )
+    if gas_pressed:
+      if eligible and self.was_long_active and self.gas_tok_hold_s < GAS_TOK_HOLD_TIME - 1e-9:
+        self.gas_tok_hold_s += self.dt
+        return False
+      self.was_long_active = False
+      return base_reset
+    self.gas_tok_hold_s = 0.0
+    self.was_long_active = bool(not base_reset and eligible)
+    return base_reset
 
   def update_tesla_traffic_stop(self, sm, ssikssik, reset_state, now=None):
     if self.tesla_traffic_stop is None:
@@ -237,8 +267,22 @@ class LongitudinalPlanner:
       if self.tesla_traffic_decision.active:
         self.mpc.mode = 'acc'
 
+    # Keep the MPC warm across brief engaged gas taps (gas-tok speed steps).
+    # Non-MPC safety/override guards continue to observe base reset_state.
+    mpc_reset = self.update_gas_tok_hold(
+      base_reset=reset_state,
+      openpilot_long=self.CP.openpilotLongitudinalControl,
+      enabled=sm['selfdriveState'].enabled,
+      gas_pressed=sm['carState'].gasPressed,
+      brake_pressed=sm['carState'].brakePressed,
+      standstill=sm['carState'].standstill,
+      force_slow_decel=force_slow_decel,
+      soft_hold_active=bool(ssikssik.soft_hold_active),
+      v_cruise_initialized=v_cruise_initialized,
+    )
+
     # No change cost when user is controlling the speed, or when standstill
-    prev_accel_constraint = not (reset_state or sm['carState'].standstill)
+    prev_accel_constraint = not (mpc_reset or sm['carState'].standstill)
 
     if getattr(self.CP, 'carFingerprint', '') == 'KIA_EV4':
       ssikssik.protect_lane_change_follow(
@@ -262,7 +306,7 @@ class LongitudinalPlanner:
 
     coasting_turn_blocked = accel_limits_turns[1] < accel_limits[1] - 0.05
 
-    if reset_state:
+    if mpc_reset:
       self.v_desired_filter.x = v_ego
       # Clip aEgo to cruise limits to prevent large accelerations when becoming active
       self.a_desired = np.clip(sm['carState'].aEgo, accel_limits[0], accel_limits[1])
@@ -356,7 +400,7 @@ class LongitudinalPlanner:
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
     self.mpc.update(
-      ssikssik, reset_state, sm['radarState'], v_cruise, x, v, a, j,
+      ssikssik, mpc_reset, sm['radarState'], v_cruise, x, v, a, j,
       personality=sm['selfdriveState'].personality,
       prev_accel_constraint=prev_accel_constraint,
       jerk_factor=ssikssik.jerk_factor,

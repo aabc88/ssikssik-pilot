@@ -17,6 +17,55 @@ const CLOSING_MERGE_MIN_ACCEL: f64 = -0.25;
 const CLOSING_MERGE_JERK_LIMIT: f64 = 0.75;
 const EV4_LANE_CHANGE_ACCEL_RISE_MPS3: f64 = 0.90;
 const EV4_IGNORED_LEAD_ACCEL_MAX_MPS2: f64 = 0.80;
+/// Matches `cruise.rs` `_gas_tok_timer` (0.4 s).
+const GAS_TOK_HOLD_TIME_S: f64 = 0.40;
+
+#[derive(Clone, Copy, Debug)]
+struct GasTokHoldContext {
+    base_reset: bool,
+    longitudinal_control: bool,
+    enabled: bool,
+    mode: PlannerMode,
+    gas_pressed: bool,
+    brake_pressed: bool,
+    standstill: bool,
+    force_deceleration: bool,
+    soft_hold_active: bool,
+    v_cruise_initialized: bool,
+    should_stop: bool,
+    fcw: bool,
+    dt: f64,
+}
+
+fn update_gas_tok_hold_step(
+    ctx: GasTokHoldContext,
+    gas_tok_hold_s: &mut f64,
+    was_long_active: &mut bool,
+) -> bool {
+    let dt_valid = ctx.dt.is_finite() && ctx.dt > 0.0;
+    let eligible = ctx.longitudinal_control
+        && ctx.enabled
+        && ctx.mode == PlannerMode::Acc
+        && !ctx.brake_pressed
+        && !ctx.standstill
+        && !ctx.force_deceleration
+        && !ctx.soft_hold_active
+        && ctx.v_cruise_initialized
+        && !ctx.should_stop
+        && !ctx.fcw
+        && dt_valid;
+    if ctx.gas_pressed {
+        if eligible && *was_long_active && *gas_tok_hold_s < GAS_TOK_HOLD_TIME_S - 1e-9 {
+            *gas_tok_hold_s += ctx.dt;
+            return false;
+        }
+        *was_long_active = false;
+        return ctx.base_reset;
+    }
+    *gas_tok_hold_s = 0.0;
+    *was_long_active = !ctx.base_reset && eligible;
+    ctx.base_reset
+}
 
 #[derive(Clone, Copy, Debug)]
 struct SmoothLeadStopContext<'a> {
@@ -381,7 +430,28 @@ impl LongitudinalPlanner {
             .as_ref()
             .filter(|d| d.active)
             .map(|d| maximum(0., d.distance - crate::tesla_traffic_stop::STOP_BUFFER));
-        let previous_constraint = !(reset || car.standstill);
+        // Keep the MPC warm across brief engaged gas taps (gas-tok speed steps).
+        // Non-MPC safety/override guards continue to observe base `reset`.
+        let mpc_reset = update_gas_tok_hold_step(
+            GasTokHoldContext {
+                base_reset: reset,
+                longitudinal_control: self.vehicle.longitudinal_control,
+                enabled: input.enabled,
+                mode: self.mpc.mode,
+                gas_pressed: car.gas_pressed,
+                brake_pressed: car.brake_pressed,
+                standstill: car.standstill,
+                force_deceleration: input.force_deceleration,
+                soft_hold_active: carrot.soft_hold_active != 0,
+                v_cruise_initialized: car.v_cruise != 255.,
+                should_stop: self.should_stop,
+                fcw: self.fcw,
+                dt: self.dt,
+            },
+            &mut self.gas_tok_hold_s,
+            &mut self.was_long_active,
+        );
+        let previous_constraint = !(mpc_reset || car.standstill);
         if self.vehicle.is_ev4 {
             carrot.protect_lane_change_follow(
                 &input.carrot,
@@ -415,7 +485,7 @@ impl LongitudinalPlanner {
             ([-4., 2.5], [-4., 2.5])
         };
         let turn_blocked = turn_limits[1] < limits[1] - 0.05;
-        if reset {
+        if mpc_reset {
             self.set_speed_filter(speed);
             self.desired_acceleration = clip(car.a_ego, limits[0], limits[1]);
             self.mpc
@@ -501,7 +571,7 @@ impl LongitudinalPlanner {
             longitudinal_mpc::Input {
                 carrot,
                 radar: input.carrot.radar,
-                reset,
+                reset: mpc_reset,
                 cruise,
                 reference,
                 personality: input.carrot.personality,
@@ -1255,6 +1325,145 @@ mod tests {
             }
             assert_eq!(step_lc_accel(&mut ctx, &mut state, 0.9), 0.9, "reason {reason}");
             assert!(!state.releasing, "reason {reason}");
+        }
+    }
+
+    fn gas_tok_ctx(base_reset: bool, gas_pressed: bool) -> GasTokHoldContext {
+        GasTokHoldContext {
+            base_reset,
+            longitudinal_control: true,
+            enabled: true,
+            mode: PlannerMode::Acc,
+            gas_pressed,
+            brake_pressed: false,
+            standstill: false,
+            force_deceleration: false,
+            soft_hold_active: false,
+            v_cruise_initialized: true,
+            should_stop: false,
+            fcw: false,
+            dt: 0.05,
+        }
+    }
+
+    #[test]
+    fn gas_tok_hold_preserves_mpc_across_brief_and_consecutive_engaged_taps() {
+        let mut hold_s = 0.0;
+        let mut was_active = false;
+        assert!(!update_gas_tok_hold_step(
+            gas_tok_ctx(false, false),
+            &mut hold_s,
+            &mut was_active
+        ));
+        assert!(was_active);
+        assert_eq!(hold_s, 0.0);
+
+        // Two-frame (0.10 s) gas tap keeps MPC warm even though base_reset=true
+        assert!(!update_gas_tok_hold_step(
+            gas_tok_ctx(true, true),
+            &mut hold_s,
+            &mut was_active
+        ));
+        assert!((hold_s - 0.05).abs() < 1e-12);
+        assert!(!update_gas_tok_hold_step(
+            gas_tok_ctx(true, true),
+            &mut hold_s,
+            &mut was_active
+        ));
+        assert!((hold_s - 0.10).abs() < 1e-12);
+
+        // Release resets timer for subsequent taps
+        assert!(!update_gas_tok_hold_step(
+            gas_tok_ctx(false, false),
+            &mut hold_s,
+            &mut was_active
+        ));
+        assert_eq!(hold_s, 0.0);
+        assert!(was_active);
+
+        // Consecutive tap holds cleanly again
+        assert!(!update_gas_tok_hold_step(
+            gas_tok_ctx(true, true),
+            &mut hold_s,
+            &mut was_active
+        ));
+        assert!((hold_s - 0.05).abs() < 1e-12);
+    }
+
+    #[test]
+    fn gas_tok_hold_expires_after_threshold_and_respects_all_safety_gates() {
+        let mut hold_s = 0.0;
+        let mut was_active = false;
+        assert!(!update_gas_tok_hold_step(
+            gas_tok_ctx(false, false),
+            &mut hold_s,
+            &mut was_active
+        ));
+        for frame in 0..8 {
+            assert!(
+                !update_gas_tok_hold_step(gas_tok_ctx(true, true), &mut hold_s, &mut was_active),
+                "frame {frame} should still hold"
+            );
+        }
+        assert!((hold_s - GAS_TOK_HOLD_TIME_S).abs() < 1e-12);
+        // 9th frame (0.45 s) expires and triggers normal reset
+        assert!(update_gas_tok_hold_step(
+            gas_tok_ctx(true, true),
+            &mut hold_s,
+            &mut was_active
+        ));
+        assert!(!was_active);
+        assert!(update_gas_tok_hold_step(
+            gas_tok_ctx(true, true),
+            &mut hold_s,
+            &mut was_active
+        ));
+
+        // Disengaged start never holds
+        let mut hold_s = 0.0;
+        let mut was_active = false;
+        assert!(update_gas_tok_hold_step(
+            gas_tok_ctx(true, false),
+            &mut hold_s,
+            &mut was_active
+        ));
+        assert!(!was_active);
+        assert!(update_gas_tok_hold_step(
+            gas_tok_ctx(true, true),
+            &mut hold_s,
+            &mut was_active
+        ));
+
+        let gates: &[(&str, fn(&mut GasTokHoldContext))] = &[
+            ("disabled", |c| c.enabled = false),
+            ("no_long_control", |c| c.longitudinal_control = false),
+            ("blended_mode", |c| c.mode = PlannerMode::Blended),
+            ("brake_pressed", |c| c.brake_pressed = true),
+            ("standstill", |c| c.standstill = true),
+            ("force_decel", |c| c.force_deceleration = true),
+            ("soft_hold", |c| c.soft_hold_active = true),
+            ("v_cruise_uninit", |c| c.v_cruise_initialized = false),
+            ("should_stop", |c| c.should_stop = true),
+            ("fcw", |c| c.fcw = true),
+            ("zero_dt", |c| c.dt = 0.0),
+            ("neg_dt", |c| c.dt = -0.05),
+            ("nan_dt", |c| c.dt = f64::NAN),
+        ];
+        for &(name, mutate) in gates {
+            let mut hold_s = 0.0;
+            let mut was_active = false;
+            assert!(!update_gas_tok_hold_step(
+                gas_tok_ctx(false, false),
+                &mut hold_s,
+                &mut was_active
+            ));
+            let mut ctx = gas_tok_ctx(true, true);
+            mutate(&mut ctx);
+            assert!(
+                update_gas_tok_hold_step(ctx, &mut hold_s, &mut was_active),
+                "gate {name} should force immediate reset"
+            );
+            assert!(!was_active, "gate {name} should clear was_long_active");
         }
     }
 }
