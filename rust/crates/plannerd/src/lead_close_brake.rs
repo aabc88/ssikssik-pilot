@@ -12,6 +12,9 @@ pub const HIGHWAY_CLOSING_SPEED: f64 = 1.0;
 pub const TF_EXTRA: f64 = 0.3;
 pub const OBSTACLE_COST_MAX: f64 = 4.0;
 pub const BRAKING_A_CHANGE_COST: f64 = 50.0;
+/// Default longitudinal MPC acceleration-change cost (kept outside `native-skip-miri`
+/// so dependents using `default-features = false` compile).
+pub const DEFAULT_A_CHANGE_COST: f64 = 300.0;
 pub const CLOSING_SPEED: f64 = 0.3;
 pub const LEAD_ACCEL_MAX: f64 = 0.3;
 pub const LEAD_BRAKING_ACCEL: f64 = -0.5;
@@ -24,7 +27,7 @@ pub fn strength_scale(level: i32) -> f64 {
 }
 
 pub fn braking_a_change_cost(level: i32) -> f64 {
-    braking_a_change_cost_from(level, crate::longitudinal_mpc::A_CHANGE_COST)
+    braking_a_change_cost_from(level, DEFAULT_A_CHANGE_COST)
 }
 
 fn braking_a_change_cost_from(level: i32, base_cost: f64) -> f64 {

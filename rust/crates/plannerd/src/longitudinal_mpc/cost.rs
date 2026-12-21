@@ -2,7 +2,7 @@ use super::{LongitudinalMpc, PlannerMode, TIMES};
 use crate::{solver::Field, Error};
 use openpilot_control_policy::math::{clip, interp};
 
-pub const A_CHANGE_COST: f64 = 300.;
+pub const A_CHANGE_COST: f64 = crate::lead_close_brake::DEFAULT_A_CHANGE_COST;
 
 pub fn acc_change_cost(input: Weights) -> f64 {
     let base = if input.previous_accel_constraint {
