@@ -4124,6 +4124,16 @@ mod atc_lane_line_check_tests {
         }
 
         fn open_right_lane_from(&mut self, mode: i32, closed_line: i32, line: i32) {
+            self.open_right_lane_expect_armed(mode, closed_line, line, true);
+        }
+
+        fn open_right_lane_expect_armed(
+            &mut self,
+            mode: i32,
+            closed_line: i32,
+            line: i32,
+            armed: bool,
+        ) {
             self.config.line_check = mode;
             self.helper.config.line_check = mode;
             self.input.car.right_lane_line = closed_line;
@@ -4131,7 +4141,7 @@ mod atc_lane_line_check_tests {
             self.input.model.lane_lines[3] = vec![2.8; N];
             self.input.model.road_edges[1] = vec![2.8; N];
             assert_eq!(self.step(30), State::PreLaneChange);
-            assert!(self.helper.auto_lane_change_enable);
+            assert_eq!(self.helper.auto_lane_change_enable, armed);
             self.input.car.right_lane_line = line;
             self.input.model.lane_line_probs[3] = 1.0;
             self.input.model.lane_lines[3] = vec![5.4; N];
@@ -4343,7 +4353,8 @@ mod atc_lane_line_check_tests {
                     drive.finish_right_atc(true);
                 }
                 if ev4 {
-                    drive.open_right_lane_from(0, 14, 14);
+                    // OEM lane 2 of 3 vetoes the camera's rightmost-lane shortcut.
+                    drive.open_right_lane_expect_armed(0, 14, 14, false);
                     drive.input.ev4.as_mut().unwrap().exits = manjong_exits(528.0);
                 } else {
                     drive.open_right_lane(0, 11);

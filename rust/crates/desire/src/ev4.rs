@@ -2085,7 +2085,8 @@ mod tests {
             assert_eq!(step(&mut p, &mut i), 2);
             assert!(!p.dashed_ready(2));
         }
-        i.car.right_lane_line = 25;
+        // A solid line interrupts the streak. Dusk code 25 is allowed here.
+        i.car.right_lane_line = 11;
         step(&mut p, &mut i);
         assert!(!p.dashed_ready(2));
         i.car.right_lane_line = 10;
@@ -3260,6 +3261,7 @@ mod tests {
             (3, 5, true, 0, 25, true),
             (1, 2, true, 0, 20, true),
             (5, 5, true, 0, 20, false),
+            (5, 5, true, 0, 25, false),
             (0, 0, true, 0, 20, false),
             (4, 5, true, 123, 20, false),
             (4, 5, false, 0, 20, false),
@@ -3284,6 +3286,7 @@ mod tests {
             let mut p = Policy::default();
             for step in 0..6 {
                 i.indicator.now = 10.0 + step as f64 * DT;
+                i.car.lane_line_info_mono_time = ((i.indicator.now - 0.01) * 1e9) as u64;
                 p.update(
                     &i,
                     &cfg,
