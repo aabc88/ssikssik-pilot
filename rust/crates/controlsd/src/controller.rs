@@ -205,7 +205,7 @@ fn step_lateral_path(
     let (aim, filter) = if !lateral || !finite_target {
         (measured_curvature, None)
     } else if let Some(action) = parallax_lat {
-        (action.curvature, None)
+        (crate::parallax_steering::target(input, action.curvature, *state.desired), None)
     } else if lane_ready && (meb || requested) {
         let (delay, tau) = lane_timing(
             params.float("LatSmoothSec")?,
@@ -391,6 +391,7 @@ pub struct Controls {
     ev4_recovery: crate::ev4_recovery::Recovery,
     pub lateral_started: bool,
     lat_active_last: bool,
+    px_selection: crate::parallax_steering::Selection,
     pub parallax_lat_active: bool,
     pub lane_lines: bool,
     /// carrot PR580 `lat_err_frames`: angle error above 3 deg in a row.
@@ -463,6 +464,7 @@ impl Controls {
             ev4_recovery: Default::default(),
             lateral_started: false,
             lat_active_last: false,
+            px_selection: Default::default(),
             parallax_lat_active: false,
             lane_lines: false,
             lat_err_frames: 0,
@@ -580,7 +582,7 @@ impl Controls {
             limits,
             parallax,
         )?;
-        self.parallax_lat_active = parallax.is_some_and(|action| action.uses_steering());
+        self.parallax_lat_active = self.px_selection.select(input, parallax, lateral);
         let model_current = current_model(input);
         let service = input.startup.services.lane;
         let lane_ready = lane.use_lane_lines && model_current && lane.ready(service);
@@ -607,7 +609,7 @@ impl Controls {
             lateral,
             lane_ready,
             requested,
-            parallax,
+            parallax.filter(|_| self.parallax_lat_active),
         )?;
         let mut curvature = desired;
         if let Some(pid) = &mut self.meb {

@@ -64,7 +64,7 @@ def publish_fixture_with_cc(brand='hyundai', flags=0, *, enabled=False, long_act
   control = NS(CP=cp, sm=Messages(), curvature=0.0, desired_curvature=0.0, calibrated_pose=None,
                desired_curvature_target=0.0, force_decel=lambda: False,
                physical_blinker_hold=NS(read=lambda valid: 0), is_vw_meb=False,
-               steer_limited_by_safety=False, parallax_lat_active=False,
+               steer_limited_by_safety=False, parallax_lat_active=False, px_steering=NS(active=False),
                params=NS(get_int=lambda key: 0), clamp_steer_corrector=NS(alert_active=False),
                lat_hud_state=lambda lat_active, lac_log: 0,  # joongyu01: Controls.lat_hud_state is outside the compiled publish()
                LoC=NS(long_control_state='off', pid=NS(p=0.0, i=0.0, f=0.0)),
@@ -203,3 +203,11 @@ def test_lat_inactive_clears_stale_steer_limited_by_safety(sd_active):
   control.sm['carState'].steerFaultTemporary = True
   publish()
   assert control.steer_limited_by_safety is False
+
+
+@pytest.mark.parametrize('active', [False, True])
+def test_publish_parallax_steering_selection(active):
+  control, sent, publish = publish_fixture('hyundai', 0, True)
+  control.px_steering.active = active
+  publish()
+  assert sent['controlsState'].controlsState.parallaxSteeringActive == active

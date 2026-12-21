@@ -305,7 +305,7 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 | [Following gap](cruise-gap.md#following-gap) | `TFollowPreset`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Lane-change, speed and deceleration adjustments |
 | [Following response](cruise-gap.md#lead-response) | `LeadAccelResponse` | One response for all gap levels |
 | Lead-2 predictive assist | `Lead2PreDecelEnable` | Limits reacceleration and temporarily increases the time gap when the second vehicle ahead slows down. Off by default. |
-| [ssikssik cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits |
+| [ssikssik cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits Modes 2 and 3 use standard steering during lane changes or driver steering. |
 
 The [base acceleration curve](cruise-gap.md#acceleration-table) is fixed. Earlier per-speed overrides no longer apply.
 

@@ -902,6 +902,7 @@ struct ControlsState @0x97ff69c53601abf1 {
 
   activeLaneLine @67 : Bool;
   clampSteerActive @68 :Bool;  # laneless clamp steering correction meaningfully active (dings via selfdrived)
+  parallaxSteeringActive @71 :Bool; # lateral selection only, independent of longitudinal trim
 
   lateralControlState :union {
     pidState @53 :LateralPIDState;
@@ -1114,6 +1115,19 @@ struct ModelDataV2 {
 
   # UI-only driver predictions. Carrot does not issue horn commands or alerts.
   modelRequests @32 :ModelRequests;
+  nooReadout @33 :NooReadout;
+
+  # Curvature in 1/m at the on-device NOO readout boundary. The Jetson
+  # turn/curb merge has already run. These are not unmodified stock outputs.
+  struct NooReadout {
+    present @0 :Bool;
+    baseBefore @1 :Float32;
+    baseAfter @2 :Float32;
+    baseActive @3 :Bool;
+    parallaxBefore @4 :Float32;
+    parallaxAfter @5 :Float32; # before highway lane assist
+    parallaxActive @6 :Bool; # readout applied, not controls acceptance
+  }
 
   struct ModelRequests {
     t @0 :List(Float32);  # horizons, seconds from the frame

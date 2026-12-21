@@ -82,6 +82,7 @@ impl Publication {
     ) -> Result<Messages, Error> {
         let (lat_action_t, long_action_t) = state.action_times();
         let velocity = f64::from(sources.car.get_v_ego());
+        let mut readout = None;
         let mut action = action::from_plan(
             PlanActionInput {
                 plan: &output.prediction.plan,
@@ -107,14 +108,16 @@ impl Publication {
                 crate::clock::monotonic(),
             );
             if let Some((base, steering, actual)) = output.prediction.noo_corrections {
-                if let Some(k) = base.filter(|k| k.is_finite()) {
+                let base = base.filter(|k| k.is_finite());
+                let steering = steering.filter(|k| k.is_finite() && actual == 2 && matches!(action.parallax_mode, 2 | 3));
+                let before = (action.desired_curvature, action.parallax_curvature);
+                if let Some(k) = base {
                     action.desired_curvature = k;
                 }
-                if actual == 2 && action.parallax_mode != 0 {
-                    if let Some(k) = steering.filter(|k| k.is_finite()) {
-                        action.parallax_curvature = k;
-                    }
+                if let Some(k) = steering {
+                    action.parallax_curvature = k;
                 }
+                readout = Some((before, base, steering));
             }
             let now = crate::clock::monotonic();
             let fresh = parallax.state.topic("carControl").is_ok_and(|t| {
@@ -189,6 +192,16 @@ impl Publication {
             return Err(Error::Contract("model output event"));
         };
         let mut data = data?;
+        if let Some(((base_before, px_before), base, steering)) = readout {
+            let mut trace = data.reborrow().init_noo_readout();
+            trace.set_present(true);
+            trace.set_base_before(base_before as f32);
+            trace.set_base_after(base.unwrap_or(base_before) as f32);
+            trace.set_base_active(base.is_some());
+            trace.set_parallax_before(px_before as f32);
+            trace.set_parallax_after(steering.unwrap_or(px_before) as f32);
+            trace.set_parallax_active(steering.is_some());
+        }
         if action.parallax_mode != 0 {
             data.set_parallax_head("V4.2.2");
             if let Some(horn) = &output.prediction.parallax_horn {

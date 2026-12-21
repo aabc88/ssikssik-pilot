@@ -170,6 +170,7 @@ pub struct DesireHelper {
     pub assistant: crate::indicator::assistant::AssistantLane,
     /// Echo-check retention for countersteer-vetoed auto overtake/return pulses.
     #[serde(skip)]
+    waiting_driver_request: bool,
     vetoed_pulse_side: u8,
     #[serde(skip)]
     vetoed_pulse_frames: u32,
@@ -288,6 +289,7 @@ impl Default for DesireHelper {
             tbt_lane_input: false,
             tesla: Tesla::default(),
             assistant: crate::indicator::assistant::AssistantLane::default(),
+            waiting_driver_request: false,
             vetoed_pulse_side: 0,
             vetoed_pulse_frames: 0,
             centerline_wrong_way_timer: 0.0,
@@ -1636,6 +1638,14 @@ impl DesireHelper {
         }
         self.ev4
             .verify_lamp(input, driver, physical_stalk_press, stalk_press);
+        if previous_state != State::PreLaneChange {
+            self.waiting_driver_request = false;
+        }
+        let confirmed = matches!(driver, 1 | 2) && self.ev4.unverified_lamp != driver
+            && (lever_side == driver || lever != 0);
+        if driver_enabled && (confirmed || self.bluetooth_lane_signal != 0) {
+            self.waiting_driver_request = true;
+        }
         self.ev4.city.clear_blocked_if_changed(input);
         let ev4_automatic = ev4.side != 0 && atc_enabled && !driver_enabled && atc == ev4.side;
 
@@ -1986,6 +1996,26 @@ impl DesireHelper {
             if self.press_unmasked && new_type == Maneuver::Turn && atc != blinker {
                 new_type = Maneuver::LaneChange;
             }
+            // A turn pocket can pass the lane-width gate before it passes the turn gate.
+            let neutral_lamp = self.kick_supported && input.indicator.valid
+                && car.turn_signal_driver_valid && car.turn_signal_driver_direction == 0 && !confirmed;
+            let distance = input.navigation.x_dist_to_turn;
+            let pending_turn = atc_enabled && !self.waiting_driver_request
+                && (!driver_enabled || neutral_lamp) && remote.is_none() && assistant_direction.is_none()
+                && self.carrot_lane_change_count == 0 && self.tesla.app_direction == 0
+                && self.lane_change_state == State::PreLaneChange
+                && matches!((blinker, self.atc_type.as_str()), (1, "turn left") | (2, "turn right"))
+                && (0.0..=40.0).contains(&distance);
+            if pending_turn && new_type == Maneuver::Turn {
+                let index = usize::from(blinker == 2);
+                let blocked = input.ev4.as_ref().is_some_and(|r| r.oem_blind[index] || r.earlier_exit(distance, blinker));
+                let counter = car.steering_pressed && if blinker == 1 { car.steering_torque < 0. } else { car.steering_torque > 0. };
+                if !input.indicator.navigation_valid || !car.can_valid || blocked || counter || target_blindspot
+                    || !side.is_some_and(|s| !s.side_object_detected && s.bsd_hold_counter == 0)
+                    || !target_front_clear(input, index) {
+                    new_type = Maneuver::LaneChange;
+                }
+            }
             lever_decided_turn = lever_type == Some(LeverChoice::Turn);
             if self.maneuver_type == Maneuver::LaneChange
                 && new_type == Maneuver::Turn
@@ -2166,7 +2196,7 @@ impl DesireHelper {
                                     input.navigation.noo_line_block,
                                     blinker,
                                 );
-                                if self.noo_line_blocked {
+                                if self.noo_line_blocked || (pending_turn && !torque) {
                                     can_start = false;
                                 }
                                 let non_ev4_new_auto_move =
@@ -3982,6 +4012,24 @@ mod atc_lane_line_check_tests {
         config: Config,
         now: f64,
         stale_line: bool,
+    }
+
+    #[test]
+    fn nearby_turn_waits_for_turn_geometry_and_clear_side() {
+        for blocked in [false, true] {
+            let mut d = AtcDrive::new(false);
+            d.input.navigation.atc_type = "turn right".into();
+            d.input.navigation.x_dist_to_turn = 31.;
+            d.input.car.v_ego = 16.8;
+            d.input.model.road_edges[1] = vec![4.7; N];
+            d.input.car.right_lane_line = 10;
+            assert_eq!(d.step(6), State::PreLaneChange);
+            d.input.navigation.x_dist_to_turn = 18.;
+            d.input.model.road_edges[1] = vec![6.2; N];
+            d.input.car.right_blindspot = blocked;
+            d.step(5);
+            assert_eq!(d.helper.desire, if blocked { 0 } else { 2 });
+        }
     }
 
     impl AtcDrive {

@@ -307,7 +307,7 @@ GV80은 전용 NNFF v4 모델을 지원합니다. 이 모델은 평지 직진 �
 | [차간거리](cruise-gap.md#following-gap) | `TFollowPreset`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차로 변경, 속도와 감속에 따른 차간 보정 |
 | [추종 반응](cruise-gap.md#lead-response) | `LeadAccelResponse` | 모든 차간거리 단계의 앞차 추종 반응 |
 | 앞의 앞차 선행 대응 | `Lead2PreDecelEnable` | 앞의 앞차가 감속하면 재가속을 억제하고 차간시간을 일시적으로 늘립니다. 기본값은 꺼짐입니다. |
-| [씩씩 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 씩씩 크루즈 감속 특성 |
+| [씩씩 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 씩씩 크루즈 감속 특성 모드 2·3에서 차로 변경 중이거나 운전자가 조향하면 기본 조향으로 전환됩니다. |
 
 [속도별 기본 가속도](cruise-gap.md#acceleration-table)는 고정되며 기존 사용자 값은 적용되지 않습니다.
 

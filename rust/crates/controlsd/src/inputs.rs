@@ -62,6 +62,7 @@ pub struct Selfdrive {
 #[derive(Default)]
 pub struct Model {
     pub maneuver: bool,
+    pub turn_sign: i8,
     pub eof: f64,
     /// Exact `modelV2.timestampEof` in nanoseconds (`LaneCenterCorrector`).
     pub eof_ns: u64,

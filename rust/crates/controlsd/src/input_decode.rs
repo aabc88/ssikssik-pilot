@@ -67,6 +67,11 @@ pub fn decode_model(state: &State, centering: bool) -> Result<Model, Error> {
         // An unknown phase inhibits centering but cannot request a lamp.
         eof: eof_ns as f64 * 1e-9,
         eof_ns,
+        turn_sign: match meta.get_desire() {
+            Ok(log_capnp::Desire::TurnLeft) => -1,
+            Ok(log_capnp::Desire::TurnRight) => 1,
+            _ => 0,
+        },
         maneuver: meta.get_desire() != Ok(log_capnp::Desire::None),
         lane_change: phase != Some(log_capnp::LaneChangeState::Off),
         lane_change_active: !matches!(

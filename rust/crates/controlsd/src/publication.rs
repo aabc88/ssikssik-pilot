@@ -98,6 +98,7 @@ pub fn publish(
         event.set_valid(input.car.can_valid);
         event.set_log_mono_time(clock());
         let mut cs = event.init_controls_state();
+        cs.set_parallax_steering_active(controls.parallax_lat_active);
         cs.set_clamp_steer_active(clamp_steer_active(
             controls.ev4_path.alert,
             command.lateral,

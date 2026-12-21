@@ -411,6 +411,7 @@ def main(demo=False):
   extra_services = ["controlsState"] if (link is not None or parallax_enabled) else []
   from openpilot.selfdrive.modeld.lane_assist import LaneAssist, Switch as LaneAssistSwitch
   lane_assist = LaneAssist()
+  from openpilot.selfdrive.modeld.jetlink.noo_readout import apply_readout
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl",
                   "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", "navMissingBranch",
                   "customReservedRawData2", *extra_services])
@@ -682,11 +683,7 @@ def main(demo=False):
         parallax.publish(model_output, action, px_mode, sm, meta_main, meta_extra, px_calibrated, inference_started)
         corrections = model_output.pop('_noo', None)
         if corrections is not None:
-          base, steering, actual = corrections
-          if base is not None:
-            action.desiredCurvature = base
-          if steering is not None and actual == 2 and action.parallaxMode:
-            action.parallaxCurvature = steering
+          apply_readout(action, corrections, modelv2_send.modelV2.nooReadout)
         horn = model_output.pop('_parallax_horn', None)
         now = time.monotonic()
         lane_assist.apply(action, model_output, sm, meta_main.frame_id,

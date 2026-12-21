@@ -33,7 +33,8 @@ from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, ev4_transition_inputs_fresh
-from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only, uses_steering
+from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
+from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
 from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_steer_ratio
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
 
@@ -106,6 +107,7 @@ class Controls:
     self.desired_curvature = 0.0
     self.desired_curvature_target = 0.0
     self.ev4_recovery = Ev4Recovery() if self.CP.carFingerprint == "KIA_EV4" and self.CP.extFlags & HyundaiExtFlags.EV4_GT else None
+    self.px_steering = ParallaxSteering()
     self.lateral_startup = LateralStartupGate()
     self.lateral_started = False
     self.lat_active_last = False
@@ -265,7 +267,9 @@ class Controls:
                       self.sm.all_checks(['longitudinalPlan', 'modelV2', 'carState', 'selfdriveState']) and
                       ev4_transition_inputs_fresh(long_plan, self.sm.logMonoTime['longitudinalPlan'],
                                                   self.sm.logMonoTime['radarState'], boottime_ns()))
-    parallax = carrot_cruise_candidate(self.sm, CS, long_active, boottime(), self.params)
+    now = boottime()
+    parallax = carrot_cruise_candidate(self.sm, CS, long_active, now, self.params)
+    parallax_lat = self.px_steering.select(now, CS, model_v2.meta, parallax, CC.latActive)
     accel, aTarget, jerk = self.LoC.update(
       long_active, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'],
       lane_changing=model_v2.meta.laneChangeState != log.LaneChangeState.off,
@@ -304,12 +308,11 @@ class Controls:
 
     if self.narrow_curve is not None and not CC.latActive:
       self.narrow_curve.reset()
-    parallax_lat = uses_steering(parallax)
     self.parallax_lat_active = parallax_lat
     if not CC.latActive:
       new_desired_curvature = self.curvature
     elif parallax_lat:
-      new_desired_curvature = parallax.parallaxCurvature
+      new_desired_curvature = self.px_steering.target(CS, model_v2.meta, parallax.parallaxCurvature, self.desired_curvature, DT_CTRL)
     elif self.is_vw_meb:
       new_desired_curvature = float(model_v2.action.desiredCurvature)
     else:
@@ -640,6 +643,7 @@ class Controls:
     # 돌지 않으므로 플래그를 강제로 내린다 (stale True 방지).
     cs.clampSteerActive = bool(self.clamp_steer_corrector.alert_active and CC.latActive and
                                not self.is_vw_meb and not self.parallax_lat_active)
+    cs.parallaxSteeringActive = self.px_steering.active
     self.pm.send('controlsState', dat)
 
     # carControl

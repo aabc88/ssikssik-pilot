@@ -19,6 +19,7 @@ pub mod lateral;
 mod lateral_torque;
 pub mod longitudinal;
 mod narrow_curve;
+mod parallax_steering;
 pub mod parameters;
 pub mod physical_hold;
 pub mod pocket_hold;
