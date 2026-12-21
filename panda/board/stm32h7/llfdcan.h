@@ -5,14 +5,16 @@ const uint32_t speeds[SPEEDS_ARRAY_SIZE] = {100U, 200U, 500U, 1000U, 1250U, 2500
 const uint32_t data_speeds[DATA_SPEEDS_ARRAY_SIZE] = {100U, 200U, 500U, 1000U, 1250U, 2500U, 5000U, 10000U, 20000U, 50000U};
 
 static bool fdcan_request_init(FDCAN_GlobalTypeDef *FDCANx) {
+  const uint32_t poll_delay = 100U;
+  const uint32_t poll_max = CAN_INIT_TIMEOUT_MS * 100U;
   bool ret = true;
   // Exit from sleep mode
   FDCANx->CCCR &= ~(FDCAN_CCCR_CSR);
   uint32_t sleep_timeout_counter = 0U;
   while ((FDCANx->CCCR & FDCAN_CCCR_CSA) == FDCAN_CCCR_CSA) {
-    delay(10000);
+    delay(poll_delay);
     sleep_timeout_counter++;
-    if (sleep_timeout_counter >= CAN_INIT_TIMEOUT_MS) {
+    if (sleep_timeout_counter >= poll_max) {
       ret = false;
       break;
     }
@@ -23,11 +25,11 @@ static bool fdcan_request_init(FDCAN_GlobalTypeDef *FDCANx) {
     uint32_t timeout_counter = 0U;
     FDCANx->CCCR |= FDCAN_CCCR_INIT;
     while ((FDCANx->CCCR & FDCAN_CCCR_INIT) == 0U) {
-      // Delay for about 1ms
-      delay(10000);
+      // Poll finely so IRQ-context FDCAN resets do not stall SPI for ~1ms
+      delay(poll_delay);
       timeout_counter++;
 
-      if (timeout_counter >= CAN_INIT_TIMEOUT_MS){
+      if (timeout_counter >= poll_max) {
         ret = false;
         break;
       }
@@ -37,16 +39,18 @@ static bool fdcan_request_init(FDCAN_GlobalTypeDef *FDCANx) {
 }
 
 static bool fdcan_exit_init(FDCAN_GlobalTypeDef *FDCANx) {
+  const uint32_t poll_delay = 100U;
+  const uint32_t poll_max = CAN_INIT_TIMEOUT_MS * 100U;
   bool ret = true;
 
   FDCANx->CCCR &= ~(FDCAN_CCCR_INIT);
   uint32_t timeout_counter = 0U;
   while ((FDCANx->CCCR & FDCAN_CCCR_INIT) != 0U) {
-    // Delay for about 1ms
-    delay(10000);
+    // Poll finely so IRQ-context FDCAN resets do not stall SPI for ~1ms
+    delay(poll_delay);
     timeout_counter++;
 
-    if (timeout_counter >= CAN_INIT_TIMEOUT_MS) {
+    if (timeout_counter >= poll_max) {
       ret = false;
       break;
     }

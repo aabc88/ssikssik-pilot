@@ -206,14 +206,14 @@ typedef struct { uint32_t CCCR; } FDCAN_GlobalTypeDef;
 static FDCAN_GlobalTypeDef can;
 static uint32_t calls, release_after;
 static void delay(uint32_t cycles) {
-  assert(cycles==10000); calls++;
+  assert(cycles==100U); calls++;
   if (calls==release_after) can.CCCR &= ~FDCAN_CCCR_CSA;
 }
 ''' + function("panda/board/stm32h7/llfdcan.h", "static bool fdcan_request_init(") + r'''
 int main(void) {
   can.CCCR=FDCAN_CCCR_CSR | FDCAN_CCCR_CSA;
   calls=0; release_after=0;
-  assert(!fdcan_request_init(&can)); assert(calls==500);
+  assert(!fdcan_request_init(&can)); assert(calls==500U * 100U);
   assert(!(can.CCCR & FDCAN_CCCR_INIT));
   can.CCCR=FDCAN_CCCR_CSR | FDCAN_CCCR_CSA;
   calls=0; release_after=3;

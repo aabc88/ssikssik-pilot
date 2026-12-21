@@ -135,3 +135,61 @@ int main(void) {
   flags = ["-DPANDA_JUNGLE"] if jungle else []
   subprocess.run([*shlex.split(os.getenv("CC", "cc")), "-std=c11", "-Werror", "-I", BOARD, *flags, source, "-o", exe], check=True)
   subprocess.run([exe], check=True, cwd=tmp_path)
+
+
+def test_llfdcan_fine_init_polling(tmp_path):
+  llfdcan = (BOARD / "stm32h7/llfdcan.h").read_text()
+  chip = (BOARD / "stm32h7/inc/stm32h725xx.h").read_text()
+  constants = "\n".join(line for line in chip.splitlines() if line.startswith(
+    ("#define FDCAN_CCCR_CSR", "#define FDCAN_CCCR_CSA", "#define FDCAN_CCCR_INIT")))
+  funcs = llfdcan[llfdcan.index("static bool fdcan_request_init("):llfdcan.index("bool llcan_set_speed(")]
+  assert "delay(10000)" not in funcs
+  source = tmp_path / "llfdcan_poll.c"
+  source.write_text(constants + r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#define CAN_INIT_TIMEOUT_MS 500U
+typedef struct { volatile uint32_t CCCR; } FDCAN_GlobalTypeDef;
+unsigned delay_calls, delay_cycles, settle_after, stuck_mask, target_set, target_clear;
+FDCAN_GlobalTypeDef can;
+void delay(uint32_t a) {
+  delay_calls++;
+  delay_cycles += a;
+  if (stuck_mask != 0U) {
+    can.CCCR |= stuck_mask;
+  } else if (delay_calls >= settle_after) {
+    can.CCCR = (can.CCCR & ~target_clear) | target_set;
+  }
+}
+""" + funcs + r"""
+int main(void) {
+  // Verify fine polling step & unchanged total timeout budget when stuck in sleep.
+  can.CCCR = FDCAN_CCCR_CSA;
+  delay_calls = delay_cycles = target_set = target_clear = 0U;
+  stuck_mask = FDCAN_CCCR_CSA;
+  assert(!fdcan_request_init(&can));
+  assert(delay_calls == 50000U);
+  assert(delay_cycles == 500U * 10000U);
+
+  // Verify settling after 1 poll in request_init exits in 100 cycles (not 10000).
+  can.CCCR = FDCAN_CCCR_CSA;
+  delay_calls = delay_cycles = target_set = 0U;
+  stuck_mask = 0U;
+  settle_after = 1U;
+  target_clear = FDCAN_CCCR_CSA;
+  assert(fdcan_request_init(&can));
+  assert(delay_calls == 1U && delay_cycles == 100U);
+  assert((can.CCCR & FDCAN_CCCR_INIT) != 0U);
+
+  // Verify exit_init clears INIT cleanly when hardware responds immediately.
+  can.CCCR = FDCAN_CCCR_INIT;
+  delay_calls = delay_cycles = 0U;
+  assert(fdcan_exit_init(&can));
+  assert(delay_calls == 0U && (can.CCCR & FDCAN_CCCR_INIT) == 0U);
+  return 0;
+}
+""")
+  exe = tmp_path / "llfdcan_poll"
+  subprocess.run([*shlex.split(os.getenv("CC", "cc")), "-std=c11", "-Werror", source, "-o", exe], check=True)
+  subprocess.run([exe], check=True, cwd=tmp_path, timeout=5)

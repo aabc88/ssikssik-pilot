@@ -1,10 +1,37 @@
 #if defined(ENABLE_SPI) || defined(BOOTSTUB)
+#define SPI_DMA_RX_IFCR_MASK (DMA_LIFCR_CTCIF2 | DMA_LIFCR_CHTIF2 | DMA_LIFCR_CTEIF2 | DMA_LIFCR_CDMEIF2 | DMA_LIFCR_CFEIF2)
+#define SPI_DMA_TX_IFCR_MASK (DMA_LIFCR_CTCIF3 | DMA_LIFCR_CHTIF3 | DMA_LIFCR_CTEIF3 | DMA_LIFCR_CDMEIF3 | DMA_LIFCR_CFEIF3)
+#define SPI_DMA_DISABLE_TIMEOUT 1000U
+
+static bool spi_tx_dma_done = false;
+
+static void llspi_wait_dma_disabled(const DMA_Stream_TypeDef *stream) {
+  uint32_t timeout = 0U;
+  while (((stream->CR & DMA_SxCR_EN) != 0U) && (timeout < SPI_DMA_DISABLE_TIMEOUT)) {
+    timeout++;
+  }
+}
+
+static void llspi_quiesce(void) {
+  // Disable SPI interrupts and both DMA directions before reprogramming either
+  // stream so stale flags or an aborted TX completion cannot leak into the next phase.
+  register_set(&(SPI4->IER), 0U, 0x3FFU);
+  register_clear_bits(&(SPI4->CFG1), SPI_CFG1_RXDMAEN | SPI_CFG1_TXDMAEN);
+  DMA2_Stream2->CR &= ~DMA_SxCR_EN;
+  DMA2_Stream3->CR &= ~DMA_SxCR_EN;
+  register_clear_bits(&(SPI4->CR1), SPI_CR1_SPE);
+  llspi_wait_dma_disabled(DMA2_Stream2);
+  llspi_wait_dma_disabled(DMA2_Stream3);
+  DMA2->LIFCR = SPI_DMA_RX_IFCR_MASK | SPI_DMA_TX_IFCR_MASK;
+  ENTER_CRITICAL();
+  spi_tx_dma_done = false;
+  EXIT_CRITICAL();
+}
+
 // master -> panda DMA start
 void llspi_mosi_dma(uint8_t *addr, int len) {
   // disable DMA + SPI
-  register_clear_bits(&(SPI4->CFG1), SPI_CFG1_RXDMAEN);
-  DMA2_Stream2->CR &= ~DMA_SxCR_EN;
-  register_clear_bits(&(SPI4->CR1), SPI_CR1_SPE);
+  llspi_quiesce();
 
   // drain the bus
   while ((SPI4->SR & SPI_SR_RXP) != 0U) {
@@ -13,8 +40,7 @@ void llspi_mosi_dma(uint8_t *addr, int len) {
   }
 
   // clear all pending
-  SPI4->IFCR |= (0x1FFU << 3U);
-  register_set(&(SPI4->IER), 0, 0x3FFU);
+  SPI4->IFCR = (0x1FFU << 3U);
 
   // setup destination and length
   register_set(&(DMA2_Stream2->M0AR), (uint32_t)addr, 0xFFFFFFFFU);
@@ -29,16 +55,14 @@ void llspi_mosi_dma(uint8_t *addr, int len) {
 // panda -> master DMA start
 void llspi_miso_dma(uint8_t *addr, int len) {
   // disable DMA + SPI
-  DMA2_Stream3->CR &= ~DMA_SxCR_EN;
-  register_clear_bits(&(SPI4->CFG1), SPI_CFG1_TXDMAEN);
-  register_clear_bits(&(SPI4->CR1), SPI_CR1_SPE);
+  llspi_quiesce();
 
   // setup source and length
   register_set(&(DMA2_Stream3->M0AR), (uint32_t)addr, 0xFFFFFFFFU);
   DMA2_Stream3->NDTR = len;
 
   // clear under-run while we were reading
-  SPI4->IFCR |= (0x1FFU << 3U);
+  SPI4->IFCR = (0x1FFU << 3U);
 
   // setup interrupt on TXC
   register_set(&(SPI4->IER), (1U << SPI_IER_EOTIE_Pos), 0x3FFU);
@@ -49,7 +73,6 @@ void llspi_miso_dma(uint8_t *addr, int len) {
   register_set_bits(&(SPI4->CR1), SPI_CR1_SPE);
 }
 
-static bool spi_tx_dma_done = false;
 // master -> panda DMA finished
 static void DMA2_Stream2_IRQ_Handler(void) {
   // Clear interrupt flag
@@ -71,7 +94,7 @@ static void DMA2_Stream3_IRQ_Handler(void) {
 // panda TX finished
 static void SPI4_IRQ_Handler(void) {
   // clear flag
-  SPI4->IFCR |= (0x1FFU << 3U);
+  SPI4->IFCR = (0x1FFU << 3U);
 
   if (spi_tx_dma_done && ((SPI4->SR & SPI_SR_TXC) != 0U)) {
     spi_tx_dma_done = false;
