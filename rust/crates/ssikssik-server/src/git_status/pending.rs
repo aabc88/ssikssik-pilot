@@ -23,7 +23,11 @@ fn page(status: &Status, offset: &BigInt) -> Option<(String, u64)> {
         return None;
     }
     let skip = u64::try_from(offset).ok()?;
-    let head = status.head.as_deref().unwrap_or_default();
+    let head = status
+        .staged_head
+        .as_deref()
+        .or(status.head.as_deref())
+        .unwrap_or_default();
     let target = status.target_head.as_deref().unwrap_or_default();
     Some((format!("{head}..{target}"), skip))
 }

@@ -16,7 +16,11 @@ struct Tracking {
 }
 
 impl Context<'_> {
-    async fn git(&self, args: &[&str], timeout: Duration) -> Result<(i32, String), Failure> {
+    pub(super) async fn git(
+        &self,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<(i32, String), Failure> {
         match super::commands::run(self, args, timeout).await {
             Ok(output) => Ok(output),
             Err(Failure::Cancelled) => Err(Failure::Cancelled),
@@ -24,7 +28,7 @@ impl Context<'_> {
         }
     }
 
-    async fn text(&self, args: &[&str]) -> Result<String, Failure> {
+    pub(super) async fn text(&self, args: &[&str]) -> Result<String, Failure> {
         let (code, output) = self.git(args, GIT_TIMEOUT).await?;
         Ok(if code == 0 { output } else { String::new() })
     }
@@ -151,13 +155,17 @@ impl Context<'_> {
         status.state = State::Ok;
         status.available = true;
         status.target_head = Some(target.into());
+        if head != target {
+            status.staged_head = self.staged_base(&head, &status.branch, target).await?;
+        }
+        let head = status.staged_head.as_deref().unwrap_or(&head);
         if head == target {
             status.counts_known = true;
             return Ok(status);
         }
         // Missing objects and disconnected shallow histories cannot yield
         // meaningful counts. The local-only Git environment forbids lazy fetch.
-        if self.text(&["merge-base", &head, target]).await?.is_empty() {
+        if self.text(&["merge-base", head, target]).await?.is_empty() {
             return Ok(status);
         }
         let range = format!("{head}...{target}");
@@ -304,6 +312,48 @@ mod tests {
             assert!(!marker.exists());
         }
 
+        // Git Pull publishes an independent checkout before reboot. Its tip
+        // may not exist in the running checkout yet.
+        let finalized = temp.path().join("safe_staging/finalized");
+        fs::create_dir_all(&finalized).unwrap();
+        run_git(
+            temp.path(),
+            &[
+                "clone",
+                remote.to_str().unwrap(),
+                finalized.to_str().unwrap(),
+            ],
+        );
+        let ready = finalized.join(".runtime-update-ready.json");
+        let publish =
+            |previous: &str, target: &str| {
+                fs::write(&ready, serde_json::json!({
+                "schema":1, "previous_commit":previous, "target_commit":target, "nonce":"abc123"
+            }).to_string()).unwrap();
+            };
+        publish(&c1, &c3);
+        assert!(service.get(true).await.unwrap().staged_head.is_none());
+        fs::write(finalized.join(".overlay_consistent"), b"").unwrap();
+        let staged = service.get(true).await.unwrap();
+        assert_eq!(staged.head.as_ref(), Some(&c1));
+        assert_eq!(staged.staged_head.as_ref(), Some(&c3));
+        assert!(staged.counts_known);
+        assert_eq!(staged.behind, 0);
+        assert!(service
+            .pending_commits(&staged, &0.into())
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(fs::read(&fetch_head).unwrap(), b"unchanged");
+        run_git(&finalized, &["checkout", "-B", "ssikssik-rust", &c2]);
+        publish(&c1, &c2);
+        let unknown = service.get(true).await.unwrap();
+        assert!(!unknown.counts_known);
+        assert_eq!(unknown.staged_head.as_ref(), Some(&c2));
+        assert_eq!(unknown.target_head.as_ref(), Some(&c3));
+        run_git(&finalized, &["checkout", "-B", "ssikssik-rust", &c3]);
+        fs::remove_file(&ready).unwrap();
+
         // Once a manual fetch has supplied the objects the preview is local.
         run_git(&device, &["fetch", "origin"]);
         let status = service.get(true).await.unwrap();
@@ -313,6 +363,24 @@ mod tests {
         assert_eq!(commits.len(), 2);
         assert!(c2.starts_with(&commits[1].hash));
         assert!(!marker.exists());
+
+        fs::write(&ready, b"{").unwrap();
+        assert_eq!(service.get(true).await.unwrap().behind, 2);
+        publish(&c2, &c3);
+        assert_eq!(service.get(true).await.unwrap().behind, 2);
+        publish(&c1, &c3);
+        run_git(&finalized, &["checkout", "-b", "other"]);
+        assert_eq!(service.get(true).await.unwrap().behind, 2);
+        run_git(&finalized, &["checkout", "-B", "ssikssik-rust", &c2]);
+        assert_eq!(service.get(true).await.unwrap().behind, 2);
+        publish(&c1, &c2);
+        let newer = service.get(true).await.unwrap();
+        assert_eq!(newer.behind, 1);
+        let commits = service.pending_commits(&newer, &0.into()).await.unwrap();
+        assert_eq!(commits.len(), 1);
+        assert!(c3.starts_with(&commits[0].hash));
+        fs::remove_file(&ready).unwrap();
+
         // A shallow boundary makes even locally present tips incomparable.
         fs::write(device.join(".git/shallow"), format!("{c3}\n")).unwrap();
         assert!(!service.get(true).await.unwrap().counts_known);

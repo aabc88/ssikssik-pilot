@@ -85,7 +85,15 @@ fn payload(
     if state == "onroad" || state == "ok" {
         fields.push(("download_only", Value::Bool(download_only)));
     }
-    if let Some(head) = status.head {
+    // The web client uses head as its comparison base for missing Git objects.
+    if let Some(staged) = status.staged_head {
+        fields.push(("head", Value::text(&staged)));
+        fields.push(("staged_head", Value::text(&staged)));
+        fields.push((
+            "active_head",
+            Value::text(status.head.as_deref().unwrap_or_default()),
+        ));
+    } else if let Some(head) = status.head {
         fields.push(("head", Value::text(&head)));
     }
     if let Some(target) = status.target_head {
@@ -277,7 +285,8 @@ mod tests {
             upstream: "origin/ssikssik-rust".into(),
             checked_at: 100,
             error: String::new(),
-            head: None,
+            head: Some("running".into()),
+            staged_head: Some("ready".into()),
             target_head: None,
             remote: None,
             remote_branch: None,
@@ -289,6 +298,9 @@ mod tests {
         assert_eq!(onroad.get("state").string().ok().as_deref(), Some("ok"));
         assert_eq!(onroad.get("download_only"), &Value::Bool(true));
         let offroad = payload(status, None, &store, false);
+        assert_eq!(offroad.get("head"), &Value::text("ready"));
+        assert_eq!(offroad.get("active_head"), &Value::text("running"));
+        assert_eq!(offroad.get("staged_head"), &Value::text("ready"));
         assert_eq!(offroad.get("download_only"), &Value::Bool(false));
     }
 }

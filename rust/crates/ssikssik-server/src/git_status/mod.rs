@@ -1,6 +1,7 @@
 mod commands;
 mod pending;
 mod read;
+mod staged;
 mod status;
 
 pub use pending::Commit;

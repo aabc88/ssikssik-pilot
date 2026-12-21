@@ -25,6 +25,8 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub staged_head: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub target_head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<String>,
@@ -49,6 +51,7 @@ impl Status {
             checked_at: now.trunc().to_i64().ok_or(super::Failure::Clock)?,
             error: message.into(),
             head: None,
+            staged_head: None,
             target_head: None,
             remote: None,
             remote_branch: None,
