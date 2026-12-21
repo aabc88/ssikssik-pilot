@@ -2041,3 +2041,66 @@ def test_atc_wait_distinguishes_neutral_kick_lamp_from_driver_tap(drive, manual)
   drive.cs.turnSignalDriverDirection = 0
   drive.cs.rightLaneLine = 10
   assert drive.step(5) == (LCS.laneChangeStarting if manual else LCS.preLaneChange)
+
+
+@pytest.mark.parametrize('lane,count,line,allowed', [
+  (2, 4, 20, True),   # EV4 city right interior dusk dashed
+  (2, 4, 25, True),   # EV4 city right interior dusk inner-dashed
+  (4, 4, 20, False),  # EV4 city rightmost lane blocked
+  (0, 0, 20, False),  # Unknown navi lane cannot promote 20
+])
+def test_ev4_city_pre_lane_uses_navi_interior_lane_for_dusk_20_25_dashes(drive, lane, count, line, allowed):
+  drive.h.ev4_lane_checks = True
+  drive.h.atcPreLaneChange = True
+  drive.h.atcCityPreLaneChangeDistance = 400
+  drive.cs.vehicleNaviControlledAccessRoad = False
+  drive.cs.rightLaneLine = line
+  drive.cs.vehicleNaviCurrentLane = lane
+  drive.cs.vehicleNaviLaneCount = count
+  drive.nav.atcType = ''
+  drive.step(25)
+  drive.nav.atcType = 'turn right prepare'
+  drive.nav.xTurnInfo = 2
+  drive.nav.xDistToTurn = 250.0
+  result = drive.step(20)
+  assert result == (LCS.laneChangeStarting if allowed else LCS.off)
+
+
+def test_ev4_city_signal_uses_navi_interior_lane_for_right_dusk_dashes():
+  from types import SimpleNamespace
+  from openpilot.selfdrive.controls.lib.desire_lib.city_lane_signal import CityLaneSignal
+  signal = CityLaneSignal()
+  cs = SimpleNamespace(
+    vehicleNaviCurrentLane=2, vehicleNaviLaneCount=4,
+    leftBlindspot=False, leftBlindspotOem=False,
+    rightBlindspot=False, rightBlindspotOem=False, tbtRightRearBlocked=False,
+    laneLineInfoMonoTime=int(9.95 * 1e9), canValid=True, vEgo=12.0, gearShifter='drive',
+    citySignalInputsValid=True, turnSignalDriverValid=True, turnSignalDriverDirection=0,
+    blinkerLever=0, steeringPressed=False, steerFaultTemporary=False, steerFaultPermanent=False,
+    cruiseCancelState=False, naviTunnel=False, naviRoundabout=False, tbtRearInputsAvailable=True,
+  )
+  side = SimpleNamespace(
+    object_detected_count=0, lane_line_info_raw=20,
+    lane_available=True, lane_change_available_geom=True,
+    dist_to_edge=5.0, dist_to_edge_far=5.0,
+  )
+  assert not signal.candidate(cs, side, 2, 10.0, 120.0, True, True, native_ev4=True, allow_right_dusk=False)
+  assert signal.candidate(cs, side, 2, 10.0, 120.0, True, True, native_ev4=True, allow_right_dusk=True)
+  assert not signal.candidate(cs, side, 1, 10.0, 120.0, True, True, native_ev4=True, allow_right_dusk=True)
+  cs.vehicleNaviCurrentLane = 4
+  assert not signal.candidate(cs, side, 2, 10.0, 120.0, True, True, native_ev4=True, allow_right_dusk=True)
+
+
+@pytest.mark.parametrize('lane,count,expected', [
+  (3, 5, False),  # Navi confirms interior lane: vision dropout must not arm last-lane latch
+  (5, 5, True),   # Navi confirms last lane
+  (0, 0, True),   # No navi lane: retain vision last-lane fallback
+])
+def test_navi_interior_lane_prevents_false_last_lane_atc_arming(drive, lane, count, expected):
+  drive.cs.vehicleNaviCurrentLane = lane
+  drive.cs.vehicleNaviLaneCount = count
+  drive.cs.rightLaneLine = 11
+  drive.md.laneLineProbs[3] = 0.0
+  drive.md.laneLines[3].y = drive.md.roadEdges[1].y = [2.8] * 33
+  assert drive.step(30) == LCS.preLaneChange
+  assert drive.h.auto_lane_change_enable == expected

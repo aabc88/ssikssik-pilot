@@ -96,7 +96,8 @@ class CityLaneSignal:
     self.last_speed = cs.vEgo
     return bool(self.first_light and now - self.first_light >= 2. and self.distance >= 30.)
 
-  def candidate(self, cs, side, direction, now, turn_distance, front_clear, near, *, native_ev4=False):
+  def candidate(self, cs, side, direction, now, turn_distance, front_clear, near, *, native_ev4=False,
+                allow_right_dusk=False):
     """Physical indication may precede the gap opening. Steering checks its full admission separately."""
     lane, count = cs.vehicleNaviCurrentLane, cs.vehicleNaviLaneCount
     outermost = 1 <= lane <= count < 15 and lane == (1 if direction == 1 else count)
@@ -112,8 +113,11 @@ class CityLaneSignal:
     # only while this request still has fresh geometry and the same dashed boundary.
     same_request = self.request_ns and self.direction == direction
     traffic_clearing = same_request and 0 <= now - self.last_traffic <= .4
+    dusk_right = direction == 2 and allow_right_dusk
+    obscured_lines = (10, 15, 20, 25) if dusk_right else (10, 15)
+    candidate_lines = (10, 15, 20, 25, 30, 35) if dusk_right else (10, 15, 30, 35)
     obscured_lane = (near and turn_distance <= min(200., OCCUPIED_LANE_SIGNAL_LOOKAHEAD_S * cs.vEgo) and
-                     side.lane_line_info_raw in (10, 15) and (traffic or traffic_clearing))
+                     side.lane_line_info_raw in obscured_lines and (traffic or traffic_clearing))
     # The adjacent vehicle can briefly mask the model's road edge. During an existing indication,
     # keep it through a short loss or the edge filter's recovery while that vehicle is still detected.
     # This exception requires an unavailable lane and hence cannot satisfy the steering admission.
@@ -129,5 +133,5 @@ class CityLaneSignal:
             not cs.steerFaultTemporary and not cs.steerFaultPermanent and not cs.cruiseCancelState and
             not cs.naviTunnel and not cs.naviRoundabout and cs.tbtRearInputsAvailable and not bsd and
             not outermost and (side.lane_available or obscured_lane) and (side.lane_change_available_geom or keep_lamp) and
-            side.lane_line_info_raw in (10, 15, 30, 35) and
+            side.lane_line_info_raw in candidate_lines and
             line_time > 0 and 0 <= now - line_time < .35)

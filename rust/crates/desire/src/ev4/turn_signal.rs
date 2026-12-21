@@ -361,6 +361,7 @@ impl CitySignal {
         0
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn candidate(
         &mut self,
         i: &Input,
@@ -369,6 +370,7 @@ impl CitySignal {
         front_clear: bool,
         near: bool,
         native_ev4: bool,
+        allow_right_dusk: bool,
     ) -> bool {
         let Some(r) = &i.ev4 else {
             return false;
@@ -391,9 +393,11 @@ impl CitySignal {
         }
         let same_request = self.request != 0 && self.side == direction;
         let traffic_clearing = same_request && (0.0..=0.4).contains(&(now - self.last_traffic));
+        let dusk_right = direction == 2 && allow_right_dusk;
         let obscured_lane = near
             && d <= (16.0 * c.v_ego).min(200.0)
-            && matches!(side.lane_line_info_raw, 10 | 15)
+            && (matches!(side.lane_line_info_raw, 10 | 15)
+                || dusk_right && matches!(side.lane_line_info_raw, 20 | 25))
             && (traffic || traffic_clearing);
         let near_edge = side.dist_to_edge;
         let far_edge = side.dist_to_edge_far;
@@ -429,7 +433,8 @@ impl CitySignal {
             && !outermost
             && (side.lane_available || obscured_lane)
             && (side.lane_change_available_geom || keep_lamp)
-            && matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35)
+            && (matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35)
+                || dusk_right && matches!(side.lane_line_info_raw, 20 | 25))
             && super::fresh_line(i)
     }
 

@@ -2577,9 +2577,13 @@ class DesireHelper:
       (not new_automatic_move or atc_side_bsd_clear) and not target_bsd and getattr(carstate, 'tbtRearInputsAvailable', False) and
       target_front_clear(radarState, left=target_left)
     )
-    # Hyundai type 0 is ordinary dashed, type 5 is DLM inner-dashed. Keep the
-    # IC opening separate: white undecided (12) never qualifies as dashed.
-    dashed_observed = (atc_inputs_clear and side.lane_line_info_raw in (10, 15, 30, 35) and
+    # Hyundai type 0 is ordinary dashed, type 5 is DLM inner-dashed. For EV4 city right
+    # preparation, match _city_pre_lane_direction and city_dashed when stock navi confirms
+    # an interior same-direction right lane (20/25 cannot be oncoming yellow or a road edge).
+    # Keep highway fork / short-exit openings strictly on white/blue markings.
+    ev4_city_right_dusk = self.atc_pre_lane_move and not atc_controlled and ev4_right_interior and not target_left
+    dashed_lines = (10, 15, 20, 25, 30, 35) if ev4_city_right_dusk else (10, 15, 30, 35)
+    dashed_observed = (atc_inputs_clear and side.lane_line_info_raw in dashed_lines and
                        side.lane_change_available)
     atc_dashed_clear = not hold_atc_lane and dashed_observed
     ramp_clear = (
@@ -2860,8 +2864,14 @@ class DesireHelper:
             self.lane_change_delay = self.laneChangeDelay
 
             # 맨 끝 차선이 아니면, ATC 자동 차선변경 비활성
-            # (비전 끝차로 또는 순정 차로번호 끝차로 확인 시 진출차로 대기 무장)
-            self.auto_lane_change_enable = self._is_last_lane(side) or self._navi_confirms_last_lane(carstate, side)
+            # (순정 차로번호가 내부 차로가 아닌 경우의 비전 끝차로 또는 순정 끝차로 확인 시 진출차로 대기 무장)
+            navi_confirms_interior = atc_nav_count > 0 and (
+              atc_nav_lane > 1 if blinker_state == BLINKER_LEFT else atc_nav_lane < atc_nav_count
+            )
+            self.auto_lane_change_enable = (
+              (self._is_last_lane(side) and not navi_confirms_interior) or
+              self._navi_confirms_last_lane(carstate, side)
+            )
             self.next_lane_change = False
 
         elif self.lane_change_state == LaneChangeState.preLaneChange:
@@ -2908,8 +2918,11 @@ class DesireHelper:
 
             # Arm automatic ATC only after this side has actually become the last lane.
             # Keep it latched so a newly appearing lane can start the maneuver later.
+            navi_confirms_interior = atc_nav_count > 0 and (
+              atc_nav_lane > 1 if blinker_state == BLINKER_LEFT else atc_nav_lane < atc_nav_count
+            )
             if atc_lane_change_only and (
-              self._is_last_lane(side) or
+              (self._is_last_lane(side) and not navi_confirms_interior) or
               (self._navi_confirms_last_lane(carstate, side) and
                not (self.next_lane_change and (side.lane_available_trigger or side.lane_appeared)))
             ):
@@ -3044,7 +3057,9 @@ class DesireHelper:
                   not driver_enabled and not physical_stalk_press and not assistant_direction and not self.ssikssik_lane_change_count and
                   (not self.next_lane_change or self.atc_repeat_crossed) and
                   front_clear is not None and signal.candidate(
-                    carstate, side, blinker_state, now, getattr(carrotMan, 'xDistToTurn', 0.), front_clear, atc_lane_change_only, native_ev4=self.ev4_lane_checks and not self.kick_supported))
+                    carstate, side, blinker_state, now, getattr(carrotMan, 'xDistToTurn', 0.), front_clear, atc_lane_change_only,
+                    native_ev4=self.ev4_lane_checks and not self.kick_supported,
+                    allow_right_dusk=not atc_controlled and ev4_right_interior and not target_left))
                 ready = False
                 if city_signal_checked:
                   feedback = read_json(HOLD_PATH, {}) if pending_city_signal and self.kick_supported else None

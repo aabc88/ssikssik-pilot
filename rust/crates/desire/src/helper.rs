@@ -1665,6 +1665,15 @@ impl DesireHelper {
                         _ => false,
                     }
             });
+        let stock_interior_lane = car.can_valid
+            && input.ev4.as_ref().is_some_and(|r| {
+                r.known()
+                    && match blinker {
+                        1 => r.lane > 1,
+                        2 => r.lane < r.count,
+                        _ => false,
+                    }
+            });
         // Preparation stays active during execution even after the one-shot request is consumed.
         let freeway_pre = self.ev4_enabled
             && atc_enabled
@@ -1792,9 +1801,20 @@ impl DesireHelper {
                     && target_front_clear(input, target_idx)
             });
         // Only known white/blue dashed and inner-dashed lines qualify for continuous retry.
+        // When EV4 stock navi confirms an interior same-direction right lane, dusk/night 20/25
+        // cannot be an oncoming yellow line or outer road edge.
+        let ev4_right_interior = self.ev4_enabled
+            && blinker == 2
+            && car.can_valid
+            && input.ev4.as_ref().is_some_and(|r| r.known() && r.lane < r.count);
         let atc_dashed_clear = (!self.ev4_enabled || city_pre_lane_move)
             && atc_inputs_clear
-            && side.is_some_and(|side| matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35));
+            && side.is_some_and(|side| {
+                matches!(side.lane_line_info_raw, 10 | 15 | 30 | 35)
+                    || (city_pre_lane_move
+                        && ev4_right_interior
+                        && matches!(side.lane_line_info_raw, 20 | 25))
+            });
         if !(0.0..=0.15).contains(&(now - self.atc_dashed_time)) {
             self.atc_dashed_count = 0;
             self.ev4.ramp_open_count = 0;
@@ -2077,7 +2097,8 @@ impl DesireHelper {
                             self.lane_change_state = State::PreLaneChange;
                             self.lane_change_ll_prob = 1.0;
                             self.lane_change_delay = self.config.delay_tenths * 0.1;
-                            self.auto_lane_change_enable = last_lane(side) || stock_last_lane;
+                            self.auto_lane_change_enable =
+                                (last_lane(side) && !stock_interior_lane) || stock_last_lane;
                             self.next_lane_change = false;
                         }
                     }
@@ -2122,7 +2143,7 @@ impl DesireHelper {
                                     && self.carrot_lane_change_count == 0
                                     && !matches!(side.lane_line_info_mod, 0 | 5));
                             if atc_only
-                                && (last_lane(side)
+                                && ((last_lane(side) && !stock_interior_lane)
                                     || (stock_last_lane
                                         && !(self.next_lane_change
                                             && (side.lane_available_trigger
@@ -2324,6 +2345,7 @@ impl DesireHelper {
                                             front_clear,
                                             atc_only,
                                             native_ev4,
+                                            ev4_right_interior && !atc_controlled,
                                         );
                                     let ready = city_checked
                                         && self.ev4.city.ready(
@@ -5723,5 +5745,84 @@ mod domain3_parity_tests {
         }
         assert_eq!(last_helper.lane_change_state, State::PreLaneChange);
         assert!(last_helper.auto_lane_change_enable);
+    }
+
+    #[test]
+    fn ev4_city_pre_lane_uses_navi_interior_lane_for_dusk_20_dashes() {
+        for (lane, count, expect_start) in [(2, 4, true), (4, 4, false)] {
+            let mut helper = DesireHelper::new(false, None)
+                .with_oem_bsm(true, false)
+                .with_ev4(true);
+            let cfg = || Config {
+                ev4: Settings {
+                    pre_lane: true,
+                    city_pre_lane_distance: 400,
+                    ..Settings::default()
+                },
+                ..Config::default()
+            };
+            let mut now = 10.0;
+            for _ in 0..25 {
+                now += DT;
+                let mut input = open_road_input(now);
+                input.car.right_lane_line = 20;
+                if let Some(r) = input.ev4.as_mut() {
+                    r.controlled = false;
+                    r.lane = lane;
+                    r.count = count;
+                }
+                helper.update(&input, cfg, |_| None).unwrap();
+            }
+            let mut started = false;
+            for _ in 0..12 {
+                now += DT;
+                let mut input = open_road_input(now);
+                input.navigation.atc_type = "turn right prepare".into();
+                input.navigation.x_turn_info = 2;
+                input.navigation.x_dist_to_turn = 250.0;
+                input.car.right_lane_line = 20;
+                if let Some(r) = input.ev4.as_mut() {
+                    r.controlled = false;
+                    r.lane = lane;
+                    r.count = count;
+                }
+                helper.update(&input, cfg, |_| None).unwrap();
+                if helper.lane_change_state == State::Starting {
+                    started = true;
+                    break;
+                }
+            }
+            assert_eq!(started, expect_start, "lane={lane}/{count}");
+        }
+    }
+
+    #[test]
+    fn navi_interior_lane_blocks_false_last_lane_atc_arming() {
+        for (lane, count, expected) in [(3, 5, false), (5, 5, true), (0, 0, true)] {
+            let mut helper = DesireHelper::new(false, None).with_oem_bsm(true, false);
+            let mut now = 10.0;
+            for _ in 0..30 {
+                now += DT;
+                let mut input = open_road_input(now);
+                input.navigation.atc_type = "fork right".into();
+                input.navigation.x_turn_info = 4;
+                input.navigation.x_dist_to_turn = 300.0;
+                input.car.right_lane_line = 11;
+                input.model.lane_line_probs[3] = 0.0;
+                input.model.lane_lines[3] = vec![2.8; 33];
+                input.model.road_edges[1] = vec![2.8; 33];
+                if let Some(r) = input.ev4.as_mut() {
+                    r.controlled = true;
+                    r.lane = lane;
+                    r.count = count;
+                }
+                helper.update(&input, Config::default, |_| None).unwrap();
+            }
+            assert_eq!(helper.lane_change_state, State::PreLaneChange);
+            assert_eq!(
+                helper.auto_lane_change_enable, expected,
+                "lane={lane}/{count}"
+            );
+        }
     }
 }
