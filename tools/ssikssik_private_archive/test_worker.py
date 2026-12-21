@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import sqlite3
 import unittest  # noqa: TID251
@@ -259,3 +260,32 @@ class WorkerTest(Fixture, unittest.TestCase):
       self.assertFalse(good.exists())
       self.assertTrue(self.segment.exists())
       self.assertEqual((destination / "qlog.zst").read_bytes(), b"wrong")
+
+  def test_stale_previous_boot_lock_is_uploaded_without_lock_file_and_cleaned(self):
+    enable(self.device, self.http)
+    seg = self.make_segment(ROUTE + "--30")
+    for lock_name in ("rlog.lock", "qcamera.ts.lock"):
+      lock = seg / lock_name
+      lock.touch()
+      self.age(lock, age=7200)
+    # Remove the default unlocked segment so drain only handles seg.
+    self.device.remove(self.owner, self.device.session(self.owner), SEGMENT, self.snapshot, self.digests)
+
+    uploaded = []
+
+    def put(url, **kwargs):
+      name = url.split("/")[-1]
+      uploaded.append(name)
+      content = (seg / name).read_bytes()
+      return reply({
+        "ok": True,
+        "size": len(content),
+        "filename": name,
+        "sha256": hashlib.sha256(content).hexdigest(),
+        "segment": seg.name,
+      })
+
+    self.http.put.side_effect = put
+    self.assertEqual(drain(self.device, self.http), 1)
+    self.assertEqual(set(uploaded), {"rlog.zst", "qlog.zst", "qcamera.ts"})
+    self.assertFalse(seg.exists())

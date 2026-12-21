@@ -254,6 +254,105 @@ class DeviceTest(Fixture, unittest.TestCase):
       with self.assertRaises(PermissionError):
         self.device.listing(self.owner, self.session)
 
+  def test_stale_lock_rules_accept_only_previous_boot_old_empty_regular_unheld_locks(self):
+    # Fresh 0-byte lock: rejected.
+    seg_fresh = self.make_segment(ROUTE + "--20")
+    (seg_fresh / "rlog.lock").touch()
+    self.assertNotIn(seg_fresh.name, self.device.listing(self.owner, self.session))
+
+    # Old (>1h) 0-byte lock from previous boot (>uptime): accepted, excluded from snapshot, and cleaned.
+    seg_stale = self.make_segment(ROUTE + "--21")
+    for lock_name in ("rlog.lock", "qcamera.ts.lock"):
+      lock = seg_stale / lock_name
+      lock.touch()
+      self.age(lock, age=7200)
+    self.assertIn(seg_stale.name, self.device.listing(self.owner, self.session))
+    args = self.owner, self.session, seg_stale.name
+    snap = self.device.snapshot(*args)
+    self.assertEqual(set(snap), {"rlog.zst", "qlog.zst", "qcamera.ts"})
+    digests = self.device.hashes(*args, snap)
+
+    # Busy fd under segment with stale lock: rejected at listing, snapshot, and remove.
+    (self.fds / "9").symlink_to(seg_stale / "rlog.zst")
+    self.assertNotIn(seg_stale.name, self.device.listing(self.owner, self.session))
+    with self.assertRaises(ValueError):
+      self.device.snapshot(*args)
+    with self.assertRaises(ValueError):
+      self.device.remove(*args, snap, digests)
+    self.assertTrue((seg_stale / "rlog.lock").exists())
+    (self.fds / "9").unlink()
+
+    # Verified remove unlinks stale locks and removes the segment cleanly.
+    self.device.remove(*args, snap, digests)
+    self.assertFalse(seg_stale.exists())
+
+    # Old (>1h) 0-byte lock created during the current boot (age <= uptime): rejected.
+    seg_cur_boot = self.make_segment(ROUTE + "--22")
+    cur_lock = seg_cur_boot / "rlog.lock"
+    cur_lock.touch()
+    self.age(cur_lock, age=7200)
+    (self.proc / "uptime").write_text("10800.0 50.0\n")
+    self.assertNotIn(seg_cur_boot.name, self.device.listing(self.owner, self.session))
+    with self.assertRaises(ValueError):
+      self.device.snapshot(self.owner, self.session, seg_cur_boot.name)
+    (self.proc / "uptime").write_text("180.5 50.0\n")
+
+    # Non-zero old lock: rejected.
+    seg_nonzero = self.make_segment(ROUTE + "--23")
+    nz_lock = seg_nonzero / "rlog.lock"
+    nz_lock.write_bytes(b"1")
+    self.age(nz_lock, age=7200)
+    self.assertNotIn(seg_nonzero.name, self.device.listing(self.owner, self.session))
+    with self.assertRaises(ValueError):
+      self.device.snapshot(self.owner, self.session, seg_nonzero.name)
+
+    # Symlink old lock: rejected.
+    seg_symlink = self.make_segment(ROUTE + "--24")
+    target = self.base / "empty-target"
+    target.touch()
+    self.age(target, age=7200)
+    (seg_symlink / "qcamera.ts.lock").symlink_to(target)
+    self.assertNotIn(seg_symlink.name, self.device.listing(self.owner, self.session))
+    with self.assertRaises(ValueError):
+      self.device.snapshot(self.owner, self.session, seg_symlink.name)
+    self.assertTrue(target.exists())
+
+    # Hardlinked old lock: rejected.
+    seg_hardlink = self.make_segment(ROUTE + "--25")
+    os.link(target, seg_hardlink / "rlog.lock")
+    self.assertNotIn(seg_hardlink.name, self.device.listing(self.owner, self.session))
+    with self.assertRaises(ValueError):
+      self.device.snapshot(self.owner, self.session, seg_hardlink.name)
+
+    # Unknown .lock filename: rejected even if old and 0-byte.
+    seg_unknown = self.make_segment(ROUTE + "--26")
+    unknown_lock = seg_unknown / "unexpected.lock"
+    unknown_lock.touch()
+    self.age(unknown_lock, age=7200)
+    self.assertNotIn(seg_unknown.name, self.device.listing(self.owner, self.session))
+    with self.assertRaises(ValueError):
+      self.device.snapshot(self.owner, self.session, seg_unknown.name)
+
+  def test_remove_refuses_lock_replaced_with_fresh_or_nonzero_after_snapshot(self):
+    lock = self.segment / "rlog.lock"
+    lock.touch()
+    self.age(lock, age=7200)
+    snap = self.device.snapshot(*self.args)
+    digests = self.device.hashes(*self.args, snap)
+
+    # Replaced with a fresh 0-byte lock before remove: refused, nothing deleted.
+    self.age(lock, age=5)
+    with self.assertRaises(ValueError):
+      self.device.remove(*self.args, snap, digests)
+    self.assertEqual(set(snap) | {"rlog.lock"}, set(os.listdir(self.segment)))
+
+    # Replaced with non-zero lock before remove: refused, nothing deleted.
+    lock.write_bytes(b"x")
+    self.age(lock, age=7200)
+    with self.assertRaises(ValueError):
+      self.device.remove(*self.args, snap, digests)
+    self.assertEqual(set(snap) | {"rlog.lock"}, set(os.listdir(self.segment)))
+
 
 if __name__ == "__main__":
   unittest.main()

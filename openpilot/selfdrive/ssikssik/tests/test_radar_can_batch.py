@@ -4,7 +4,8 @@ import pytest
 
 from openpilot.cereal import car
 from openpilot.selfdrive.ssikssik.radar.can_batch import (
-  MAX_CAN_PACKETS, MAX_INPUT_AGE_NS, MAX_STATE_PACKETS, RadarCanBatches, RadarEgoSample,
+  MAX_CAN_PACKETS, MAX_INPUT_AGE_NS, MAX_STATE_PACKETS, STARTUP_STALE_GRACE_NS,
+  RadarCanBatches, RadarEgoSample, should_suppress_startup_stale,
 )
 
 
@@ -94,3 +95,15 @@ def test_consecutive_updates_keep_ego_history_cadence_through_batched_can():
   assert [len(item[1]) for item in delivered] == [2, 1, 0]
   assert all(item[2] is None for item in delivered)
   assert list(buffer.can) == [(80, [])]
+
+
+def test_should_suppress_startup_stale_only_before_primed_and_within_grace():
+  started = 1_000_000_000
+  assert should_suppress_startup_stale(False, 'staleEgoState', started + 30_000_000, started)
+  assert should_suppress_startup_stale(False, 'staleEgoState', started + STARTUP_STALE_GRACE_NS, started)
+  assert not should_suppress_startup_stale(False, 'staleEgoState', started + STARTUP_STALE_GRACE_NS + 1, started)
+  assert not should_suppress_startup_stale(False, 'staleEgoState', started - 1, started)
+  assert not should_suppress_startup_stale(True, 'staleEgoState', started + 30_000_000, started)
+  assert not should_suppress_startup_stale(False, 'missingBatchMetadata', started + 30_000_000, started)
+  assert not should_suppress_startup_stale(False, 'missingCanPacket', started + 30_000_000, started)
+  assert not should_suppress_startup_stale(False, 'inputTimeout', started + 30_000_000, started)

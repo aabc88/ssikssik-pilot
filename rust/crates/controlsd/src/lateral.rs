@@ -40,12 +40,18 @@ pub struct Log {
     pub desired_accel: f64,
     pub saturated: bool,
 }
+use std::collections::VecDeque;
+
 const SAT_RELEASE_HYSTERESIS: f64 = 0.2;
+const STEER_ANGLE_SATURATION_THRESHOLD: f64 = 3.;
+// Matched to EV4 EPS phase lag (~0.14-0.15 s at 100 Hz).
+const STEER_ANGLE_LAG_WINDOW_FRAMES: usize = 15;
 
 pub struct Lateral {
     pub saturation: f64,
     pub limit: f64,
     pub saturated: bool,
+    angle_des_history: VecDeque<f64>,
     pub pid: Option<Pid>,
     pub torque: Option<Torque>,
     pub defaults: Option<Torque>,
@@ -84,6 +90,7 @@ impl Lateral {
             saturation: 0.,
             limit: config.saturation_time,
             saturated: false,
+            angle_des_history: VecDeque::with_capacity(STEER_ANGLE_LAG_WINDOW_FRAMES),
             pid: None,
             torque: None,
             defaults: None,
@@ -110,11 +117,32 @@ impl Lateral {
     pub fn reset(&mut self) {
         self.saturation = 0.;
         self.saturated = false;
+        self.angle_des_history.clear();
         if self.torque.is_none() {
             if let Some(pid) = &mut self.pid {
                 pid.reset();
             }
         }
+    }
+    fn angle_control_saturated(&mut self, active: bool, car: &CarState, desired: f64) -> bool {
+        if !active || car.steering_pressed {
+            self.angle_des_history.clear();
+            return false;
+        }
+        let err = desired - car.steer_angle;
+        let saturated = if self.angle_des_history.len() == STEER_ANGLE_LAG_WINDOW_FRAMES {
+            let lag_err = self.angle_des_history[0] - car.steer_angle;
+            err.abs() > STEER_ANGLE_SATURATION_THRESHOLD
+                && lag_err.abs() > STEER_ANGLE_SATURATION_THRESHOLD
+                && err * lag_err > 0.
+        } else {
+            false
+        };
+        if self.angle_des_history.len() == STEER_ANGLE_LAG_WINDOW_FRAMES {
+            self.angle_des_history.pop_front();
+        }
+        self.angle_des_history.push_back(desired);
+        saturated
     }
     pub(crate) fn saturation(
         &mut self,
@@ -234,12 +262,14 @@ impl Lateral {
         if config.angle {
             if !active {
                 self.saturated = false;
+                self.angle_des_history.clear();
             }
             let angle = if active {
                 vm.steer(-curvature, cs.speed, live.roll)?.to_degrees() + live.offset
             } else {
                 cs.steer_angle
             };
+            let angle_saturated = self.angle_control_saturated(active, cs, angle);
             let log = Log {
                 active,
                 angle: cs.steer_angle,
@@ -248,13 +278,7 @@ impl Lateral {
                 } else {
                     angle
                 },
-                saturated: self.saturation(
-                    (angle - cs.steer_angle).abs() > 3.,
-                    cs,
-                    limited,
-                    curvature_limited,
-                    5.,
-                ),
+                saturated: self.saturation(angle_saturated, cs, limited, curvature_limited, 5.),
                 ..Log::default()
             };
             return Ok((0., angle, log));
@@ -360,6 +384,7 @@ mod tests {
             saturation: 0.,
             limit: 1.,
             saturated: false,
+            angle_des_history: VecDeque::with_capacity(STEER_ANGLE_LAG_WINDOW_FRAMES),
             pid: Some(Pid::new(defaults.gains.clone(), [-1., 1.])),
             torque: Some(defaults.clone()),
             defaults: Some(defaults),
@@ -580,5 +605,49 @@ mod tests {
         lateral.reset();
         assert!(!lateral.saturated);
         assert_eq!(lateral.saturation, 0.);
+        assert!(lateral.angle_des_history.is_empty());
+    }
+
+    #[test]
+    fn angle_saturation_ignores_phase_lag_and_fast_reversal_but_catches_stall() {
+        let mut lateral = controller();
+        lateral.limit = 0.4;
+        let mut cs = CarState {
+            speed: 26.2 / 3.6,
+            steering_pressed: false,
+            ..CarState::default()
+        };
+
+        // Smooth EV4 corner: desired ramps at 35 deg/s, actual tracks with 0.14 s phase lag
+        // (instantaneous error is 4.9 deg > 3.0 deg, lag error stays ~0.35 deg).
+        for i in 0i32..150 {
+            let des = 25. + 0.35 * f64::from(i);
+            cs.steer_angle = 25. + 0.35 * f64::from(i.saturating_sub(14));
+            let cond = lateral.angle_control_saturated(true, &cs, des);
+            assert!(!lateral.saturation(cond, &cs, false, false, 5.));
+        }
+
+        // Fast reversal across actual angle must not trigger during the 0.15 s crossover.
+        for i in 0..12 {
+            cs.steer_angle = 24. - f64::from(i);
+            let cond = lateral.angle_control_saturated(true, &cs, -5.);
+            assert!(!lateral.saturation(cond, &cs, false, false, 5.));
+        }
+
+        // Reset and verify sustained stall after normal ramp (mirrors 00000490 seg12 753.9..754.4).
+        lateral.reset();
+        let mut sat = false;
+        for i in 0i32..110 {
+            let des = 45. + 0.55 * f64::from(i);
+            cs.steer_angle = (45. + 0.55 * f64::from(i.saturating_sub(14))).min(64.7);
+            let cond = lateral.angle_control_saturated(true, &cs, des);
+            sat = lateral.saturation(cond, &cs, false, false, 5.);
+        }
+        assert!(sat);
+
+        // Override clears the history buffer immediately.
+        cs.steering_pressed = true;
+        assert!(!lateral.angle_control_saturated(true, &cs, 90.));
+        assert!(lateral.angle_des_history.is_empty());
     }
 }

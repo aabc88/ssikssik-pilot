@@ -100,7 +100,9 @@ impl<P: Platform> Pigeon<P> {
                 return Ok(true);
             }
             if contains(&data, nack) {
-                self.platform.log("error", "Received NACK from ublox")?;
+                if nack != UBLOX_SOS_NACK {
+                    self.platform.log("error", "Received NACK from ublox")?;
+                }
                 return Ok(false);
             }
             if self.platform.monotonic() - start > 0.5 {
@@ -182,7 +184,7 @@ impl<P: Platform> Pigeon<P> {
         self.platform.send(RESTORE)?;
         match self.backup_status()? {
             2 => self.platform.log("warning", "almanac backup restored")?,
-            3 => self.platform.log("warning", "no almanac backup found")?,
+            3 => self.platform.log("info", "no almanac backup found")?,
             value => self.platform.log(
                 "error",
                 &format!("failed to restore almanac backup, status: {value}"),
@@ -382,6 +384,11 @@ mod tests {
             .logs
             .iter()
             .any(|(lvl, msg)| lvl == "error" && msg == "Error storing almanac"));
+        assert!(!nack_pigeon
+            .platform
+            .logs
+            .iter()
+            .any(|(_, msg)| msg == "Received NACK from ublox"));
 
         let mut timeout_pigeon = Pigeon {
             platform: FakePlatform::new(Vec::new()),
@@ -390,5 +397,37 @@ mod tests {
             timeout_pigeon.save_almanac_outcome().unwrap(),
             AlmanacSave::Timeout
         );
+    }
+
+    #[test]
+    fn configure_logs_missing_almanac_backup_at_info_and_keeps_config_nacks_visible() {
+        let mut acks: Vec<Vec<u8>> = CONFIG_COMMANDS.iter().map(|_| UBLOX_ACK.to_vec()).collect();
+        let mut missing_backup = UBLOX_BACKUP_RESTORE_MSG.to_vec();
+        missing_backup.extend([0, 0, 0, 3]);
+        acks.push(missing_backup);
+        let mut pigeon = Pigeon {
+            platform: FakePlatform::new(acks),
+        };
+        assert!(pigeon.initialize().unwrap());
+        assert!(pigeon
+            .platform
+            .logs
+            .iter()
+            .any(|(lvl, msg)| lvl == "info" && msg == "no almanac backup found"));
+        assert!(!pigeon
+            .platform
+            .logs
+            .iter()
+            .any(|(lvl, msg)| lvl == "warning" && msg == "no almanac backup found"));
+
+        let mut cfg_nack = Pigeon {
+            platform: FakePlatform::new(vec![UBLOX_NACK.to_vec()]),
+        };
+        assert!(!cfg_nack.wait_ack(UBLOX_ACK, UBLOX_NACK).unwrap());
+        assert!(cfg_nack
+            .platform
+            .logs
+            .iter()
+            .any(|(lvl, msg)| lvl == "error" && msg == "Received NACK from ublox"));
     }
 }

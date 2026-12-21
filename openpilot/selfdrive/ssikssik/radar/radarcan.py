@@ -8,7 +8,9 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.ssikssik.radar.can_batch import MAX_INPUT_AGE_NS, RadarCanBatches, RadarEgoSample
+from openpilot.selfdrive.ssikssik.radar.can_batch import (
+  MAX_INPUT_AGE_NS, RadarCanBatches, RadarEgoSample, should_suppress_startup_stale,
+)
 from openpilot.selfdrive.ssikssik.radar.lateral import set_radar_track_flip
 from openpilot.selfdrive.pandad import can_capnp_to_list
 from opendbc.car.car_helpers import interfaces
@@ -50,9 +52,12 @@ def main():
   radar_track_flip = Params().get_bool('RadarTrackFlip')
   batches = RadarCanBatches()
   diagnostics = RuntimeDiagnostics('radarcan', cloudlog.event, interval=5.)
-  last_input_ns = time.monotonic_ns()
+  started_ns = time.monotonic_ns()
+  last_input_ns = started_ns
   last_can_input_ns = last_input_ns
   last_error_publish_ns = 0
+  primed = False
+  error_logged = False
   needs_reset = False
   replay = 'REPLAY' in os.environ
   replay_ns = last_input_ns
@@ -62,9 +67,10 @@ def main():
     return replay_ns if replay else time.monotonic_ns()
 
   def publish_error(reason, now_ns):
-    nonlocal needs_reset, last_error_publish_ns
-    if not needs_reset:
+    nonlocal needs_reset, error_logged, last_error_publish_ns
+    if not error_logged and not should_suppress_startup_stale(primed, reason, now_ns, started_ns):
       cloudlog.error(f'radarcan input invalid: {reason}')
+      error_logged = True
     needs_reset = True
     if now_ns - last_error_publish_ns >= 50_000_000:
       msg = messaging.new_message('liveTracks')
@@ -108,6 +114,8 @@ def main():
         # Never bridge missing CAN with stale object IDs or filter histories.
         radar = _rebuild_radar_interface(radar_interface, CP, radar)
         needs_reset = False
+        error_logged = False
+      primed = True
       last_input_ns = ego.receive_ns
       max_input_age_ms = max(max_input_age_ms, (now_ns - ego.receive_ns) / 1e6)
       if bosch_context_sm is not None:

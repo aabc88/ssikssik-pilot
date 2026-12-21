@@ -66,16 +66,26 @@ static bool can_set_speed(uint8_t can_number) {
   return ret;
 }
 
+#define CAN_CORE_RESET_INTERVAL_US 100000U  // 10 Hz
+#ifndef PANDA_JUNGLE
+#define CAN_ACK_BACKOFF_INIT_US 200000U
+#define CAN_ACK_BACKOFF_MAX_US 2000000U
+#define CAN_ACK_BACKOFF_QUIET_US 5000000U
+static uint32_t last_auto_ack_reset[CANS_ARRAY_SIZE] = {0U};
+static uint32_t auto_ack_backoff_us[CANS_ARRAY_SIZE] = {0U};
+#endif
+
+static uint32_t last_reset[CANS_ARRAY_SIZE] = {0U};
+
 void can_clear_send(FDCAN_GlobalTypeDef *FDCANx, uint8_t can_number) {
-  static uint32_t last_reset = 0U;
   uint32_t time = microsecond_timer_get();
 
-  // Resetting CAN core is a slow blocking operation, limit frequency
-  if (get_ts_elapsed(time, last_reset) > 100000U) {  // 10 Hz
+  // Resetting CAN core is a slow blocking operation, limit frequency per bus
+  if ((can_number < CANS_ARRAY_SIZE) && (get_ts_elapsed(time, last_reset[can_number]) > CAN_CORE_RESET_INTERVAL_US)) {
     can_health[can_number].can_core_reset_cnt += 1U;
     can_health[can_number].total_tx_lost_cnt += (FDCAN_TX_FIFO_EL_CNT - (FDCANx->TXFQS & FDCAN_TXFQS_TFFL)); // TX FIFO msgs will be lost after reset
     llcan_clear_send(FDCANx);
-    last_reset = time;
+    last_reset[can_number] = time;
   }
 }
 
@@ -123,10 +133,46 @@ void update_can_health_pkt(uint8_t can_number, uint32_t ir_reg) {
     // Cases:
     // 1. while multiplexing between buses 1 and 3 we are getting ACK errors that overwhelm CAN core, by resetting it recovers faster
     // 2. H7 gets stuck in bus off recovery state indefinitely
-    if ((((can_health[can_number].last_error == CAN_ACK_ERROR) || (can_health[can_number].last_data_error == CAN_ACK_ERROR)) && (can_health[can_number].transmit_error_cnt > 127U)) ||
-     ((ir_reg & FDCAN_IR_BO) != 0U)) {
+    const bool bus_off_irq = (ir_reg & FDCAN_IR_BO) != 0U;
+    const bool ack_error_reset = (((can_health[can_number].last_error == CAN_ACK_ERROR) || (can_health[can_number].last_data_error == CAN_ACK_ERROR)) && (can_health[can_number].transmit_error_cnt > 127U));
+#ifndef PANDA_JUNGLE
+    const bool passive_safety = (current_safety_mode == SAFETY_SILENT) || (current_safety_mode == SAFETY_NOOUTPUT);
+    if (!passive_safety && (can_number < CANS_ARRAY_SIZE)) {
+      if (bus_off_irq) {
+        can_clear_send(FDCANx, can_number);
+      } else if (ack_error_reset) {
+        if (controls_allowed || (current_safety_mode == SAFETY_ELM327)) {
+          auto_ack_backoff_us[can_number] = 0U;
+          can_clear_send(FDCANx, can_number);
+        } else {
+          // Back off repeated ACK-error core resets while controls are disallowed so a
+          // parked/noisy bus cannot starve SPI/other IRQs via llcan_init() busy-waits.
+          const uint32_t time = microsecond_timer_get();
+          const uint32_t quiet_elapsed = get_ts_elapsed(time, last_auto_ack_reset[can_number]);
+          if ((auto_ack_backoff_us[can_number] != 0U) && (quiet_elapsed > CAN_ACK_BACKOFF_QUIET_US)) {
+            auto_ack_backoff_us[can_number] = 0U;
+          }
+          if ((auto_ack_backoff_us[can_number] == 0U) || (quiet_elapsed >= auto_ack_backoff_us[can_number])) {
+            const uint32_t prev_resets = can_health[can_number].can_core_reset_cnt;
+            can_clear_send(FDCANx, can_number);
+            if (can_health[can_number].can_core_reset_cnt != prev_resets) {
+              last_auto_ack_reset[can_number] = time;
+              if (auto_ack_backoff_us[can_number] == 0U) {
+                auto_ack_backoff_us[can_number] = CAN_ACK_BACKOFF_INIT_US;
+              } else {
+                const uint32_t next_backoff = auto_ack_backoff_us[can_number] * 2U;
+                auto_ack_backoff_us[can_number] = MIN(next_backoff, CAN_ACK_BACKOFF_MAX_US);
+              }
+            }
+          }
+        }
+      }
+    }
+#else
+    if (ack_error_reset || bus_off_irq) {
       can_clear_send(FDCANx, can_number);
     }
+#endif
   }
 }
 

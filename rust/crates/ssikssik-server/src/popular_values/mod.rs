@@ -196,26 +196,7 @@ impl Service {
             },
             Err(_) => return false,
         };
-        for attempt in 1..=attempts {
-            let response = online::request(&client, &input).await;
-            match response {
-                Ok(response) if (200..300).contains(&response.status) => return true,
-                Ok(response) => eprintln!(
-                    "[carrot_param_value] upload failed status={}",
-                    response.status
-                ),
-                Err(error) => eprintln!("[carrot_param_value] upload worker failed: {error}"),
-            }
-            eprintln!("[carrot_param_value] upload failed attempt={attempt}/{attempts}");
-            if attempt < attempts {
-                if let Ok(duration) = std::time::Duration::try_from_secs_f64(delay) {
-                    tokio::time::sleep(duration).await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            }
-        }
-        false
+        upload_with(&client, &input, attempts, delay).await
     }
 
     pub async fn refresh(&self, app: &Application, upload: bool) -> Result<Value, Error> {
@@ -335,6 +316,47 @@ impl Service {
     }
 }
 
+fn is_retryable_status(status: u16) -> bool {
+    !(400..=499).contains(&status) || matches!(status, 408 | 429)
+}
+
+async fn upload_with(
+    client: &reqwest::Client,
+    input: &online::Request,
+    attempts: u64,
+    delay: f64,
+) -> bool {
+    for attempt in 1..=attempts {
+        let response = online::request(client, input).await;
+        let retry = match response {
+            Ok(response) if (200..300).contains(&response.status) => return true,
+            Ok(response) => {
+                eprintln!(
+                    "[carrot_param_value] upload failed status={}",
+                    response.status
+                );
+                is_retryable_status(response.status)
+            }
+            Err(error) => {
+                eprintln!("[carrot_param_value] upload worker failed: {error}");
+                true
+            }
+        };
+        eprintln!("[carrot_param_value] upload failed attempt={attempt}/{attempts}");
+        if !retry {
+            break;
+        }
+        if attempt < attempts {
+            if let Ok(duration) = std::time::Duration::try_from_secs_f64(delay) {
+                tokio::time::sleep(duration).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+    false
+}
+
 fn context(params: &Backend, catalog: Option<&Catalog>) -> (String, String) {
     (
         payload::param_text(params, "CarSelected3"),
@@ -342,4 +364,84 @@ fn context(params: &Backend, catalog: Option<&Catalog>) -> (String, String) {
             .and_then(|catalog| payload::settings_hash(catalog).ok())
             .unwrap_or_default(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn mock_server(statuses: Vec<u16>) -> (String, Arc<AtomicUsize>, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/snapshot", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&hits);
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                let index = counter.fetch_add(1, Ordering::SeqCst);
+                let status = statuses
+                    .get(index)
+                    .copied()
+                    .unwrap_or(*statuses.last().unwrap_or(&500));
+                let reply = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        (url, hits, task)
+    }
+
+    fn test_request(url: String) -> online::Request {
+        online::Request {
+            url,
+            credentials: (String::new(), String::new()),
+            timeout: 2.,
+            payload: Some(Value::Object(Vec::new())),
+        }
+    }
+
+    #[test]
+    fn retryable_status_skips_non_transient_4xx() {
+        for status in [400, 401, 403, 404, 422, 499] {
+            assert!(!is_retryable_status(status), "status {status} should not retry");
+        }
+        for status in [408, 429, 500, 502, 503, 504] {
+            assert!(is_retryable_status(status), "status {status} should retry");
+        }
+    }
+
+    #[tokio::test]
+    async fn upload_stops_immediately_on_401_and_403_but_retries_transient_statuses() {
+        let client = online::client().unwrap();
+
+        for status in [400, 401, 403, 404] {
+            let (url, hits, task) = mock_server(vec![status]).await;
+            assert!(!upload_with(&client, &test_request(url), 5, 0.001).await);
+            assert_eq!(hits.load(Ordering::SeqCst), 1, "status {status} retried");
+            task.abort();
+        }
+
+        let (url, hits, task) = mock_server(vec![429, 200]).await;
+        assert!(upload_with(&client, &test_request(url), 5, 0.001).await);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        task.abort();
+
+        let (url, hits, task) = mock_server(vec![408, 503, 201]).await;
+        assert!(upload_with(&client, &test_request(url), 5, 0.001).await);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        task.abort();
+
+        let (url, hits, task) = mock_server(vec![500]).await;
+        assert!(!upload_with(&client, &test_request(url), 3, 0.001).await);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        task.abort();
+    }
 }

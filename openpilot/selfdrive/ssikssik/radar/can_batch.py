@@ -5,8 +5,14 @@ from typing import Any
 
 
 MAX_INPUT_AGE_NS = 100_000_000
+STARTUP_STALE_GRACE_NS = 1_000_000_000
 MAX_CAN_PACKETS = 512
 MAX_STATE_PACKETS = 32
+
+
+def should_suppress_startup_stale(primed: bool, reason: str, now_ns: int, started_ns: int) -> bool:
+  return (not primed and reason == 'staleEgoState'
+          and 0 <= now_ns - started_ns <= STARTUP_STALE_GRACE_NS)
 
 
 @dataclass(frozen=True)

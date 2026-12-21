@@ -23,4 +23,12 @@ pub struct CarState {
     pub use_lane_line_speed: f64,
     pub v_cruise: f64,
     pub v_cruise_cluster: f64,
+    pub parking_brake: bool,
+    pub non_forward_gear: bool,
+}
+
+impl CarState {
+    pub fn is_forward_driving(&self) -> bool {
+        !self.parking_brake && !self.non_forward_gear
+    }
 }

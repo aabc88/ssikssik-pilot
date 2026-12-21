@@ -781,6 +781,15 @@ class SsikssikPlanner:
       self.events.add(event_name)
       self.last_event_time = now
 
+  @staticmethod
+  def _is_forward_driving(carstate):
+    if getattr(carstate, 'parkingBrake', False):
+      return False
+    gear = getattr(carstate, 'gearShifter', None)
+    if gear is None:
+      return True
+    return str(gear).rsplit('.', 1)[-1].lower() in ('drive', 'sport', 'low', 'brake', 'eco', 'manumatic')
+
   def add_signal_event(self, event_name, *, immediate=False):
     # A lead at any distance mutes signal notices, independently of control.
     if self.signal_lead_present:
@@ -918,9 +927,10 @@ class SsikssikPlanner:
                           and radarstate.leadOne.dRel > 0 and np.isfinite(stop_model_x_raw)
                           and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0)
 
+    forward_driving = self._is_forward_driving(carstate)
     trafficState_last = self.trafficState
     #self.check_model_stopping(v, v_ego, self.xStop, y)
-    if suspended:
+    if suspended or not forward_driving:
       self.trafficState = TrafficState.off
       self.stopSignCount = self.startSignCount = 0
     else:
@@ -1024,7 +1034,8 @@ class SsikssikPlanner:
       elif lead_in_stop_range:
         self.xState = XState.lead
       elif self.stopping_count == 0:
-        if self.trafficState == TrafficState.green and not self.ssikssik_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
+        if (forward_driving and self.trafficState == TrafficState.green and not self.ssikssik_stay_stop
+            and not carstate.leftBlinker and self.trafficLightDetectMode != 1):
           #self.xState = XState.e2ePrepare
           self.xState = XState.e2eCruise  # 실험모드를 거치지 않고 바로 출발.
           self.add_signal_event(EventName.trafficSignGreen)
@@ -1040,7 +1051,7 @@ class SsikssikPlanner:
         self.xState = XState.lead
       else:
         # The early paddle red flickers to green in 18 of 34 stops (§44); the driver asked to stop, so only stop.
-        if self.trafficState == TrafficState.green and not stop_hold:
+        if forward_driving and self.trafficState == TrafficState.green and not stop_hold:
           self.add_signal_event(EventName.trafficSignGreen)
           self.xState = XState.e2eCruise
         else:
@@ -1079,7 +1090,8 @@ class SsikssikPlanner:
         self.xState = XState.lead
       # A gas still held when the red appears is no answer to a stop yet: entering here let the next frame's gas arm the
       # 10 s red-ignore (11-09 00:11:29.5: red ignored at 50 km/h until the driver braked at -4 m/s2, 02_logs §55).
-      elif (self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg)
+      elif (forward_driving and self.trafficState == TrafficState.red
+            and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg)
             and self.traffic_starting_count == 0 and not carstate.gasPressed):
         self.add_signal_event(EventName.trafficStopping)
         self.xState = XState.e2eStop

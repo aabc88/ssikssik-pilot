@@ -1,6 +1,14 @@
 use crate::car_state::CarState;
 use openpilot_cereal::car_capnp::car_state;
 
+pub fn is_forward_gear(gear: Result<car_state::GearShifter, capnp::NotInSchema>) -> bool {
+    use car_state::GearShifter as G;
+    matches!(
+        gear,
+        Ok(G::Drive | G::Sport | G::Low | G::Brake | G::Eco | G::Manumatic)
+    )
+}
+
 pub fn state(value: car_state::Reader<'_>) -> CarState {
     CarState {
         v_ego: f64::from(value.get_v_ego()),
@@ -23,5 +31,24 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
         use_lane_line_speed: f64::from(value.get_use_lane_line_speed()),
         v_cruise: f64::from(value.get_v_cruise()),
         v_cruise_cluster: f64::from(value.get_v_cruise_cluster()),
+        parking_brake: value.get_parking_brake(),
+        non_forward_gear: !is_forward_gear(value.get_gear_shifter()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forward_gear_accepts_only_forward_drive_modes() {
+        use car_state::GearShifter as G;
+        for gear in [G::Drive, G::Sport, G::Low, G::Brake, G::Eco, G::Manumatic] {
+            assert!(is_forward_gear(Ok(gear)));
+        }
+        for gear in [G::Park, G::Reverse, G::Neutral, G::Unknown] {
+            assert!(!is_forward_gear(Ok(gear)));
+        }
+        assert!(!is_forward_gear(Err(capnp::NotInSchema(u16::MAX))));
     }
 }

@@ -71,6 +71,21 @@ pub fn issues(state: &State) -> Issues {
         not_freq_ok: names(|topic| !topic.frequency_ok),
     }
 }
+pub fn required_issues(state: &State) -> Issues {
+    let names = |predicate: fn(&openpilot_messaging::state::Topic) -> bool| {
+        state
+            .topics()
+            .iter()
+            .filter(|topic| predicate(topic))
+            .map(|topic| topic.service.name.to_owned())
+            .collect()
+    };
+    Issues {
+        invalid: names(|topic| !topic.valid && !topic.ignores_valid()),
+        not_alive: names(|topic| !topic.alive && !topic.ignores_alive()),
+        not_freq_ok: names(|topic| topic.checks_frequency() && !topic.frequency_ok),
+    }
+}
 fn rounded(value: f64) -> Result<Value, Error> {
     Ok(openpilot_logging::Number::Float(value).rounded()?)
 }

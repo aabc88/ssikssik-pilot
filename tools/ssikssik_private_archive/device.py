@@ -13,6 +13,8 @@ from pathlib import Path
 _SEGMENT = re.compile(r"[0-9a-f]{8}--[0-9a-f]{10}--(?:0|[1-9][0-9]{0,9})")
 _REQUIRED = {"rlog.zst", "qlog.zst"}
 _ALLOWED = _REQUIRED | {"fcamera.hevc", "ecamera.hevc", "dcamera.hevc", "qcamera.ts"}
+_LOCK_ALLOWED = {f"{name.removesuffix('.zst')}.lock" for name in _ALLOWED}
+_STALE_LOCK_MIN_AGE_S = 3600
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 _BLOCK = 256 * 1024
 
@@ -46,10 +48,14 @@ class Device:
     _check(len(keys) == 1 and keys[0].lower() not in (b"", b"none", b"unknown") and b"=" not in keys[0], "missing or ambiguous serial")
     return hashlib.sha256(keys[0]).hexdigest()
 
-  def session(self, owner: str) -> str:
-    _check(owner == self.identity(), "wrong device")
+  def _uptime(self) -> float:
     uptime = float((self.proc / "uptime").read_bytes().split()[0])
     _check(math.isfinite(uptime) and uptime >= 90, "device starting")
+    return uptime
+
+  def session(self, owner: str) -> str:
+    _check(owner == self.identity(), "wrong device")
+    uptime = self._uptime()
     boot = (self.proc / "sys/kernel/random/boot_id").read_bytes().strip()
     _check(boot, "missing boot ID")
     token = hashlib.sha256(boot + owner.encode())
@@ -127,13 +133,29 @@ class Device:
           continue
     return busy
 
+  @staticmethod
+  def _stale_lock_info(directory, name, uptime, now_ns):
+    _check(name in _LOCK_ALLOWED, "unknown lock file")
+    info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == 0, "active or unsafe lock file")
+    age_s = (now_ns - info.st_mtime_ns) / 1_000_000_000
+    _check(age_s > uptime and age_s >= _STALE_LOCK_MIN_AGE_S, "current-boot or recent lock file")
+    return info
+
   def _files(self, root, segment, directory):
     _check(os.path.samestat(os.fstat(root), self.root.lstat()), "log root replaced")
     _check(os.path.samestat(os.fstat(directory), os.stat(segment, dir_fd=root, follow_symlinks=False)), "segment replaced")
     names = set(os.listdir(directory))
-    _check(_REQUIRED <= names <= _ALLOWED, "locked, incomplete or unknown segment")
+    _check(_REQUIRED <= names <= _ALLOWED | _LOCK_ALLOWED, "locked, incomplete or unknown segment")
+    data_names = names & _ALLOWED
+    lock_names = names - _ALLOWED
+    if lock_names:
+      uptime = self._uptime()
+      now_ns = time.time_ns()
+      for lock_name in sorted(lock_names):
+        self._stale_lock_info(directory, lock_name, uptime, now_ns)
     result = {}
-    for name in sorted(names):
+    for name in sorted(data_names):
       info = os.stat(name, dir_fd=directory, follow_symlinks=False)
       _check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size > 0, "unsafe or empty file")
       _check(time.time_ns() - info.st_mtime_ns >= 10_000_000_000, "file still settling")
@@ -207,6 +229,20 @@ class Device:
       _check(self._files(root, segment, directory) == snapshot, "segment changed")
       _check(current == digests, "archive digest mismatch")
       with self.cleanup_lock():
+        _check(segment not in self._busy(), "segment in use")
+        self._guard(owner, session)
+        names = set(os.listdir(directory))
+        _check(set(snapshot) <= names, "segment changed during cleanup")
+        stale_locks = sorted(names - set(snapshot))
+        remaining_locks = set(stale_locks)
+        for lock_name in stale_locks:
+          self._guard(owner, session)
+          _check(os.path.samestat(os.fstat(directory), os.stat(segment, dir_fd=root, follow_symlinks=False)), "segment moved")
+          _check(segment not in self._busy(), "segment in use")
+          _check(set(os.listdir(directory)) == set(snapshot) | remaining_locks, "segment changed during cleanup")
+          self._stale_lock_info(directory, lock_name, self._uptime(), time.time_ns())
+          os.unlink(lock_name, dir_fd=directory)
+          remaining_locks.remove(lock_name)
         # Keep the route data until the videos are removed. No recursive removal.
         remaining = set(snapshot)
         for name in sorted(snapshot, key=lambda item: (item in _REQUIRED, item)):

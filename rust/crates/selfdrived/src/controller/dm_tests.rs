@@ -27,6 +27,7 @@ struct Params {
     writes: Vec<(String, bool)>,
     removed: Vec<String>,
     offroad: Vec<String>,
+    events: Vec<(String, Fields)>,
     durable: ImpactStore,
     volatile: ImpactStore,
 }
@@ -104,7 +105,8 @@ impl Effects for Params {
         self.offroad.push(key.into());
         Ok(())
     }
-    fn event(&mut self, _: &str, _: Fields) -> Result<(), Error> {
+    fn event(&mut self, name: &str, fields: Fields) -> Result<(), Error> {
+        self.events.push((name.into(), fields));
         Ok(())
     }
     fn monotonic(&mut self) -> f64 {
@@ -291,6 +293,98 @@ fn unhealthy_startup_keeps_ten_second_model_allowance() {
         !controller.initialized,
         "unhealthy model startup must retain the final-source ten-second allowance"
     );
+}
+
+#[test]
+fn initialized_event_omits_error_and_ignored_topics_when_healthy() {
+    let (mut controller, mut effects, _) = fixture();
+    controller.initialized = false;
+    effects.events.clear();
+    let ignore = vec!["alertDebug".to_owned(), "roadCameraState".to_owned()];
+    let mut state = State::new(
+        &["modelV2", "alertDebug", "roadCameraState"],
+        Options {
+            ignore_alive: ignore.clone(),
+            ignore_frequency: ignore.clone(),
+            ignore_valid: ignore,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    state
+        .mirror(&[openpilot_messaging::state::Mirror {
+            name: "modelV2",
+            event: None,
+            valid: true,
+            alive: true,
+            receive_time: 1.0,
+            log_mono_time: 1_000_000_000,
+        }])
+        .unwrap();
+    let mut cs = capnp::message::Builder::new_default();
+    cs.init_root::<openpilot_cereal::car_capnp::car_state::Builder>()
+        .set_can_valid(true);
+    let cs = cs.get_root_as_reader().unwrap();
+    controller.data_sample(cs, &mut state, &mut effects).unwrap();
+    assert!(controller.initialized);
+    assert_eq!(effects.events.len(), 1);
+    let (name, fields) = &effects.events[0];
+    assert_eq!(name, "selfdrived.initialized");
+    assert!(!fields.contains_key("error"));
+    assert_eq!(
+        fields.get("timeout"),
+        Some(&openpilot_logging::Value::Bool(false))
+    );
+    let empty = openpilot_logging::Value::Array(vec![]);
+    for key in ["invalid", "not_alive", "not_freq_ok"] {
+        assert_eq!(fields.get(key), Some(&empty), "unexpected {key}");
+    }
+}
+
+#[test]
+fn initialized_event_marks_error_and_filters_ignored_topics_on_timeout() {
+    let (mut controller, mut effects, _) = fixture();
+    controller.initialized = false;
+    effects.events.clear();
+    let ignore = vec!["alertDebug".to_owned(), "roadCameraState".to_owned()];
+    let mut state = State::new(
+        &["modelV2", "alertDebug", "roadCameraState"],
+        Options {
+            ignore_alive: ignore.clone(),
+            ignore_frequency: ignore.clone(),
+            ignore_valid: ignore,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let mut tick = 0u64;
+    while state.frame() <= 1000 {
+        state.update(tick as f64 * 0.01, &[]).unwrap();
+        tick += 1;
+    }
+    let mut cs = capnp::message::Builder::new_default();
+    cs.init_root::<openpilot_cereal::car_capnp::car_state::Builder>()
+        .set_can_valid(false);
+    let cs = cs.get_root_as_reader().unwrap();
+    controller.data_sample(cs, &mut state, &mut effects).unwrap();
+    assert!(controller.initialized);
+    assert_eq!(effects.events.len(), 1);
+    let (name, fields) = &effects.events[0];
+    assert_eq!(name, "selfdrived.initialized");
+    assert_eq!(
+        fields.get("error"),
+        Some(&openpilot_logging::Value::Bool(true))
+    );
+    assert_eq!(
+        fields.get("timeout"),
+        Some(&openpilot_logging::Value::Bool(true))
+    );
+    let only_model = openpilot_logging::Value::Array(vec![openpilot_logging::Value::Text(
+        "modelV2".into(),
+    )]);
+    for key in ["invalid", "not_alive", "not_freq_ok"] {
+        assert_eq!(fields.get(key), Some(&only_model), "unexpected {key}");
+    }
 }
 
 #[test]

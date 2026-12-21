@@ -10,6 +10,12 @@ impl CarrotPlanner {
         resumed: bool,
         paddle_moving_lead: bool,
     ) -> Result<(), Error> {
+        if !input.car.is_forward_driving() {
+            self.stop_sign_count = 0;
+            self.start_sign_count = 0;
+            self.traffic_state = TrafficState::Off;
+            return Ok(());
+        }
         let velocities = &input.model.velocity.x;
         let last_v = *velocities
             .last()
@@ -82,6 +88,7 @@ impl CarrotPlanner {
     ) -> Result<(), Error> {
         let [stop_raw, stop_rl] = stop;
         let car = input.car;
+        let forward_driving = car.is_forward_driving();
         let lead_present = input.traffic_lead();
         let follow = input.lead_in_stop_range(stop_raw);
         if car.gas_pressed || car.brake_pressed {
@@ -107,6 +114,7 @@ impl CarrotPlanner {
                         && !self.carrot_stay_stop
                         && !car.left_blinker
                         && self.config.traffic_light_mode != 1
+                        && forward_driving
                     {
                         self.x_state = XState::E2eCruise;
                         self.add_signal_event(EventName::TrafficSignGreen, clock);
@@ -123,7 +131,10 @@ impl CarrotPlanner {
                         self.traffic_starting_count = 200;
                     } else if follow && !paddle_moving_lead {
                         self.x_state = XState::Lead;
-                    } else if self.traffic_state == TrafficState::Green && !stop_hold {
+                    } else if self.traffic_state == TrafficState::Green
+                        && !stop_hold
+                        && forward_driving
+                    {
                         self.add_signal_event(EventName::TrafficSignGreen, clock);
                         self.x_state = XState::E2eCruise;
                     } else {
@@ -190,6 +201,7 @@ impl CarrotPlanner {
                         && entry_allowed(car.steering_angle_deg)
                         && self.traffic_starting_count == 0
                         && !car.gas_pressed
+                        && forward_driving
                     {
                         self.add_signal_event(EventName::TrafficStopping, clock);
                         self.x_state = XState::E2eStop;
@@ -304,6 +316,171 @@ mod tests {
             .unwrap();
         assert_eq!(planner.x_state, XState::E2eStop);
         assert_eq!(planner.actual_stop_distance, 35.);
+        assert!(planner.events.contains(&EventName::TrafficStopping));
+    }
+
+    fn make_input<'a>(car: &'a CarState, model: &'a Model, radar: &'a Radar) -> Input<'a> {
+        Input {
+            car,
+            model,
+            radar,
+            personality: Personality::Standard,
+            navigation: None,
+            navigation_receive_time: None,
+            mode_checks: false,
+            lane_valid: false,
+            model_ns: 0,
+            radar_ns: 0,
+            car_ns: 0,
+            live_tracks_ns: 0,
+            sensors_valid: false,
+            pose_ns: 0,
+            pose_valid: false,
+            yaw_rate: 0.,
+        }
+    }
+
+    #[test]
+    fn parked_or_parking_brake_suppresses_traffic_stopping_and_green_events() {
+        let model = Model::default();
+        let radar = Radar::default();
+        for car in [
+            CarState {
+                v_ego: 0.,
+                non_forward_gear: true,
+                ..CarState::default()
+            },
+            CarState {
+                v_ego: 0.,
+                parking_brake: true,
+                ..CarState::default()
+            },
+            CarState {
+                v_ego: 0.,
+                non_forward_gear: true,
+                parking_brake: true,
+                ..CarState::default()
+            },
+        ] {
+            let input = make_input(&car, &model, &radar);
+
+            // Red signal while parked must not emit TrafficStopping or enter E2eStop.
+            let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+            planner.x_state = XState::E2eCruise;
+            planner.traffic_state = TrafficState::Red;
+            let (mut cruise, mut stop_model) = (20., 35.);
+            planner
+                .transition(
+                    &input,
+                    &mut cruise,
+                    [35., 35.],
+                    &mut stop_model,
+                    (TrafficState::Red, false, false),
+                    &mut || 100.,
+                )
+                .unwrap();
+            assert_eq!(planner.x_state, XState::E2eCruise);
+            assert!(!planner.events.contains(&EventName::TrafficStopping));
+
+            // Green signal while parked in E2eStopped or E2eStop must not emit TrafficSignGreen.
+            for initial_state in [XState::E2eStopped, XState::E2eStop] {
+                let mut state_car = car.clone();
+                if initial_state == XState::E2eStop {
+                    // Above 0.3 m/s so the else branch does not promote to E2eStopped.
+                    state_car.v_ego = 5.;
+                }
+                let state_input = make_input(&state_car, &model, &radar);
+                let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+                planner.x_state = initial_state;
+                planner.stopping_count = 0;
+                planner.traffic_state = TrafficState::Green;
+                let (mut cruise, mut stop_model) = (0., 0.);
+                planner
+                    .transition(
+                        &state_input,
+                        &mut cruise,
+                        [0., 0.],
+                        &mut stop_model,
+                        (TrafficState::Green, false, false),
+                        &mut || 100.,
+                    )
+                    .unwrap();
+                assert_eq!(planner.x_state, initial_state);
+                assert!(!planner.events.contains(&EventName::TrafficSignGreen));
+            }
+        }
+    }
+
+    #[test]
+    fn check_stopping_clears_counts_when_not_forward_driving() {
+        let mut model = Model::default();
+        model.position.x = vec![5.; 33];
+        model.position.y = vec![0.; 33];
+        model.velocity.x = vec![0.; 33];
+        let radar = Radar::default();
+        let car = CarState {
+            v_ego: 0.,
+            non_forward_gear: true,
+            ..CarState::default()
+        };
+        let input = make_input(&car, &model, &radar);
+        let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+        planner.stop_sign_count = 5;
+        planner.start_sign_count = 7;
+        planner.traffic_state = TrafficState::Red;
+        planner.model_updated = true;
+        planner.check_stopping(&input, 0., false, false).unwrap();
+        assert_eq!(planner.stop_sign_count, 0);
+        assert_eq!(planner.start_sign_count, 0);
+        assert_eq!(planner.traffic_state, TrafficState::Off);
+    }
+
+    #[test]
+    fn forward_driving_standstill_keeps_traffic_events() {
+        let model = Model::default();
+        let radar = Radar::default();
+        let car = CarState {
+            v_ego: 0.,
+            standstill: true,
+            parking_brake: false,
+            non_forward_gear: false,
+            ..CarState::default()
+        };
+        let input = make_input(&car, &model, &radar);
+
+        let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+        planner.x_state = XState::E2eStopped;
+        planner.stopping_count = 0;
+        planner.traffic_state = TrafficState::Green;
+        let (mut cruise, mut stop_model) = (0., 0.);
+        planner
+            .transition(
+                &input,
+                &mut cruise,
+                [0., 0.],
+                &mut stop_model,
+                (TrafficState::Green, false, false),
+                &mut || 100.,
+            )
+            .unwrap();
+        assert_eq!(planner.x_state, XState::E2eCruise);
+        assert!(planner.events.contains(&EventName::TrafficSignGreen));
+
+        let mut planner = CarrotPlanner::new(&mut Settings).unwrap();
+        planner.x_state = XState::E2eCruise;
+        planner.traffic_state = TrafficState::Red;
+        let (mut cruise, mut stop_model) = (0., 10.);
+        planner
+            .transition(
+                &input,
+                &mut cruise,
+                [10., 10.],
+                &mut stop_model,
+                (TrafficState::Red, false, false),
+                &mut || 100.,
+            )
+            .unwrap();
+        assert_eq!(planner.x_state, XState::E2eStop);
         assert!(planner.events.contains(&EventName::TrafficStopping));
     }
 }

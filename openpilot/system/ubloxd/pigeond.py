@@ -89,7 +89,8 @@ class TTYPigeon:
       if ack in dat:
         return True
       elif nack in dat:
-        cloudlog.error("Received NACK from ublox")
+        if nack != UBLOX_SOS_NACK:
+          cloudlog.error("Received NACK from ublox")
         return False
       elif time.monotonic() - st > timeout:
         cloudlog.error("No response from ublox")
@@ -233,7 +234,7 @@ def init_pigeon(pigeon: TTYPigeon) -> bool:
       if restore_status == 2:
         cloudlog.warning("almanac backup restored")
       elif restore_status == 3:
-        cloudlog.warning("no almanac backup found")
+        cloudlog.info("no almanac backup found")
       else:
         cloudlog.error(f"failed to restore almanac backup, status: {restore_status}")
 

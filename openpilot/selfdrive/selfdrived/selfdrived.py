@@ -653,16 +653,24 @@ class SelfdriveD:
           self.state_machine.state = State.enabled
 
         self.initialized = True
-        cloudlog.event(
-          "selfdrived.initialized",
-          dt=self.sm.frame*DT_CTRL,
-          timeout=timed_out,
-          canValid=CS.canValid,
-          invalid=[s for s, valid in self.sm.valid.items() if not valid],
-          not_alive=[s for s, alive in self.sm.alive.items() if not alive],
-          not_freq_ok=[s for s, freq_ok in self.sm.freq_ok.items() if not freq_ok],
-          error=True,
-        )
+        ignore_alive = set(getattr(self.sm, 'ignore_alive', ()))
+        ignore_valid = set(getattr(self.sm, 'ignore_valid', ()))
+        ignore_freq = set(getattr(self.sm, 'ignore_average_freq', ())) | ignore_alive
+        service_list = getattr(messaging, 'SERVICE_LIST', {})
+        init_event = {
+          'dt': self.sm.frame * DT_CTRL,
+          'timeout': timed_out,
+          'canValid': CS.canValid,
+          'invalid': [s for s, valid in self.sm.valid.items() if not valid and s not in ignore_valid],
+          'not_alive': [s for s, alive in self.sm.alive.items() if not alive and s not in ignore_alive],
+          'not_freq_ok': [
+            s for s, freq_ok in self.sm.freq_ok.items()
+            if not freq_ok and s not in ignore_freq and (s not in service_list or service_list[s].frequency > 0.99)
+          ],
+        }
+        if timed_out or not all_valid:
+          init_event['error'] = True
+        cloudlog.event("selfdrived.initialized", **init_event)
 
     # When the panda and selfdrived do not agree on controls_allowed
     # we want to disengage openpilot. However the status from the panda goes through

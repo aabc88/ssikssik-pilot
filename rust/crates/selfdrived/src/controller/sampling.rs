@@ -42,12 +42,14 @@ impl Controller {
                     openpilot_logging::Value::Bool(cs.get_can_valid()),
                 );
                 fields.extend(
-                    diagnostics::issues(state)
+                    diagnostics::required_issues(state)
                         .fields()
                         .iter()
                         .map(|(key, value)| (key.clone(), value.clone())),
                 );
-                fields.insert("error".into(), openpilot_logging::Value::Bool(true));
+                if timed_out || !all_valid {
+                    fields.insert("error".into(), openpilot_logging::Value::Bool(true));
+                }
                 effects.event("selfdrived.initialized", fields)?;
             }
         }

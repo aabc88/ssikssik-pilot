@@ -9,6 +9,9 @@ def _load_pigeond(monkeypatch):
   stub_logs = []
 
   class FakeCloudlog:
+    def debug(self, msg):
+      stub_logs.append(("debug", msg))
+
     def info(self, msg):
       stub_logs.append(("info", msg))
 
@@ -97,3 +100,36 @@ def test_save_almanac_returns_ack_nack_and_timeout_outcomes(monkeypatch):
 
   timeout_pigeon = FakePigeon("timeout")
   assert pigeond.save_almanac(timeout_pigeon) is None
+
+
+def test_wait_for_ack_silences_duplicate_sos_nack_but_logs_config_nack(monkeypatch):
+  pigeond, logs = _load_pigeond(monkeypatch)
+  pigeon = pigeond.TTYPigeon.__new__(pigeond.TTYPigeon)
+
+  pigeon.receive = lambda: pigeond.UBLOX_SOS_NACK
+  assert pigeon.wait_for_ack(ack=pigeond.UBLOX_SOS_ACK, nack=pigeond.UBLOX_SOS_NACK, timeout=0.1) is False
+  assert ("error", "Received NACK from ublox") not in logs
+
+  pigeon.receive = lambda: pigeond.UBLOX_NACK
+  assert pigeon.wait_for_ack(ack=pigeond.UBLOX_ACK, nack=pigeond.UBLOX_NACK, timeout=0.1) is False
+  assert ("error", "Received NACK from ublox") in logs
+
+
+def test_init_pigeon_logs_missing_almanac_backup_at_info(monkeypatch):
+  pigeond, logs = _load_pigeond(monkeypatch)
+  monkeypatch.setattr(pigeond, "system_time_valid", lambda: False)
+  monkeypatch.setattr(pigeond, "Params", lambda: SimpleNamespace(get=lambda key: None))
+
+  class FakePigeon:
+    def send(self, dat: bytes) -> None:
+      pass
+
+    def send_with_ack(self, dat: bytes, ack=None, nack=None) -> None:
+      pass
+
+    def wait_for_backup_restore_status(self, timeout: float = 1.) -> int:
+      return 3
+
+  assert pigeond.init_pigeon(FakePigeon()) is True
+  assert ("info", "no almanac backup found") in logs
+  assert ("warning", "no almanac backup found") not in logs

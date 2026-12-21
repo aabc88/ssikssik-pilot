@@ -412,6 +412,8 @@ async def popular_value_upload_once(session: ClientSession) -> bool:
       )
       return True
     print(f"[carrot_param_value] upload failed attempt={attempt}/{retry_count} status={status} body={body[:160]}", flush=True)
+    if 400 <= status < 500 and status not in (408, 429):
+      break
     if attempt < retry_count:
       await asyncio.sleep(retry_delay_s)
   return False

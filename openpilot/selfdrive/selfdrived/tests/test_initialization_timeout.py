@@ -57,7 +57,28 @@ def test_healthy_services_finish_immediately(frame):
   sample(state)
   assert state.initialized
   assert len(records) == 1 and not records[0][1]['timeout']
+  assert 'error' not in records[0][1]
+  assert records[0][1]['invalid'] == []
+  assert records[0][1]['not_alive'] == []
+  assert records[0][1]['not_freq_ok'] == []
   assert not state.enabled
+
+
+def test_ignored_services_excluded_from_initialized_diagnostics():
+  sample, records = sample_method()
+  state = startup(200, healthy=True)
+  state.sm.valid = {'modelV2': True, 'alertDebug': False}
+  state.sm.alive = {'modelV2': True, 'alertDebug': False}
+  state.sm.freq_ok = {'modelV2': True, 'alertDebug': False}
+  state.sm.ignore_alive = ['alertDebug']
+  state.sm.ignore_valid = ['alertDebug']
+  state.sm.ignore_average_freq = ['alertDebug']
+  sample(state)
+  assert state.initialized
+  assert 'error' not in records[0][1]
+  assert records[0][1]['invalid'] == []
+  assert records[0][1]['not_alive'] == []
+  assert records[0][1]['not_freq_ok'] == []
 
 
 def test_model_readiness_alone_does_not_bypass_invalid_can():
@@ -70,11 +91,20 @@ def test_model_readiness_alone_does_not_bypass_invalid_can():
 def test_timeout_still_enters_diagnostics_without_engaging():
   sample, records = sample_method()
   state = startup(1001, can_valid=False)
+  state.sm.valid = {'modelV2': False, 'alertDebug': False}
+  state.sm.alive = {'modelV2': False, 'alertDebug': False}
+  state.sm.freq_ok = {'modelV2': False, 'alertDebug': False}
+  state.sm.ignore_alive = ['alertDebug']
+  state.sm.ignore_valid = ['alertDebug']
+  state.sm.ignore_average_freq = ['alertDebug']
   sample(state)
   assert state.initialized and not state.enabled
   assert state.state_machine.state == 'disabled'
   assert records[0][1]['timeout'] and not records[0][1]['canValid']
+  assert records[0][1]['error'] is True
   assert records[0][1]['not_alive'] == ['modelV2']
+  assert records[0][1]['invalid'] == ['modelV2']
+  assert records[0][1]['not_freq_ok'] == ['modelV2']
   sample(state)
   assert len(records) == 1
 
