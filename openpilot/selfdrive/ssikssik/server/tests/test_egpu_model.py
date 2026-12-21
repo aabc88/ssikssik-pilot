@@ -322,6 +322,7 @@ def test_internal_choice_api_saves_pending_without_live_switch(feature, monkeypa
 
 
 def test_jetlink_web_selection_matches_the_device_store(feature, monkeypatch, tmp_path):
+  from jetlink.spec import NAV_SHAS
   from openpilot.common.params import Params
   from jetlink.spec import NAV_SHAS
   from openpilot.jetlink_adapter import DriveModelSelection

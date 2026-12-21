@@ -1,11 +1,11 @@
-//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.2.0).
+//! Port of `openpilot/selfdrive/modeld/parallax/heads/v4.py` (V4.2.2).
 use super::npz::{NpyArray, NpyData};
 use std::collections::HashMap;
 
 const GEOMETRY_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v2.npz");
 const GEOMETRY_SHA: &str = "45b9986ce9d3df0a8e7a30869aa7e43d773edf1fc9d20ad4bc8162df7f0adbf2";
-pub const WEIGHTS_SHA256: &str = "9a9f503c6e0e12f3a30549aeb10092e571b8e739652fe8c544e85c93e970d248";
+pub const WEIGHTS_SHA256: &str = "a2d28a0e936c8de01b6d3f56378ec3ac31a79638b6229abf8743269e46c067e4";
 pub const WEIGHTS_BYTES: &[u8] =
     include_bytes!("../../../../../openpilot/selfdrive/modeld/parallax/heads/parallax_v4.npz");
 pub const EXPECTED_SCALE: [f32; 6] = [1.0, 5.0, 1.0, 2.0, 2.0, 10.0];

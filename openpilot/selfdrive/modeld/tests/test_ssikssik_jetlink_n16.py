@@ -1,4 +1,4 @@
-"""No hardware: the parked selector, N16 inputs and both USB frame layouts."""
+"""No hardware: the parked selector, N16 and LS2 Nav inputs and USB frame layouts."""
 import json
 import os
 import tempfile
@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from jetlink import protocol as P
-from jetlink.client import JetlinkClient
+from jetlink.client import JetlinkClient, _whole_output
 from jetlink.comma.lending import Loan
 from jetlink.comma.owner import Owner
 from jetlink.openpilot.link import ModelMissing, open_link
@@ -20,7 +20,7 @@ from jetlink.openpilot.parts import Parts
 from jetlink.openpilot.provision import ProvisioningRun
 from jetlink.registry.index import RegistryError, VerifyError
 from jetlink.registry.lfs import Pointer
-from jetlink.spec import LS2_A0_SHA, LS2_L10B_SHA, LS2_SHAS, N16_KR5_SHA, N16_KR8_SHA, N16_SHAS, N16_T6W5_SHA, ModelSpec
+from jetlink.spec import LS2_A0_SHA, LS2_L10B_SHA, LS2_SHAS, N16_KR5_SHA, N16_KR8_SHA, N16_SHAS, N16_T6W5_SHA, NAV_SHAS, ModelSpec
 from jetlink.transport.base import LinkError, LinkTimeout
 from openpilot import jetlink_adapter as bridge
 from openpilot.common.params import ParamKeyFlag, Params
@@ -141,6 +141,7 @@ class TestPicker(unittest.TestCase):
     self.assertEqual(len({name for name, _, _ in MODELS.values()}), len(keys))
     self.assertEqual(set(MODEL_GROUPS["N16"]), N16_SHAS)
     self.assertEqual(set(MODEL_GROUPS["LS2 Nav"]), LS2_SHAS)
+    self.assertEqual({MODELS[sha][0] for sha in LS2_SHAS}, {"LS2 Nav v2 A0", "LS2 Nav L10B"})
     self.assertNotIn(BEHAVIOR_SOURCE, MODELS)
     exports = [url for _, _, url in MODELS.values() if url]
     self.assertEqual(len(exports), len(set(exports)))
@@ -228,23 +229,30 @@ class TestPicker(unittest.TestCase):
         self.params.put(bridge.MODEL_KEY, {"sha256": sha})
         model = self.parts.models.selected_model()
         self.assertEqual((model["oid"], model["size"], model["server_fetch"]), (sha, 793583033, False))
-        self.assertIn(f"ssid={share}&fid={share}", MODELS[sha][2])
+        pointer = Pointer(sha, model["size"])
+        with patch("openpilot.jetlink_models.lfs_download") as download:
+          self.parts.models._fetch_once(pointer, "cached", None, None)
+          url = MODELS[sha][2]
+          self.assertIn(f"ssid={share}&fid={share}", url)
+          download.assert_called_once_with(url, pointer, "cached", progress=None, should_stop=None)
 
   def test_server_only_fetches_public_engine_hashes(self):
-    for sha in (BEHAVIOR, FAIRY):
+    for sha in (BEHAVIOR, FAIRY, *LS2_SHAS):
       with self.subTest(sha=sha):
         self.params.put(bridge.MODEL_KEY, {"sha256": sha})
         run = ProvisioningRun(self.parts)
         run.client = Mock()
-        run.hello = Mock(return_value={"protocol": 3})
+        run.hello = Mock(return_value={"protocol": 3, **P.N16_HELLO})
+        run.fetch_model = Mock()
         self.parts.progress = Mock()
         with patch.object(self.parts.models, "shipped_model_path", return_value=None), patch("jetlink.openpilot.link.ensure") as ensure:
           ensure.return_value.sha256 = sha
           self.assertTrue(run.provision())
-          self.assertEqual(ensure.call_args.kwargs["fetch"], sha != BEHAVIOR)
+          self.assertEqual(ensure.call_args.kwargs["fetch"], sha == FAIRY)
+          run.fetch_model.assert_not_called()
 
-  def test_older_server_never_builds_n16(self):
-    for sha in N16_SHAS:
+  def test_older_server_never_builds_nav_models(self):
+    for sha in NAV_SHAS:
       with self.subTest(sha=sha):
         self.params.put(bridge.MODEL_KEY, {"sha256": sha})
         run = ProvisioningRun(self.parts)
@@ -256,7 +264,7 @@ class TestPicker(unittest.TestCase):
         run.client.ensure_engine.assert_not_called()
 
   def test_no_prefetch_without_compatible_host(self):
-    for sha in N16_SHAS:
+    for sha in NAV_SHAS:
       with self.subTest(sha=sha):
         self.params.put(bridge.MODEL_KEY, {"sha256": sha})
         run = ProvisioningRun(self.parts)
@@ -336,7 +344,7 @@ class TestFrames(unittest.TestCase):
       self.assertEqual(P.unpack_infer_req(parts[0])[1] & 48, expected)
 
   def test_capability_required(self):
-    for sha in N16_SHAS:
+    for sha in NAV_SHAS:
       with self.subTest(sha=sha), self.assertRaises(LinkError):
         self.c.ensure_engine(sha, self.spec.nbytes)
     self.tx.send_json.assert_not_called()
@@ -369,24 +377,35 @@ class TestFrames(unittest.TestCase):
       with self.assertRaisesRegex(LinkError, "wrong N16 layout"):
         ensure(bad)
 
-  def test_ls2_requires_its_own_layout_and_comma_upload(self):
+  def test_ls2_layout_and_compact_reply(self):
     self.c.n16 = True
-    # The ONNX metadata of both carrot .94 exports: N16 inputs without its map and
-    # navigation state queues, 18469 outputs with 2 pad floats and 17 noo_aux values.
-    states = {k: v for k, v in self.spec.input_shapes.items() if k not in ("state_map_features_q", "state_navigation_features_q")}
-    for sha in (LS2_A0_SHA, LS2_L10B_SHA):
+    # Both .94 exports have two pad floats and 17 noo_aux values after hidden_state.
+    for sha in LS2_SHAS:
       with self.subTest(sha=sha):
-        spec = replace(self.spec, sha256=sha, nbytes=793583033, input_shapes=states, output_shapes={"outputs": (1, 18469)},
+        spec = replace(self.spec, sha256=sha, nbytes=793583033, output_shapes={"outputs": (1, 18469)},
                        output_slices={"hidden_state": slice(2066, 18450), "pad": slice(18450, 18452), "noo_aux": slice(18452, 18469)})
+
         def ensure(candidate):
           reply = json.dumps({"state": "ready", "spec": candidate.to_dict()}).encode()
           with patch.object(self.c, "_expect", return_value=SimpleNamespace(payload=reply)):
             return self.c.ensure_engine(candidate.sha256, candidate.nbytes)
+
         ready = ensure(spec)
         self.assertEqual((ready.packed_nelem, ready.reply_nelem), (59, 2085))
         self.c.infer_begin(self.image, self.floats, nav_map=self.map)
-        self.assertEqual(P.unpack_infer_req(self.tx.send.call_args.args[2][0])[1] & 48, 16)
+        parts = self.tx.send.call_args.args[2]
+        self.assertEqual(P.unpack_infer_req(parts[0])[1] & 48, P.Flag.NAV_MAP)
+        self.assertEqual(bytes(parts[3]), self.map)
+        compact = np.arange(ready.reply_nelem, dtype=np.float32)
+        output = _whole_output(ready, compact, False)
+        np.testing.assert_array_equal(output[:2066], compact[:2066])
+        np.testing.assert_array_equal(output[ready.output_slices["hidden_state"]], 0)
+        np.testing.assert_array_equal(output[ready.output_slices["noo_aux"]], compact[-17:])
         for bad in (replace(spec, nbytes=self.spec.nbytes), replace(spec, output_shapes=self.spec.output_shapes),
+                    replace(spec, input_shapes={**spec.input_shapes, "navigation": (1, 46)}),
+                    replace(spec, input_shapes={**spec.input_shapes, "nav_map": (1, 1, 128, 128)}),
+                    replace(spec, output_slices={**spec.output_slices, "hidden_state": slice(2066, 18452)}),
+                    replace(spec, output_slices={**spec.output_slices, "noo_aux": slice(18450, 18467)}),
                     replace(spec, output_slices={"hidden_state": slice(2066, 18450)})):
           with self.assertRaisesRegex(LinkError, "wrong LS2 layout"):
             ensure(bad)
@@ -430,10 +449,11 @@ def test_maps_follow_the_live_jetlink_model():
     assert not bridge.n16_map_active(params)
     runtime.assert_not_called()
     params.get_bool.return_value = True
-    for sha in N16_SHAS:
+    for sha in NAV_SHAS:
       runtime.return_value = SimpleNamespace(active=True, sha256=sha)
       assert bridge.n16_map_active(params)
       runtime.return_value.active = False
       assert not bridge.n16_map_active(params)
-    runtime.return_value = SimpleNamespace(active=True, sha256=FAIRY)
-    assert not bridge.n16_map_active(params)
+    for sha in MODELS.keys() - NAV_SHAS:
+      runtime.return_value = SimpleNamespace(active=True, sha256=sha)
+      assert not bridge.n16_map_active(params)

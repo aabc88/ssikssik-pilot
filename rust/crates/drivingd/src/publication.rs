@@ -21,6 +21,7 @@ pub struct Publication {
     pub desire: DesireHelper,
     publish: PublishState,
     lane_assist: crate::lane_assist::LaneAssist,
+    lane_switch: crate::lane_assist::Switch,
 }
 
 impl Publication {
@@ -29,11 +30,13 @@ impl Publication {
             desire,
             publish: PublishState::default(),
             lane_assist: Default::default(),
+            lane_switch: Default::default(),
         }
     }
 }
 
 pub struct Sources<'a> {
+    pub params: &'a openpilot_params::Params,
     pub car: car_state::Reader<'a>,
     pub navigation: carrot_man::Reader<'a>,
     /// TMAP lane guidance, when a navigation app sends it.
@@ -120,10 +123,18 @@ impl Publication {
                     && t.log_mono_time != 0
                     && (0.0..0.15).contains(&(now - t.log_mono_time as f64 * 1e-9))
             });
+            let enabled =
+                self.lane_switch
+                    .update(now, || match sources.params.get("ParallaxLaneAssist") {
+                        Ok(None) => true,
+                        Ok(Some(raw)) => raw == b"1",
+                        Err(_) => false,
+                    });
             self.lane_assist.apply(
                 &mut action,
                 crate::lane_assist::Input {
                     frame: parallax.frame.frame_id,
+                    enabled,
                     eligible: fresh
                         && sources.lateral_active
                         && sources.car.get_can_valid()
@@ -179,7 +190,7 @@ impl Publication {
         };
         let mut data = data?;
         if action.parallax_mode != 0 {
-            data.set_parallax_head("V4.2.0");
+            data.set_parallax_head("V4.2.2");
             if let Some(horn) = &output.prediction.parallax_horn {
                 crate::parallax::publish_horn(data.reborrow(), horn)?;
             }

@@ -1449,7 +1449,11 @@ def test_carrot_cruise_mode(params):
   assert all(p['name'] != 'CarrotParallaxV4' for p in params)
   item = next(p for p in params if p['name'] == 'CarrotCruiseMode')
   assert (item['min'], item['default'], item['max'], item['unit']) == (0, 0, 3, 1)
-  assert item['related'] == ['LfaButtonMode', 'CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
+  assert item['related'] == ['LfaButtonMode', 'ParallaxLaneAssist', 'CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
+  assist = next(p for p in params if p['name'] == 'ParallaxLaneAssist')
+  assert (assist['min'], assist['default'], assist['max'], assist['control']) == (0, 1, 1, 'toggle')
+  assert assist['related'] == ['CarrotCruiseMode']
+  assert '{"ParallaxLaneAssist", {PERSISTENT, BOOL, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding='utf-8')
   assert 'PX 레디' in item['descr'] and '부팅 시 꺼짐' in item['descr']
   assert 'PX READY' in item['edescr'] and 'PX READY' in item['cdescr']
   for key in ('descr', 'edescr', 'cdescr'):

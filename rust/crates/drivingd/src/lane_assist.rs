@@ -13,9 +13,26 @@ pub(crate) struct LaneAssist {
     accel: f64,
 }
 
+#[derive(Default)]
+pub(crate) struct Switch {
+    read_at: Option<f64>,
+    enabled: bool,
+}
+
+impl Switch {
+    pub fn update(&mut self, now: f64, read: impl FnOnce() -> bool) -> bool {
+        if self.read_at.is_none_or(|t| now - t >= 1. || now < t) {
+            self.enabled = read();
+            self.read_at = Some(now);
+        }
+        self.enabled
+    }
+}
+
 pub(crate) struct Input<'a> {
     pub frame: u32,
     pub eligible: bool,
+    pub enabled: bool,
     pub blink: bool,
     pub speed: f64,
     pub lanes: &'a [f32; 264],
@@ -57,11 +74,15 @@ impl LaneAssist {
         let Input {
             frame,
             eligible,
+            enabled,
             blink,
             speed,
             lanes,
             probs,
         } = input;
+        // Capture the NOO-adjusted head before eligibility checks or fade.
+        action.head_curvature = action.parallax_curvature;
+        action.lane_assist_on = enabled;
         match self.frame.replace(frame) {
             None => self.since_blink = HOLD,
             Some(prev) if prev.checked_add(1) != Some(frame) => {
@@ -92,7 +113,7 @@ impl LaneAssist {
         }
         let mut target = 0.;
         let prob = f64::from(probs[3].max(probs[5]));
-        if speed > 20. && self.since_blink >= HOLD && prob > 0.5 {
+        if enabled && speed > 20. && self.since_blink >= HOLD && prob > 0.5 {
             let (offset, slope, width) = fit(lanes);
             let error = offset + slope * speed * 2.5;
             if error.is_finite() && offset.abs() <= 1.5 && (2.8..=4.5).contains(&width) {
@@ -128,6 +149,7 @@ mod tests {
         Input {
             frame,
             eligible: true,
+            enabled: true,
             blink: false,
             speed: 25.,
             lanes,
@@ -139,6 +161,39 @@ mod tests {
             parallax_mode: 2,
             desired_curvature: 0.02,
             ..Default::default()
+        }
+    }
+    #[test]
+    fn preference_is_sampled_once_per_second_and_fades_without_changing_the_head() {
+        let mut switch = Switch::default();
+        assert!(switch.update(0., || true));
+        assert!(switch.update(0.999, || panic!("early read")));
+        assert!(!switch.update(1., || false));
+        let mut assist = LaneAssist::default();
+        let lanes = lines(0.3, 3.6);
+        for frame in 0..=53 {
+            let mut a = Action {
+                parallax_curvature: 0.002,
+                ..action()
+            };
+            let enabled = frame < 40 || frame == 53;
+            assist.apply(
+                &mut a,
+                Input {
+                    enabled,
+                    eligible: frame != 53,
+                    ..sample(&lanes, frame)
+                },
+            );
+            assert_eq!(a.lane_assist_on, enabled);
+            assert_eq!(a.head_curvature, 0.002);
+            assert_eq!(a.desired_curvature, 0.02);
+            if frame == 40 {
+                assert!(a.parallax_curvature > a.head_curvature);
+            }
+            if frame >= 51 {
+                assert_eq!(a.parallax_curvature, a.head_curvature);
+            }
         }
     }
     #[test]

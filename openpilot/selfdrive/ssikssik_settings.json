@@ -377,6 +377,7 @@
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
                 "CarrotCruiseMode",
+                "ParallaxLaneAssist",
                 "JetlinkOrinNooV8",
                 "CarrotCruiseDecel",
                 "CarrotCruiseAtcDecel"
@@ -1718,6 +1719,7 @@
       "descr": "씩씩크루즈 활성 중 Parallax 적용 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\n3: 부팅 시 꺼짐. LFA버튼작동모드 2에서 짧게 눌러 PX 레디 켜기·끄기. 레디 상태로 크루즈 주행 중 신호 정지·출발 후 직진·회전·분기에서 가감속과 조향, 커브·정지차량 접근은 감속 보조만\n모드 1~3에서 마이크 특징값은 JetLink V3는 콤마에서 처리하고 V2는 USB로 Jetson에 전송. 소리 입력 없이도 작동함.\nSpringbok 선택 후 콤마와 Jetson 모두 재부팅 필요. 첫 준비 시 인터넷 필요. 준비 전과 오류 시 기존 방식으로 작동함. 실험용.",
       "related": [
         "LfaButtonMode",
+        "ParallaxLaneAssist",
         "CarrotCruiseDecel",
         "CarrotCruiseAtcDecel"
       ],
@@ -1731,6 +1733,25 @@
       "max": 3,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "크루즈",
+      "name": "ParallaxLaneAssist",
+      "title": "Parallax 고속 차로 중앙 보정",
+      "descr": "고속에서 Parallax 조향이 허용될 때 차선을 이용해 차로 중앙 쪽으로 조금 보정함. 끄면 보정만 서서히 사라지고 기존 조향은 유지됨. 약 1초마다 설정 확인.",
+      "related": ["CarrotCruiseMode"],
+      "egroup": "CRUISE",
+      "etitle": "Parallax highway lane centering",
+      "edescr": "Uses lane lines to help center the car at highway speed when Parallax steering is active. Switching off fades out the correction and keeps the underlying steering. Checked about once per second.",
+      "cgroup": "巡航设置",
+      "ctitle": "Parallax 高速车道居中修正",
+      "cdescr": "仅在高速且允许 Parallax 转向时根据车道线微调。关闭后修正逐渐消失，保留原有转向。约每秒读取一次设置。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
     },
     {
       "group": "크루즈",

@@ -164,7 +164,7 @@ pub(super) fn v4_scene(
     model: model_data_v2::Reader<'_>,
 ) -> Option<model_data_v2::parallax_scene::Reader<'_>> {
     match model.get_parallax_head().ok()?.to_str().ok()? {
-        "V4.0.7" | "V4.1.0" | "V4.1.1" | "V4.1.2" | "V4.1.3" | "V4.2.0" => model.get_parallax_scene().ok(),
+        "V4.0.7" | "V4.1.0" | "V4.1.1" | "V4.1.2" | "V4.1.3" | "V4.2.0" | "V4.2.1" | "V4.2.2" => model.get_parallax_scene().ok(),
         _ => None,
     }
 }

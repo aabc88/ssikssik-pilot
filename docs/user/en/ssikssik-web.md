@@ -296,7 +296,7 @@ In **Tools → Change model**, choose Scarab (1.0), CD210, Cheddar, DTR6 or K-mo
 
 K-model Nav uses route maps on comma and accepts turn instructions when `NavModelCommand` is enabled. The external JetLink choice stays unchanged. If K-model Nav is missing or fails the startup file check, comma uses CD210 for that boot after verifying it.
 
-When either Springbok option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to see what changed in training. V4.2.0 supplies no horn predictions. The version shown comes from the software installed on comma.
+When either Springbok option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to see what changed in training. V4.2.2 supplies no horn predictions. The version shown comes from the software installed on comma.
 
 DTR6 is bundled and needs no separate download. The CD210 traffic light comparison stays off with DTR6. The internal driving model runs when no external model is active and serves as a fallback after an external model failure.
 
@@ -318,10 +318,22 @@ The automatic 0.7 server update leaves NOO v8 off by default. The helper require
 The option defaults to off and can request navigation corrections even with cruise mode 0. Steering may change. Road behavior is unverified. The separate **Springbok NOO v8** model entry is for signed JetLink V2. eGPU runs standard Springbok.
 
 The **Jetson models** list shows **NOO supported** or **NOO not supported** for each model. When you queue a model for the next drive, the badge follows the queued choice.
-On Jetson, the four N16 models and both LS2 Nav models accept route images and navigation inputs. On eGPU, only N16 Nav accepts these inputs. The label does not establish current route validity or driving performance.
+The built-in Jetson catalog includes six models that accept route maps. These are the four N16 models, **LS2 Nav v2 A0** and **LS2 Nav L10B**. LS2 Nav requires a JetLink V3 server with N16 support. The comma downloads the model and transfers it to the Jetson over USB. On eGPU, only N16 Nav accepts route maps. The label does not establish current route validity or driving performance.
 
-The retired MD v3 selection stays disabled. Mountain Dew V3 (eGPU) uses a separately pinned PKL. Flip Flop uses
-the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
+The old Jetson MD v3 remains retired. Flip Flop uses the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
+
+**Springbok NOO v8 over JetLink V3 (experimental)**
+
+The Orin NX camera model runs on the system TensorRT 10.16.2.10. A separate process uses a private TensorRT 10.3 runtime for the turn and curb engines. Parallax runs on the comma.
+
+The automatic 0.7 server update leaves NOO v8 off by default. The helper requires a separate installation.
+
+1. Park with the ignition off. Connect the comma to the internet, turn on JetLink USB and connect the Jetson. Servers 0.5 and 0.6 update automatically to 0.7. Version n16.4 goes through n16.5. After the server reconnects, check that web settings show 0.7 or later.
+2. Follow the [Jetson instructions](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) to install the helper and verify the combined inference benchmark.
+3. Choose **Springbok** in Jetson models. Enable **JetLink V3 · Springbok NOO v8 (experimental)** under Cruise & Gap → ssikssik Cruise. Select navigation command mode 1 for ordinary turns.
+4. Restart both devices while parked. “NOO v8 requested” shows the setting. Failure to negotiate or receive a valid response ends external inference for that connection. To return to ordinary V3, turn the option off and restart.
+
+The option defaults to off and can request navigation corrections even with cruise mode 0. Steering may change. Road behavior is unverified. The separate **Springbok NOO v8** model entry is for signed JetLink V2. eGPU runs standard Springbok.
 
 The list is maintained by
 the developers; user hide, delete and restore controls are not available. Catalog updates

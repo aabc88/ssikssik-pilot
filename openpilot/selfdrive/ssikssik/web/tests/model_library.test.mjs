@@ -406,7 +406,8 @@ function assertModelCard(editor) {
   const metadata = JSON.parse(readFileSync(new URL('../../../modeld/parallax/heads/model_card.json', import.meta.url), 'utf8'));
   const card = editor.querySelectorAll('details').find(e => e.className === 'model-parallax');
   assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
-  assert.deepEqual(metadata.sections.map(section => section.title), ['better', 'watch for']);
+  assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
+  assert.deepEqual(metadata.sections[0].items, ['Highway lane wander', 'Still does not stop for walkers']);
   assert.equal(card.children.length, 2);
   assert.match(card.children[1].textContent, /driver takeovers/);
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
@@ -424,7 +425,7 @@ test('show the card for standard Springbock only inside the model editor and cle
 
 test('show Parallax cautions for an Orin V3 model independently of eGPU selection', () => {
   const { editor } = setupDocument();
-  const models = [['a', 'N16', 'a'], ['b', 'Springbok + Parallax V4.2.0', 'b']];
+  const models = [['a', 'N16', 'a'], ['b', 'Springbok + Parallax V4.2.2', 'b']];
   const library = { ...data, orin_models: models, orin_enabled: true, orin_model: 'b' };
   renderLibrary(library);
   assertModelCard(editor);

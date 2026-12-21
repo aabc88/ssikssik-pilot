@@ -409,7 +409,7 @@ def main(demo=False):
   parallax_enabled = parallax.prepare(cloudlog) if link is None else False
   px_sensors = None
   extra_services = ["controlsState"] if (link is not None or parallax_enabled) else []
-  from openpilot.selfdrive.modeld.lane_assist import LaneAssist
+  from openpilot.selfdrive.modeld.lane_assist import LaneAssist, Switch as LaneAssistSwitch
   lane_assist = LaneAssist()
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl",
                   "selfdriveState", "livePose", "liveDelay", "carrotMan", "radarState", "navInstructionCarrot", "navRoute", "navMissingBranch",
@@ -417,6 +417,7 @@ def main(demo=False):
 
   publish_state = PublishState()
   params = Params()
+  lane_switch = LaneAssistSwitch(params)
 
   # setup filter to track dropped frames
   frame_dropped_filter = FirstOrderFilter(0., 10., 1. / ModelConstants.MODEL_RUN_FREQ)
@@ -687,14 +688,15 @@ def main(demo=False):
           if steering is not None and actual == 2 and action.parallaxMode:
             action.parallaxCurvature = steering
         horn = model_output.pop('_parallax_horn', None)
+        now = time.monotonic()
         lane_assist.apply(action, model_output, sm, meta_main.frame_id,
-                          DH.lane_change_state != log.LaneChangeState.off, time.monotonic())
+                          DH.lane_change_state != log.LaneChangeState.off, now, enabled=lane_switch.update(now))
         if action.parallaxMode:
           scene = model_output.pop('_parallax_scene', None)
           if horn is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_horn
             publish_horn(modelv2_send.modelV2, horn)
-          modelv2_send.modelV2.parallaxHead = 'V4.2.0'
+          modelv2_send.modelV2.parallaxHead = 'V4.2.2'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)

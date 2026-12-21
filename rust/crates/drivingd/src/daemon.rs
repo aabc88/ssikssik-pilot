@@ -683,6 +683,7 @@ pub fn run(
                     )?,
                 },
                 Sources {
+                    params: &params,
                     car: sources.car,
                     navigation,
                     lane: bus::nav_lane(&subscribers.state).unwrap_or(None),
