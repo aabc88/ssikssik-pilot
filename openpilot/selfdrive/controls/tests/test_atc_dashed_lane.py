@@ -338,15 +338,24 @@ def test_ev4_pass_nearer_exit_before_following_route_fork(drive):
 
 
 
-def test_wip_atc_does_not_promote_yellow_reading_to_dashed(drive):
+@pytest.mark.parametrize('lane,count,line,opening,allowed', [
+  (1, 2, 20, False, True),
+  (4, 5, 20, False, True),   # EV4 00000442--24: interior right dusk dashed
+  (3, 5, 25, False, True),   # EV4 interior right dusk inner-dashed
+  (5, 5, 20, False, False),  # Outer right lane stays blocked
+  (0, 0, 20, False, False),  # Unknown navi lane stays blocked
+  (4, 5, 20, True, False),   # Short-exit opening requires white dashed 10/15
+])
+def test_ev4_highway_right_atc_uses_navi_interior_lane_for_dusk_20_25(drive, lane, count, line, opening, allowed):
   h, cs, nav = drive.h, drive.cs, drive.nav
   h.ev4_lane_checks = True
   cs.vehicleNaviControlledAccessRoad = True
-  cs.vehicleNaviCurrentLane, cs.vehicleNaviLaneCount = 1, 2
+  cs.vehicleNaviCurrentLane, cs.vehicleNaviLaneCount = lane, count
   nav.atcType, nav.xDistToTurn = 'fork right', 300
-  # Dusk/night EV4 camera reads white dashed right divider as 20 -> must NOT be blocked as yellow.
-  cs.rightLaneLine = 20
-  assert drive.step(25) == LCS.preLaneChange  # WIP does not reinterpret yellow as a dashed white line
+  cs.rightLaneLine = line
+  if opening:
+    cs.vehicleNaviForkLaneOpeningMonoTime = int(drive.now * 1e9)
+  assert drive.step(25) == (LCS.laneChangeStarting if allowed else LCS.preLaneChange)
 
 
 

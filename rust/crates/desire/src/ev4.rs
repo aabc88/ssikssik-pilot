@@ -871,7 +871,14 @@ impl Policy {
                 } else {
                     s == 1 || pre
                 });
-            let line_ok = matches!(lines[s], 10 | 15 | 30 | 35);
+            let ev4_right_dusk_interior = s == 1
+                && i.car.can_valid
+                && r.known()
+                && r.lane < r.count
+                && r.controlled
+                && r.guidance.opening_mono_time == 0;
+            let line_ok = matches!(lines[s], 10 | 15 | 30 | 35)
+                || (ev4_right_dusk_interior && matches!(lines[s], 20 | 25));
             let observed = active
                 && (!hold_route || (s == 1 && r.guidance.opening_mono_time > 0))
                 && i.indicator.valid
@@ -3021,5 +3028,53 @@ mod tests {
             }
         }
         assert!(fired);
+    }
+
+    #[test]
+    fn ev4_highway_right_dashed_ready_uses_navi_interior_lane_for_dusk_20_25() {
+        let cases = [
+            (4, 5, true, 0, 20, true),
+            (3, 5, true, 0, 25, true),
+            (1, 2, true, 0, 20, true),
+            (5, 5, true, 0, 20, false),
+            (0, 0, true, 0, 20, false),
+            (4, 5, true, 123, 20, false),
+            (4, 5, false, 0, 20, false),
+        ];
+        for (lane, count, controlled, opening, raw, expected) in cases {
+            let (mut i, mut cfg, mut sides) = scene();
+            cfg.ev4.pre_lane = true;
+            i.navigation.atc_type = "fork right".into();
+            i.navigation.x_turn_info = 4;
+            i.navigation.x_dist_to_turn = 130.0;
+            i.car.right_lane_line = raw;
+            sides[1].lane_line_info_raw = raw;
+            sides[1].lane_change_available = true;
+            {
+                let r = i.ev4.as_mut().unwrap();
+                r.controlled = controlled;
+                r.lane = lane;
+                r.count = count;
+                r.rear_available = true;
+                r.guidance.opening_mono_time = opening;
+            }
+            let mut p = Policy::default();
+            for step in 0..6 {
+                i.indicator.now = 10.0 + step as f64 * DT;
+                p.update(
+                    &i,
+                    &cfg,
+                    [&sides[0], &sides[1]],
+                    State::PreLaneChange,
+                    false,
+                    false,
+                );
+            }
+            assert_eq!(
+                p.dashed_ready(2),
+                expected,
+                "lane={lane}/{count} controlled={controlled} opening={opening} raw={raw}"
+            );
+        }
     }
 }

@@ -2577,12 +2577,16 @@ class DesireHelper:
       (not new_automatic_move or atc_side_bsd_clear) and not target_bsd and getattr(carstate, 'tbtRearInputsAvailable', False) and
       target_front_clear(radarState, left=target_left)
     )
-    # Hyundai type 0 is ordinary dashed, type 5 is DLM inner-dashed. For EV4 city right
-    # preparation, match _city_pre_lane_direction and city_dashed when stock navi confirms
-    # an interior same-direction right lane (20/25 cannot be oncoming yellow or a road edge).
-    # Keep highway fork / short-exit openings strictly on white/blue markings.
-    ev4_city_right_dusk = self.atc_pre_lane_move and not atc_controlled and ev4_right_interior and not target_left
-    dashed_lines = (10, 15, 20, 25, 30, 35) if ev4_city_right_dusk else (10, 15, 30, 35)
+    # Hyundai type 0 is ordinary dashed, type 5 is DLM inner-dashed. When EV4 stock navi confirms
+    # an interior same-direction right lane (1 <= lane < count < 15), dusk/night 20/25 cannot be
+    # oncoming yellow or a road edge. Keep short-exit openings strictly on white markings (10/15),
+    # and keep highway/city edge lanes and unknown navi lanes blocked.
+    ev4_right_dusk_interior = (
+      ev4_right_interior and not target_left and (
+        (self.atc_pre_lane_move and not atc_controlled) or (atc_controlled and not opening_ns)
+      )
+    )
+    dashed_lines = (10, 15, 20, 25, 30, 35) if ev4_right_dusk_interior else (10, 15, 30, 35)
     dashed_observed = (atc_inputs_clear and side.lane_line_info_raw in dashed_lines and
                        side.lane_change_available)
     atc_dashed_clear = not hold_atc_lane and dashed_observed
