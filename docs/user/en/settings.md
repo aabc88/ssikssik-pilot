@@ -143,7 +143,7 @@ On an angle-controlled EV4, the web settings hide the minimum steering speed ove
 | Display | 30 | Information, brightness, driving view and external HUD |
 | System | 35 | Recording, power, camera, navigation, sound and software, clocks and developer settings |
 
-Open **Settings → Device → Device Info** to manage Jetlink USB and the selected Jetson model. Open **Settings → Device → Network** for [Jetson Wi-Fi sharing](ssikssik-web.md#jetson-wi-fi-sharing). USB and model selection are available while parked. On C4, open **Settings → Device → Jetlink**.
+Open **Settings → Device → Device Info** to manage Jetlink USB and the selected Jetson model. Open **Settings → Device → Network** for [Jetson Wi-Fi sharing](ssikssik-web.md#jetson-wi-fi-sharing). USB and model selection are available while parked. On C4, open **Settings → Device → Jetlink**. The Jetson picker shows whether each model supports NOO.
 
 ## ATC · Auto Turn
 

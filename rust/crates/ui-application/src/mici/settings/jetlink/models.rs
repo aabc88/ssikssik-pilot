@@ -31,7 +31,7 @@ pub const N16_T6W5_SHA: &str = openpilot_jetlink::jetson_pick::T6W5_SHA;
 pub const N16_BYTES: u64 = 814_591_107;
 pub const N16_T6W5_BYTES: u64 = 817_151_022;
 
-pub const N16_SHAS: [&str; 4] = [N16_SHA, N16_KR5_SHA, N16_KR8_SHA, N16_T6W5_SHA];
+pub use openpilot_jetlink::jetson_pick::N16_SHAS;
 pub const LS2_A0_SHA: &str = openpilot_jetlink::jetson_pick::LS2_A0_SHA;
 pub const LS2_L10B_SHA: &str = openpilot_jetlink::jetson_pick::LS2_L10B_SHA;
 pub const LS2_BYTES: u64 = openpilot_jetlink::jetson_pick::LS2_BYTES;
@@ -639,15 +639,16 @@ pub fn group_detail(group: &ModelGroup, current_sha: &str) -> String {
 
 /// Group detail model button subtitle (`jetlink.py:31-36`).
 pub fn model_detail(sha: &str, size: u64, current_sha: &str, group: &str) -> String {
-    let mut detail = if sha == base_sha(current_sha) {
-        "selected".to_owned()
+    let detail = if sha == base_sha(current_sha) {
+        "선택됨".to_owned()
     } else {
         format!("{} MB", size / 1_000_000)
     };
     if needs_n16_server(sha) {
-        detail.push_str(" · N16 server");
+        format!("NOO 지원\n{detail} · N16 서버")
     } else if matches!(group, "Archive" | "Exports") {
-        detail.push_str(" · test");
+        format!("NOO 미지원\n{detail} · 시험")
+    } else {
+        format!("NOO 미지원\n{detail}")
     }
-    detail
 }

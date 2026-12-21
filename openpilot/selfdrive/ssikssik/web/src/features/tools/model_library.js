@@ -72,13 +72,24 @@ export function hostModelName(library, host) {
     || library?.models?.find(model => model.jetson_sha256 === sha)?.name
     || (sha === CINQUE_V2 ? "Cinque v2" : sha.slice(0, 12));
 }
+function jetsonBadge(library, sha, listed = true) {
+  if (!sha) return "";
+  if (listed && Array.isArray(library.orin_noo)) {
+    return t(library.orin_noo.includes(sha) ? "noo" : "no_noo");
+  }
+  // Legacy servers only identify the original Jetson choices and shared engines.
+  if (ORIN_CHOICES.some(([, , hash]) => hash === sha)) return t("noo");
+  const known = library.models.find(model => model.jetson_sha256 === sha);
+  return known ? t(known.noo ? "noo" : "no_noo") : "";
+}
+
 function hostModel(library, host) {
   const name = hostModelName(library, host);
   if (!name) return "";
   const sha = host.sha256.toLowerCase();
-  const known = library?.models?.find(model => model.jetson_sha256 === sha);
-  const noo = ORIN_CHOICES.some(([, , hash]) => hash === sha) || known?.noo;
-  return noo || known ? `${name} · ${t(noo ? "noo" : "no_noo")}` : name;
+  const listed = library.orin_models?.some(([, , hash]) => hash === sha) ?? false;
+  const badge = jetsonBadge(library, sha, listed);
+  return badge ? `${name} · ${badge}` : name;
 }
 export function renderLibrary(library, force = false, host = null) {
   if (!library?.models) return;
@@ -127,7 +138,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("btnCloseModelLibrary").setAttribute("aria-label", t("close"));
   const signature = JSON.stringify([library.models, library.selected, library.effective,
     library.effective_name, library.effective_noo, library.reboot_required, internalName, library.internal_selection, library.internal_noo, library.internal_failed,
-    library.orin_models, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, hostReady, host?.severity, t("title")]);
+    library.orin_models, library.orin_noo, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, hostReady, host?.severity, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   const guideOpen = editor.querySelector("details")?.open;
@@ -158,19 +169,24 @@ export function renderLibrary(library, force = false, host = null) {
     const title = `${t("orin_label")} (${choices.length})`;
     const nextChoice = choices.find(([id]) => id === library.orin_next_model);
     const displayChoice = nextChoice || orinChoice;
-    let choiceName;
+    let choiceName, choiceBadge;
     const orin = document.createElement("select");
     orin.setAttribute("aria-label", title);
-    for (const [id, name] of choices) {
-      const option = text("option", id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name);
+    for (const [id, name, sha] of choices) {
+      const label = id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name;
+      const badge = jetsonBadge(library, sha);
+      const option = text("option", badge ? `${label} · ${badge}` : label);
       option.value = id;
-      if (id === displayChoice[0]) choiceName = option.textContent;
+      if (id === displayChoice[0]) {
+        choiceName = label;
+        choiceBadge = badge;
+      }
       orin.append(option);
     }
     orin.value = displayChoice[0];
     if (library.orin_models) orin.disabled = !(library.orin_can_schedule ?? library.orin_editable) || !library.orin_enabled;
     orin.addEventListener("change", () => save("orin", orin.value));
-    jetsonCard = modelCard(t("orin_label"), orin, choiceName);
+    jetsonCard = modelCard(t("orin_label"), orin, choiceName, { badge: choiceBadge });
     if (orin.disabled) note(jetsonCard, t(library.orin_enabled ? "orin_locked" : "orin_usb_off"));
     else if (library.orin_can_schedule && !library.orin_editable) note(jetsonCard, t("orin_schedule_help"));
     if (library.orin_progress) note(jetsonCard, library.orin_progress, "pending");

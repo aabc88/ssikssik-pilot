@@ -30,11 +30,13 @@ class JetlinkModelPage(NavScroller):
         buttons.append(button)
     else:
       for sha, (name, size, _) in groups.get(group, {}).items():
-        detail = "selected" if sha == base_current else f"{size // 1_000_000} MB"
+        detail = "선택됨" if sha == base_current else f"{size // 1_000_000} MB"
         if sha in NAV_SHAS:
-          detail += " · N16 server"
-        elif group in ("Archive", "Exports"):
-          detail += " · test"
+          detail = f"NOO 지원\n{detail} · N16 서버"
+        else:
+          detail = f"NOO 미지원\n{detail}"
+          if group in ("Archive", "Exports"):
+            detail += " · 시험"
         button = BigButton(name, detail, scroll=True)
         button.set_click_callback(lambda key=sha: self._select(key))
         buttons.append(button)

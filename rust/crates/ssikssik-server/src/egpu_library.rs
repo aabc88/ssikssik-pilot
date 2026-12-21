@@ -242,6 +242,8 @@ fn merge_orin_additions(
     params: &openpilot_params::Params,
     catalog_path: &Path,
 ) {
+    use openpilot_jetlink::jetson_pick::{LS2_SHAS, N16_SHAS};
+
     let additions = jetlink_catalog::additions_from(catalog_path);
     let parallax_on = openpilot_ssikssik::catalog::parallax_requested(params);
     let active = selected_sha_with_additions(params, &additions).ok();
@@ -277,6 +279,8 @@ fn merge_orin_additions(
         models.push(serde_json::json!([row.sha, row.name, row.sha]));
     }
     value["orin_models"] = serde_json::Value::Array(models);
+    let nav = N16_SHAS.into_iter().chain(LS2_SHAS).collect::<Vec<_>>();
+    value["orin_noo"] = serde_json::json!(nav);
     if let Some(active) = active {
         value["orin_model"] = serde_json::json!(active);
         value["orin_next_model"] = serde_json::json!(next_model);
@@ -913,6 +917,13 @@ mod tests {
         let status = status_with_parked(&library, &repo, Some(&params), false);
         let orin_models = status["orin_models"].as_array().unwrap();
         assert_eq!(orin_models.len(), openpilot_ssikssik::MODELS.len() + 2);
+        let nav = status["orin_noo"].as_array().unwrap();
+        assert_eq!(nav.len(), 6);
+        for row in orin_models {
+            let sha = row[2].as_str().unwrap();
+            let pick = openpilot_jetlink::jetson_pick::navigation_pick(sha).unwrap();
+            assert_eq!(nav.contains(&row[2]), pick.is_some(), "{sha}");
+        }
         assert_eq!(
             &orin_models[openpilot_ssikssik::MODELS.len()..],
             [

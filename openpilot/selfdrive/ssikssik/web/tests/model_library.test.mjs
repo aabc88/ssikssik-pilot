@@ -164,6 +164,42 @@ test('internal choices are independent, show pending state and survive polling w
   assert.equal(root.querySelector('strong').textContent, 'Flip Flop');
 });
 
+test('Jetson options, next drive and running host use their own navigation capabilities', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { editor } = setupDocument();
+  const standard = 'a'.repeat(64), nav = 'b'.repeat(64);
+  const host = { state: 'ready', severity: 'ok', sha256: standard };
+  const payload = { ...data, orin_enabled: true, orin_can_schedule: true, orin_editable: false,
+    orin_models: [[standard, 'Light Speed 2', standard], [nav, 'Example', nav]],
+    orin_model: standard, orin_next_model: nav, orin_noo: [nav] };
+  const card = () => editor.querySelector('section');
+  const badge = () => card().querySelectorAll('span').find(e => e.className === 'model-choice__badge').textContent;
+  renderLibrary(payload, false, host);
+  const jetson = card().querySelector('select');
+  assert.deepEqual(jetson.children.map(e => [e.value, e.textContent]), [
+    [standard, 'Light Speed 2 · NOO not supported'], [nav, 'Example · NOO supported'],
+  ]);
+  assert.equal(card().querySelector('strong').textContent, 'Example');
+  assert.equal(badge(), 'NOO supported');
+  assert.ok(card().querySelectorAll('p').some(e => e.textContent === 'Jetlink host running: Light Speed 2 · NOO not supported'));
+  renderLibrary({ ...payload, orin_noo: [] }, false, host);
+  assert.equal(badge(), 'NOO not supported');
+  renderLibrary({ ...payload, orin_next_model: null }, false, { ...host, sha256: nav });
+  assert.equal(badge(), 'NOO not supported');
+  assert.ok(card().querySelectorAll('p').some(e => e.textContent === 'Jetlink host running: Example · NOO supported'));
+});
+
+test('legacy Jetson picker labels the two known navigation engines without classifying the default connection', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { editor } = setupDocument();
+  renderLibrary({ ...data, orin_model: 'n16-kr-v8' });
+  assert.deepEqual(editor.querySelector('select').children.map(e => e.textContent), [
+    'Existing connection', 'N16 Nav · NOO supported', 'N16 KR v8 (trial) · NOO supported',
+  ]);
+});
+
 test('Jetson choices appear first and unlock when offroad with USB enabled', async t => {
   const old = { document: globalThis.document, postJson: globalThis.postJson };
   t.after(() => Object.assign(globalThis, old));
@@ -173,11 +209,13 @@ test('Jetson choices appear first and unlock when offroad with USB enabled', asy
     const sha = (i + 1).toString(16).padStart(64, '0');
     return [sha, `Model ${i + 1}`, sha];
   });
-  const payload = { ...data, models, orin_models, orin_model: orin_models[5][0], orin_enabled: true, orin_editable: false };
+  const payload = { ...data, models, orin_models, orin_noo: [orin_models[5][0]],
+    orin_model: orin_models[5][0], orin_enabled: true, orin_editable: false };
   renderLibrary(payload);
   const [jetson, egpu] = editor.querySelectorAll('select');
   assert.equal(jetson.attributes['aria-label'], 'Jetson models (39)');
-  assert.deepEqual(jetson.children.map(e => [e.value, e.textContent]), orin_models.map(([id, name]) => [id, name]));
+  assert.deepEqual(jetson.children.map(e => [e.value, e.textContent]), orin_models.map(([id, name]) =>
+    [id, name + (id === payload.orin_model ? ' · NOO supported' : ' · NOO not supported')]));
   assert.equal(jetson.value, payload.orin_model);
   assert.equal(root.querySelector('strong').textContent, 'Jetson · Model 6');
   assert.equal(egpu.attributes['aria-label'], 'eGPU models · next boot (4)');

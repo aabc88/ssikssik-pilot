@@ -12,6 +12,7 @@ pub const KR_V5_SHA: &str = "479ab23e959685058272f45bc2b87ff3b2314f92f712ef87a5a
 pub const KR_V8_SHA: &str = "82c9330e32bee3909aff9bd34461c51c2b2b4f5434ec06721b2b3b6332a4392e";
 
 pub const T6W5_SHA: &str = "2cfe2d7873b56a2b7b53b594a9d14fe51afffccdedf6a63dc566c6a25c7f219a";
+pub const N16_SHAS: [&str; 4] = [N16_SHA, KR_V5_SHA, KR_V8_SHA, T6W5_SHA];
 /// Light Speed 2 navigation exports from Jetlink carrot .94 (`ls2nav_*_noo2.onnx`).
 pub const LS2_A0_SHA: &str = "27760d1f4b506c4003d8e9a3b802b5c7eb755762c723b09056dbf0f9ad4cc9f7";
 pub const LS2_L10B_SHA: &str = "5f6ce9e2e401edb76171957b3f5d424a3590dc481b49653a327532c8f418f117";

@@ -1105,22 +1105,22 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
     assert_eq!(group_detail(&groups[1], N16_KR8_SHA), "N16 KR v8");
 
     // Model detail formatting: selected / MB, N16 server, Archive/Exports test.
-    assert_eq!(model_detail(FAIRY, 766_137_036, FAIRY, "Nov - Dec"), "selected");
+    assert_eq!(model_detail(FAIRY, 766_137_036, FAIRY, "Nov - Dec"), "NOO 미지원\n선택됨");
     assert_eq!(
         model_detail(FAIRY, 766_137_036, N16_SHA, "Nov - Dec"),
-        "766 MB"
+        "NOO 미지원\n766 MB"
     );
     assert_eq!(
         model_detail(N16_SHA, N16_BYTES, N16_SHA, "N16"),
-        "selected · N16 server"
+        "NOO 지원\n선택됨 · N16 서버"
     );
     assert_eq!(
         model_detail(N16_SHA, N16_BYTES, FAIRY, "N16"),
-        "814 MB · N16 server"
+        "NOO 지원\n814 MB · N16 서버"
     );
     assert_eq!(
         model_detail(N16_T6W5_SHA, N16_T6W5_BYTES, FAIRY, "N16"),
-        "817 MB · N16 server"
+        "NOO 지원\n817 MB · N16 서버"
     );
     // LS2 also takes the route map, so it needs the same Jetson server.
     assert_eq!(group_detail(&groups[2], FAIRY), "2 models");
@@ -1129,7 +1129,7 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
         assert!(!is_n16(sha) && needs_n16_server(sha));
         assert_eq!(
             model_detail(sha, LS2_BYTES, FAIRY, "LS2 Nav"),
-            "793 MB · N16 server"
+            "NOO 지원\n793 MB · N16 서버"
         );
     }
     assert_eq!(
@@ -1139,7 +1139,7 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
             FAIRY,
             "Archive"
         ),
-        "792 MB · test"
+        "NOO 미지원\n792 MB · 시험"
     );
     assert_eq!(
         model_detail(
@@ -1148,7 +1148,7 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
             "1563b85f6bd00d9e2edf50bdb69646f0d95d5ac0f218d5abe3fe54a13427d71b",
             "Archive"
         ),
-        "selected · test"
+        "NOO 미지원\n선택됨 · 시험"
     );
     assert_eq!(
         model_detail(
@@ -1157,7 +1157,7 @@ fn models_groups_lookup_choose_model_and_detail_formatting() {
             FAIRY,
             "Exports"
         ),
-        "69 MB · test"
+        "NOO 미지원\n69 MB · 시험"
     );
 
     // selected_sha & choose_model rules.
@@ -1706,7 +1706,7 @@ fn model_page_navigation_pushes_group_and_pops_to_settings_on_select() {
             .downcast_mut::<JetlinkModelPage>()
             .unwrap();
         assert_eq!(button_at(&page.scroller, 0).text, "N16 Nav");
-        assert_eq!(button_at(&page.scroller, 0).value, "814 MB · N16 server");
+        assert_eq!(button_at(&page.scroller, 0).value, "NOO 지원\n814 MB · N16 서버");
         assert!(button_at(&page.scroller, 0).scroll);
         assert_eq!(button_at(&page.scroller, 2).text, "N16 KR v8");
         button_mut_at(&mut page.scroller, 2)
@@ -1872,16 +1872,16 @@ fn parallax_models_lookup_selection_detail_and_catalog_parity() {
     assert_eq!(base_sha(PARALLAX_SHA), SPRINGBOCK);
     assert_eq!(base_sha(FAIRY), FAIRY);
 
-    // Group overview shows Parallax full label on Nov - Dec; Springbok row shows "selected".
+    // Group overview shows Parallax full label on Nov - Dec; Springbok row stays selected.
     assert_eq!(group_detail(nov_dec, PARALLAX_SHA), PARALLAX_NAME);
     assert_eq!(group_detail(&groups[1], PARALLAX_SHA), "4 models");
     assert_eq!(
         model_detail(SPRINGBOCK, 766_137_036, PARALLAX_SHA, "Nov - Dec"),
-        "selected"
+        "NOO 미지원\n선택됨"
     );
     assert_eq!(
         model_detail(FAIRY, 766_137_036, PARALLAX_SHA, "Nov - Dec"),
-        "766 MB"
+        "NOO 미지원\n766 MB"
     );
 
     let tmp = tempfile::tempdir().unwrap();

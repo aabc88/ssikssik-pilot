@@ -117,6 +117,7 @@ def jetson_library():
   from openpilot.selfdrive.modeld.model_library import status
   result = status()
   if HAS_PARAMS:
+    from jetlink.spec import NAV_SHAS
     from openpilot.jetlink_models import (PARALLAX_ENTRY, PARALLAX_SHA, SPRINGBOCK, available_models,
                                           effective_sha, parallax_requested, requested_sha, selected_sha)
     from openpilot.jetlink_update import server_status
@@ -148,7 +149,7 @@ def jetson_library():
       if isinstance(fraction, (int, float)) and 0 <= fraction <= 1:
         result["orin_progress"] = f"{progress['stage']} {int(100 * fraction)}%"
     result.update(orin_model=active, orin_next_model=next_model,
-                  orin_models=orin_models, orin_enabled=enabled,
+                  orin_models=orin_models, orin_noo=sorted(NAV_SHAS), orin_enabled=enabled,
                   orin_editable=editable, orin_can_schedule=editable or params.get_bool('IsOnroad'))
   return result
 
