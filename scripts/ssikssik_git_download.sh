@@ -64,23 +64,34 @@ case "$1" in
     ;;
   import)
     # Called after the server checks road state for manual apply or pull.
-    # A browser can only identify the exact, completed download for this checkout.
+    # A browser can only identify an exact commit in the completed fast-forward
+    # download chain (tip itself, or a prebuilt ancestor behind an unbuilt tip).
     [[ -f "$cache/ready" && $(cat "$cache/source") == "$key" ]] || fail 'Download again'
     read -r tip count < "$cache/ready"
-    [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$2" && "$count" -gt 0 ]] || fail 'Download again'
+    requested=$2
+    [[ "$tip" =~ ^[0-9a-f]{40}$ && "$requested" =~ ^[0-9a-f]{40}$ && "$count" -gt 0 ]] || fail 'Download again'
     [[ $(cached rev-parse --verify 'refs/heads/download^{commit}') == "$tip" ]] || fail 'Download again'
     cached merge-base --is-ancestor "$base" "$tip"
+    [[ "$requested" != "$base" ]] || fail 'Download again'
+    cached merge-base --is-ancestor "$requested" "$tip" || fail 'Download again'
+    cached merge-base --is-ancestor "$base" "$requested" || fail 'Not a fast-forward'
     if [[ $# == 4 ]]; then
       # Existing offroad repair has just advertised this SHA, remote and ref.
-      [[ "$remote" == "$3" && "$ref" == "$4" ]] || fail 'Upstream changed'
+      [[ "$remote" == "$3" && "$ref" == "$4" && "$requested" == "$tip" ]] || fail 'Upstream changed'
     else
       advertised=$(GIT_ALLOW_PROTOCOL=$protocol git_local ls-remote --exit-code --heads -- "$url" "$ref")
       [[ "$advertised" == "$tip"$'\t'"$ref" ]] || fail 'Remote changed. Download again.'
     fi
     tracking="refs/remotes/$remote/${ref#refs/heads/}"
+    if [[ "$requested" == "$tip" ]]; then
+      import_ref="refs/heads/download"
+    else
+      cached update-ref refs/heads/import "$requested"
+      import_ref="refs/heads/import"
+    fi
     GIT_ALLOW_PROTOCOL=file git_local -c fetch.fsckObjects=true fetch -q --no-tags --no-auto-maintenance \
-      --no-recurse-submodules --no-write-fetch-head -- "$bare" "+refs/heads/download:$tracking"
-    [[ $(git_local rev-parse --verify "$tracking") == "$tip" ]] || fail 'Import failed'
+      --no-recurse-submodules --no-write-fetch-head -- "$bare" "+$import_ref:$tracking"
+    [[ $(git_local rev-parse --verify "$tracking") == "$requested" ]] || fail 'Import failed'
     ;;
   *) exit 2 ;;
 esac

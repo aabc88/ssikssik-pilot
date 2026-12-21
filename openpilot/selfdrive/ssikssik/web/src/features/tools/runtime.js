@@ -1407,7 +1407,9 @@ function initToolsPage() {
           throw new Error(getUIText("tools_update_error", "Update check failed"));
         }
         if (!result.behind) {
-          await appAlert(getUIText("tools_update_current", "Up to date"));
+          await appAlert(result.prebuilt_pending
+            ? getUIText("tools_prebuilt_pending", "The latest commit's prebuilt runtime is still building. Please retry after the build completes.")
+            : getUIText("tools_update_current", "Up to date"));
           return;
         }
         const count = getUIText("git_update_commit_count", "{count} commits", { count: result.behind });

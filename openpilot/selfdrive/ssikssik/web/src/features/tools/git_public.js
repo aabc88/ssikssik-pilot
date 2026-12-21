@@ -98,7 +98,10 @@ async function waitingForBuild({ graph, rows }, target, head) {
   for (let i = 0; i < 16 && sha; i++) {
     if (tags.has("runtime-" + sha)) {
       const ready = ancestors(graph, sha);
-      return new Set(rows.filter(item => !ready.has(item.sha)).map(item => item.sha));
+      return {
+        readySha: sha,
+        waiting: new Set(rows.filter(item => !ready.has(item.sha)).map(item => item.sha)),
+      };
     }
     if (sha === head) break;
     sha = graph.get(sha)?.parents[0];
@@ -136,9 +139,18 @@ export async function publicUpdate(status, offset = null) {
   }
   const range = await rangeCache.promise;
   if (!range) return status;
-  const result = { ...status, counts_known: true, behind: range.rows.length, ahead: 0 };
+  const build = feed === FEEDS.get("ssikssik-rust") ? await waitingForBuild(range, target, head) : null;
+  const waiting = build?.waiting || null;
+  const readyRows = waiting ? range.rows.filter(item => !waiting.has(item.sha)) : range.rows;
+  const result = {
+    ...status,
+    counts_known: true,
+    behind: readyRows.length,
+    ahead: 0,
+    target_head: build?.readySha || target,
+    ...(waiting?.size ? { prebuilt_pending: true } : {}),
+  };
   if (offset !== null) {
-    const waiting = feed === FEEDS.get("ssikssik-rust") ? await waitingForBuild(range, target, head) : null;
     const page = range.rows.slice(offset, offset + PAGE_SIZE);
     result.commits = page.map(item => commitRow(item, waiting));
     publicMessages.set(result, page);

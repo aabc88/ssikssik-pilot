@@ -45,13 +45,112 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
     let Some((sha, count)) = receipt.filter(|(sha, _)| valid_target(sha)) else {
         return Ok(Reply::error(409, "Invalid download result"));
     };
+    let root = &context.config.paths.repository;
+    let mut effective_sha = sha.to_owned();
+    let mut effective_count = count;
+    let mut prebuilt_pending = false;
+    if count > 0 && git_status::is_prebuilt_runtime_repo(root) {
+        let Some(parent) = root.parent() else {
+            return Ok(Reply::error(409, "Invalid repository layout"));
+        };
+        let alt = format!(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES={}",
+            parent
+                .join(".ssikssik-git-download/objects.git/objects")
+                .display()
+        );
+        let installer = root.join("rust/bin/openpilot-runtime-install");
+        let installer = installer.to_string_lossy();
+        let root_str = root.to_string_lossy();
+        let check = run_command(
+            context,
+            &[
+                "env",
+                &alt,
+                &installer,
+                "--resolve-prebuilt",
+                "--root",
+                &root_str,
+                "--base",
+                "HEAD",
+                "--target",
+                sha,
+            ],
+            30,
+        )
+        .await?;
+        match git_status::parse_prebuilt_resolution(check.code, &check.output) {
+            Ok(Some(ready)) => {
+                if ready != sha {
+                    let counted = run_command(
+                        context,
+                        &[
+                            "env",
+                            "GIT_ALLOW_PROTOCOL=",
+                            "GIT_NO_LAZY_FETCH=1",
+                            &alt,
+                            "git",
+                            "rev-list",
+                            "--count",
+                            &format!("HEAD..{ready}"),
+                        ],
+                        15,
+                    )
+                    .await?;
+                    if counted.code != 0 {
+                        return Ok(Reply::error(409, &counted.output));
+                    }
+                    let Ok(ready_count) = counted.output.trim().parse::<u64>() else {
+                        return Ok(Reply::error(409, "Invalid prebuilt commit count"));
+                    };
+                    effective_sha = ready;
+                    effective_count = ready_count;
+                    prebuilt_pending = true;
+                }
+            }
+            Ok(None) => {
+                let head = run_command(
+                    context,
+                    &[
+                        "env",
+                        "GIT_ALLOW_PROTOCOL=",
+                        "GIT_NO_LAZY_FETCH=1",
+                        "git",
+                        "rev-parse",
+                        "HEAD",
+                    ],
+                    10,
+                )
+                .await?;
+                effective_sha = if head.code == 0 && valid_target(head.output.trim()) {
+                    head.output.trim().to_owned()
+                } else {
+                    sha.to_owned()
+                };
+                effective_count = 0;
+                prebuilt_pending = true;
+            }
+            Err(error) => return Ok(Reply::error(409, &error)),
+        }
+    }
     context.clear_cache()?;
-    Ok(Reply::ok(Value::object([
-        ("ok", Value::Bool(true)),
-        ("downloaded_head", Value::text(sha)),
-        ("behind", Value::integer(count)),
-        ("reboot_required", Value::Bool(false)),
-    ])))
+    let body = if prebuilt_pending {
+        Value::object([
+            ("ok", Value::Bool(true)),
+            ("downloaded_head", Value::text(&effective_sha)),
+            ("behind", Value::integer(effective_count)),
+            ("reboot_required", Value::Bool(false)),
+            ("prebuilt_pending", Value::Bool(true)),
+        ])
+    } else {
+        Value::object([
+            ("ok", Value::Bool(true)),
+            ("downloaded_head", Value::text(&effective_sha)),
+            ("behind", Value::integer(effective_count)),
+            ("reboot_required", Value::Bool(false)),
+        ])
+    };
+    Ok(Reply::ok(body))
 }
 
 async fn run_command(
@@ -104,16 +203,16 @@ pub(super) async fn apply(context: &Context, body: &Value) -> Result<Reply, Fail
         30,
     )
     .await?;
-    match git_status::parse_prebuilt_resolution(check.code, &check.output) {
-        Ok(Some(ready)) if ready == target => (),
-        Ok(_) => {
+    let effective_target = match git_status::parse_prebuilt_resolution(check.code, &check.output) {
+        Ok(Some(ready)) => ready,
+        Ok(None) => {
             return Ok(Reply::error(
                 409,
                 "이 버전의 사전빌드가 아직 준비되지 않았습니다.",
             ))
         }
         Err(error) => return Ok(Reply::error(409, &error)),
-    }
+    };
     let stage = run_command(
         context,
         &[
@@ -122,7 +221,7 @@ pub(super) async fn apply(context: &Context, body: &Value) -> Result<Reply, Fail
             "--root",
             &root,
             "--target",
-            &target,
+            &effective_target,
             "--ff-only",
         ],
         900,
@@ -139,5 +238,6 @@ pub(super) async fn apply(context: &Context, body: &Value) -> Result<Reply, Fail
     Ok(Reply::ok(Value::object([
         ("ok", Value::Bool(true)),
         ("out", Value::text("reboot requested")),
+        ("staged_commit", Value::text(&effective_target)),
     ])))
 }

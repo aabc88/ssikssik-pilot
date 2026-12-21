@@ -514,9 +514,12 @@ mod tests {
         .unwrap();
         git(&["add", "scripts/ssikssik_git_download.sh"]);
         git(&["commit", "-m", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
         let url = format!("file://{}", source.display());
         run_git(temp.path(), &["clone", "--depth=1", &url, "device"]);
-        git(&["commit", "--allow-empty", "-m", "next"]);
+        git(&["commit", "--allow-empty", "-m", "ready"]);
+        let ready = git(&["rev-parse", "HEAD"]);
+        git(&["commit", "--allow-empty", "-m", "building"]);
         let tip = git(&["rev-parse", "HEAD"]);
 
         let bin = device.join("rust/bin");
@@ -558,22 +561,24 @@ mod tests {
             );
         }
 
-        // 2. Download onroad and verify git_apply_reboot fails without DoReboot if unbuilt.
-        let dl_reply = run_action(
-            Value::object([("action", Value::text("git_download"))]),
-            false,
-            true,
-        )
-        .await;
-        assert_eq!(dl_reply.status, 200);
-        assert_eq!(dl_reply.value.get("downloaded_head"), &Value::text(&tip));
-
+        // 2a. Onroad git_download when NO prebuilt commit is ready returns behind=0 + prebuilt_pending.
         fs::write(
             &installer,
             "#!/bin/sh\nif [ \"$1\" = \"--resolve-prebuilt\" ]; then exit 0; fi\nexit 99\n",
         )
         .unwrap();
         fs::set_permissions(&installer, fs::Permissions::from_mode(0o755)).unwrap();
+        let pending_dl = run_action(
+            Value::object([("action", Value::text("git_download"))]),
+            false,
+            true,
+        )
+        .await;
+        assert_eq!(pending_dl.status, 200, "{:?}", pending_dl.value.encode());
+        assert_eq!(pending_dl.value.get("downloaded_head"), &Value::text(&base));
+        assert_eq!(pending_dl.value.get("behind"), &Value::integer(0));
+        assert_eq!(pending_dl.value.get("prebuilt_pending"), &Value::Bool(true));
+
         let unbuilt = run_action(
             Value::object([
                 ("action", Value::text("git_apply_reboot")),
@@ -596,17 +601,44 @@ mod tests {
         );
         assert!(!params.get_bool("DoReboot").unwrap());
 
-        // 3. With prebuilt ready, git_apply_reboot succeeds onroad and sets DoReboot=true.
+        // 2b. Tip building, ancestor `ready` prebuilt -> git_download returns `ready` (count 1) + prebuilt_pending.
         fs::write(
             &installer,
             format!(
                 "#!/bin/sh\nif [ \"$1\" = \"--resolve-prebuilt\" ]; then printf '%s\\n' '{}'; exit 0; fi\necho 'staged'\n",
-                tip
+                ready
             ),
         )
         .unwrap();
         fs::set_permissions(&installer, fs::Permissions::from_mode(0o755)).unwrap();
+        let dl_reply = run_action(
+            Value::object([("action", Value::text("git_download"))]),
+            false,
+            true,
+        )
+        .await;
+        assert_eq!(dl_reply.status, 200, "{:?}", dl_reply.value.encode());
+        assert_eq!(dl_reply.value.get("downloaded_head"), &Value::text(&ready));
+        assert_eq!(dl_reply.value.get("behind"), &Value::integer(1));
+        assert_eq!(dl_reply.value.get("prebuilt_pending"), &Value::Bool(true));
+
+        // 3a. git_apply_reboot imports and stages prebuilt ancestor `ready` behind unbuilt remote tip.
         let applied = run_action(
+            Value::object([
+                ("action", Value::text("git_apply_reboot")),
+                ("target", Value::text(&ready)),
+            ]),
+            false,
+            true,
+        )
+        .await;
+        assert_eq!(applied.status, 200, "{:?}", applied.value.encode());
+        assert_eq!(applied.value.get("staged_commit"), &Value::text(&ready));
+        assert!(params.get_bool("DoReboot").unwrap());
+
+        // 3b. git_apply_reboot given unbuilt tip also falls back to latest prebuilt ancestor `ready`.
+        params.put_bool("DoReboot", false).unwrap();
+        let applied_fallback = run_action(
             Value::object([
                 ("action", Value::text("git_apply_reboot")),
                 ("target", Value::text(&tip)),
@@ -615,7 +647,16 @@ mod tests {
             true,
         )
         .await;
-        assert_eq!(applied.status, 200, "{:?}", applied.value.encode());
+        assert_eq!(
+            applied_fallback.status,
+            200,
+            "{:?}",
+            applied_fallback.value.encode()
+        );
+        assert_eq!(
+            applied_fallback.value.get("staged_commit"),
+            &Value::text(&ready)
+        );
         assert!(params.get_bool("DoReboot").unwrap());
 
         // 4. Direct manual git_pull also succeeds while confirmed onroad.

@@ -55,13 +55,32 @@ test("the Rust preview distinguishes pending commits from the last complete firs
     ]);
     return Response.json([row(24, [22, 23]), row(23, [21]), row(22, [20, 21]), row(21, [19]), row(20, [19])]);
   });
-  assert.equal((await publicUpdate(input)).behind, 4);
-  assert.equal(requests.length, 1);
+  const badge = await publicUpdate(input);
+  assert.equal(badge.behind, 2);
+  assert.equal(badge.target_head, sha(22));
+  assert.equal(badge.prebuilt_pending, true);
+  assert.equal(requests.length, 2);
   const data = await publicUpdate(input, 0);
   assert.deepEqual(data.commits.map(c => c.building), [true, true, false, false]);
   await publicUpdate(input, 0);
   assert.equal(requests.length, 2);
   assert.ok(requests[0].includes("sha=ssikssik-rust&"));
+});
+
+test("the Rust badge stays up to date when every newer commit is still building", async t => {
+  t.mock.method(Date, "now", () => 1_800_000_000_000);
+  const input = status(30, 31, "ssikssik-rust");
+  const descriptor = { name: "runtime-release.json", state: "uploaded" };
+  respond(t, url => {
+    if (url.pathname.endsWith("/releases")) return Response.json([
+      { tag_name: "runtime-" + sha(30), assets: [descriptor] },
+    ]);
+    return Response.json([row(31, [30]), row(30, [29])]);
+  });
+  const badge = await publicUpdate(input);
+  assert.equal(badge.behind, 0);
+  assert.equal(badge.target_head, sha(30));
+  assert.equal(badge.prebuilt_pending, true);
 });
 
 test("show more reads the next 30 commits of the same range without another request", async t => {
