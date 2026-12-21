@@ -18,8 +18,8 @@ LEGACY = "0.10.4-ssikssik-n16.4"
 BRIDGE = "0.10.4-ssikssik-n16.5"
 BRIDGE_SHA256 = "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220"
 PREFIX = "0.10.4-ssikssik-0."
-TARGET = PREFIX + "6"
-SHA256 = "6df7d401e27145b9ae7270103788ccfb4158ea9cd438f0ab1ecf873772c55eb4"
+TARGET = PREFIX + "7"
+SHA256 = "3cc124e735701f8bd660ef51ad99a04eca6a1964b463c0273e755e820c898709"
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
@@ -70,7 +70,14 @@ def observe_version(op, version):
   version = version if _known_version(version) else None
   automatic = bool(version and (old.get("queued") == version or
                                 (old.get("version") == version and old.get("automatic") is True)))
-  _save_version(op, {"version": version, "checked": int(time.time()), "automatic": automatic})
+  now = int(time.time())
+  report = {"version": version, "checked": now, "automatic": automatic}
+  # The old process can still answer just before systemd restarts the server.
+  queued_at = old.get("queued_at")
+  if (version and version == old.get("version") and _known_version(old.get("queued"))
+      and type(queued_at) is int and 0 <= now - queued_at < 180):
+    report.update(queued=old["queued"], queued_at=queued_at)
+  _save_version(op, report)
 
 
 def server_status(op):
@@ -140,6 +147,12 @@ def transfer(source, exchange, progress, version):
     raise ValueError("server restart not confirmed")
 
 
+def _mark_attempt(value):
+  with tempfile.NamedTemporaryFile(dir=ATTEMPT.parent, delete=False) as mark:
+    mark.write(value.encode())
+  Path(mark.name).replace(ATTEMPT)
+
+
 def update(op, client, hello, stopped, progress):
   release = next_release(hello.get("ssikssik_update_v1"))
   if release is None or not permitted(op, stopped):
@@ -147,8 +160,10 @@ def update(op, client, hello, stopped, progress):
   version, digest = release
   if hello.get("engine_state") in ("building", "loading") or client.name != "provision":
     return False
-  if ATTEMPT.exists() and ATTEMPT.read_text() == version and 0 <= time.time() - ATTEMPT.stat().st_mtime < 1800:
-    return False
+  if ATTEMPT.exists():
+    delay = {version: 1800, "check " + version: 60}.get(ATTEMPT.read_text(), 0)
+    if 0 <= time.time() - ATTEMPT.stat().st_mtime < delay:
+      return False
 
   def check():
     if not permitted(op, stopped):
@@ -168,14 +183,18 @@ def update(op, client, hello, stopped, progress):
   root = Path(op.model_root()) / "jetlink"
   root.mkdir(parents=True, exist_ok=True)
   with tempfile.TemporaryFile(dir=root) as source:
-    download(source, check, version, digest)
+    _mark_attempt("check " + version)
+    try:
+      download(source, check, version, digest)
+    except Exception:
+      if source.tell():
+        _mark_attempt(version)
+      raise
+    _mark_attempt(version)
     check()
-    with tempfile.NamedTemporaryFile(dir=ATTEMPT.parent, delete=False) as mark:
-      mark.write(version.encode())
-    Path(mark.name).replace(ATTEMPT)
     transfer(source, exchange, progress, version)
   # "queued" only means the receiver accepted the package. Keep the previous
   # version until the restarted server identifies itself on the next hello.
-  _save_version(op, {**_read_version(op), "queued": version})
+  _save_version(op, {**_read_version(op), "queued": version, "queued_at": int(time.time())})
   progress.report("waiting", 1., "젯링크 서버 재시작 중")
   return True

@@ -1,0 +1,607 @@
+//! Parked USB updates for the ssikssik V3 Jetson. The receiver independently
+//! authenticates its release metadata through a fixed HTTPS relay.
+use super::{model_cache, Client, Transport};
+use crate::{Deadline, Error};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File},
+    io::{Read, Seek, Write},
+    net::{TcpStream, ToSocketAddrs},
+    path::Path,
+    sync::mpsc::{self, SyncSender},
+    time::{Duration, Instant},
+};
+
+const TARGET: &str = "0.10.4-ssikssik-0.7";
+const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
+const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
+const BLOCK: usize = 64 * 1024;
+const LIMIT: usize = 64 << 20;
+const COOLDOWN: Duration = Duration::from_secs(1800);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Release {
+    version: &'static str,
+    digest: &'static str,
+}
+
+fn release(current: &str) -> Option<Release> {
+    match current {
+        "0.10.4-ssikssik-n16.4" => Some(Release {
+            version: BRIDGE,
+            digest: "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220",
+        }),
+        BRIDGE | "0.10.4-ssikssik-0.5" | "0.10.4-ssikssik-0.6" => Some(Release {
+            version: TARGET,
+            digest: "3cc124e735701f8bd660ef51ad99a04eca6a1964b463c0273e755e820c898709",
+        }),
+        _ => None,
+    }
+}
+
+const CHECK_RETRY: Duration = Duration::from_secs(60);
+
+fn remaining(path: &Path, version: &str) -> std::io::Result<Duration> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Duration::ZERO),
+        Err(e) => return Err(e),
+    };
+    let elapsed = file.metadata()?.modified()?.elapsed().unwrap_or(COOLDOWN);
+    let mut last = String::new();
+    file.take(128).read_to_string(&mut last)?;
+    let delay = if last == version {
+        COOLDOWN
+    } else if last.strip_prefix("check ") == Some(version) {
+        CHECK_RETRY
+    } else {
+        Duration::ZERO
+    };
+    Ok(delay.saturating_sub(elapsed))
+}
+
+fn mark_attempt(path: &Path, value: &str) -> std::io::Result<()> {
+    let mut mark = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    mark.write_all(value.as_bytes())?;
+    mark.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn verified(
+    mut reader: impl Read,
+    mut file: File,
+    digest: &str,
+    check: impl Fn() -> Result<(), Error>,
+) -> Result<File, Error> {
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; BLOCK];
+    let mut total = 0;
+    loop {
+        check()?;
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+        if total > LIMIT {
+            return Err(Error::Contract("oversized Jetson release"));
+        }
+        hasher.update(&buf[..n]);
+        file.write_all(&buf[..n])?;
+    }
+    if total == 0 || format!("{:x}", hasher.finalize()) != digest {
+        return Err(Error::Contract("Jetson release checksum mismatch"));
+    }
+    file.rewind()?;
+    Ok(file)
+}
+
+fn download(
+    release: Release,
+    root: &Path,
+    marker: &Path,
+    check: impl Fn() -> Result<(), Error>,
+) -> Result<File, Error> {
+    check()?;
+    let version = release.version;
+    let url = format!("https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-linux-aarch64.tar.gz");
+    let mut response =
+        model_cache::get_following_redirects(&model_cache::agent(), &url, None, true)
+            .map_err(|_| Error::Contract("Jetson release download failed"))?;
+    if response.status() != 200 {
+        return Err(Error::Contract("Jetson release unavailable"));
+    }
+    check()?;
+    // A response body can be large. Throttle even an interrupted download,
+    // but a failed DNS lookup during boot should not cost half an hour.
+    mark_attempt(marker, version)?;
+    fs::create_dir_all(root)?;
+    verified(
+        response.body_mut().as_reader(),
+        tempfile::tempfile_in(root)?,
+        release.digest,
+        check,
+    )
+}
+
+// The peer chooses neither a destination nor a URL. Only the TLS stream to
+// raw.githubusercontent.com:443 passes through this TCP connection.
+fn relay() -> Result<TcpStream, Error> {
+    let timeout = Duration::from_secs(3);
+    for addr in ("raw.githubusercontent.com", 443)
+        .to_socket_addrs()?
+        .take(4)
+    {
+        if let Ok(stream) = TcpStream::connect_timeout(&addr, timeout) {
+            stream.set_read_timeout(Some(timeout))?;
+            stream.set_write_timeout(Some(timeout))?;
+            return Ok(stream);
+        }
+    }
+    Err(Error::Contract("Jetson release metadata unavailable"))
+}
+
+fn transfer(
+    mut file: File,
+    version: &str,
+    mut relay: impl Read + Write,
+    mut exchange: impl FnMut(String) -> Result<String, Error>,
+) -> Result<(), Error> {
+    let mut reply = exchange(format!("start {version}"))?;
+    let mut buf = vec![0; BLOCK];
+    for _ in 0..64 {
+        let data = reply
+            .strip_prefix("tls ")
+            .filter(|data| data.len() <= 100_000)
+            .ok_or(Error::Contract("invalid Jetson release handshake"))?;
+        relay.write_all(
+            &STANDARD
+                .decode(data)
+                .map_err(|_| Error::Contract("invalid Jetson relay data"))?,
+        )?;
+        let n = relay.read(&mut buf[..16384])?;
+        reply = exchange(format!("tls {}", STANDARD.encode(&buf[..n])))?;
+        if reply == "next" {
+            break;
+        }
+    }
+    if reply != "next" {
+        return Err(Error::Contract("Jetson release metadata rejected"));
+    }
+    drop(relay);
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        if exchange(format!("data {}", STANDARD.encode(&buf[..n])))? != "next" {
+            return Err(Error::Contract("Jetson release transfer interrupted"));
+        }
+    }
+    if exchange("data ".into())? != "verified" || exchange(format!("apply {version}"))? != "queued"
+    {
+        return Err(Error::Contract("Jetson release not queued"));
+    }
+    Ok(())
+}
+
+enum Event {
+    Packet(String, SyncSender<String>),
+    Done(Result<(), Error>),
+}
+
+fn start(
+    release: Release,
+    root: std::path::PathBuf,
+    owner: std::sync::Weak<()>,
+) -> Result<mpsc::Receiver<Event>, Error> {
+    // Keep DNS, HTTP and relay I/O off the USB owner. Dropping the receiver
+    // cancels the worker without ever lending it a USB handle.
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("jetlink-update".into())
+        .spawn(move || {
+            let result = (|| {
+                let check = || {
+                    if owner.upgrade().is_none() {
+                        return Err(Error::Closed);
+                    }
+                    permitted()
+                };
+                let file = download(release, &root, Path::new(ATTEMPT), check)?;
+                check()?;
+                let stream = relay()?;
+                transfer(file, release.version, stream, |line| {
+                    let (reply, wait) = mpsc::sync_channel(1);
+                    tx.send(Event::Packet(line, reply))
+                        .map_err(|_| Error::Closed)?;
+                    wait.recv_timeout(Duration::from_secs(9))
+                        .map_err(|_| Error::Closed)
+                })
+            })();
+            let _ = tx.send(Event::Done(result));
+        })?;
+    Ok(rx)
+}
+
+fn permitted() -> Result<(), Error> {
+    if super::parked()
+        && fs::read("/data/params/d/SsikssikJetlinkUSB").is_ok_and(|v| v == b"1")
+        && matches!(
+            Path::new(crate::lifecycle::SHUTDOWN_REQUEST_PATH).try_exists(),
+            Ok(false)
+        )
+    {
+        Ok(())
+    } else {
+        Err(Error::Closed)
+    }
+}
+
+impl<T: Transport> Client<T> {
+    pub(crate) fn enable_jetson_updates(&mut self) {
+        self.update_gate = Some(permitted);
+    }
+
+    fn check_update_window(&self) -> Result<(), Error> {
+        self.require_setup()?;
+        if !self.transport.gadget()
+            || self.transport.version() != crate::wire::Version::V3
+            || !self.app.as_ref().is_some_and(|app| (app.parked)())
+        {
+            return Err(Error::Closed);
+        }
+        self.update_gate.ok_or(Error::Closed)?()
+    }
+
+    pub(super) fn check_before_model(
+        &mut self,
+        hello: &Value,
+        payload: &[u8],
+    ) -> Result<Option<Value>, Error> {
+        if !self.wifi_eligible(hello) || self.check_update_window().is_err() {
+            return Ok(None);
+        }
+        // An old server cannot acknowledge NOO v8. Before rejecting that
+        // selection, let the parked owner negotiate an update without NOO.
+        self.read_provision_version()?;
+        // Every provision HELLO clears the peer's model and NOO request.
+        // Re-send the complete original selection, including its pick.
+        self.require_setup()?;
+        let seq = self.send(1, payload, Deadline::after(self.hello_timeout)?)?;
+        let message = self.expect_setup(2, seq, Deadline::after(self.hello_timeout)?)?;
+        let restored = serde_json::from_slice(&message.payload)?;
+        if !self.wifi_eligible(&restored) {
+            return Err(Error::Contract("USB peer changed"));
+        }
+        if let Some(check) = &self.hello_check {
+            check(&restored)?;
+        }
+        self.provisioning = false;
+        Ok(Some(restored))
+    }
+
+    pub(super) fn update_if_needed(&mut self, hello: &Value) -> Result<(), Error> {
+        if self.update_gate.is_none() || !self.wifi_eligible(hello) {
+            return Ok(());
+        }
+        let Some(release) = hello["ssikssik_update_v1"].as_str().and_then(release) else {
+            return Ok(());
+        };
+        if self.check_update_window().is_err()
+            || matches!(hello["engine_state"].as_str(), Some("loading" | "building"))
+        {
+            self.update_after = crate::now_ns() + 15_000_000_000;
+            return Ok(());
+        }
+        let marker = Path::new(ATTEMPT);
+        let delay = remaining(marker, release.version).unwrap_or(CHECK_RETRY);
+        if !delay.is_zero() {
+            self.update_after = crate::now_ns() + delay.as_nanos() as u64;
+            return Ok(());
+        }
+        self.update_after = crate::now_ns() + CHECK_RETRY.as_nanos() as u64;
+        if mark_attempt(marker, &format!("check {}", release.version)).is_err() {
+            return Ok(());
+        }
+        let dir = self.server_version_root().ok_or(Error::Closed)?;
+        let owner = std::sync::Arc::new(());
+        let events = start(release, dir.clone(), std::sync::Arc::downgrade(&owner))?;
+        self.report("loading", "download", None, None);
+        let queued = self.serve_update(events)?;
+        if !queued {
+            self.update_after = crate::now_ns()
+                + remaining(marker, release.version)
+                    .unwrap_or(CHECK_RETRY)
+                    .max(CHECK_RETRY)
+                    .as_nanos() as u64;
+            return Ok(());
+        }
+        let path = dir.join("server-version.json");
+        let mut record = super::read_server_version(&path);
+        record["queued"] = json!(release.version);
+        record["queued_at"] = json!(std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs());
+        if let Err(e) = super::write_server_version(&path, &record) {
+            eprintln!("jetlink: cannot save queued server version: {e}");
+        }
+        self.report("loading", "waiting", None, None);
+        // Reconnect and wait for the *installed* version in a new HELLO.
+        Err(Error::Closed)
+    }
+
+    fn serve_update(&mut self, events: mpsc::Receiver<Event>) -> Result<bool, Error> {
+        let mut end = Instant::now() + Duration::from_secs(120);
+        let mut started = false;
+        loop {
+            self.check_update_window()?;
+            if Instant::now() >= end {
+                return Err(Error::Deadline);
+            }
+            match events.recv_timeout(Duration::from_millis(50)) {
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(_) => return Err(Error::Closed),
+                Ok(Event::Done(Ok(()))) => return Ok(true),
+                Ok(Event::Done(Err(error))) => {
+                    eprintln!("jetlink: Jetson USB update deferred: {error}");
+                    // A regular HELLO discards the server's partial transfer.
+                    return Ok(false);
+                }
+                Ok(Event::Packet(line, reply)) => {
+                    if !started {
+                        started = true;
+                        end = Instant::now() + Duration::from_secs(85);
+                        self.report("loading", "upload", None, None);
+                    }
+                    let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
+                    let packet = serde_json::to_vec(
+                        &json!({"client":{"name":"provision","nonce":nonce,"ssikssik_update":line}}),
+                    )?;
+                    self.check_update_window()?;
+                    let seq = self.send(1, &packet, Deadline::after(Duration::from_secs(2))?)?;
+                    let msg =
+                        self.expect_setup(2, seq, Deadline::after(Duration::from_secs(6))?)?;
+                    let body: Value = serde_json::from_slice(&msg.payload)?;
+                    let answer = body["ssikssik_update"]
+                        .as_str()
+                        .filter(|s| s.len() <= 100_000)
+                        .ok_or(Error::Contract("invalid Jetson update answer"))?;
+                    reply.send(answer.to_owned()).map_err(|_| Error::Closed)?;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        client::Message,
+        wire::{Header, Version},
+    };
+    use std::io::Cursor;
+
+    const OLD: &str = "0.10.4-ssikssik-0.6";
+
+    #[test]
+    fn bridge_and_downgrade_policy() {
+        let target = release(OLD).unwrap();
+        assert_eq!(target.version, "0.10.4-ssikssik-0.7");
+        assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
+        for current in [BRIDGE, "0.10.4-ssikssik-0.5"] {
+            assert_eq!(release(current), Some(target));
+        }
+        for current in [
+            TARGET,
+            "0.10.4-ssikssik-0.8",
+            "0.10.4-ssikssik-0.06",
+            "0.10.4-ssikssik-n16.3",
+            "",
+            "0.10.4-ssikssik-0.6\n",
+        ] {
+            assert_eq!(release(current), None);
+        }
+    }
+
+    #[test]
+    fn throttle_is_shared_across_connections_but_not_bridge_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("attempt");
+        assert!(remaining(&path, BRIDGE).unwrap().is_zero());
+        mark_attempt(&path, &format!("check {BRIDGE}")).unwrap();
+        let preflight = remaining(&path, BRIDGE).unwrap();
+        assert!(!preflight.is_zero() && preflight <= CHECK_RETRY);
+        mark_attempt(&path, BRIDGE).unwrap();
+        assert!(remaining(&path, BRIDGE).unwrap() > CHECK_RETRY);
+        assert!(remaining(&path, TARGET).unwrap().is_zero());
+        mark_attempt(&path, TARGET).unwrap();
+        let previous = remaining(&path, TARGET).unwrap();
+        assert!(previous > CHECK_RETRY && remaining(&path, TARGET).unwrap() <= previous);
+    }
+
+    struct Relay;
+    impl Read for Relay {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            out[..3].copy_from_slice(b"ack");
+            Ok(3)
+        }
+    }
+    impl Write for Relay {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            assert_eq!(data, b"tls");
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn file_must_be_verified_and_rewound_before_streaming() {
+        let bytes = vec![42u8; BLOCK * 2 + 19];
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let file = || tempfile::tempfile().unwrap();
+        assert!(verified(&b"tampered"[..], file(), &digest, || Ok(())).is_err());
+        assert!(verified(Cursor::new(&bytes), file(), &digest, || Err(Error::Closed)).is_err());
+        assert!(verified(
+            std::io::repeat(0).take((LIMIT + 1) as u64),
+            file(),
+            "",
+            || Ok(())
+        )
+        .is_err());
+        for accepted in [true, false] {
+            let mut received = Vec::new();
+            let mut apply = false;
+            let mut sent = 0;
+            let source = verified(Cursor::new(&bytes), file(), &digest, || Ok(())).unwrap();
+            let result = transfer(source, TARGET, Relay, |line| {
+                assert!(line.len() <= 100_000);
+                sent += 1;
+                Ok(match line.as_str() {
+                    "start 0.10.4-ssikssik-0.7" => "tls dGxz",
+                    "tls YWNr" => "next",
+                    "data " => {
+                        if accepted {
+                            "verified"
+                        } else {
+                            "failed"
+                        }
+                    }
+                    "apply 0.10.4-ssikssik-0.7" => {
+                        apply = true;
+                        "queued"
+                    }
+                    _ => {
+                        received.extend(
+                            STANDARD
+                                .decode(line.strip_prefix("data ").unwrap())
+                                .unwrap(),
+                        );
+                        "next"
+                    }
+                }
+                .into())
+            });
+            assert_eq!(received, bytes);
+            assert_eq!(apply, accepted);
+            assert_eq!(sent, if accepted { 7 } else { 6 });
+            assert_eq!(result.is_ok(), accepted);
+        }
+        for reply in ["busy", "failed", "next", "tls %", "tls dGxz"] {
+            let mut count = 0;
+            assert!(transfer(file(), TARGET, Relay, |line| {
+                count += 1;
+                assert!(!line.starts_with("apply "));
+                Ok(reply.into())
+            })
+            .is_err());
+            assert!(count <= 65);
+        }
+    }
+
+    #[derive(Default)]
+    struct Usb {
+        seq: u32,
+        name: String,
+        sent: Vec<Value>,
+        tcp: bool,
+    }
+    impl Transport for Usb {
+        fn gadget(&self) -> bool {
+            !self.tcp
+        }
+        fn version(&self) -> Version {
+            Version::V3
+        }
+        fn send(&mut self, data: &[u8], _: Deadline) -> Result<(), Error> {
+            let header = Header::decode_version(data[..32].try_into().unwrap(), Version::V3)?;
+            assert_eq!(header.kind, 1);
+            self.seq = header.sequence;
+            let body: Value = serde_json::from_slice(&data[32..32 + header.length as usize])?;
+            self.name = body["client"]["name"].as_str().unwrap().to_owned();
+            self.sent.push(body["client"].clone());
+            Ok(())
+        }
+        fn receive(&mut self, _: Deadline) -> Result<Message, Error> {
+            let mut body = json!({"protocol":3,"backend":"trt","device":"Orin","loaded":null});
+            if self.name == "provision" {
+                body["ssikssik_update_v1"] = json!(TARGET);
+            }
+            if self.sent.last().unwrap().get("ssikssik_update").is_some() {
+                body = json!({"ssikssik_update":"verified"});
+            }
+            let payload = serde_json::to_vec(&body)?;
+            Ok(Message {
+                header: Header {
+                    kind: 2,
+                    sequence: self.seq,
+                    length: payload.len() as u32,
+                    flags: 0,
+                    reserved: 0,
+                },
+                payload,
+            })
+        }
+        fn close(&mut self) {}
+    }
+
+    fn client(root: &Path) -> Client<Usb> {
+        let mut c = Client::app(Usb::default(), root.into());
+        c.set_server_version_dir(root.into());
+        c.client_nonce = Some("nonce".into());
+        c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
+        c.update_gate = Some(|| Ok(()));
+        c
+    }
+
+    #[test]
+    fn parked_probe_restores_original_model_hello_and_skips_tcp_or_onroad() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = client(dir.path());
+        let hello = json!({"protocol":3,"backend":"trt","device":"Orin"});
+        let payload = json!({"client":{"name":"jetlinkd-rs","nonce":"nonce","ssikssik_noo_v8":crate::parallax::PARALLAX_SHA}});
+        let packet = serde_json::to_vec(&payload).unwrap();
+        c.transport.tcp = true;
+        assert!(c.check_before_model(&hello, &packet).unwrap().is_none());
+        c.transport.tcp = false;
+        c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| false);
+        c.app.as_mut().unwrap().in_park = std::sync::Arc::new(|| true);
+        assert!(c.check_before_model(&hello, &packet).unwrap().is_none());
+        c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
+        assert!(c.check_before_model(&hello, &packet).unwrap().is_some());
+        assert_eq!(c.transport.sent.len(), 2);
+        assert_eq!(c.transport.sent[0]["name"], "provision");
+        assert_eq!(c.transport.sent[1], payload["client"]);
+        assert!(!c.provisioning);
+        let path = dir.path().join("server-version.json");
+        assert_eq!(super::super::read_server_version(&path)["version"], TARGET);
+    }
+
+    #[test]
+    fn leave_offroad_before_apply_stops_at_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = client(dir.path());
+        let (tx, rx) = mpsc::sync_channel(3);
+        let (reply, answer) = mpsc::sync_channel(1);
+        tx.send(Event::Packet("data ".into(), reply.clone()))
+            .unwrap();
+        tx.send(Event::Packet(format!("apply {TARGET}"), reply))
+            .unwrap();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        c.app.as_mut().unwrap().parked = std::sync::Arc::new(move || {
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3
+        });
+        assert!(matches!(c.serve_update(rx), Err(Error::Closed)));
+        assert_eq!(answer.recv().unwrap(), "verified");
+        assert_eq!(
+            c.transport.sent,
+            vec![json!({"name":"provision","nonce":"nonce","ssikssik_update":"data "})]
+        );
+    }
+}

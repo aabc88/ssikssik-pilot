@@ -157,9 +157,13 @@ class ProvisioningRun:
     from jetlink.client import EngineMissing
     parts = self.parts
     parts.progress.report('connect', 0.0, 'connecting', code='connecting')
-    hello = self.hello()
     update = getattr(type(getattr(parts, 'op', None)), 'update_server', None)
-    if update and self.loan is not None and not self.loan.cable and parts.settings.mode() == 'usb' and parts.settings.offroad():
+    parked_update = (update is not None and self.loan is not None and not self.loan.cable
+                     and parts.settings.mode() == 'usb' and parts.settings.offroad())
+    # A server that needs upgrading cannot acknowledge NOO v8 yet. Negotiate
+    # model capabilities after the parked update and Wi-Fi HELLO exchanges.
+    hello = self.hello(update_probe=parked_update)
+    if parked_update:
       try:
         if update(parts.op, self.client, hello, lambda: self.stop, parts.progress):
           self.restarting = True
@@ -168,7 +172,7 @@ class ProvisioningRun:
         self.log.exception("jetlink: USB server upgrade deferred")
         if self.stop:
           return False
-        hello = self.hello()
+        hello = self.hello(update_probe=True)
     if self.update_only:
       parts.progress.clear()
       return True
@@ -178,6 +182,8 @@ class ProvisioningRun:
         sync(parts.op, self.client, hello, lambda: self.stop)
       except Exception:
         self.log.warning("jetlink: Wi-Fi sync unavailable")
+    if parked_update and getattr(parts.models, 'orin_noo_v8', lambda: False)() is True:
+      hello = self.hello()
     self.log.warning("jetlink: server %s trt %s", hello.get('device'), hello.get('trt_version'))
     parts.models.adopt()
     entry = parts.models.selected_model()
@@ -226,13 +232,13 @@ class ProvisioningRun:
     self.log.warning("jetlink: engine ready for %s", spec.sha256[:16])
     return True
 
-  def hello(self) -> dict:
+  def hello(self, *, update_probe: bool = False) -> dict:
     """Say hello with our pick, and pass the answer on to the owner, which
     needs its sleep_after to decide whether letting go of the gadget is worth
     what it costs, never speaks the protocol to learn it, and keeps the
     server's pick and whether it downloads for the comma (Models.heard)."""
     models = self.parts.models
-    self.client.request_noo_v8 = getattr(models, 'orin_noo_v8', lambda: False)() is True
+    self.client.request_noo_v8 = not update_probe and getattr(models, 'orin_noo_v8', lambda: False)() is True
     sent = models.hello_pick()
     hello = models.heard(self.client.hello(timeout=10.0, pick=sent), sent)
     if self.loan is not None:

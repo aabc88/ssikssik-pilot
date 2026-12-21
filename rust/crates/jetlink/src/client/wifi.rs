@@ -29,6 +29,9 @@ impl<T: Transport> Client<T> {
             body["client"]["ssikssik_wifi"] = json!(packet);
         } else {
             body["client"]["ssikssik_host_ip"] = json!(1);
+            if self.session.as_ref().is_some_and(|s| s.orin_noo_v8()) {
+                body["client"][crate::noo_v8::V3_CAPABILITY] = json!(crate::parallax::PARALLAX_SHA);
+            }
         }
         let bytes = serde_json::to_vec(&body)?;
         self.require_setup()?;
@@ -69,9 +72,14 @@ impl<T: Transport> Client<T> {
         Ok(hello)
     }
 
-    /// Read-only parked `provision` HELLO to read `ssikssik_update_v1`, which
+    /// Parked `provision` HELLO to read `ssikssik_update_v1`, which
     /// Jetson 0.10.4-ssikssik-0.6 includes only for `name == "provision"`.
     pub(super) fn probe_server_version(&mut self) -> Result<(), Error> {
+        self.read_provision_version()?;
+        self.resume_owner()
+    }
+
+    pub(super) fn read_provision_version(&mut self) -> Result<(), Error> {
         let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
         let body =
             json!({"client":{"name":"provision","nonce":nonce,"ssikssik_n16":1,"ssik_n16":1}});
@@ -93,7 +101,8 @@ impl<T: Transport> Client<T> {
         }
         self.observe_server_version(&hello);
         self.server_version_observed = true;
-        self.resume_owner()
+        self.update_after = 0;
+        self.update_if_needed(&hello)
     }
 
     pub(super) fn resume_owner(&mut self) -> Result<(), Error> {

@@ -11,7 +11,7 @@ from openpilot import jetlink_update as u
 from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
-NEW = "0.10.4-ssikssik-0.6"
+NEW = "0.10.4-ssikssik-0.7"
 
 
 @pytest.fixture
@@ -20,7 +20,6 @@ def setup(tmp_path, monkeypatch):
   op = SimpleNamespace(get=state.get, model_root=lambda: tmp_path)
   client = Mock()
   client.name = "provision"
-  monkeypatch.setattr(u, "TARGET", NEW)
   monkeypatch.setattr(u, "ATTEMPT", tmp_path / "attempt")
   monkeypatch.setattr(u.gadget, "pending_shutdown", lambda: None)
   monkeypatch.setattr(u, "download", lambda f, check, version, digest: f.write(b"x" * 70000))
@@ -93,12 +92,56 @@ def test_two_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert download.call_args.args[2:] == (wanted, sha)
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
+  assert u.TARGET == NEW
+  assert u.SHA256 == "3cc124e735701f8bd660ef51ad99a04eca6a1964b463c0273e755e820c898709"
   assert u.next_release(u.PREFIX + "5") == (NEW, u.SHA256)
+  assert u.next_release(u.PREFIX + "6") == (NEW, u.SHA256)
   assert u.next_release(NEW) is None
   assert u.next_release(u.PREFIX + "10") is None
   monkeypatch.setattr(u, "TARGET", u.PREFIX + "10")
   assert u.next_release(u.PREFIX + "9") == (u.TARGET, u.SHA256)
   assert u.next_release(OLD) == (u.BRIDGE, u.BRIDGE_SHA256)
+
+
+@pytest.mark.parametrize("queued", [True, False])
+def test_parked_update_can_reach_a_host_without_noo_support(queued):
+  from jetlink.client import JetlinkClient
+  from jetlink.transport.base import LinkError
+
+  steps = []
+  class Adapter:
+    def update_server(self, client, hello, stopped, progress):
+      steps.append("update")
+      assert hello["ssikssik_update_v1"] == u.PREFIX + "6"
+      return queued
+
+    def sync_wifi(self, *args):
+      steps.append("wifi")
+
+  parts = Mock(op=Adapter())
+  parts.settings.mode.return_value = "usb"
+  parts.settings.offroad.return_value = True
+  parts.models.orin_noo_v8.return_value = True
+  parts.models.hello_pick.return_value = None
+  parts.models.heard.side_effect = lambda reply, pick: reply
+  worker = ProvisioningRun(parts)
+  worker.loan = Mock(cable=False)
+  transport = Mock(datagrams=False)
+  transport.link_info.return_value = {}
+  transport.send_json.side_effect = lambda msg, seq, data: steps.append("noo" if "ssikssik_noo_v8" in data["client"] else "version")
+  worker.client = JetlinkClient(transport, name="provision")
+  old = {"ssikssik_update_v1": u.PREFIX + "6"}
+  worker.client._expect = Mock(return_value=SimpleNamespace(payload=json.dumps(old).encode()))
+  if queued:
+    assert not worker.provision()
+    assert worker.restarting
+    assert steps == ["version", "update"]
+  else:
+    # A deferred upgrade must never silently allow a plain camera session.
+    with pytest.raises(LinkError, match="NOO v8"):
+      worker.provision()
+    assert steps == ["version", "update", "wifi", "noo"]
+  parts.models.adopt.assert_not_called()
 
 
 def test_restart_skips_engine_request():
@@ -117,10 +160,10 @@ def test_restart_skips_engine_request():
   parts.models.adopt.assert_not_called()
 
 
-def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch):
+@pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6"])
+def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous):
   _, op, client = setup
   monkeypatch.setattr(u, "transfer", Mock())
-  previous = u.PREFIX + "5"
   assert u.server_status(op) == {"state": "unknown", "target": NEW}
   u.observe_version(op, previous)
   assert u.server_status(op)["state"] == "pending"
@@ -129,6 +172,8 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch):
   assert pending["version"] == previous and pending["state"] == "confirming"
   # A new provisioning process after the host restart reads the same record.
   fresh = SimpleNamespace(model_root=op.model_root)
+  u.observe_version(fresh, previous)
+  assert u.server_status(fresh)["state"] == "confirming"
   for _ in range(2):
     u.observe_version(fresh, NEW)
     result = u.server_status(fresh)
@@ -171,3 +216,23 @@ def test_transfer_failure_is_not_installation(setup, monkeypatch):
   assert u.server_status(op)["state"] == "installed"
   u._version_path(op).write_bytes(b"\xff")
   assert u.server_status(op)["state"] == "unknown"
+
+
+@pytest.mark.parametrize("partial,delay", [(False, 60), (True, 1800)])
+def test_retry_before_and_after_first_download_bytes(setup, monkeypatch, partial, delay):
+  _, op, client = setup
+  def fail(source, *_):
+    if partial:
+      source.write(b"partial")
+    raise OSError("disconnected")
+
+  monkeypatch.setattr(u, "download", fail)
+  args = (op, client, {"ssikssik_update_v1": u.PREFIX+"6"}, lambda: False, Mock())
+  with pytest.raises(OSError):
+    u.update(*args)
+  started = u.ATTEMPT.stat().st_mtime
+  monkeypatch.setattr(u.time, "time", lambda: started + delay - 1)
+  assert not u.update(*args)
+  monkeypatch.setattr(u.time, "time", lambda: started + delay + 1)
+  with pytest.raises(OSError):
+    u.update(*args)

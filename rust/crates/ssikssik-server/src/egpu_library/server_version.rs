@@ -2,7 +2,7 @@
 use serde_json::{json, Value};
 use std::{fs::File, io::Read, path::Path};
 
-const TARGET: &str = "0.10.4-ssikssik-0.6";
+const TARGET: &str = "0.10.4-ssikssik-0.7";
 const LEGACY: &str = "0.10.4-ssikssik-n16.4";
 const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 const PREFIX: &str = "0.10.4-ssikssik-0.";
@@ -94,7 +94,9 @@ mod tests {
             (BRIDGE, TARGET, false, "confirming"),
             ("0.10.4-ssikssik-0.5", "", false, "pending"),
             ("0.10.4-ssikssik-0.5", TARGET, false, "confirming"),
-            ("0.10.4-ssikssik-0.7", "", false, "newer"),
+            ("0.10.4-ssikssik-0.6", "", true, "pending"),
+            ("0.10.4-ssikssik-0.6", TARGET, false, "confirming"),
+            ("0.10.4-ssikssik-0.8", "", false, "newer"),
             ("0.10.4-ssikssik-0.4", "", false, "unsupported"),
             ("0.10.4-ssikssik-n16.9", "", false, "unsupported"),
         ] {

@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::{fs::File, io::Read, time::Duration};
 mod boot;
 mod model_cache;
+mod update;
 mod upload;
 mod wifi;
 
@@ -95,6 +96,8 @@ pub struct Client<T: Transport> {
     follows_app: bool,
     /// True once a `provision` (or explicit versioned) HELLO observed `ssikssik_update_v1`.
     server_version_observed: bool,
+    update_gate: Option<fn() -> Result<(), Error>>,
+    update_after: u64,
     /// True when the comma's own composite NCM gadget (`192.168.60.1/24`) is active alongside USB FFS.
     ncm_active: bool,
     /// Injectable base directory for `server-version.json` (defaults to AGNOS model root or cache).
@@ -222,6 +225,8 @@ impl<T: Transport> Client<T> {
             orin_peer: false,
             follows_app: false,
             server_version_observed: false,
+            update_gate: None,
+            update_after: 0,
             ncm_active: false,
             server_version_dir: None,
             parallax_v2: false,
@@ -250,14 +255,19 @@ impl<T: Transport> Client<T> {
     pub fn set_ncm_active(&mut self, active: bool) {
         self.ncm_active = active;
     }
-    pub(super) fn observe_server_version(&self, hello: &Value) {
-        let dir = if let Some(dir) = &self.server_version_dir {
+    fn server_version_root(&self) -> Option<std::path::PathBuf> {
+        Some(if let Some(dir) = &self.server_version_dir {
             dir.clone()
         } else if std::path::Path::new("/AGNOS").is_file() {
             std::path::PathBuf::from("/data/media/0/models/jetlink")
         } else if let Some(app) = &self.app {
             app.cache.clone()
         } else {
+            return None;
+        })
+    }
+    pub(super) fn observe_server_version(&self, hello: &Value) {
+        let Some(dir) = self.server_version_root() else {
             return;
         };
         observe_server_version_in(&dir, hello.get("ssikssik_update_v1"));
@@ -402,7 +412,8 @@ impl<T: Transport> Client<T> {
                 return Err(Error::Contract("Orin model changed while parked"));
             }
             if self.orin_peer
-                && !self.server_version_observed
+                && (!self.server_version_observed
+                    || (self.update_after != 0 && crate::now_ns() >= self.update_after))
                 && !self.provisioning
                 && self.transport.version() == wire::Version::V3
             {
@@ -895,7 +906,12 @@ impl<T: Transport> Client<T> {
         let orin_peer = self.transport.gadget()
             && hello["backend"] == "trt"
             && crate::physical::legacy_usb_peer(&hello);
-        // Reject an incompatible V3 host before sending update or preparation requests.
+        if orin_peer && v3 {
+            if let Some(restored) = self.check_before_model(&hello, &payload)? {
+                hello = restored;
+            }
+        }
+        // A server update never authorizes preparing an incompatible model.
         if noo
             && v3
             && (!orin_peer || hello[capability].as_str() != Some(crate::parallax::PARALLAX_SHA))
@@ -1781,11 +1797,22 @@ fn observe_server_version_at(base_dir: &std::path::Path, value: Option<&Value>, 
             || (old.get("version").and_then(Value::as_str) == Some(version)
                 && old.get("automatic") == Some(&Value::Bool(true)))
     });
-    let record = json!({
+    let mut record = json!({
         "version": version,
         "checked": checked,
         "automatic": automatic,
     });
+    // The original service may still answer during systemd's installation window.
+    if version.is_some()
+        && old["version"] == record["version"]
+        && old["queued"].as_str().is_some_and(known_server_version)
+        && old["queued_at"]
+            .as_u64()
+            .is_some_and(|at| checked >= at && checked - at < 180)
+    {
+        record["queued"] = old["queued"].clone();
+        record["queued_at"] = old["queued_at"].clone();
+    }
     if let Err(error) = write_server_version(&path, &record) {
         eprintln!("jetlink: could not save the server version: {error}");
     }
@@ -3042,10 +3069,13 @@ mod tests {
                 "version": "0.10.4-ssikssik-0.5",
                 "checked": 100,
                 "queued": "0.10.4-ssikssik-0.6",
+                "queued_at": 105,
             })
             .to_string(),
         )
         .unwrap();
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 110);
+        assert_eq!(read_server_version(&path)["queued"], "0.10.4-ssikssik-0.6");
         observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 200);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(

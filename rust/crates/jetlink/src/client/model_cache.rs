@@ -60,7 +60,7 @@ fn model_url_for_spec(spec: &ModelSpec, release: Option<&Value>) -> String {
     }
 }
 
-fn agent() -> ureq::Agent {
+pub(super) fn agent() -> ureq::Agent {
     let certificates = rustls_native_certs::load_native_certs()
         .certs
         .iter()
@@ -243,7 +243,7 @@ fn resolve_redirect(current: &str, location: &str, require_https: bool) -> Resul
     Ok(next)
 }
 
-fn get_following_redirects(
+pub(super) fn get_following_redirects(
     agent: &ureq::Agent,
     url: &str,
     range: Option<&str>,
