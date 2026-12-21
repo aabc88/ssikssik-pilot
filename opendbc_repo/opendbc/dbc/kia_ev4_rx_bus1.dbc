@@ -63,17 +63,121 @@ BO_ 928 EV4_RX_3A0: 32 XXX
  SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
 
-BO_ 977 EV4_RX_3D1: 32 XXX
+BO_ 976 EV4_RX_3D0: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_DISTANCE : 24|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT1_META_BYTE_2 : 40|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_CLASS_RAW : 48|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_DISTANCE : 64|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT2_META_BYTE_2 : 80|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_CLASS_RAW : 88|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_DISTANCE : 96|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT3_META_BYTE_2 : 112|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_CLASS_RAW : 120|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_DISTANCE : 128|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT4_META_BYTE_2 : 144|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_CLASS_RAW : 152|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_DISTANCE : 160|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT5_META_BYTE_2 : 176|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_CLASS_RAW : 184|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_DISTANCE : 192|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT6_META_BYTE_2 : 208|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_CLASS_RAW : 216|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_DISTANCE : 224|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT7_META_BYTE_2 : 240|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_CLASS_RAW : 248|8@1+ (1,0) [0|255] "" XXX
+
+BO_ 977 EV4_RX_3D1: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
+ SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_DISTANCE : 24|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT1_META_BYTE_2 : 40|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_CLASS_RAW : 48|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_DISTANCE : 64|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT2_META_BYTE_2 : 80|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_CLASS_RAW : 88|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_DISTANCE : 96|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT3_META_BYTE_2 : 112|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_CLASS_RAW : 120|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_DISTANCE : 128|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT4_META_BYTE_2 : 144|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_CLASS_RAW : 152|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_DISTANCE : 160|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT5_META_BYTE_2 : 176|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_CLASS_RAW : 184|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_DISTANCE : 192|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT6_META_BYTE_2 : 208|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_CLASS_RAW : 216|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_DISTANCE : 224|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT7_META_BYTE_2 : 240|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_CLASS_RAW : 248|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 978 EV4_RX_3D2: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_DISTANCE : 24|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT1_META_BYTE_2 : 40|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_CLASS_RAW : 48|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_DISTANCE : 64|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT2_META_BYTE_2 : 80|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_CLASS_RAW : 88|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_DISTANCE : 96|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT3_META_BYTE_2 : 112|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_CLASS_RAW : 120|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_DISTANCE : 128|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT4_META_BYTE_2 : 144|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_CLASS_RAW : 152|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_DISTANCE : 160|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT5_META_BYTE_2 : 176|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_CLASS_RAW : 184|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_DISTANCE : 192|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT6_META_BYTE_2 : 208|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_CLASS_RAW : 216|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_DISTANCE : 224|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT7_META_BYTE_2 : 240|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_CLASS_RAW : 248|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 979 EV4_RX_3D3: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_DISTANCE : 24|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT1_META_BYTE_2 : 40|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_CLASS_RAW : 48|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_DISTANCE : 64|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT2_META_BYTE_2 : 80|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_CLASS_RAW : 88|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_DISTANCE : 96|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT3_META_BYTE_2 : 112|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_CLASS_RAW : 120|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_DISTANCE : 128|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT4_META_BYTE_2 : 144|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_CLASS_RAW : 152|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_DISTANCE : 160|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT5_META_BYTE_2 : 176|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT5_CLASS_RAW : 184|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_DISTANCE : 192|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT6_META_BYTE_2 : 208|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT6_CLASS_RAW : 216|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_DISTANCE : 224|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT7_META_BYTE_2 : 240|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT7_CLASS_RAW : 248|8@1+ (1,0) [0|255] "" XXX
 
 BO_ 980 EV4_RX_3D4: 32 XXX
+ SG_ CRC16 : 0|16@1+ (1,0) [0|65535] "" XXX
  SG_ RX_SEQUENCE : 16|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_DISTANCE : 24|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT1_META_BYTE_2 : 40|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT1_CLASS_RAW : 48|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_DISTANCE : 64|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT2_META_BYTE_2 : 80|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT2_CLASS_RAW : 88|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_DISTANCE : 96|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT3_META_BYTE_2 : 112|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT3_CLASS_RAW : 120|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_DISTANCE : 128|16@1+ (0.01,0) [0|655.35] "m" XXX
+ SG_ SLOT4_META_BYTE_2 : 144|8@1+ (1,0) [0|255] "" XXX
+ SG_ SLOT4_CLASS_RAW : 152|8@1+ (1,0) [0|255] "" XXX
 
 CM_ "EV4 physical bus 1: receive-side observations from driving logs. CRC16 is the observed Hyundai CAN FD checksum. RX_SEQUENCE is the observed modulo sequence. For 7-bit sequences, bit 0 of payload byte 2 is outside the field.";
 CM_ SG_ 256 STEERING_ANGLE "Matches 0x125 STEERING_ANGLE with about 30 ms delay. Raw 0x8000 is an observed outlier and must be excluded from angle measurements.";
@@ -83,6 +187,11 @@ CM_ SG_ 752 VSetDis "Cluster speed units. Raw 255 is not a speed.";
 CM_ SG_ 752 HUD_LEAD_INFO "Observed codes 0, 1 and 2. Width inferred from SCC_CONTROL.";
 
 CM_ SG_ 896 ADDITIONAL_SIGN_CODE_RAW "Byte 10 matches the bus 0 0x1FA additional sign code. Bit 4 is set in multiple codes. Individual sign meanings are unverified.";
+CM_ BO_ 976 "Observational only, NOT rear radar (did not track overtaking vehicle in 00000442--27). Part of 32-slot forward/roadside distance bin list across 0x3D0..0x3D4 (20 Hz). Byte 7 is always 0x00. Empty sentinel is raw 0x2EE0 (120.00 m) with META_BYTE_2=0 and CLASS_RAW=0. Occupied slots use META_BYTE_2=100 (0x64) and 0.50 m quantized distances observed in 4.00..119.50 m; CLASS_RAW=1 is mostly stationary roadside (73.9% v<-15 m/s) and CLASS_RAW=2 is mostly forward moving (87.7% within 2.5 m of frontRadar/corner235).";
+CM_ BO_ 977 "Observational only, NOT rear radar. Slots 8..14 of 0x3D0..0x3D4 forward/roadside distance bin list (same format and byte-7 0x00 pad as EV4_RX_3D0).";
+CM_ BO_ 978 "Observational only, NOT rear radar. Slots 15..21 of 0x3D0..0x3D4 forward/roadside distance bin list (same format and byte-7 0x00 pad as EV4_RX_3D0).";
+CM_ BO_ 979 "Observational only, NOT rear radar. Slots 22..28 of 0x3D0..0x3D4 forward/roadside distance bin list (same format and byte-7 0x00 pad as EV4_RX_3D0).";
+CM_ BO_ 980 "Observational only, NOT rear radar. Slots 29..32 of 0x3D0..0x3D4 forward/roadside distance bin list (same format and byte-7 0x00 pad as EV4_RX_3D0; bytes 20..31 are always 0x00).";
 
 VAL_ 256 STEERING_ANGLE -32768 "Out of range";
 VAL_ 256 GEAR 0 "P" 5 "D" 6 "N" 7 "R";

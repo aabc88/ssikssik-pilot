@@ -144,3 +144,43 @@ def test_bus0_segment_lane_fow(lane_fow, form_of_way, lanes):
   values = parser.vl[0x099]
   assert values['SEGMENT_FOW'] == form_of_way
   assert values['SEGMENT_LANE_COUNT'] == lanes
+
+
+@pytest.mark.parametrize('address,payload,expected_seq,expected_slots', [
+  (
+    0x3D0,
+    '36403ce02e000000e02e0000e02e0000e02e0000580264020e066401201c6401',
+    0x3C,
+    [(120.0, 0, 0), (120.0, 0, 0), (120.0, 0, 0), (120.0, 0, 0), (6.0, 100, 2), (15.5, 100, 1), (72.0, 100, 1)],
+  ),
+  (
+    0x3D1,
+    '0800e4e02e000000f6096401860b6401e40c6401740e6401220b640212166401',
+    0xE4,
+    [(120.0, 0, 0), (25.5, 100, 1), (29.5, 100, 1), (33.0, 100, 1), (37.0, 100, 1), (28.5, 100, 2), (56.5, 100, 1)],
+  ),
+  (
+    0x3D4,
+    'af2eefd606640100e02e0000e02e0000e02e0000000000000000000000000000',
+    0xEF,
+    [(17.5, 100, 1), (120.0, 0, 0), (120.0, 0, 0), (120.0, 0, 0)],
+  ),
+  (
+    0x3D4,
+    'dbc90e2003640200e02e0000e02e0000e02e0000000000000000000000000000',
+    0x0E,
+    [(8.0, 100, 2), (120.0, 0, 0), (120.0, 0, 0), (120.0, 0, 0)],
+  ),
+])
+def test_bus1_logged_3d0_3d4_slots(address, payload, expected_seq, expected_slots):
+  data = bytes.fromhex(payload)
+  parser = CANParser('kia_ev4_rx_bus1', [(address, 0)], 1)
+  parser.update([(1_000_000_000, [(address, data, 1)])])
+  values = parser.vl[address]
+  assert values['CRC16'] == int.from_bytes(data[:2], 'little')
+  assert values['RX_SEQUENCE'] == expected_seq
+  for idx, (dist, meta2, cls) in enumerate(expected_slots, start=1):
+    assert values[f'SLOT{idx}_DISTANCE'] == pytest.approx(dist)
+    assert values[f'SLOT{idx}_META_BYTE_2'] == meta2
+    assert values[f'SLOT{idx}_CLASS_RAW'] == cls
+  assert f'SLOT{len(expected_slots) + 1}_DISTANCE' not in values
