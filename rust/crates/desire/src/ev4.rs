@@ -160,6 +160,8 @@ pub struct Road {
     pub vision_blind: [bool; 2],
     pub oem_blind: [bool; 2],
     pub rear_available: bool,
+    #[serde(default)]
+    pub rear_display_active: bool,
     pub rear_block: [bool; 2],
     pub rear: [f64; 2],
     pub front: [f64; 2],
@@ -308,6 +310,22 @@ impl Road {
 fn ordered(value: f64) -> u64 {
     value.to_bits()
 }
+fn rear_gap_clear(distance: f64, display_active: bool, receded_out: bool) -> bool {
+    if !distance.is_finite() || distance < 0. {
+        return false;
+    }
+    if distance == 0. {
+        return display_active;
+    }
+    if distance < 20. {
+        return false;
+    }
+    if distance < 24.85 {
+        return true;
+    }
+    display_active && receded_out
+}
+
 #[derive(Default)]
 pub struct Policy {
     traffic: traffic::Traffic,
@@ -1647,8 +1665,11 @@ impl Policy {
             || side.side_object_detected
             || side.bsd_hold_counter > 0
             || i.car.steering_pressed
-            // Empty or saturated display slots do not establish a rear gap.
-            || (ev4_strict && purpose == Move::Overtake && !(20. ..24.85).contains(&r.rear[s]))
+            // Empty slots clear only while 0x1E0 HDA_CntrlModSta > 0 and 0x1EA are fresh;
+            // saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
+            || (ev4_strict
+                && matches!(purpose, Move::Overtake | Move::KeepRight)
+                && !rear_gap_clear(r.rear[s], r.rear_display_active, side.rear.receded_out))
             || (ev4_strict && !r.rear_available)
             || (r.rear_available && r.rear_block[s])
             || r.legacy_blind[s]
@@ -1935,6 +1956,7 @@ mod tests {
             distance: 40.,
             speed: 27.,
             rear_available: true,
+            rear_display_active: true,
             rear: [23.; 2],
             radar_valid: true,
             ..Default::default()
@@ -2135,25 +2157,38 @@ mod tests {
 
     #[test]
     fn ev4_pass_needs_a_continuous_measured_gap() {
-        let (mut i, cfg, sides) = scene();
+        let (mut i, cfg, mut sides) = scene();
         let mut policy = Policy::default();
-        let step = |p: &mut Policy, i: &mut Input, state| {
+        let step = |p: &mut Policy, i: &mut Input, sides: &[SideState; 2], state| {
             i.indicator.now += DT;
             p.update(i, &cfg, [&sides[0], &sides[1]], state, false, false).side
         };
-        for d in [0., 19.9, 25., f64::NAN] {
-            i.ev4.as_mut().unwrap().rear[0] = d;
+        // Inactive display slots block empty 0.0 m; active slots clear empty 0.0 m.
+        for (active, d) in [(false, 0.), (true, 19.9), (true, 25.), (true, f64::NAN)] {
+            let r = i.ev4.as_mut().unwrap();
+            r.rear_display_active = active;
+            r.rear[0] = d;
             for _ in 0..24 {
-                assert_eq!(step(&mut policy, &mut i, State::Off), 0);
+                assert_eq!(step(&mut policy, &mut i, &sides, State::Off), 0);
             }
         }
-        i.ev4.as_mut().unwrap().rear[0] = 23.;
+        let r = i.ev4.as_mut().unwrap();
+        r.rear_display_active = true;
+        r.rear[0] = 0.;
         for _ in 0..15 {
-            assert_eq!(step(&mut policy, &mut i, State::Off), 0);
+            assert_eq!(step(&mut policy, &mut i, &sides, State::Off), 0);
         }
-        assert_eq!(step(&mut policy, &mut i, State::Off), 1);
-        i.ev4.as_mut().unwrap().rear[0] = 0.;
-        assert_eq!(step(&mut policy, &mut i, State::PreLaneChange), 0);
+        assert_eq!(step(&mut policy, &mut i, &sides, State::Off), 1);
+        i.ev4.as_mut().unwrap().rear_display_active = false;
+        assert_eq!(step(&mut policy, &mut i, &sides, State::PreLaneChange), 0);
+        // Saturated 24.9 m clears only when confirmed receding while display is active.
+        assert!(!rear_gap_clear(24.9, true, false));
+        assert!(!rear_gap_clear(24.9, false, true));
+        assert!(rear_gap_clear(24.9, true, true));
+        sides[0].rear.receded_out = false;
+        i.ev4.as_mut().unwrap().rear_display_active = true;
+        i.ev4.as_mut().unwrap().rear[0] = 24.9;
+        assert_eq!(step(&mut policy, &mut i, &sides, State::Off), 0);
     }
 
     #[test]

@@ -16,7 +16,7 @@ from opendbc.car.hyundai.navi_speedcam import KIND_BOX, SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
-from opendbc.car.hyundai.rear_gap import _fresh as rear_input_fresh, ev4_rear_targets, tbt_bsd_inputs
+from opendbc.car.hyundai.rear_gap import _fresh as rear_input_fresh, ev4_rear_display_active, ev4_rear_targets, tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import (
   SteeringRateSign, ev4_drive_power_estimate, ev4_lane_position, ev4_mainline_lane_count, ev4_stop_motion, fresh_values, front_bsd,
 )
@@ -4209,6 +4209,7 @@ class CarState(CarStateBase):
       ret.rightLatDist = corner_max("RF_DETECT_LATERAL")
       if self.CP.carFingerprint == CAR.KIA_EV4:
         ev4_rear_targets(cp_cam, now, self.adrv_0x1ea, self.ccnc_0x162, ret)
+        ret.ev4RearDisplayActive = ev4_rear_display_active(cp_cam, now, self.lfahda_cluster, self.adrv_0x1ea)
         self.lr_distance, self.rr_distance = ret.leftRearLongDist, ret.rightRearLongDist
       else:
         ret.leftRearLongDist = self.lr_distance = corner_max("LR_DETECT_DISTANCE")

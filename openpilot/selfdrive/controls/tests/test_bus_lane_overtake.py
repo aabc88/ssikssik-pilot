@@ -74,6 +74,7 @@ def _car(*, lat=37.3926, lon=127.9336, hdg=180.0, gps_valid=True,
     naviTunnel=False,
     naviRoundabout=False,
     tbtRearInputsAvailable=True,
+    ev4RearDisplayActive=True,
     tbtLeftRearBlocked=False,
     tbtRightRearBlocked=False,
     vehicleGps=SimpleNamespace(

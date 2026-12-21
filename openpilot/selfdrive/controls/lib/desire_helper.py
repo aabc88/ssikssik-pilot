@@ -212,6 +212,18 @@ class MainlineExit:
     return self.dashed_samples >= 5 and self.dashed_since is not None and self.stamp - self.dashed_since >= ATC_DASHED_CONFIRM_S
 
 
+def _ev4_rear_gap_clear(distance: float, display_active: bool, receded_out: bool) -> bool:
+  if not math.isfinite(distance) or distance < 0.0:
+    return False
+  if distance == 0.0:
+    return bool(display_active)
+  if distance < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
+    return False
+  if distance < SIDE_REAR_FAR_MIN_DIST:
+    return True
+  return bool(display_active and receded_out)
+
+
 class DesireHelper:
   def __init__(self, tesla_auto_signals=False, boundary_indicator_supported=False, *, fingerprint='', native_voice_signal=False,
                kick_supported=False, has_rear_bsm=False, require_live_bsm=False):
@@ -751,8 +763,11 @@ class DesireHelper:
     if 0.0 < right_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
       return False
     right_rear_dist = float(getattr(carstate, "rightRearLongDist", 0.0) or 0.0)
-    if self.ev4_lane_checks and check_rear_approach and (not getattr(carstate, "tbtRearInputsAvailable", False) or
-                                                        not AUTO_OVERTAKE_RETURN_CORNER_REAR_M <= right_rear_dist < SIDE_REAR_FAR_MIN_DIST):
+    if self.ev4_lane_checks and check_rear_approach and (
+      not getattr(carstate, "tbtRearInputsAvailable", False)
+      or not _ev4_rear_gap_clear(right_rear_dist, getattr(carstate, "ev4RearDisplayActive", False),
+                                 self.right.rear_far_receded_out)
+    ):
       return False
     if 0.0 < right_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
       return False
@@ -890,9 +905,13 @@ class DesireHelper:
     if 0.0 < left_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
       return False
     left_rear_dist = float(getattr(carstate, "leftRearLongDist", 0.0) or 0.0)
-    # EV4 display slots: neither an empty slot nor a saturated range proves clearance.
-    if self.ev4_lane_checks and (not getattr(carstate, "tbtRearInputsAvailable", False) or
-                                 not AUTO_OVERTAKE_RETURN_CORNER_REAR_M <= left_rear_dist < SIDE_REAR_FAR_MIN_DIST):
+    # Empty slots clear only while 0x1E0 HDA_CntrlModSta > 0 and 0x1EA are fresh;
+    # saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
+    if self.ev4_lane_checks and (
+      not getattr(carstate, "tbtRearInputsAvailable", False)
+      or not _ev4_rear_gap_clear(left_rear_dist, getattr(carstate, "ev4RearDisplayActive", False),
+                                 self.left.rear_far_receded_out)
+    ):
       return False
     if 0.0 < left_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
       return False

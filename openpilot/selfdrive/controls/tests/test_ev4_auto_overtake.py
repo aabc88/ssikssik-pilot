@@ -542,24 +542,53 @@ def test_countersteer_keeps_ev4_hold_records_side_and_runs_shared_cleanup(direct
 
 
 @pytest.mark.parametrize("direction", ["pass", "return"])
-@pytest.mark.parametrize("distance", [0., -1., 19.9, 24.9, 25., float("nan"), float("inf")])
-def test_ev4_automatic_pass_requires_observable_rear_gap(direction, distance):
+@pytest.mark.parametrize("distance,active,allowed", [
+  (0., False, False),
+  (0., True, True),
+  (-1., True, False),
+  (19.9, True, False),
+  (23., False, True),
+  (24.9, True, False),
+  (25., True, False),
+  (float("nan"), True, False),
+  (float("inf"), True, False),
+])
+def test_ev4_automatic_pass_requires_observable_rear_gap(direction, distance, active, allowed):
   h, car, radar = _queue(direction)
+  car.ev4RearDisplayActive = active
   setattr(car, "leftRearLongDist" if direction == "pass" else "rightRearLongDist", distance)
-  for _ in range(30):
-    _step(h, car, radar)
-    assert h.lane_change_state != State.laneChangeStarting
+  if allowed:
+    for _ in range(16):
+      _step(h, car, radar)
+    assert h.lane_change_state == State.laneChangeStarting
+  else:
+    for _ in range(30):
+      _step(h, car, radar)
+      assert h.lane_change_state != State.laneChangeStarting
 
 
 def test_ev4_loss_of_rear_evidence_breaks_clear_window():
   h, car, radar = _helper(), _car(), _radar()
   for _ in range(50):
     car.leftRearLongDist = 0.
+    car.ev4RearDisplayActive = False
     _step(h, car, radar)
     assert h.lane_change_state == State.off
-  car.leftRearLongDist = 23.
+  car.ev4RearDisplayActive = True
   for _ in range(15):
     _step(h, car, radar)
     assert h.lane_change_state == State.off
   _step(h, car, radar)
   assert h.lane_change_state == State.preLaneChange
+
+
+def test_ev4_receding_249_requires_active_display():
+  h, car, radar = _helper(), _car(), _radar()
+  car.ev4RearDisplayActive = True
+  for d in (22.0, 23.0, 24.0, 24.6, 24.9):
+    car.leftRearLongDist = d
+    h.left._update_rear_far(d, False)
+  assert h.left.rear_far_receded_out and not h.left.rear_far_blocked
+  assert h._auto_overtake_left_safe(car, _model(), radar)
+  car.ev4RearDisplayActive = False
+  assert not h._auto_overtake_left_safe(car, _model(), radar)

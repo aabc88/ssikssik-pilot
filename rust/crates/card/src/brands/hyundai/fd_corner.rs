@@ -27,6 +27,24 @@ fn valid_rear_state(state: f64, max_state: u8) -> bool {
     state.is_finite() && state.fract() == 0.0 && state >= 1.0 && state <= f64::from(max_state)
 }
 
+fn ev4_rear_display_active(
+    inputs: &Inputs,
+    now: u64,
+    lfahda: Option<&Values>,
+    adrv: Option<&Values>,
+) -> Result<bool, Error> {
+    let (Some(lfahda), Some(_)) = (lfahda, adrv) else {
+        return Ok(false);
+    };
+    if !inputs.message_fresh(Channel::Cam, "LFAHDA_CLUSTER", 16, now, REAR_INPUT_MAX_AGE_NS)
+        || !inputs.message_fresh(Channel::Cam, "ADRV_0x1ea", 32, now, REAR_INPUT_MAX_AGE_NS)
+    {
+        return Ok(false);
+    }
+    let status = get(lfahda, "HDA_CntrlModSta")?;
+    Ok(status.is_finite() && status > 0.0)
+}
+
 /// Port of `rear_gap.py:ev4_rear_targets`: pair range and lateral position from
 /// the same nearest valid display slot; stale/missing captured sources fail closed.
 fn ev4_rear_targets(
@@ -116,6 +134,13 @@ pub fn update(state: &State, mut ret: car_state::Builder<'_>) -> Result<(), Erro
             .pt
             .last_update
             .max(state.inputs.cam.last_update);
+        let lfahda = state.inputs.captured("lfahda_cluster")?;
+        ret.set_ev4_rear_display_active(ev4_rear_display_active(
+            &state.inputs,
+            latest,
+            lfahda.as_ref(),
+            adrv.as_ref(),
+        )?);
         ev4_rear_targets(
             &state.inputs,
             latest,
@@ -272,6 +297,39 @@ mod tests {
             assert_eq!(r.get_left_rear_lat_dist(), 0.);
             assert!(r.get_left_blindspot());
             assert!(!r.get_right_blindspot());
+        }
+    }
+
+    #[test]
+    fn ev4_rear_display_active_requires_fresh_hda_and_adrv() {
+        let adrv = slot(0., 0., 0.);
+        for (hda, hda_ts, adrv_ts, hda_len, adrv_len, expected) in [
+            (0., 500_000_000, 500_000_000, 16, 32, false),
+            (1., 500_000_000, 500_000_000, 16, 32, true),
+            (2., 500_000_000, 500_000_000, 16, 32, true),
+            (2., 349_999_999, 500_000_000, 16, 32, false),
+            (2., 500_000_000, 349_999_999, 16, 32, false),
+            (2., 500_000_001, 500_000_000, 16, 32, false),
+            (2., 500_000_000, 500_000_000, 8, 32, false),
+            (2., 500_000_000, 500_000_000, 16, 24, false),
+        ] {
+            let mut inputs = rear_inputs(adrv_ts, 500_000_000, adrv_len, false);
+            inputs.cam.add("LFAHDA_CLUSTER", Some(f64::NAN), true, 0).unwrap();
+            inputs
+                .cam
+                .states
+                .get_mut(&0x1e0)
+                .unwrap()
+                .timestamps
+                .push_back(hda_ts);
+            inputs.cam.raw.insert(0x1e0, vec![0; hda_len]);
+            let lfahda = values(&[("HDA_CntrlModSta", hda)]);
+            assert_eq!(
+                ev4_rear_display_active(&inputs, 500_000_000, Some(&lfahda), Some(&adrv)).unwrap(),
+                expected
+            );
+            assert!(!ev4_rear_display_active(&inputs, 500_000_000, None, Some(&adrv)).unwrap());
+            assert!(!ev4_rear_display_active(&inputs, 500_000_000, Some(&lfahda), None).unwrap());
         }
     }
 }

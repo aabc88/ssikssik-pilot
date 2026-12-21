@@ -7,7 +7,7 @@ import pytest
 from opendbc.can import CANPacker
 from opendbc.car import gen_empty_fingerprint
 from opendbc.car.hyundai import hyundaicanfd, interface, radar_interface
-from opendbc.car.hyundai.rear_gap import ev4_rear_targets
+from opendbc.car.hyundai.rear_gap import ev4_rear_display_active, ev4_rear_targets
 from opendbc.car.hyundai.values import CAR
 
 
@@ -124,3 +124,28 @@ def test_ev4_invalid_display_only_vetoes_affected_side(status, distance):
   ev4_rear_targets(rear_camera(), 500_000_000, dict(rear_slot(distance, 2), LR_DETECT=status), None, ret)
   assert (ret.leftRearLongDist, ret.leftRearLatDist) == (0, 0)
   assert ret.leftBlindspot and not ret.rightBlindspot
+
+
+@pytest.mark.parametrize("hda,hda_age,adrv_age,hda_len,adrv_len,expected", [
+  (0, 0, 0, 16, 32, False),
+  (1, 0, 0, 16, 32, True),
+  (2, 0, 0, 16, 32, True),
+  (2, 150_000_001, 0, 16, 32, False),
+  (2, 0, 150_000_001, 16, 32, False),
+  (2, -1, 0, 16, 32, False),
+  (2, 0, 0, 8, 32, False),
+  (2, 0, 0, 16, 24, False),
+])
+def test_ev4_rear_display_active_requires_fresh_hda_and_adrv(hda, hda_age, adrv_age, hda_len, adrv_len, expected):
+  now = 500_000_000
+  camera = SimpleNamespace(
+    bus_timeout=False,
+    dat={0x1E0: bytes(hda_len), 0x1EA: bytes(adrv_len)},
+    ts_nanos={
+      "LFAHDA_CLUSTER": {"COUNTER": now - hda_age},
+      "ADRV_0x1ea": {"COUNTER": now - adrv_age},
+    },
+  )
+  assert ev4_rear_display_active(camera, now, {"HDA_CntrlModSta": hda}, rear_slot(0, 0)) is expected
+  assert not ev4_rear_display_active(camera, now, None, rear_slot(0, 0))
+  assert not ev4_rear_display_active(camera, now, {"HDA_CntrlModSta": hda}, None)
