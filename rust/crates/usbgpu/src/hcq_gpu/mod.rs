@@ -256,6 +256,22 @@ impl<B: HcqBus> Device for HcqGpu<B> {
             self.gpu.upload(view, data)
         }
     }
+    fn try_upload_weight(
+        &mut self,
+        allocation: Allocation,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<bool, Error> {
+        if !self.gpu.has_copy_queue() {
+            return Ok(false);
+        }
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
+        }
+        let view = self.owned(allocation)?.view(offset, data.len() as u64)?;
+        self.gpu.upload(view, data)?;
+        Ok(true)
+    }
     fn read(&mut self, allocation: Allocation, data: &mut [u8]) -> Result<(), Error> {
         let buffer = self.owned(allocation)?;
         data.copy_from_slice(&self.gpu.download(buffer, data.len())?);

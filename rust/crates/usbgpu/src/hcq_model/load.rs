@@ -18,7 +18,18 @@ impl<D: Device> Model<D> {
         let mut file = File::open(path)?;
         storage::verify(&mut file, manifest.model_bytes, &manifest.model_sha256)?;
         crate::worker_progress::load_stage("load_model");
+        let started = std::time::Instant::now();
+        let mut sdma_bytes = 0u64;
         let mut uploaded = 0u64;
+        let report = |uploaded: u64, sdma_bytes: u64, phase: &str| {
+            let seconds = started.elapsed().as_secs_f64().max(1e-6);
+            let mib = uploaded as f64 / 1048576.0;
+            eprintln!(
+                "eGPU worker uploaded {mib:.1} MiB of weights ({phase}, SDMA {:.1} MiB, {seconds:.2}s, {:.2} MiB/s)",
+                sdma_bytes as f64 / 1048576.0,
+                mib / seconds
+            );
+        };
         let mut next_report = 128 << 20;
         let mut memory = Memory::default();
         let mut buffers = Vec::with_capacity(manifest.buffers.len());
@@ -114,17 +125,42 @@ impl<D: Device> Model<D> {
             };
             if let Some(blob) = initial {
                 storage::load_blob(&mut file, blob, |offset, data| {
-                    bound.write(offset, data, &mut memory, &mut device)?;
-                    uploaded += data.len() as u64;
+                    // CPU visibility is required for relocations, but does not rule
+                    // out DMA for the initial contents. Keep small tails on the
+                    // normal write path and never redirect patches or live inputs.
+                    let Bound::Device(allocation) = bound else {
+                        return Err(Error::Contract("HCQ weight requires device storage"));
+                    };
+                    let size = data.len() as u64;
+                    if offset
+                        .checked_add(size)
+                        .is_none_or(|end| end > allocation.bytes)
+                    {
+                        return Err(Error::Contract("HCQ weight outside allocation"));
+                    }
+                    if size > 64 << 10 && device.try_upload_weight(allocation, offset, data)? {
+                        sdma_bytes += size;
+                    } else {
+                        device.write(allocation, offset, data)?;
+                    }
+                    uploaded += size;
                     crate::worker_progress::mark("upload_weights");
                     if uploaded >= next_report {
-                        eprintln!("eGPU worker uploaded {} MiB of weights", uploaded >> 20);
+                        report(uploaded, sdma_bytes, "progress");
                         next_report += 128 << 20;
                     }
                     Ok(())
                 })?;
             }
             buffers.push(bound);
+        }
+        // upload() waits before reusing staging, not after the last copy.
+        // Drain it before any relocation can overwrite the same destination.
+        if sdma_bytes != 0 {
+            device.synchronize()?;
+        }
+        if uploaded != 0 {
+            report(uploaded, sdma_bytes, "complete");
         }
         crate::worker_progress::load_stage("bind_model");
         let mut bindings = Vec::with_capacity(manifest.bindings.len());

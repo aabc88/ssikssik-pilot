@@ -46,6 +46,15 @@ pub trait Device: Host {
     }
     fn allocate(&mut self, request: Request<'_>) -> Result<Allocation, Error>;
     fn write(&mut self, buffer: Allocation, offset: u64, data: &[u8]) -> Result<(), Error>;
+    /// False means no copy was submitted. Never retry a failed DMA as a CPU write.
+    fn try_upload_weight(
+        &mut self,
+        _buffer: Allocation,
+        _offset: u64,
+        _data: &[u8],
+    ) -> Result<bool, Error> {
+        Ok(false)
+    }
     fn read(&mut self, buffer: Allocation, data: &mut [u8]) -> Result<(), Error>;
     fn synchronize(&mut self) -> Result<(), Error>;
 }

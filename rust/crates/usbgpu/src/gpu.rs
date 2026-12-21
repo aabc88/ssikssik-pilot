@@ -520,6 +520,9 @@ impl<B: RuntimeBus> Gpu<B> {
         }
         result
     }
+    pub(crate) fn has_copy_queue(&self) -> bool {
+        self.copy.is_some()
+    }
     pub fn upload(&mut self, destination: Buffer, bytes: &[u8]) -> Result<(), Error> {
         if bytes.len() as u64 > destination.size() {
             return Err(Error::Contract("upload exceeds GPU buffer"));

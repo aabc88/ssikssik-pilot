@@ -145,3 +145,122 @@ fn first_warp_ignores_stale_vram_only_at_allocation() {
     model.device.2 = Some(stale);
     assert!(model.prepare_input("new_img", |_, _| Ok(())).is_err());
 }
+
+#[derive(Default)]
+struct UploadProbe {
+    queue: bool,
+    fail_submit: bool,
+    fail_wait: bool,
+    events: Vec<(&'static str, u64, usize)>,
+}
+impl Host for UploadProbe {
+    fn poll(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn call(
+        &mut self,
+        _: crate::hcq_vm::Function,
+        _: &[u64],
+        _: &mut Memory,
+    ) -> Result<u64, Error> {
+        unreachable!()
+    }
+}
+impl Device for UploadProbe {
+    fn allocate(&mut self, r: Request<'_>) -> Result<Allocation, Error> {
+        assert!(r.cpu_access);
+        Ok(Allocation {
+            key: 1,
+            device: 4096,
+            host: 8192,
+            bytes: r.bytes,
+        })
+    }
+    fn try_upload_weight(
+        &mut self,
+        _: Allocation,
+        offset: u64,
+        data: &[u8],
+    ) -> Result<bool, Error> {
+        if self.fail_submit {
+            return Err(Error::Contract("submit failed"));
+        }
+        if self.queue {
+            self.events.push(("dma", offset, data.len()));
+        }
+        Ok(self.queue)
+    }
+    fn write(&mut self, _: Allocation, offset: u64, data: &[u8]) -> Result<(), Error> {
+        self.events.push(("write", offset, data.len()));
+        Ok(())
+    }
+    fn synchronize(&mut self) -> Result<(), Error> {
+        if self.fail_wait {
+            return Err(Error::Contract("wait failed"));
+        }
+        self.events.push(("sync", 0, 0));
+        Ok(())
+    }
+    fn read(&mut self, _: Allocation, _: &mut [u8]) -> Result<(), Error> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn mapped_weights_use_dma_and_finish_before_patch() {
+    use sha2::{Digest, Sha256};
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let chunk = 256 << 10;
+    let tail = 64 << 10;
+    let bytes = vec![5u8; chunk + tail];
+    std::fs::write(file.path(), &bytes).unwrap();
+    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let blob = serde_json::json!({"offset":0,"bytes":bytes.len(),"sha256":sha});
+    let descriptor = serde_json::json!({
+        "version":2,"model_sha256":sha,"model_bytes":bytes.len(),"kernel_count":1,
+        "arguments":[],"argument_values":[],"parameters":[],"bindings":[],
+        "dispatcher":[{"op":{"kind":"noop"},"src":[]}],
+        "buffers":[{"kind":"allocation","bytes":bytes.len(),"host":false,
+                    "cpu_access":true,"uncached":false,"initial":blob}],
+        "patches":[{"kind":"blob","view":{"buffer":0,"offset":0},"blob":blob}]
+    });
+    let load = |probe| {
+        Model::load(
+            &serde_json::to_vec(&descriptor).unwrap(),
+            file.path(),
+            probe,
+        )
+    };
+    let direct = load(UploadProbe::default()).unwrap();
+    let writes = [("write", 0, chunk), ("write", chunk as u64, tail)];
+    assert_eq!(direct.device.events, writes.repeat(2));
+    let dma = || UploadProbe {
+        queue: true,
+        ..Default::default()
+    };
+    let copied = load(dma()).unwrap();
+    assert_eq!(
+        copied.device.events,
+        [
+            ("dma", 0, chunk),
+            writes[1],
+            ("sync", 0, 0),
+            writes[0],
+            writes[1]
+        ]
+    );
+    assert!(matches!(
+        load(UploadProbe {
+            fail_submit: true,
+            ..dma()
+        }),
+        Err(Error::Contract("submit failed"))
+    ));
+    assert!(matches!(
+        load(UploadProbe {
+            fail_wait: true,
+            ..dma()
+        }),
+        Err(Error::Contract("wait failed"))
+    ));
+}
