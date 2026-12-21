@@ -104,13 +104,15 @@ def rear_lane_change_blocks(camera, bsm, sources, front=None):
 
 
 
-def tbt_bsd_inputs(bsm, now, front=None):
+def tbt_bsd_inputs(bsm, now, front=None, *, ev4_extended=False):
   """Fresh OEM right BSD only; corner distance/display slots have no authority."""
   name = "BLINDSPOTS_REAR_CORNERS"
   if not _fresh(bsm, name, 0x1BA, 24, now):
     return False, True
   values = bsm.vl.get(name, {})
   fields = ("FR_INDICATOR", "INDICATOR_RIGHT_TWO", "INDICATOR_RIGHT_FOUR")
+  if ev4_extended:
+    fields += ("INDICATOR_RIGHT_THREE", "WARNING_RIGHT_STAGE2")
   if any(key not in values for key in fields):
     return False, True
   right_blocked = any(values[key] != 0 for key in fields)

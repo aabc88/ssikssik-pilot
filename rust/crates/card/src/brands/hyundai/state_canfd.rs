@@ -196,7 +196,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
             }
         }
         if let Some(channel) = state.bsm_channel {
-            let left =
+            let mut left =
                 state
                     .inputs
                     .signal(channel, "BLINDSPOTS_REAR_CORNERS", "FL_INDICATOR", now)?
@@ -212,7 +212,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                         "INDICATOR_LEFT_FOUR",
                         now,
                     )?;
-            let right =
+            let mut right =
                 state
                     .inputs
                     .signal(channel, "BLINDSPOTS_REAR_CORNERS", "FR_INDICATOR", now)?
@@ -228,6 +228,30 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
                         "INDICATOR_RIGHT_FOUR",
                         now,
                     )?;
+            if state.config.candidate == "KIA_EV4" {
+                left += state.inputs.signal(
+                    channel,
+                    "BLINDSPOTS_REAR_CORNERS",
+                    "INDICATOR_LEFT_THREE",
+                    now,
+                )? + state.inputs.signal(
+                    channel,
+                    "BLINDSPOTS_REAR_CORNERS",
+                    "WARNING_LEFT_STAGE2",
+                    now,
+                )?;
+                right += state.inputs.signal(
+                    channel,
+                    "BLINDSPOTS_REAR_CORNERS",
+                    "INDICATOR_RIGHT_THREE",
+                    now,
+                )? + state.inputs.signal(
+                    channel,
+                    "BLINDSPOTS_REAR_CORNERS",
+                    "WARNING_RIGHT_STAGE2",
+                    now,
+                )?;
+            }
             // carrot rear_gap.tbt_bsd_inputs: fresh OEM right BSD only, for the
             // optional TBT physical-indicator trigger.
             let available = state.inputs.message_fresh(
@@ -593,6 +617,146 @@ mod tests {
         assert_eq!(
             gv80_pe_status_speed_limit_fallback("GENESIS_GV80_PE", true, 0., &inputs),
             None
+        );
+    }
+
+    #[test]
+    fn ev4_0x1ba_decodes_2bit_three_four_and_directional_stage2_warnings() {
+        use crate::brands::hyundai::{bus::CanBus, config::CarConfig, parser_inputs::Inputs};
+        use openpilot_can::{Frame, Packet};
+        use std::path::Path;
+
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let cfg = CarConfig {
+            candidate: "KIA_EV4".into(),
+            flags: f::CANFD,
+            ext_flags: 0,
+            bsm: true,
+            longitudinal: true,
+            pcm: false,
+            wheel_speed_factor: 1.,
+            wheelbase: 2.82,
+            steer_ratio: 14.5,
+            bus: CanBus {
+                ecan: 0,
+                acan: 1,
+                cam: 2,
+            },
+            kick: false,
+            kick_no_lever: false,
+            kick_alt_stalk: false,
+            kick_no_stock: false,
+            classic_cgw: false,
+        };
+        let mut inputs = Inputs::new(&path, &cfg, 0).unwrap();
+        let make_frame = |b3: u8, b4: u8, b16: u8, b17: u8, counter: u8| {
+            let mut raw = vec![0u8; 24];
+            raw[2] = counter;
+            raw[3] = b3;
+            raw[4] = b4;
+            raw[8] = 0x03;
+            raw[16] = b16;
+            raw[17] = b17;
+            raw[23] = 0x0f;
+            let mut crc: u16 = 0;
+            for byte in raw
+                .iter()
+                .skip(2)
+                .copied()
+                .chain(0x1bau32.to_le_bytes().into_iter().take(2))
+            {
+                crc ^= u16::from(byte) << 8;
+                for _ in 0..8 {
+                    crc = crc.wrapping_shl(1) ^ if crc & 0x8000 != 0 { 0x1021 } else { 0 };
+                }
+            }
+            crc ^= 0x819d;
+            raw[0] = (crc & 0xff) as u8;
+            raw[1] = (crc >> 8) as u8;
+            Frame {
+                address: 0x1ba,
+                bus: 2,
+                data: raw,
+            }
+        };
+        // Register BLINDSPOTS_REAR_CORNERS before the first frame (lazy subscription).
+        let _ = inputs
+            .signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_LEFT_TWO", 950_000_000)
+            .unwrap();
+        // Left Stage 2 alert: b3=0x83, b4=0x84 (WARNING_LEFT_STAGE2=1, WARNING_RIGHT_STAGE2=0)
+        inputs
+            .update(&[Packet {
+                mono_time: 1_000_000_000,
+                frames: vec![make_frame(0x83, 0x84, 0x02, 0x09, 1)],
+            }])
+            .unwrap();
+        let now = 1_000_000_000;
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_LEFT_TWO", now).unwrap(),
+            2.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_LEFT_THREE", now).unwrap(),
+            2.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_LEFT_FOUR", now).unwrap(),
+            2.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "WARNING_LEFT_STAGE2", now).unwrap(),
+            1.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "WARNING_RIGHT_STAGE2", now).unwrap(),
+            0.
+        );
+
+        // Right Stage 2 alert + Left Stage 1: b3=0x43, b4=0x92, b16=0x09, b17=0x45
+        inputs
+            .update(&[Packet {
+                mono_time: 1_050_000_000,
+                frames: vec![make_frame(0x43, 0x92, 0x09, 0x45, 2)],
+            }])
+            .unwrap();
+        let now = 1_050_000_000;
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_RIGHT_THREE", now).unwrap(),
+            2.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_RIGHT_FOUR", now).unwrap(),
+            2.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "WARNING_RIGHT_STAGE2", now).unwrap(),
+            1.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "WARNING_LEFT_STAGE2", now).unwrap(),
+            0.
+        );
+
+        // Right tail hold: only INDICATOR_RIGHT_THREE=1 remains active
+        inputs
+            .update(&[Packet {
+                mono_time: 1_100_000_000,
+                frames: vec![make_frame(0x03, 0x80, 0x04, 0x01, 3)],
+            }])
+            .unwrap();
+        let now = 1_100_000_000;
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_RIGHT_TWO", now).unwrap(),
+            0.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_RIGHT_THREE", now).unwrap(),
+            1.
+        );
+        assert_eq!(
+            inputs.signal(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", "INDICATOR_RIGHT_FOUR", now).unwrap(),
+            0.
         );
     }
 }

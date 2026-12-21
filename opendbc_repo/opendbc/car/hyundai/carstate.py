@@ -4102,8 +4102,13 @@ class CarState(CarStateBase):
         # the next accepted frame, the initial zero values are not evidence.
         bsm_info = self.cp_bsm.vl["BLINDSPOTS_REAR_CORNERS"]
         if rear_input_fresh(self.cp_bsm, "BLINDSPOTS_REAR_CORNERS", 0x1BA, 24, now):
-          ret.leftBlindspot = (bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]) > 0
-          ret.rightBlindspot = (bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]) > 0
+          left_bsm = bsm_info["FL_INDICATOR"] + bsm_info["INDICATOR_LEFT_TWO"] + bsm_info["INDICATOR_LEFT_FOUR"]
+          right_bsm = bsm_info["FR_INDICATOR"] + bsm_info["INDICATOR_RIGHT_TWO"] + bsm_info["INDICATOR_RIGHT_FOUR"]
+          if self.CP.carFingerprint == CAR.KIA_EV4:
+            left_bsm += bsm_info["INDICATOR_LEFT_THREE"] + bsm_info["WARNING_LEFT_STAGE2"]
+            right_bsm += bsm_info["INDICATOR_RIGHT_THREE"] + bsm_info["WARNING_RIGHT_STAGE2"]
+          ret.leftBlindspot = left_bsm > 0
+          ret.rightBlindspot = right_bsm > 0
         else:
           ret.leftBlindspot = True
           ret.rightBlindspot = True
@@ -4174,7 +4179,8 @@ class CarState(CarStateBase):
     # The optional 250m trigger uses OEM BSD independently of corner display data.
     if self.CP.enableBsm:
       ret.tbtRearInputsAvailable, ret.tbtRightRearBlocked = tbt_bsd_inputs(
-        self.cp_bsm, now, self.cp_bsm_front)
+        self.cp_bsm, now, self.cp_bsm_front,
+        ev4_extended=(self.CP.carFingerprint == CAR.KIA_EV4))
       if ret.tbtRearInputsAvailable and self.adrv_0x161 is not None:
         if rear_input_fresh(cp_cam, "ADRV_0x161", 0x161, 32, now):
           ret.tbtRightRearBlocked |= bool(self.adrv_0x161.get("BCA_RIGHT", 0) > 0)

@@ -154,3 +154,51 @@ def test_front_corner_1e5_bsd_blocks_when_1ba_indicators_are_zero(field, expecte
   bsm.vl['BLINDSPOTS_FRONT_CORNER_1'] = {'INDICATOR_LEFT': 0, 'INDICATOR_RIGHT': 0, field: 1}
   assert rear_lane_change_blocks(camera, bsm, sources) == expected
   assert tbt_bsd_inputs(bsm, now) == (True, expected[1])
+
+
+def test_ev4_0x1ba_stage2_and_three_signals_decode_recorded_bytes():
+  from opendbc.can import CANParser
+  from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
+  from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
+
+  def make_1ba(b3, b4, b16, b17, counter=1):
+    data = bytearray(24)
+    data[2] = counter
+    data[3], data[4], data[8], data[16], data[17], data[23] = b3, b4, 0x03, b16, b17, 0x0f
+    crc = hkg_can_fd_checksum(0x1BA, None, data)
+    data[0], data[1] = crc & 0xFF, (crc >> 8) & 0xFF
+    return (0x1BA, bytes(data), 2)
+
+  # Real recorded payloads from EV4 00000442:
+  cases = [
+    # (name, (b3, b4, b16, b17), expected decoded dict, expected_ev4_tbt_right_blocked)
+    ('left_stage1', (0x43, 0x80, 0x01, 0x05),
+     dict(INDICATOR_LEFT_TWO=1, INDICATOR_LEFT_THREE=1, INDICATOR_LEFT_FOUR=1, WARNING_LEFT_STAGE2=0,
+          INDICATOR_RIGHT_TWO=0, INDICATOR_RIGHT_THREE=0, INDICATOR_RIGHT_FOUR=0, WARNING_RIGHT_STAGE2=0), False),
+    ('left_stage2_alert', (0x83, 0x84, 0x02, 0x09),
+     dict(INDICATOR_LEFT_TWO=2, INDICATOR_LEFT_THREE=2, INDICATOR_LEFT_FOUR=2, WARNING_LEFT_STAGE2=1,
+          INDICATOR_RIGHT_TWO=0, INDICATOR_RIGHT_THREE=0, INDICATOR_RIGHT_FOUR=0, WARNING_RIGHT_STAGE2=0), False),
+    ('left_stage2_blink_off', (0x83, 0x84, 0x02, 0x01),
+     dict(INDICATOR_LEFT_TWO=2, INDICATOR_LEFT_THREE=2, INDICATOR_LEFT_FOUR=0, WARNING_LEFT_STAGE2=1,
+          INDICATOR_RIGHT_TWO=0, INDICATOR_RIGHT_THREE=0, INDICATOR_RIGHT_FOUR=0, WARNING_RIGHT_STAGE2=0), False),
+    ('right_stage1', (0x03, 0x81, 0x04, 0x21),
+     dict(INDICATOR_LEFT_TWO=0, INDICATOR_LEFT_THREE=0, INDICATOR_LEFT_FOUR=0, WARNING_LEFT_STAGE2=0,
+          INDICATOR_RIGHT_TWO=1, INDICATOR_RIGHT_THREE=1, INDICATOR_RIGHT_FOUR=1, WARNING_RIGHT_STAGE2=0), True),
+    ('both_left1_right2_alert', (0x43, 0x92, 0x09, 0x45),
+     dict(INDICATOR_LEFT_TWO=1, INDICATOR_LEFT_THREE=1, INDICATOR_LEFT_FOUR=1, WARNING_LEFT_STAGE2=0,
+          INDICATOR_RIGHT_TWO=2, INDICATOR_RIGHT_THREE=2, INDICATOR_RIGHT_FOUR=2, WARNING_RIGHT_STAGE2=1), True),
+    ('right_tail_three_only', (0x03, 0x80, 0x04, 0x01),
+     dict(INDICATOR_LEFT_TWO=0, INDICATOR_LEFT_THREE=0, INDICATOR_LEFT_FOUR=0, WARNING_LEFT_STAGE2=0,
+          INDICATOR_RIGHT_TWO=0, INDICATOR_RIGHT_THREE=1, INDICATOR_RIGHT_FOUR=0, WARNING_RIGHT_STAGE2=0), True),
+  ]
+  for idx, (name, raw_tuple, expected, expected_tbt_right) in enumerate(cases, start=1):
+    parser = CANParser('hyundai_canfd_generated', [('BLINDSPOTS_REAR_CORNERS', 20)], 2)
+    t = 1_000_000_000 + idx * 50_000_000
+    assert 0x1BA in parser.update([(t, [make_1ba(*raw_tuple, counter=idx)])]), name
+    vl = parser.vl['BLINDSPOTS_REAR_CORNERS']
+    for k, exp_v in expected.items():
+      assert int(vl[k]) == exp_v, f"{name}: {k}={vl[k]} != {exp_v}"
+    assert tbt_bsd_inputs(parser, t, ev4_extended=True) == (True, expected_tbt_right), name
+    # Non-EV4 caller keeps previous behavior on right_tail_three_only
+    if name == 'right_tail_three_only':
+      assert tbt_bsd_inputs(parser, t, ev4_extended=False) == (True, False)
