@@ -83,6 +83,23 @@ test("show more reads the next 30 commits of the same range without another requ
   assert.equal(requests.length, 2);
 });
 
+test("a stale public tip skips older pages and retries after the feed cache expires", async t => {
+  const input = status(200, 201);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  let newest = 200;
+  const calls = respond(t, () => Response.json(Array.from({ length: 100 }, (_, i) =>
+    row(newest - i, [newest - i - 1]))));
+  assert.equal(await publicUpdate(input), input);
+  newest = 201;
+  now += 59000;
+  assert.equal(await publicUpdate(input, 0), input);
+  assert.equal(calls.length, 1);
+  now += 1000;
+  assert.equal((await publicUpdate(input)).behind, 1);
+  assert.equal(calls.length, 2);
+});
+
 test("unknown, disconnected, incomplete and rate-limited revisions keep the fallback and back off", async t => {
   const replies = [
     () => Response.json([row(31, [29]), row(30, [29])]),

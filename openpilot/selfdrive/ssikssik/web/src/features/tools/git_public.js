@@ -9,6 +9,7 @@ const SHA = /^[a-f0-9]{40}$/;
 const PAGE_SIZE = 30;
 const FEED_SIZE = 100;
 const MAX_PAGES = 5;
+const STALE_FEED = Symbol("stale feed");
 const publicMessages = new WeakMap();
 let rangeCache;
 let releaseCache;
@@ -61,6 +62,9 @@ async function readRange(feed, head, target, signal) {
         date: String(commit.committer?.date || commit.author?.date || "").slice(0, 10),
       });
     }
+    // GitHub may still serve the previous tip for a minute after a push.
+    // Once we see the installed revision, older pages will not fill that gap.
+    if (graph.has(head) && !graph.has(target)) return STALE_FEED;
     // The feed can interleave branches of a merge. Count target ancestors
     // minus installed ancestors and never guess across a missing parent.
     if (graph.has(head) && graph.has(target) && ancestors(graph, target).has(head)) {
@@ -121,6 +125,10 @@ export async function publicUpdate(status, offset = null) {
   if (rangeCache?.key !== key || rangeCache.retry <= Date.now()) {
     const entry = { key, retry: Infinity };
     entry.promise = bounded(signal => readRange(feed, head, target, signal)).then(range => {
+      if (range === STALE_FEED) {
+        entry.retry = Date.now() + 60000;
+        return null;
+      }
       if (!range) entry.retry = Date.now() + 300000;
       return range;
     });
