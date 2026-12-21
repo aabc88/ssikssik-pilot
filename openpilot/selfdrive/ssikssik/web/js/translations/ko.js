@@ -85,6 +85,9 @@ window.SsikssikTranslations.register("ko", {
     tools_car_select_sub: "차량 고르기",
     tools_pull_action: "받기",
     tools_update_error: "업데이트 확인 실패",
+    tools_download_only: "주행 중 다운로드만 가능",
+    tools_apply_reboot: "적용 후 재부팅",
+    tools_park_to_apply: "Git 파일을 별도로 저장했습니다. P단에 정차하고 주행 보조를 끈 뒤 적용하세요. 나중에 적용하려면 다시 받기를 누르세요.",
     tools_update_onroad: "시동을 끈 후 업데이트하세요",
     tools_remote_changed: "원격 버전 변경",
     tools_remote_preview: "받기를 누르면 이 버전을 내려받아 적용합니다.",
@@ -1866,6 +1869,8 @@ window.SsikssikTranslations.register("ko", {
     empty_value: "(비어 있음)",
   },
   actionLabels: {
+    git_download: { running: "Git 파일 받는 중…", done: "다운로드 완료", failed: "다운로드 실패" },
+    git_apply_reboot: { running: "업데이트 적용 중…", done: "재부팅 요청 완료", failed: "적용 또는 재부팅 실패" },
     git_pull: { running: "업데이트 확인 중...", done: "업데이트 완료", failed: "업데이트 실패" },
     git_sync: { running: "브랜치 동기화 중...", done: "동기화 완료", failed: "동기화 실패" },
     git_reset: { running: "리셋 중...", done: "리셋 완료", failed: "리셋 실패" },

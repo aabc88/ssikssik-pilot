@@ -1,4 +1,4 @@
-//! Exact nineteen registered action names and read-only shell policy from tools/actions.py.
+//! Registered action names and read-only shell policy from tools/actions.py.
 use crate::{Error, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +10,8 @@ pub enum Action {
     Checkout,
     Log,
     Pull,
+    Download,
+    ApplyReboot,
     RemoteAdd,
     RemoteSet,
     Reset,
@@ -35,6 +37,8 @@ impl Action {
             "git_checkout" => Ok(Self::Checkout),
             "git_log" => Ok(Self::Log),
             "git_pull" => Ok(Self::Pull),
+            "git_download" => Ok(Self::Download),
+            "git_apply_reboot" => Ok(Self::ApplyReboot),
             "git_remote_add" => Ok(Self::RemoteAdd),
             "git_remote_set" => Ok(Self::RemoteSet),
             "git_reset" => Ok(Self::Reset),
@@ -156,9 +160,7 @@ fn path_is_safe(candidate: &Path) -> bool {
     }) {
         return false;
     }
-    ALLOWED_ROOTS
-        .iter()
-        .any(|root| candidate.starts_with(root))
+    ALLOWED_ROOTS.iter().any(|root| candidate.starts_with(root))
 }
 
 fn check_read_path(raw: &str) -> bool {

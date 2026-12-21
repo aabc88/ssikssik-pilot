@@ -17,6 +17,8 @@ KNOWN_TOOL_ACTIONS = {
   "git_checkout",
   "git_log",
   "git_pull",
+  "git_download",
+  "git_apply_reboot",
   "git_remote_add",
   "git_remote_set",
   "git_reset",

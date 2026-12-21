@@ -85,6 +85,9 @@ window.SsikssikTranslations.register("en", {
     tools_car_select_sub: "Choose the car",
     tools_pull_action: "Get",
     tools_update_error: "Update check failed",
+    tools_download_only: "Download only while driving",
+    tools_apply_reboot: "Apply and reboot",
+    tools_park_to_apply: "Git files saved separately. Stop in Park and disengage assistance before applying. To apply later, select Get again.",
     tools_update_onroad: "Turn off the ignition to update",
     tools_remote_changed: "Remote version changed",
     tools_remote_preview: "Select Get to download and apply this version.",
@@ -1855,6 +1858,8 @@ window.SsikssikTranslations.register("en", {
     empty_value: "(empty)",
   },
   actionLabels: {
+    git_download: { running: "Downloading Git files…", done: "Download complete", failed: "Download failed" },
+    git_apply_reboot: { running: "Applying update…", done: "Reboot requested", failed: "Update or reboot failed" },
     git_pull:         { running: "Checking for updates...",  done: "Update complete",     failed: "Update failed" },
     git_sync:         { running: "Syncing branches...",      done: "Sync complete",       failed: "Sync failed" },
     git_reset:        { running: "Resetting...",             done: "Reset complete",      failed: "Reset failed" },

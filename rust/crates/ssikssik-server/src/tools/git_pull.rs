@@ -238,6 +238,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn driving_get_reuses_a_separate_cache_and_never_stages() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let device = temp.path().join("device");
+        fs::create_dir(&source).unwrap();
+        let git = |args: &[&str]| run_git(&source, args);
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        fs::create_dir(source.join("scripts")).unwrap();
+        fs::write(
+            source.join("scripts/ssikssik_git_download.sh"),
+            include_bytes!("../../../../../scripts/ssikssik_git_download.sh"),
+        )
+        .unwrap();
+        git(&["add", "scripts/ssikssik_git_download.sh"]);
+        git(&["commit", "-m", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        let url = format!("file://{}", source.display());
+        run_git(temp.path(), &["clone", "--depth=1", &url, "device"]);
+        git(&["commit", "--allow-empty", "-m", "next"]);
+        let tip = git(&["rev-parse", "HEAD"]);
+        let get = Value::object([("action", Value::text("git_download"))]);
+        for _ in 0..2 {
+            let (_stop, mut ctx) = make_context(temp.path(), &device, &launcher_path());
+            let params = ctx.config.params.as_ref().unwrap().clone();
+            params.put_bool("IsOffroad", false).unwrap();
+            params.put_bool("IsOnroad", true).unwrap();
+            let reply = super::super::dispatch::run(&mut ctx, &get).await.unwrap();
+            assert_eq!(reply.value.get("downloaded_head"), &Value::text(&tip));
+            assert_eq!(reply.value.get("behind"), &Value::integer(1));
+            assert!(!params.get_bool("DoReboot").unwrap());
+            assert_eq!(run_git(&device, &["rev-parse", "HEAD"]), base);
+            assert_eq!(run_git(&device, &["rev-parse", "origin/main"]), base);
+            assert_ne!(
+                ctx.git(&["cat-file", "-e", &tip], 10, false)
+                    .await
+                    .unwrap()
+                    .code,
+                0
+            );
+        }
+        let (_stop, ctx) = make_context(temp.path(), &device, &launcher_path());
+        let (done, pinned) = ctx.prepare_pull().await.unwrap();
+        assert_eq!(done.code, 0, "{}", done.output);
+        assert!(done.output.contains("previously downloaded"));
+        assert_eq!(pinned.trim(), tip);
+    }
+
+    #[tokio::test]
     async fn shallow_branch_tools_list_without_fetching_unselected_trees() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source");

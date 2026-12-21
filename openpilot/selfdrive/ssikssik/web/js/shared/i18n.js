@@ -275,7 +275,7 @@ function renderUIText() {
   if (sysCmdInputEl) sysCmdInputEl.placeholder = getUIText("tools_command_placeholder", "Type a command");
   setText("btnGitPullAction", getUIText("tools_pull_action", "Get"));
   const updateState = document.getElementById("gitPullBadge")?.dataset.state;
-  const updateKeys = { onroad: "tools_update_onroad", changed: "tools_remote_changed", updates: "tools_new_commits", error: "tools_update_error", current: "tools_update_current" };
+  const updateKeys = { download: "tools_download_only", onroad: "tools_update_onroad", changed: "tools_remote_changed", updates: "tools_new_commits", error: "tools_update_error", current: "tools_update_current" };
   setText("btnGitPullLabel", getUIText(updateKeys[updateState] || "tools_update_checking", "Checking for updates"));
   setText("btnGitSync", getUIText("tools_git_sync", "Sync"));
   setText("btnGitLog", getUIText("tools_git_log", "Change log"));

@@ -32,6 +32,7 @@ from openpilot.common.repo_update import RepoBusyError, child_lock_kwargs, repo_
 from openpilot.system.hardware import HARDWARE
 
 from ...config import PARAMS_BACKUP_PATH
+from ...services import git_download
 from ...services.auto_update import clear_recovered_git_ref_error
 from ...services.git_config import (
   GitConfigError, fetch_all_commands, fetch_branch_commands, list_remote_refs, prepare_factory_branch, prepare_git_pull, repair_git_config,
@@ -308,6 +309,10 @@ async def run_tool_job(job: Dict[str, Any]) -> None:
   try:
     with repo_lock():
       action = normalize_action(job.get("action"))
+      if action in ("git_download", "git_apply_reboot"):
+        result = await git_download.run(action, job.get("payload") or {})
+        jobs.finish(job, ok=True, result=result)
+        return
       if action.startswith("git_") and not git_offroad():
         raise RuntimeError("Git operations require offroad")
       if action not in ("git_branch_list", "git_reset_repo_fetch"):
@@ -765,6 +770,8 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       return
 
     if action == "reboot":
+      if body.get("after_git_pull") and not git_offroad():
+        raise RuntimeError("시동 상태가 변경되어 재부팅하지 않았습니다.")
       jobs.progress(job, message="request reboot", current=1, total=1)
       spawn_reboot()
       jobs.finish(job, ok=True, result={"ok": True, "out": "reboot requested"})
@@ -868,6 +875,9 @@ async def dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Respo
   try:
     with repo_lock():
       action = normalize_action(body.get("action"))
+      if action in ("git_download", "git_apply_reboot"):
+        result = await git_download.run(action, body)
+        return web.json_response(result)
       if action.startswith("git_") and not git_offroad():
         raise RuntimeError("Git operations require offroad")
       if action not in ("git_branch_list", "git_reset_repo_fetch"):
@@ -1223,6 +1233,8 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       return web.json_response({"ok": True, "out": "\n".join(out_msg) or "calibration reset"})
 
     if action == "reboot":
+      if body.get("after_git_pull") and not git_offroad():
+        return web.json_response({"ok": False, "error": "시동 상태가 변경되어 재부팅하지 않았습니다."}, status=409)
       spawn_reboot()
       return web.json_response({"ok": True, "out": "reboot requested"})
 

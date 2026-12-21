@@ -59,7 +59,12 @@ fn force<T>(request: &Request<T>) -> bool {
     })
 }
 
-fn payload(status: Status, commits: Option<Vec<Commit>>, store: &Store) -> Value {
+fn payload(
+    status: Status,
+    commits: Option<Vec<Commit>>,
+    store: &Store,
+    download_only: bool,
+) -> Value {
     let state = match status.state {
         State::Error => "error",
         State::Busy => "busy",
@@ -77,6 +82,9 @@ fn payload(status: Status, commits: Option<Vec<Commit>>, store: &Store) -> Value
         ("ahead", Value::integer(status.ahead)),
         ("branch", Value::text(&status.branch)),
     ];
+    if state == "onroad" {
+        fields.push(("download_only", Value::Bool(download_only)));
+    }
     if let Some(head) = status.head {
         fields.push(("head", Value::text(&head)));
     }
@@ -155,12 +163,16 @@ pub async fn handle<T>(
             }
         },
     };
-    json_response(StatusCode::OK, payload(status, commits, store), head, "").unwrap_or_else(
-        |error| {
-            eprintln!("Git status response: {error}");
-            unavailable(head)
-        },
+    json_response(
+        StatusCode::OK,
+        payload(status, commits, store, service.download_only()),
+        head,
+        "",
     )
+    .unwrap_or_else(|error| {
+        eprintln!("Git status response: {error}");
+        unavailable(head)
+    })
 }
 
 fn invalid_offset() -> Value {

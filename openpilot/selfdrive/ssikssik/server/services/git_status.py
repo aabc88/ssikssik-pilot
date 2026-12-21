@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 from openpilot.common.async_process import run_process
 from openpilot.common.repo_update import RepoBusyError, repo_lock
-from .git_transfer import git_offroad, local_git, run_transfer, transfer_thread
+from .git_transfer import git_offroad, git_onroad, local_git, run_transfer, transfer_thread
 
 
 REPO_DIR = "/data/openpilot"
@@ -53,7 +55,14 @@ async def _git(args: list[str], timeout: float = GIT_TIMEOUT) -> tuple[int, str]
   try:
     if args[0] == "ls-remote":
       return await transfer_thread(run_transfer, REPO_DIR, ["git", *args], timeout)
-    return await run_process(local_git(*args), cwd=REPO_DIR, timeout=timeout)
+    command = local_git(*args)
+    # Count and preview the advertised revision from a completed manual Get,
+    # without importing it or changing the active repository's alternates.
+    if os.name != "nt" and args[0] in ("merge-base", "rev-list", "log"):
+      cache = Path(REPO_DIR).parent / ".ssikssik-git-download"
+      if await asyncio.to_thread((cache / "ready").is_file):
+        command.insert(1, f"GIT_ALTERNATE_OBJECT_DIRECTORIES={cache}/objects.git/objects")
+    return await run_process(command, cwd=REPO_DIR, timeout=timeout)
   except asyncio.TimeoutError:
     return 124, "timeout"
   except Exception as exc:
@@ -119,12 +128,12 @@ async def _read_status() -> dict[str, Any]:
   if not upstream or not remote or not remote_branch:
     return _error_state("no upstream branch", state="no_upstream", **identity)
   if not git_offroad():
-    return _error_state("Git checks require offroad", state="onroad")
+    return _error_state("Git checks require offroad", state="onroad", download_only=git_onroad())
 
   ref = f"refs/heads/{remote_branch}"
   rc, output = await _git(["ls-remote", "--exit-code", "--heads", "--", remote, ref], timeout=STATUS_TIMEOUT)
   if rc == 125:
-    return _error_state("Git checks require offroad", state="onroad")
+    return _error_state("Git checks require offroad", state="onroad", download_only=git_onroad())
   tips = [fields[0] for fields in map(str.split, output.splitlines()) if fields[1:] == [ref]]
   if rc or len(tips) != 1 or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tips[0]):
     return _error_state((output if rc else "") or "invalid remote branch response", state="fetch_error", **identity)
@@ -151,7 +160,7 @@ async def get_git_status(force: bool = False) -> dict[str, Any]:
   global _cache, _retry_at, _failures
   async with _lock_for_loop():
     if not git_offroad():
-      return _error_state("Git checks require offroad", state="onroad")
+      return _error_state("Git checks require offroad", state="onroad", download_only=git_onroad())
     if _cache:
       if _retry_at > time.monotonic():
         return dict(_cache)

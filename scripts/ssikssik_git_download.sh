@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Invoked under the checkout lock by both web servers. Only "get" is allowed
+# on a moving car. Never run code, hooks or worktree filters from the new tree.
+set -euo pipefail
+umask 077
+export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 GIT_OPTIONAL_LOCKS=0 GIT_ALLOW_PROTOCOL=
+unset GIT_DIR GIT_WORK_TREE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_INDEX_FILE
+git_local() { command git -c core.hooksPath=/dev/null -c gc.auto=0 -c pack.threads=1 "$@"; }
+fail() { echo "$1" >&2; exit 1; }
+
+root=$(pwd -P)
+cache="$root/../.ssikssik-git-download"
+bare="$cache/objects.git"
+[[ -d .git && ! -L .git && ! -L "$cache" && ! -L "$bare" ]] || fail 'Unsupported checkout'
+branch=$(git_local symbolic-ref --quiet --short HEAD)
+base=$(git_local rev-parse --verify HEAD)
+remote=$(git_local config --get "branch.$branch.remote")
+ref=$(git_local config --get-all "branch.$branch.merge")
+[[ "$remote" =~ ^[a-zA-Z0-9_.][a-zA-Z0-9_.-]*$ && "$remote" != . && "$ref" == refs/heads/* ]] || fail 'Check upstream'
+git_local check-ref-format "$ref"
+url=$(git_local remote get-url "$remote")
+case "$url" in
+  https://*) protocol=https ;;
+  file:///*) protocol=file ;; # Offline mirrors
+  *) fail 'Download requires an HTTPS remote' ;;
+esac
+key=$(printf '%s\0' "$base" "$branch" "$remote" "$url" "$ref" | git_local hash-object --stdin)
+cached() { git_local --git-dir="$bare" "$@"; }
+
+case "$1" in
+  get)
+    # Keep a single private cache. Shallow clones need the same boundary, so
+    # negotiation starts from the installed commit instead of the entire fork.
+    mkdir -p "$cache"
+    [[ -O "$cache" ]] || fail 'Invalid download directory'
+    chmod 700 "$cache"
+    # An interrupted fetch may leave a lock or a partial pack. Never reuse it.
+    if [[ -e "$cache/incomplete" || ! -f "$cache/source" || $(cat "$cache/source") != "$key" ]]; then
+      rm -f "$cache/ready" "$cache/source"
+      rm -rf -- "$bare"
+      git_local init -q --bare --template= "$bare"
+      printf '%s\n' "$root/.git/objects" > "$bare/objects/info/alternates"
+      if [[ -f .git/shallow ]]; then cp .git/shallow "$bare/shallow"; fi
+      cached update-ref refs/heads/base "$base"
+      printf '%s\n' "$key" > "$cache/source"
+    fi
+    [[ $(df -Pk "$cache" | awk 'END {print $4}') -ge 2097152 ]] || fail 'At least 2 GiB free space required'
+    # Fetch into the bare cache only. A repeated click negotiates the cached
+    # tip and transfers no pack. Bound each pack and skip all maintenance.
+    rm -f "$cache/ready"
+    : > "$cache/incomplete"
+    (
+      ulimit -f 524288
+      GIT_ALLOW_PROTOCOL=$protocol cached fetch -q --no-tags --no-auto-maintenance --no-recurse-submodules \
+        --no-write-fetch-head -- "$url" "+$ref:refs/heads/download"
+    ) 2>/dev/null || fail 'Git download failed'
+    tip=$(cached rev-parse --verify 'refs/heads/download^{commit}')
+    cached merge-base --is-ancestor "$base" "$tip" || fail 'Not a fast-forward'
+    count=$(cached rev-list --count "$base..$tip")
+    printf '%s %s\n' "$tip" "$count" > "$cache/ready.tmp"
+    rm -f "$cache/incomplete"
+    mv "$cache/ready.tmp" "$cache/ready"
+    cat "$cache/ready"
+    ;;
+  import)
+    # Called only after the server checks parking, or from an offroad pull.
+    # A browser can only identify the exact, completed download for this checkout.
+    [[ -f "$cache/ready" && $(cat "$cache/source") == "$key" ]] || fail 'Download again'
+    read -r tip count < "$cache/ready"
+    [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$2" && "$count" -gt 0 ]] || fail 'Download again'
+    [[ $(cached rev-parse --verify 'refs/heads/download^{commit}') == "$tip" ]] || fail 'Download again'
+    cached merge-base --is-ancestor "$base" "$tip"
+    if [[ $# == 4 ]]; then
+      # Existing offroad repair has just advertised this SHA, remote and ref.
+      [[ "$remote" == "$3" && "$ref" == "$4" ]] || fail 'Upstream changed'
+    else
+      advertised=$(GIT_ALLOW_PROTOCOL=$protocol git_local ls-remote --exit-code --heads -- "$url" "$ref")
+      [[ "$advertised" == "$tip"$'\t'"$ref" ]] || fail 'Remote changed. Download again.'
+    fi
+    tracking="refs/remotes/$remote/${ref#refs/heads/}"
+    GIT_ALLOW_PROTOCOL=file git_local -c fetch.fsckObjects=true fetch -q --no-tags --no-auto-maintenance \
+      --no-recurse-submodules --no-write-fetch-head -- "$bare" "+refs/heads/download:$tracking"
+    [[ $(git_local rev-parse --verify "$tracking") == "$tip" ]] || fail 'Import failed'
+    ;;
+  *) exit 2 ;;
+esac

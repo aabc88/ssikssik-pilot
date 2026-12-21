@@ -10,28 +10,33 @@ pub(super) async fn run(context: &mut Context, body: &Value) -> Result<Reply, Fa
         Ok(action) => action,
         Err(value) => return Ok(Reply { status: 400, value }),
     };
-    if matches!(
-        action,
-        Action::Pull
-            | Action::Branches
-            | Action::FactoryFetch
-            | Action::RemoteAdd
-            | Action::RemoteSet
-            | Action::Checkout
-            | Action::FactoryCheckout
-            | Action::Reset
-            | Action::Sync
-            | Action::Rebuild
-    ) && !context
-        .config
-        .params
-        .as_ref()
-        .is_some_and(crate::git_status::offroad)
+    if (matches!(action, Action::Reboot) && body.get("after_git_pull").truth()
+        || matches!(
+            action,
+            Action::Pull
+                | Action::Branches
+                | Action::FactoryFetch
+                | Action::RemoteAdd
+                | Action::RemoteSet
+                | Action::Checkout
+                | Action::FactoryCheckout
+                | Action::Reset
+                | Action::Sync
+                | Action::Rebuild
+        ))
+        && !context
+            .config
+            .params
+            .as_ref()
+            .is_some_and(crate::git_status::offroad)
     {
         return Ok(Reply::error(409, super::download::OFFROAD_REQUIRED));
     }
     if policy::needs_repo_lock(body.get("action"), body)? {
-        let prepare = !matches!(action, Action::Branches | Action::FactoryFetch);
+        let prepare = !matches!(
+            action,
+            Action::Branches | Action::FactoryFetch | Action::Download | Action::ApplyReboot
+        );
         if let Err(reply) = context.lock(prepare).await {
             return Ok(reply);
         }
@@ -40,6 +45,8 @@ pub(super) async fn run(context: &mut Context, body: &Value) -> Result<Reply, Fa
         Action::Branches => super::git_branch::list(context).await,
         Action::Checkout => super::git_checkout::checkout(context, body).await,
         Action::Log => super::git_log::run(context, body).await,
+        Action::Download => super::git_download::get(context).await,
+        Action::ApplyReboot => super::git_download::apply(context, body).await,
         Action::Pull => super::git_pull::run(context).await,
         Action::RemoteAdd => super::git_remote::change(context, body, true).await,
         Action::RemoteSet => super::git_remote::change(context, body, false).await,

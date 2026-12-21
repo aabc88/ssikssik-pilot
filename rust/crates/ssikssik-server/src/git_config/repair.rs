@@ -169,18 +169,40 @@ pub(super) fn run(
         "+refs/heads/{}:refs/remotes/{selected}/{}",
         prepared.target, prepared.target
     );
-    let output = transfer(
-        &[
-            "git",
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--",
-            selected,
-            &reference,
-        ],
-        180,
-    )?;
+    let cached = repository
+        .directory
+        .parent()
+        .is_some_and(|dir| dir.join(".ssikssik-git-download/ready").is_file())
+        && heads.get(&prepared.target).is_some_and(|sha| {
+            transfer(
+                &[
+                    "bash",
+                    "scripts/ssikssik_git_download.sh",
+                    "import",
+                    sha,
+                    selected,
+                    &format!("refs/heads/{}", prepared.target),
+                ],
+                60,
+            )
+            .is_ok()
+        });
+    let output = if cached {
+        "Using previously downloaded Git objects.".into()
+    } else {
+        transfer(
+            &[
+                "git",
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--",
+                selected,
+                &reference,
+            ],
+            180,
+        )?
+    };
     if !output.is_empty() {
         messages.push(output);
     }

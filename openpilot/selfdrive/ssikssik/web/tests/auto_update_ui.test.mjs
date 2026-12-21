@@ -45,6 +45,11 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   render({ state: "onroad" });
   assert.equal(elements.get("gitPullBadge").dataset.state, "onroad");
   assert.equal(elements.get("btnGitPullAction").disabled, true);
+  render({ state: "onroad", download_only: true });
+  assert.equal(elements.get("gitPullBadge").dataset.state, "download");
+  assert.equal(elements.get("btnGitPullAction").disabled, false);
+  assert.equal(elements.get("btnGitPullAction").dataset.downloadOnly, "1");
+  assert.equal(elements.get("btnGitPullLabel").textContent, "Download only");
   render({ state: "busy", behind: 3 });
   assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("gitPullBadge").dataset.state, "waiting");
@@ -171,4 +176,36 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   assert.equal(pulls, 4);
   finish(false);
   await requested;
+});
+
+test("onroad Get only downloads, and a separate confirmation pins apply and reboot", async () => {
+  const action = { disabled: false, dataset: { downloadOnly: "1", state: "download" } };
+  const buttons = new Map();
+  const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
+  const end = toolsRuntimeSource.indexOf('bindOnce("btnGitSync"', start);
+  const bind = new Function("document", "bindOnce", "runTool", "getUIText", "getActionLabel", "appConfirm",
+    "appAlert", "showError", toolsRuntimeSource.slice(start, end));
+  const target = "a".repeat(40);
+  const calls = [];
+  let accept = false, behind = 3, alerts = 0;
+  bind({ getElementById: () => action }, (id, fn) => buttons.set(id, fn),
+    async (name, data) => {
+      calls.push([name, data]);
+      return { downloaded_head: target, behind };
+    }, (_, fallback) => fallback, () => ({ done: "downloaded" }), async (_message, options) => {
+      assert.match(options.title, /aaaaaaaaaa/);
+      return accept;
+    }, () => { alerts++; }, (_action, error) => { throw error; });
+  const press = buttons.get("btnGitPullAction");
+  await Promise.all([press(), press()]);
+  assert.deepEqual(calls, [["git_download", {}]]);
+  assert.equal(action.disabled, false);
+  accept = true;
+  await press();
+  assert.deepEqual(calls.slice(1), [["git_download", {}], ["git_apply_reboot", { target }]]);
+  behind = 0;
+  await press();
+  assert.equal(alerts, 1);
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3][0], "git_download");
 });

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 
 from openpilot.common.repo_update import child_lock_kwargs
 from .git_transfer import run_transfer
@@ -100,7 +101,13 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
 
     if target:
       refspec = f"+refs/heads/{target}:refs/remotes/{selected_remote}/{target}"
-      output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, refspec, timeout=180.0)
+      imported = False
+      if (Path(repo_dir).parent / ".ssikssik-git-download/ready").is_file():
+        rc, _ = run_transfer(repo_dir, ["bash", "scripts/ssikssik_git_download.sh", "import", heads[target],
+                                        selected_remote, f"refs/heads/{target}"], 60)
+        imported = rc == 0
+      output = ("Using previously downloaded Git objects." if imported else
+                git("fetch", "--prune", "--no-recurse-submodules", selected_remote, refspec, timeout=180.0))
       if output:
         messages.append(output)
       upstream = f"{selected_remote}/{target}"

@@ -85,6 +85,9 @@ window.SsikssikTranslations.register("zh", {
     tools_car_select_sub: "选择车辆",
     tools_pull_action: "获取",
     tools_update_error: "检查更新失败",
+    tools_download_only: "行驶时仅可下载",
+    tools_apply_reboot: "应用并重启",
+    tools_park_to_apply: "Git 文件已单独保存。请停车挂入 P 挡并关闭驾驶辅助后再应用。稍后可再次点击获取。",
     tools_update_onroad: "请关闭点火开关后更新",
     tools_remote_changed: "远程版本已更改",
     tools_remote_preview: "选择“获取”以下载并应用此版本。",
@@ -1864,6 +1867,8 @@ window.SsikssikTranslations.register("zh", {
     empty_value: "(空)",
   },
   actionLabels: {
+    git_download: { running: "正在下载 Git 文件…", done: "下载完成", failed: "下载失败" },
+    git_apply_reboot: { running: "正在应用更新…", done: "已请求重启", failed: "应用或重启失败" },
     git_pull: { running: "正在检查更新...", done: "更新完成", failed: "更新失败" },
     git_sync: { running: "正在同步分支...", done: "同步完成", failed: "同步失败" },
     git_reset: { running: "正在重置...", done: "重置完成", failed: "重置失败" },

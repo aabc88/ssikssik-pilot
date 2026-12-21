@@ -900,3 +900,104 @@ def test_periodic_status_never_materializes_a_promisor_commit(web_dispatcher, mo
   assert result["state"] == "ok" and not result["counts_known"], result
   assert git(device, "count-objects", "-v") == before
   assert not (device / ".git/FETCH_HEAD").exists()
+
+
+def onroad_checkout(web_dispatcher, tmp_path, monkeypatch):
+  from openpilot.selfdrive.ssikssik.server.services import git_download
+  dispatcher, device, _ = web_dispatcher
+  monkeypatch.setattr(git_download, "REPO", str(device))
+  monkeypatch.setattr(git_status, "REPO_DIR", str(device))
+  (device / "scripts").mkdir()
+  script = Path(__file__).resolve().parents[5] / git_download.SCRIPT
+  (device / git_download.SCRIPT).write_bytes(script.read_bytes())
+  (tmp_path / "IsOffroad").write_bytes(b"0")
+  (tmp_path / "IsOnroad").write_bytes(b"1")
+  reboots = []
+  monkeypatch.setattr(git_download, "request_reboot", lambda: reboots.append(True))
+  monkeypatch.setattr(git_download, "write_git_pull_time", lambda: None)
+  monkeypatch.setattr(dispatcher, "spawn_reboot", lambda: reboots.append(True))
+  return dispatcher, device, reboots
+
+
+@pytest.mark.parametrize("api", ["job", "sync"])
+def test_driving_download_is_isolated_and_offroad_pull_reuses_objects(web_dispatcher, tmp_path, monkeypatch, api):
+  dispatcher, device, reboots = onroad_checkout(web_dispatcher, tmp_path, monkeypatch)
+  def snapshot():
+    return {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in device.rglob("*") if p.is_file()}
+
+  before = snapshot()
+  target = git(tmp_path / "seed", "rev-parse", "HEAD")
+  assert asyncio.run(git_status.get_git_status())["download_only"]
+  first = dispatch(dispatcher, api, "git_download")
+  assert first == {"ok": True, "downloaded_head": target, "behind": 1, "reboot_required": False}, first
+  objects = tmp_path / ".ssikssik-git-download/objects.git/objects"
+  stored = {p: p.stat().st_mtime_ns for p in objects.rglob("*") if p.is_file()}
+  assert stored and dispatch(dispatcher, api, "git_download") == first
+  assert {p: p.stat().st_mtime_ns for p in objects.rglob("*") if p.is_file()} == stored
+  assert snapshot() == before
+  assert not dispatch(dispatcher, api, "reboot", after_git_pull=True)["ok"]
+  assert not reboots
+  (tmp_path / "IsOnroad").write_bytes(b"0")
+  (tmp_path / "IsOffroad").write_bytes(b"1")
+  status = asyncio.run(git_status.get_git_status(force=True))
+  assert status["counts_known"] and status["behind"] == 1
+  assert [entry["subject"] for entry in asyncio.run(git_status.pending_commits(status))] == ["update"]
+  assert snapshot() == before
+  transfers = []
+  original = git_config.run_transfer
+
+  def record(repo, argv, timeout):
+    transfers.append(argv)
+    return original(repo, argv, timeout)
+
+  monkeypatch.setattr(git_config, "run_transfer", record)
+  rc, output, sha = prepare_git_pull(str(device))
+  assert not rc and sha == target, output
+  assert not any(args[:2] == ["git", "fetch"] for args in transfers), transfers
+  assert git(device, "show", f"{target}:version.txt") == "new"
+
+
+@pytest.mark.parametrize("api", ["job", "sync"])
+@pytest.mark.parametrize("when", ["moving", "gear_changed", "parked", "changed_target", "bad_target", "unknown"])
+def test_explicit_download_apply_and_reboot_guards(web_dispatcher, tmp_path, monkeypatch, api, when):
+  dispatcher, device, reboots = onroad_checkout(web_dispatcher, tmp_path, monkeypatch)
+  target = dispatch(dispatcher, api, "git_download")["downloaded_head"]
+  checks = iter([True, True, False] if when == "gear_changed" else [when != "moving"] * 3)
+  monkeypatch.setattr(dispatcher.git_download, "parked_now", lambda: next(checks))
+  if when == "changed_target":
+    push_commit(tmp_path / "seed", tmp_path / "origin.git", "later")
+  if when == "bad_target":
+    target = git(device, "rev-parse", "HEAD")
+  if when == "unknown":
+    (tmp_path / "IsOffroad").write_bytes(b"1")
+    assert not asyncio.run(git_status.get_git_status())["download_only"]
+    assert not dispatch(dispatcher, api, "git_download")["ok"]
+  result = dispatch(dispatcher, api, "git_apply_reboot", target=target)
+  assert result["ok"] == (when == "parked"), result
+  assert reboots == ([True] if when == "parked" else [])
+  assert (device / "version.txt").read_text().strip() == ("new" if when in ("gear_changed", "parked") else "old")
+
+
+def test_parked_update_requires_fresh_valid_disengaged_and_stationary_signals():
+  from openpilot.selfdrive.ssikssik.server.services.git_download import parked_sample, SERVICES
+
+  class Signals(dict):
+    seen = dict.fromkeys(SERVICES, True)
+    valid = dict.fromkeys(SERVICES, True)
+    alive = dict.fromkeys(SERVICES, True)
+    logMonoTime = dict.fromkeys(SERVICES, 1)
+
+  sm = Signals(carState=types.SimpleNamespace(gearShifter="park", standstill=True, canValid=True, vEgo=0),
+               selfdriveState=types.SimpleNamespace(enabled=False, active=False),
+               carControl=types.SimpleNamespace(latActive=False, longActive=False))
+  assert parked_sample(sm, 1)
+  assert not parked_sample(sm, 0) and not parked_sample(sm, 100_000_002)
+  for name in SERVICES:
+    for values in [sm.seen, sm.valid, sm.alive]:
+      values[name] = False
+      assert not parked_sample(sm, 1)
+      values[name] = True
+    for field, original in vars(sm[name]).items():
+      setattr(sm[name], field, "drive" if field == "gearShifter" else not original)
+      assert not parked_sample(sm, 1)
+      setattr(sm[name], field, original)

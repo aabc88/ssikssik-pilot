@@ -306,6 +306,7 @@ function renderGitPullStatus(status = {}) {
   const hasAutoUpdateError = ["error", "reboot_blocked"].includes(autoUpdateStatus);
   const waiting = (state === "busy" || autoUpdateStatus === "waiting") && !hasAutoUpdateError;
   const onroad = state === "onroad";
+  const downloadOnly = onroad && status.download_only === true;
   const hasError = !onroad && (Boolean(state && !["ok", "busy"].includes(state)) || hasAutoUpdateError);
   const remoteChanged = status.counts_known === false && status.target_head && status.head !== status.target_head;
   const hasUpdates = Boolean(behind > 0 || remoteChanged) && !onroad && !hasError && !waiting;
@@ -317,7 +318,8 @@ function renderGitPullStatus(status = {}) {
   badge.textContent = hasUpdates && !remoteChanged ? getUIText("tools_commit_count", "{count}", { count: label }) : label;
   const leadLabel = document.getElementById("btnGitPullLabel");
   if (leadLabel) {
-    if (onroad) leadLabel.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
+    if (downloadOnly) leadLabel.textContent = getUIText("tools_download_only", "Download only");
+    else if (onroad) leadLabel.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
     else if (waiting) leadLabel.textContent = getUIText("tools_update_checking", "Checking for updates");
     else if (hasError) leadLabel.textContent = getUIText("tools_update_error", "Update check failed");
     else if (remoteChanged) leadLabel.textContent = getUIText("tools_remote_changed", "Remote version changed");
@@ -327,9 +329,10 @@ function renderGitPullStatus(status = {}) {
   const leadAction = document.getElementById("btnGitPullAction");
   if (leadAction) {
     leadAction.textContent = getUIText("tools_pull_action", "Get");
-    leadAction.disabled = onroad || leadAction.dataset.pulling === "1";
+    leadAction.dataset.downloadOnly = downloadOnly ? "1" : "0";
+    leadAction.disabled = (onroad && !downloadOnly) || leadAction.dataset.pulling === "1";
   }
-  badge.dataset.state = onroad ? "onroad" : waiting ? "waiting" : hasError ? "error" : remoteChanged ? "changed" : hasUpdates ? "updates" : "current";
+  badge.dataset.state = downloadOnly ? "download" : onroad ? "onroad" : waiting ? "waiting" : hasError ? "error" : remoteChanged ? "changed" : hasUpdates ? "updates" : "current";
 
   renderGitPullNotes(hasUpdates ? status.notes : null);
 
@@ -464,6 +467,8 @@ function startGitPullStatusPolling() {
 function getToolCommandPreview(action, payload = {}) {
   switch (action) {
     case "shell_cmd": return String(payload.cmd || "").trim() || "command";
+    case "git_download": return getUIText("tools_download_only", "Download only");
+    case "git_apply_reboot": return getUIText("tools_apply_reboot", "Apply and reboot");
     case "git_pull": return "git pull";
     case "git_sync": return "git sync";
     case "git_reset": return `git reset --${payload.mode || "hard"} ${payload.target || "HEAD"}`.trim();
@@ -1375,26 +1380,52 @@ function initToolsPage() {
 
   const pullAction = document.getElementById("btnGitPullAction");
   bindOnce("btnGitPull", () => {
-    if (!pullAction.disabled) openGitPreview(pullUpdate, progress => runTool("reboot", {}, progress), showError);
+    if (!pullAction.disabled) openGitPreview(pullUpdate, progress => runTool("reboot", { after_git_pull: true }, progress),
+      showError, () => getUpdate(true));
   });
-  bindOnce("btnGitPullAction", async () => {
+  bindOnce("btnGitPullAction", () => getUpdate(pullAction.dataset.downloadOnly === "1"));
+
+  async function getUpdate(downloadOnly) {
     if (pullAction.disabled) return;
+    let action = downloadOnly ? "git_download" : "git_pull";
     pullAction.dataset.pulling = "1";
     pullAction.disabled = true;
     try {
+      if (downloadOnly) {
+        const result = await runTool(action, {});
+        const target = result.downloaded_head;
+        if (!/^[0-9a-f]{40}$/.test(target) || !Number.isInteger(result.behind) || result.behind < 0) {
+          throw new Error(getUIText("tools_update_error", "Update check failed"));
+        }
+        if (!result.behind) {
+          await appAlert(getUIText("tools_update_current", "Up to date"));
+          return;
+        }
+        const count = getUIText("git_update_commit_count", "{count} commits", { count: result.behind });
+        const confirm = await appConfirm(getUIText("tools_park_to_apply", "Park in P and disengage assistance before applying."), {
+          title: [getActionLabel(action).done, count, target.slice(0, 10)].join(" · "),
+          confirmLabel: getUIText("tools_apply_reboot", "Apply and reboot"),
+          cancelLabel: getUIText("tools_preview_later", "Later"),
+        });
+        if (confirm) {
+          action = "git_apply_reboot";
+          await runTool(action, { target });
+        }
+        return;
+      }
       if (!await pullUpdate()) return;
       if (await appConfirm(UI_STRINGS[LANG].confirm_reboot || "Reboot now?", {
         title: UI_STRINGS[LANG].reboot || "Reboot",
       })) {
-        await runTool("reboot");
+        await runTool("reboot", { after_git_pull: true });
       }
     } catch (e) {
-      showError("git_pull", e);
+      showError(action, e);
     } finally {
       delete pullAction.dataset.pulling;
       pullAction.disabled = document.getElementById("gitPullBadge")?.dataset.state === "onroad";
     }
-  });
+  }
 
   bindOnce("btnGitSync", async () => {
     if (!await appConfirm(UI_STRINGS[LANG].git_sync_confirm || "Run git sync?", { title: "git sync" })) return;

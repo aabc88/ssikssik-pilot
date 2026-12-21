@@ -47,7 +47,7 @@ function commitRow(commit) {
   };
 }
 
-export function openGitPreview(pullUpdate, reboot, showError) {
+export function openGitPreview(pullUpdate, reboot, showError, downloadOnly) {
   const dialog = document.getElementById("gitPreview");
   if (dialog.open) return;
   const status = document.getElementById("gitPreviewStatus");
@@ -68,7 +68,16 @@ export function openGitPreview(pullUpdate, reboot, showError) {
       if (!dialog.open || more.onclick !== load) return;
       if (data.state === "onroad") {
         list.replaceChildren();
-        status.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
+        if (data.download_only === true && downloadOnly) {
+          status.textContent = getUIText("tools_download_only", "Download only");
+          pull.disabled = false;
+          pull.onclick = () => {
+            dialog.close();
+            return downloadOnly();
+          };
+        } else {
+          status.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
+        }
         more.hidden = true;
         return;
       }

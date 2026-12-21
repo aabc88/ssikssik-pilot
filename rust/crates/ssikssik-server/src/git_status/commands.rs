@@ -182,6 +182,22 @@ async fn run_program(
     if request.argv.first().is_some_and(|program| program == "git") && !remote {
         // This works for Git versions older than GIT_NO_LAZY_FETCH as well.
         env.push(("GIT_ALLOW_PROTOCOL".into(), "".into()));
+        // Read a completed manual Get for counts and previews. The active
+        // checkout never records this alternate, even on a shallow clone.
+        if matches!(
+            request.argv.get(1).and_then(|arg| arg.to_str()),
+            Some("merge-base" | "rev-list" | "log")
+        ) {
+            if let Some(parent) = request.cwd.parent() {
+                let cache = parent.join(".ssikssik-git-download");
+                if cache.join("ready").is_file() {
+                    env.push((
+                        "GIT_ALTERNATE_OBJECT_DIRECTORIES".into(),
+                        cache.join("objects.git/objects").into_os_string(),
+                    ));
+                }
+            }
+        }
     }
     let (child, pipe) = tokio::task::spawn_blocking(move || match &lock {
         Some(lock) => request.spawn_session_merged_with_lock(&env, lock.as_fd()),

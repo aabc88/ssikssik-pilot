@@ -27,6 +27,13 @@ def local_git(*args: str) -> list[str]:
   return ["env", "GIT_ALLOW_PROTOCOL=", "GIT_NO_LAZY_FETCH=1", "git", *args]
 
 
+def git_onroad() -> bool:
+  try:
+    return (PARAMS_DIR / "IsOnroad").read_bytes() == b"1" and (PARAMS_DIR / "IsOffroad").read_bytes() == b"0"
+  except OSError:
+    return False
+
+
 def git_offroad() -> bool:
   """Require both manager flags. Boot and contradictory values are not offroad."""
   try:

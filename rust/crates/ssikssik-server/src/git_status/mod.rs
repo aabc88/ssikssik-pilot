@@ -115,11 +115,19 @@ impl Cache {
 }
 
 pub(crate) fn offroad(params: &openpilot_params::Params) -> bool {
+    road_flags(params, b'1', b'0')
+}
+
+pub(crate) fn onroad(params: &openpilot_params::Params) -> bool {
+    road_flags(params, b'0', b'1')
+}
+
+fn road_flags(params: &openpilot_params::Params, off: u8, on: u8) -> bool {
     // Bypass Params caching when deciding whether to start or continue a transfer.
     let flag = |name: &str, value: u8| {
         std::fs::read(params.directory().join(name)).is_ok_and(|raw| raw == [value])
     };
-    flag("IsOffroad", b'1') && flag("IsOnroad", b'0')
+    flag("IsOffroad", off) && flag("IsOnroad", on)
 }
 
 pub struct Service {
@@ -279,6 +287,10 @@ impl Service {
         ))
     }
 
+    pub(crate) fn download_only(&self) -> bool {
+        self.params.as_ref().is_some_and(onroad)
+    }
+
     pub fn clear_cache(&self) -> Result<(), Failure> {
         *self.cache.lock().map_err(|_| Failure::Cache)? = Cache::default();
         Ok(())
@@ -430,7 +442,13 @@ mod tests {
             State::Onroad
         ));
         assert!(!service.repository.lock.exists());
+        assert!(!service.download_only());
+        params.put_bool("IsOffroad", false).unwrap();
+        assert!(service.download_only());
+        assert!(!offroad(&params));
+        params.put_bool("IsOffroad", true).unwrap();
         params.put_bool("IsOnroad", false).unwrap();
+        assert!(!service.download_only());
         assert!(offroad(&params));
     }
 }

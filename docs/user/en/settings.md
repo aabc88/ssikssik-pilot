@@ -22,6 +22,8 @@ Voice Tools operations require separate **Allow Tools panels and actions** permi
 
 Use **ssikssik Web** to view and change all carrotpilot-specific settings. The device settings screen remains useful for Wi-Fi, device information, standard openpilot toggles, and software updates. Parameters defined by `ssikssik_settings.json` belong in the **Settings** screen in ssikssik Web.
 
+With the ignition on, **Get** under [Tools → Update](ssikssik-web.md#git-commands) saves Git files separately. Stop in Park and disengage assistance before selecting **Apply and reboot**.
+
 An accelerometer-detected suspected horizontal impact of at least 1.5g displays a warning and a ten-second cancellation notice. Without a touch, it saves `OpenpilotEnabledToggle` OFF and reboots into Dashcam mode, preventing control until manually enabled again. See [detection, cancellation, recovery, and recording interruption](dashcam-log-sharing.md#automatic-dashcam-mode-after-a-suspected-impact).
 
 > [!IMPORTANT]
