@@ -102,6 +102,52 @@ prepare() {
   rfkill unblock bluetooth
 }
 
+disable_soc_logging() {
+  # Upstream Linux btqca: QCA_DISABLE_LOGGING (0xFC17), sub-op 0x14, enable=0x00.
+  # Stops Qualcomm WCN3990/ROME firmware debug ACL packets on handle 0x0EDC (3804),
+  # which older kernels drop with "ACL packet for unknown connection handle 3804".
+  /usr/bin/python3 - <<'PY' || true
+import select
+import socket
+import struct
+import sys
+import time
+
+opcode = 0xFC17
+payload = bytes([0x14, 0x00])
+sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, 1)  # BTPROTO_HCI
+try:
+  sock.bind((0,))
+  flt = struct.pack("<IIIH", 1 << 4, (1 << 0x0E) | (1 << 0x0F), 0, 0)
+  sock.setsockopt(0, 2, flt)  # SOL_HCI, HCI_FILTER
+  sock.send(struct.pack("<BHB", 0x01, opcode, len(payload)) + payload)
+  deadline = time.monotonic() + 2.0
+  while True:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+      print("bluetooth-radio: QCA_DISABLE_LOGGING timed out", file=sys.stderr)
+      break
+    readable, _, _ = select.select([sock], [], [], remaining)
+    if not readable:
+      print("bluetooth-radio: QCA_DISABLE_LOGGING timed out", file=sys.stderr)
+      break
+    data = sock.recv(256)
+    if len(data) >= 6 and data[0] == 0x04 and data[1] == 0x0E:
+      if struct.unpack_from("<H", data, 4)[0] == opcode:
+        status = data[6] if len(data) > 6 else 0xFF
+        if status != 0x00:
+          print(f"bluetooth-radio: QCA_DISABLE_LOGGING failed status=0x{status:02x}", file=sys.stderr)
+        break
+    elif len(data) >= 7 and data[0] == 0x04 and data[1] == 0x0F:
+      if struct.unpack_from("<H", data, 5)[0] == opcode:
+        if data[3] != 0x00:
+          print(f"bluetooth-radio: QCA_DISABLE_LOGGING rejected status=0x{data[3]:02x}", file=sys.stderr)
+        break
+finally:
+  sock.close()
+PY
+}
+
 ready() {
   for _ in $(seq 1 200); do
     [[ -e /sys/class/bluetooth/hci0 ]] && break
@@ -122,6 +168,7 @@ ready() {
   grep -q "UP RUNNING" <<<"$info"
   grep -q "BD Address:" <<<"$info"
   if grep -q "BD Address: 00:00:00:00:00:00" <<<"$info"; then return 1; fi
+  disable_soc_logging
 
 }
 
@@ -145,6 +192,7 @@ cleanup() {
 case "${1:-}" in
   prepare) prepare ;;
   ready) ready ;;
+  disable-logging) disable_soc_logging ;;
   stop) stop ;;
   cleanup) cleanup ;;
   *) exit 2 ;;
