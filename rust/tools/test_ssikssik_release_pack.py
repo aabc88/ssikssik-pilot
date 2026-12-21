@@ -394,6 +394,58 @@ class ReleasePackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsafe model archive member"):
           pack.ensure_scarab(cache, "https://invalid.example")
 
+  def test_git_runtime_repair_rechecks_head_before_launch(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+      subprocess.run(["git", "-c", "user.email=test@example.invalid", "-c", "user.name=Test",
+                      "commit", "-qm", "initial", "--allow-empty"], cwd=root, check=True)
+      head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+      shutil.copyfile(pack.ROOT / "launch_openpilot.sh", root / "launch_openpilot.sh")
+      (root / "rust/bin").mkdir(parents=True)
+      manifest = root / "rust/runtime-manifest.json"
+      (root / "matching").write_text(json.dumps({"source_commit": head}))
+      installer = b"""#!/bin/bash
+[[ $1 == --root && $2 == "$PWD" ]] || exit 1
+echo INSTALL
+if [[ $REPAIR == ok ]]; then cp matching rust/runtime-manifest.json; fi
+exit 0
+"""
+      blob = gzip.compress(installer)
+      (root / "installer.gz").write_bytes(blob)
+      (root / "release").write_text(json.dumps({"source_commit": head, "delta_files": {
+        "rust/bin/openpilot-runtime-install": {"asset": "installer.gz", "sha256": hashlib.sha256(installer).hexdigest(),
+                                              "gz_sha256": hashlib.sha256(blob).hexdigest()}}}))
+      for name, body in [
+        ("rust/bin/openpilot-launch", '[[ $1 == --root ]] || exit 1\necho LAUNCH'),
+        ("curl", """while [[ $# -gt 2 ]]; do url=$1; shift; done
+case "$url" in
+  */runtime-"$(git rev-parse HEAD)"/runtime-release.json) cp release "$2" ;;
+  */installer.gz) cp installer.gz "$2" ;;
+  *) exit 1 ;;
+esac"""),
+      ]:
+        (root / name).write_text("#!/bin/bash\n" + body + "\n")
+        (root / name).chmod(0o755)
+      # Enter the same bootstrap loop on non-AGNOS hosts even with no manifest.
+      (root / "rust/.device-build-pending").touch()
+      for version, repair, expected in [
+        (head, "ok", ["LAUNCH"]), ("a" * 40, "ok", ["INSTALL", "LAUNCH"]),
+        ("a" * 40, "stale", ["INSTALL"]), ("", "ok", ["INSTALL", "LAUNCH"]),
+        (None, "ok", ["INSTALL", "LAUNCH"]),
+      ]:
+        with self.subTest(version=version, repair=repair):
+          if version is None:
+            manifest.unlink()
+          else:
+            manifest.write_text(json.dumps({"source_commit": version}))
+          result = subprocess.run(["bash", "launch_openpilot.sh"], cwd=root, text=True, capture_output=True, timeout=10,
+                                  env={"PATH": f"{root}:{os.environ['PATH']}", "REPAIR": repair,
+                                       "SSIKSSIK_BOOTSTRAP_MAX_RETRIES": "1", "SSIKSSIK_NO_BOOT_SPINNER": "1",
+                                       "SSIKSSIK_OFFLINE_FALLBACK_ROOT": str(root / "absent")})
+          self.assertEqual([s for s in result.stdout.splitlines() if s in ("INSTALL", "LAUNCH")], expected, result.stderr)
+          self.assertEqual(result.returncode, 1 if repair == "stale" else 0, result.stderr)
+
   def test_launch_openpilot_prefers_native_rust_runtime(self):
     launcher = pack.ROOT / "launch_openpilot.sh"
     self.assertTrue(os.access(launcher, os.X_OK))

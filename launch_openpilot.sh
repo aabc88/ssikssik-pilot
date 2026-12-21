@@ -106,11 +106,27 @@ ensure_clock_floor() {
   return 0
 }
 
+runtime_ready() {
+  local head
+  [[ -x "$DIR/rust/bin/openpilot-launch" ]] || return 1
+  # Device builds and standalone packages have their own identity checks.
+  [[ -f "$DIR/rust/.device-built" ]] && return 0
+  [[ -f "$DIR/rust/runtime-manifest.json" ]] || return 1
+  [[ -e "$DIR/.git" ]] || return 0
+  head="$(git -C "$DIR" rev-parse --verify HEAD 2>/dev/null)" || return 1
+  [[ $head =~ ^[0-9a-f]{40}$ ]] || return 1
+  # Fast repair decision for the single-line release manifest. The native
+  # launcher still parses the manifest and verifies identity and file hashes.
+  LC_ALL=C grep -Eq '"source_commit"[[:space:]]*:[[:space:]]*"'"$head"'"' "$DIR/rust/runtime-manifest.json"
+}
+
 find_verified_local_runtime() {
   local -a candidates=()
   local candidate gen active_target fallback_root
 
-  candidates+=("$DIR")
+  if runtime_ready; then
+    candidates+=("$DIR")
+  fi
   if [[ -L "$DIR/rust/.runtime-active" || -d "$DIR/rust/.runtime-active" ]]; then
     active_target="$(cd "$DIR/rust/.runtime-active" 2>/dev/null && pwd -P || true)"
     [[ -n $active_target ]] && candidates+=("$active_target")
@@ -125,6 +141,7 @@ find_verified_local_runtime() {
     candidates+=("$fallback_root")
   fi
 
+  [[ ${#candidates[@]} -gt 0 ]] || return 1
   for candidate in "${candidates[@]}"; do
     [[ -x "$candidate/rust/bin/openpilot-launch" ]] || continue
     if [[ ! -f "$candidate/rust/runtime-manifest.json" && ! -f "$candidate/rust/.device-built" ]]; then
@@ -247,11 +264,11 @@ PY
   if [[ -n $status_file ]]; then
     printf 'Installing runtime...\n' >> "$status_file"
   fi
-  local -a reuse_args=()
+  local -a installer_args=(--root "$DIR")
   if [[ -d /data/ssikssik-rust-100/app/rust/bin ]]; then
-    reuse_args+=(--reuse-from /data/ssikssik-rust-100/app)
+    installer_args+=(--reuse-from /data/ssikssik-rust-100/app)
   fi
-  SSIKSSIK_INSTALL_STATUS="$status_file" "$tmp/openpilot-runtime-install" --root "$DIR" "${reuse_args[@]}"
+  SSIKSSIK_INSTALL_STATUS="$status_file" "$tmp/openpilot-runtime-install" "${installer_args[@]}"
 }
 
 if [[ "${SSIKSSIK_RUST_ALLOW_PYTHON:-0}" != "1" ]] &&
@@ -277,18 +294,22 @@ if [[ "${SSIKSSIK_RUST_ALLOW_PYTHON:-0}" != "1" ]] &&
   fi
   bootstrap_failures=0
   retry_delay=15
-  while [[ ! -x "$DIR/rust/bin/openpilot-launch" || ( ! -f "$DIR/rust/runtime-manifest.json" && ! -f "$DIR/rust/.device-built" ) ]]; do
+  while ! runtime_ready; do
     bootstrap_rc=1
     if [[ "${SSIKSSIK_DEVICE_BUILD:-0}" != "1" ]]; then
       ensure_clock_floor
       bootstrap_rc=0
       bootstrap_rust_runtime || bootstrap_rc=$?
       if [[ $bootstrap_rc == 0 ]]; then
-        break
+        if runtime_ready; then
+          break
+        fi
+        echo "Installed Rust runtime does not match the current checkout; retrying." >&2
+        bootstrap_rc=1
       fi
     fi
     if [[ -f "$DIR/rust/tools/ssikssik_device_build.sh" && ( "${SSIKSSIK_DEVICE_BUILD:-0}" == "1" || -x /data/openpilot-build/sdk/rust/bin/cargo ) ]]; then
-      if bash "$DIR/rust/tools/ssikssik_device_build.sh" --boot; then
+      if bash "$DIR/rust/tools/ssikssik_device_build.sh" --boot && runtime_ready; then
         break
       fi
     fi

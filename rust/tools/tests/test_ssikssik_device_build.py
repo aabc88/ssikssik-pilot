@@ -283,7 +283,7 @@ class TestOnDeviceBuildScripts(unittest.TestCase):
     m_floor = re.search(r"(ensure_clock_floor\(\) \{.*?\n\})", text, re.S)
     self.assertIsNotNone(m_floor)
     # In launch_openpilot.sh, ensure_clock_floor must be invoked before bootstrap_rust_runtime.
-    loop_block = text.split("while [[ ! -x \"$DIR/rust/bin/openpilot-launch\"", 1)[1].split("done", 1)[0]
+    loop_block = text.split("while ! runtime_ready; do", 1)[1].split("done", 1)[0]
     self.assertLess(loop_block.index("ensure_clock_floor"), loop_block.index("bootstrap_rust_runtime"))
 
     with tempfile.TemporaryDirectory() as td:
