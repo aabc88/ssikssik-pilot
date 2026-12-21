@@ -1,7 +1,7 @@
 """Read-only EV4 object-list cross-check for automatic passes with HDA off.
 
 Coordinates inferred from EV4 captures, not a general Hyundai object protocol.
-A bit requires recent same-side rear tracking corroborated by factory BSD,
+Both sides require a rear track corroborated by factory BSD since reset,
 ongoing front tracking, and consecutive complete unoccupied observations.
 """
 from binascii import crc_hqx
@@ -48,13 +48,15 @@ class Ev4RearObjects:
               self.clear[s] = 0
           continue
         if bsd:
-          if (data[3] & 63 != 3 or data[3] >> 6 > 1 or data[4] & 3 > 1 or data[8] != 3 or data[17] & 3 != 1 or data[23] != 15 or
+          if (data[3] & 63 != 3 or data[3] >> 6 > 2 or data[4] & 3 > 2 or data[8] != 3 or data[17] & 3 != 1 or data[23] != 15 or
               (self.bsd_counter is not None and
                (data[2] != (self.bsd_counter + 1) % 256 or not 0 < now - self.bsd_stamp <= 100_000_000))):
             self.__init__()
             continue
           self.bsd_stamp, self.bsd_counter = now, data[2]
-          self.bsd = (data[3] >> 6 == 1) | ((data[4] & 3 == 1) << 1)
+          left_bsd = (data[3] >> 6) > 0 or bool(data[4] & 0x04)
+          right_bsd = (data[4] & 3) > 0 or bool(data[4] & 0x10)
+          self.bsd = int(left_bsd) | (int(right_bsd) << 1)
           for s in (0, 1):
             if self.bsd & (1 << s):
               self.clear[s] = 0
@@ -97,7 +99,10 @@ class Ev4RearObjects:
         if kind == 42 and 120 < x <= 800 and abs(y) <= 12:
           front = x if front is None else min(front, x)
     if used == 16:
-      self.__init__()
+      # Saturated 16-slot scan can hide a 17th vehicle: block clearance without wiping alignment.
+      self.clear = [0, 0]
+      self.stamp = now
+      self.pending.clear()
       return
     live = front is not None and self.front is not None and abs(front - self.front) <= 25
     if live and front != self.front:
@@ -119,4 +124,7 @@ class Ev4RearObjects:
         not 0 < self.stamp <= now <= self.stamp + 150_000_000 or
         not 0 < self.bsd_stamp <= now <= self.bsd_stamp + 100_000_000):
       return 0
-    return sum(1 << s for s in (0, 1) if self.clear[s] == 21 and 0 < self.witness[s] <= now <= self.witness[s] + 60_000_000_000)
+    aligned = self.witness[0] > 0 or self.witness[1] > 0
+    if not aligned:
+      return 0
+    return sum(1 << s for s in (0, 1) if self.clear[s] == 21)

@@ -1698,7 +1698,7 @@ impl Policy {
             // saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
             || (ev4_strict
                 && matches!(purpose, Move::Overtake | Move::KeepRight)
-                && !(purpose == Move::Overtake && r.rear[s] == 0. && r.rear_object_clear <= 3 && r.rear_object_clear & (1 << s) != 0)
+                && !(r.rear[s] == 0. && r.rear_object_clear <= 3 && r.rear_object_clear & (1 << s) != 0)
                 && !rear_gap_clear(r.rear[s], r.rear_display_active, side.rear.receded_out))
             || (ev4_strict && !r.rear_available)
             || (r.rear_available && r.rear_block[s])
@@ -2204,6 +2204,15 @@ mod tests {
         i.ev4.as_mut().unwrap().rear_object_clear = 0;
         i.indicator.now += DT;
         assert_eq!(p.update(&i, &cfg, [&sides[0], &sides[1]], State::PreLaneChange, false, false).side, 0);
+        let r = i.ev4.as_mut().unwrap();
+        r.rear_display_active = false;
+        r.rear[1] = 0.;
+        r.rear_object_clear = 1;
+        let r = i.ev4.as_ref().unwrap();
+        assert!(!p.clear_side(&i, r, &sides[1], 1, Move::KeepRight, true));
+        i.ev4.as_mut().unwrap().rear_object_clear = 2;
+        let r = i.ev4.as_ref().unwrap();
+        assert!(p.clear_side(&i, r, &sides[1], 1, Move::KeepRight, true));
     }
 
     #[test]
