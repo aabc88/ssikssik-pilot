@@ -11,6 +11,7 @@ pub struct Model {
     pub change_available: [bool; 2],
     pub changing: u8,
     pub desire: u16,
+    pub pass_phase: super::pass_recovery::Phase,
     pub lane_change_active: bool,
     pub markings: Option<[openpilot_ssikssik::lane_input::Paint; 2]>,
     pub lane_pair: Option<[f64; 2]>,
@@ -45,6 +46,20 @@ impl Model {
                 meta.get_lane_change_available_left(),
                 meta.get_lane_change_available_right(),
             ];
+            use super::pass_recovery::Phase;
+            use openpilot_cereal::log_capnp::{LaneChangeDirection as Dir, LaneChangeState as Lc};
+            ret.pass_phase = match meta.get_lane_change_state().ok() {
+                Some(Lc::Off) => Phase::Off,
+                Some(Lc::LaneChangeStarting) => match (
+                    meta.get_auto_overtake_direction().ok(),
+                    meta.get_lane_change_direction().ok(),
+                ) {
+                    (Some(Dir::Left), Some(Dir::Left)) => Phase::Starting(1),
+                    (Some(Dir::Right), Some(Dir::Right)) => Phase::Starting(-1),
+                    _ => Phase::Other,
+                },
+                _ => Phase::Other,
+            };
             ret.lane_change_active = meta
                 .get_lane_change_state()
                 .is_ok_and(|s| s != openpilot_cereal::log_capnp::LaneChangeState::Off);

@@ -14,6 +14,7 @@ from opendbc.car.hyundai.lane_crossing import LaneCrossing
 from opendbc.car.hyundai.stopping import CanfdStopping
 from opendbc.car.hyundai.palisade_cgw_test import PalisadeCgwTest, cgw_frame
 from opendbc.car.hyundai.steering_handover import SteeringHandover
+from opendbc.car.hyundai.pass_recovery import PassRecovery
 from opendbc.car.hyundai.shudder_damping import AngleStepSmoother, ShudderDamper
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
@@ -481,6 +482,7 @@ class CarController(CarControllerBase):
     self.lkas_max_torque = 0
     self.angle_max_torque = 250
     self.shudder_damping = 1  # EV4ShudderDamping
+    self.pass_recovery = PassRecovery()
     self.angle_smoother = AngleStepSmoother(gt=bool(CP.carFingerprint == CAR.KIA_EV4 and CP.extFlags & HyundaiExtFlags.EV4_GT))
     self.shudder_damper = ShudderDamper(self.angle_max_torque)
     self.steering_pressed_prev = False
@@ -1125,6 +1127,11 @@ class CarController(CarControllerBase):
     shudder_mitigation = bool(angle_control and self.CP.carFingerprint == CAR.KIA_EV4 and self.shudder_damping)
     desired_angle = self.angle_smoother.update(actuators.steeringAngleDeg, CS.out.vEgoRaw, CC.latActive and shudder_mitigation)
 
+    pass_cap = 250.
+    if angle_control and self.CP.carFingerprint == CAR.KIA_EV4:
+      desired_angle, pass_cap = self.pass_recovery.update(now_nanos, CC.latActive, getattr(CS.modelV2, "meta", None),
+                                                         CS.out, desired_angle)
+
     apply_angle = apply_steer_angle_limits_physics(
       desired_angle,
       self.apply_angle_last,
@@ -1282,6 +1289,8 @@ class CarController(CarControllerBase):
     # EV4: keep full torque, but briefly lower the ceiling only while the column rings at 9-10 Hz.
     shudder_cap = self.shudder_damper.update(CS.out.steeringTorque, CS.out.vEgoRaw,
                                              CC.latActive and shudder_mitigation and not CS.out.steeringPressed)
+    if angle_control and self.CP.carFingerprint == CAR.KIA_EV4:
+      steering_authority = min(steering_authority, pass_cap)
     if shudder_cap < steering_authority:
       steering_authority = shudder_cap
     if self.shudder_damper.active and self.frame % 10 == 0:

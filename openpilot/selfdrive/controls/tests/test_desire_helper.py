@@ -588,6 +588,7 @@ class TestAutoOvertakeAndReturn:
     h = self.helper
     h.vehicleNaviJunctionAssist = h.ev4_lane_checks = True
     c = self._car(93.0)
+    c.tbtRearInputsAvailable, c.leftRearLongDist = True, 23.
     c.vehicleNaviMainline = c.vehicleNaviControlledAccessRoad = True
     c.leftLaneLine, c.rightLaneLine = 10, 10
     c.vehicleNaviCurrentLane, c.vehicleNaviLaneCount = 3, 4
@@ -596,7 +597,7 @@ class TestAutoOvertakeAndReturn:
     c.vehicleNaviCurveIsRamp = c.vehicleNaviTurnDistanceUnconfirmed = False
     nav = SimpleNamespace(atcType="none", xTurnInfo=-1, carrotCmdIndex=0, carrotCmd="", carrotArg="")
     h.auto_overtake_slow_timer = 9.95
-    for _ in range(12):
+    for _ in range(20):
       h.update(c, SimpleNamespace(), True, 0.1, nav, self._radar(), atc_valid=True)
       if h.lane_change_state == log.LaneChangeState.preLaneChange:
         break

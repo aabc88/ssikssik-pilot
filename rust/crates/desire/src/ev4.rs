@@ -1156,7 +1156,7 @@ impl Policy {
         };
         let slow_ready = self.slow + 1e-6 >= f64::from(cfg.slow_time);
         let fast_ready = self.fast + 1e-6 >= 0.8;
-        if self.clear + 1e-6 >= 0.3 && (fast_ready || slow_ready) {
+        if self.clear + 1e-6 >= 0.8 && (fast_ready || slow_ready) {
             self.fast_triggered = fast_ready && !slow_ready;
             self.queued_track = (!slow_ready).then_some(self.track);
             self.cooldown = f64::from(cfg.cooldown);
@@ -1640,6 +1640,8 @@ impl Policy {
             || side.side_object_detected
             || side.bsd_hold_counter > 0
             || i.car.steering_pressed
+            // Empty or saturated display slots do not establish a rear gap.
+            || (ev4_strict && purpose == Move::Overtake && !(20. ..24.85).contains(&r.rear[s]))
             || (ev4_strict && !r.rear_available)
             || (r.rear_available && r.rear_block[s])
             || r.legacy_blind[s]
@@ -1926,6 +1928,7 @@ mod tests {
             distance: 40.,
             speed: 27.,
             rear_available: true,
+            rear: [23.; 2],
             radar_valid: true,
             ..Default::default()
         });
@@ -2124,6 +2127,29 @@ mod tests {
     }
 
     #[test]
+    fn ev4_pass_needs_a_continuous_measured_gap() {
+        let (mut i, cfg, sides) = scene();
+        let mut policy = Policy::default();
+        let step = |p: &mut Policy, i: &mut Input, state| {
+            i.indicator.now += DT;
+            p.update(i, &cfg, [&sides[0], &sides[1]], state, false, false).side
+        };
+        for d in [0., 19.9, 25., f64::NAN] {
+            i.ev4.as_mut().unwrap().rear[0] = d;
+            for _ in 0..24 {
+                assert_eq!(step(&mut policy, &mut i, State::Off), 0);
+            }
+        }
+        i.ev4.as_mut().unwrap().rear[0] = 23.;
+        for _ in 0..15 {
+            assert_eq!(step(&mut policy, &mut i, State::Off), 0);
+        }
+        assert_eq!(step(&mut policy, &mut i, State::Off), 1);
+        i.ev4.as_mut().unwrap().rear[0] = 0.;
+        assert_eq!(step(&mut policy, &mut i, State::PreLaneChange), 0);
+    }
+
+    #[test]
     fn a_queued_pass_rechecks_the_side_and_sensor_freshness() {
         let (mut input, cfg, sides) = scene();
         let mut policy = Policy::default();
@@ -2211,6 +2237,7 @@ mod tests {
         let (mut i, mut cfg, sides) = scene();
         cfg.ev4.pass = false;
         cfg.ev4.keep_right_time = 1;
+        i.ev4.as_mut().unwrap().rear[1] = 0.; // No preceding closing track in the keep-right fixture.
         i.ev4.as_mut().unwrap().lane = 1;
         let mut policy = Policy::default();
         let step = |policy: &mut Policy, i: &mut Input| {

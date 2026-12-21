@@ -26,6 +26,7 @@ pub struct Steering {
     pub torque: f64,
     pub angle: f64,
     count: i32,
+    pass_recovery: super::pass_recovery::Recovery,
     smoother: super::shudder::Smoother,
     damper: super::shudder::Damper,
     pub authority: AngleAuthority,
@@ -96,6 +97,18 @@ impl Steering {
         } else {
             desired
         };
+        let (desired, pass_cap) = self.pass_recovery.update(
+            now_ns,
+            ev4 && lat,
+            model.pass_phase,
+            f64::from(cs.get_steering_angle_deg()),
+            if cs.get_steering_pressed() {
+                f64::from(cs.get_steering_torque())
+            } else {
+                0.
+            },
+            desired,
+        );
         let angle = limits::angle_limit(AngleInput {
             ev4,
             desired,
@@ -155,7 +168,7 @@ impl Steering {
                 mitigate && !cs.get_steering_pressed(),
             )?;
             // A mitigation cap must never restore authority lost during handover.
-            authority = authority.min(cap);
+            authority = authority.min(cap).min(pass_cap);
         }
         self.torque = torque;
         self.angle = angle;

@@ -751,6 +751,9 @@ class DesireHelper:
     if 0.0 < right_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
       return False
     right_rear_dist = float(getattr(carstate, "rightRearLongDist", 0.0) or 0.0)
+    if self.ev4_lane_checks and check_rear_approach and (not getattr(carstate, "tbtRearInputsAvailable", False) or
+                                                        not AUTO_OVERTAKE_RETURN_CORNER_REAR_M <= right_rear_dist < SIDE_REAR_FAR_MIN_DIST):
+      return False
     if 0.0 < right_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
       return False
     if ((check_rear_approach or self.ev4_lane_checks) and time.monotonic() < self.auto_overtake_rear_block_until["right"] or
@@ -887,6 +890,10 @@ class DesireHelper:
     if 0.0 < left_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
       return False
     left_rear_dist = float(getattr(carstate, "leftRearLongDist", 0.0) or 0.0)
+    # EV4 display slots: neither an empty slot nor a saturated range proves clearance.
+    if self.ev4_lane_checks and (not getattr(carstate, "tbtRearInputsAvailable", False) or
+                                 not AUTO_OVERTAKE_RETURN_CORNER_REAR_M <= left_rear_dist < SIDE_REAR_FAR_MIN_DIST):
+      return False
     if 0.0 < left_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
       return False
     if (time.monotonic() < self.auto_overtake_rear_block_until["left"] or self.left.rear_far_blocked or
@@ -1369,7 +1376,7 @@ class DesireHelper:
     else:
       self.auto_overtake_left_clear_timer = 0.0
 
-    left_clear = self.auto_overtake_left_clear_timer + 1e-6 >= AUTO_OVERTAKE_LEFT_CLEAR_S
+    left_clear = self.auto_overtake_left_clear_timer + 1e-6 >= (0.8 if self.ev4_lane_checks else AUTO_OVERTAKE_LEFT_CLEAR_S)
     fast_ready = left_clear and self.auto_overtake_fast_timer + 1e-6 >= AUTO_OVERTAKE_FAST_CONFIRM_S
     slow_ready = left_clear and self.auto_overtake_slow_timer + 1e-6 >= slow_time_s
     if fast_ready or slow_ready:

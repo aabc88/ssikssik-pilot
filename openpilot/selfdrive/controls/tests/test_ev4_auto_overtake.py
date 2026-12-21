@@ -539,3 +539,27 @@ def test_countersteer_keeps_ev4_hold_records_side_and_runs_shared_cleanup(direct
   if not executing:
     assert h.auto_overtake_cooldown == 0.
   assert len(calls) == 1  # merge-left / ATC cancellation is recorded in the waiting phase too
+
+
+@pytest.mark.parametrize("direction", ["pass", "return"])
+@pytest.mark.parametrize("distance", [0., -1., 19.9, 24.9, 25., float("nan"), float("inf")])
+def test_ev4_automatic_pass_requires_observable_rear_gap(direction, distance):
+  h, car, radar = _queue(direction)
+  setattr(car, "leftRearLongDist" if direction == "pass" else "rightRearLongDist", distance)
+  for _ in range(30):
+    _step(h, car, radar)
+    assert h.lane_change_state != State.laneChangeStarting
+
+
+def test_ev4_loss_of_rear_evidence_breaks_clear_window():
+  h, car, radar = _helper(), _car(), _radar()
+  for _ in range(50):
+    car.leftRearLongDist = 0.
+    _step(h, car, radar)
+    assert h.lane_change_state == State.off
+  car.leftRearLongDist = 23.
+  for _ in range(15):
+    _step(h, car, radar)
+    assert h.lane_change_state == State.off
+  _step(h, car, radar)
+  assert h.lane_change_state == State.preLaneChange

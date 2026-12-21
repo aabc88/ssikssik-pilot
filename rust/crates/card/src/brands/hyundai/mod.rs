@@ -25,6 +25,7 @@ mod controller_fd;
 mod controller_hud;
 mod controller_legacy;
 mod controller_model;
+mod pass_recovery;
 mod controller_settings;
 pub mod detection;
 pub mod ev4_lead_restart;
