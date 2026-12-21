@@ -591,6 +591,14 @@ class SsikssikServ:
     event = min(self.rear_camera_events, key=lambda event: event["speed"])
     return event["speed"], max(0.0, event["target"] + hold_distance - self.totalDistance)
 
+  def _update_stock_road_limit(self, CS):
+    if not self.external_navigation_active and CS is not None:
+      road = getattr(CS, "vehicleNaviRoadLimit", -1)
+      if road == -1:
+        road = CS.speedLimit
+      if road > 0:
+        self.nRoadLimitSpeed = road
+
   def _vehicle_speed_camera_enabled(self, CS):
     return (not self.external_navigation_active and
             self.vehicleSpeedCameraControlMode > 0 and CS.speedLimit > 0 and CS.speedLimitDistance > 0 and
@@ -2253,8 +2261,7 @@ class SsikssikServ:
       # after it disconnects rather than reviving an earlier Waze connection.
       self.active_kisa_count = 0
     navigation_source_changed = self._update_navigation_source()
-    if not self.external_navigation_active and CS is not None and CS.speedLimit > 0:
-      self.nRoadLimitSpeed = CS.speedLimit
+    self._update_stock_road_limit(CS)
     road_speed_limit_changed = self.nRoadLimitSpeed != self.nRoadLimitSpeed_last
     self.nRoadLimitSpeed_last = self.nRoadLimitSpeed
     if self.active_kisa_count > 0:

@@ -362,6 +362,8 @@ struct CarState {
   vehicleNaviForkPrepLane @173 :UInt8; # EV4 nearest mainline lane for preparation timing only, 0 unknown
   parallaxAutoState @174 :UInt8; # 0 idle, 1 section, 2 off, 3 crossing, 4 curve, 5 stopped lead, 6 ready
 
+  vehicleNaviRoadLimit @175 :Float32 = -1; # EV4 fresh HDA limit before camera overlays, km/h. 0 unavailable, -1 legacy source.
+
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;
     leftCode @1 :UInt8; # OEM 0x161 display state, not a lane paint classification

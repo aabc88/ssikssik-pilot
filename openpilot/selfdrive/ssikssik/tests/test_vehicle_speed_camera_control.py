@@ -581,3 +581,23 @@ def test_vehicle_bump_dropout_hold_clears_on_normal_crossing_and_cruise_cancel()
   CS.speedBumpDistance = 0.0
   CS.vCruise = 51.0
   assert serv._effective_vehicle_bump_distance(CS, 0.5, 201.2) == 0.0
+
+
+def test_ev4_camera_preview_does_not_change_road_speed():
+  serv = _serv(1)
+  cs = _car_state(speed_limit=80, distance=1992)
+  cs.vehicleNaviRoadLimit = 100.
+  serv._update_stock_road_limit(cs)
+  assert serv.nRoadLimitSpeed == 100 and cs.speedLimit == 80
+  cs.vehicleNaviRoadLimit = 0.
+  serv._update_stock_road_limit(cs)
+  assert serv.nRoadLimitSpeed == 100
+  cs.vehicleNaviRoadLimit = 80.
+  serv.external_navigation_active = True
+  serv._update_stock_road_limit(cs)
+  assert serv.nRoadLimitSpeed == 100
+  serv.external_navigation_active = False
+  serv._update_stock_road_limit(cs)
+  assert serv.nRoadLimitSpeed == 80
+  serv._update_stock_road_limit(_car_state(speed_limit=60))
+  assert serv.nRoadLimitSpeed == 60

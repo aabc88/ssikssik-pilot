@@ -42,6 +42,20 @@ def output(state, parser, speed=0.):
   return ret
 
 
+def test_ev4_camera_preview_preserves_current_road_limit(ev4):
+  state, parsers, packer = ev4
+  parser = parsers[Bus.pt]
+  state.controls_ready_count = 122
+  hda = packer.make_can_msg("CANFD_HDA_INFO_364", parser.bus, {"SPEED_LIMIT": 100, "MapSource": 1, "LinkClass": 1})
+  preview = bytes.fromhex("000000000000000010010000c8e70814ffffffffffffffff")
+  receive(state, parsers, 1., [hda, (0x93, preview, parser.bus)])
+  ret = output(state, parser, 100.)
+  assert ret.vehicleNaviRoadLimit == 100.
+  assert ret.speedLimit == 80. and state.vehicleNaviCameraTarget == 1992.
+  receive(state, parsers, 3.1)
+  assert output(state, parser, 100.).vehicleNaviRoadLimit == 0.
+
+
 def test_ev4_logged_camera_is_cached_before_fingerprint_registration(ev4):
   state, parsers, _ = ev4
   parser = parsers[Bus.pt]

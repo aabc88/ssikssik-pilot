@@ -77,8 +77,15 @@ impl CarrotServ {
         }
         let navigation_changed = self.update_external();
         if !self.speed.external_active {
-            if let Some(car) = car.filter(|c| c.speed_limit > 0.) {
-                self.nav.road_limit = car.speed_limit;
+            if let Some(car) = car {
+                let road = if car.vehicle_navi_road_limit == -1. {
+                    car.speed_limit
+                } else {
+                    car.vehicle_navi_road_limit
+                };
+                if road > 0. {
+                    self.nav.road_limit = road;
+                }
             }
         }
         let road_changed = self.nav.road_limit != self.nav.last_road_limit;
@@ -795,6 +802,7 @@ mod tick_tests {
         let car = CarState {
             v_ego: 30. / 3.6,
             speed_limit: 50.,
+            vehicle_navi_road_limit: 100.,
             speed_limit_distance: 150.,
             speed_bump_distance: 20.,
             vehicle_navi_available: true,
@@ -828,6 +836,7 @@ mod tick_tests {
             .iter()
             .filter(|c| c.source == "hda")
             .collect();
+        assert_eq!(decision.published_road_limit, 100.);
         assert_eq!(cams.len(), 1);
         assert_eq!(cams[0].target_kph, 50.0);
         assert_eq!(cams[0].distance_m, 150.0);

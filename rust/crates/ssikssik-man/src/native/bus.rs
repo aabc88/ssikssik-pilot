@@ -62,6 +62,7 @@ pub fn car(reader: car_state::Reader<'_>) -> Result<CarState, Error> {
         cruise_speed_cluster: f64::from(reader.get_cruise_state()?.get_speed_cluster()),
         log_carrot: text(reader.get_log_carrot()?)?,
         speed_limit: f64::from(reader.get_speed_limit()),
+        vehicle_navi_road_limit: f64::from(reader.get_vehicle_navi_road_limit()),
         speed_limit_distance: f64::from(reader.get_speed_limit_distance()),
         speed_bump_distance: f64::from(reader.get_speed_bump_distance()),
         school_zone_active: reader.get_school_zone_active(),

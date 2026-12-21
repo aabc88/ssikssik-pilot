@@ -3337,6 +3337,9 @@ class CarState(CarStateBase):
     ret.naviMotorway = self.motorway_frames >= MOTORWAY_CONFIRM_FRAMES
 
   def _update_vehicle_navi_events(self, cp, ret, speed_limit_cam, cp_alt=None):
+    # Preserve the current 0x364 limit before 0x093 supplies a camera target.
+    if self.canfd_ev4_navi:
+      ret.vehicleNaviRoadLimit = ret.speedLimit if self._vehicle_navi_hda_state(cp)[2] else 0.
     camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt)
     # Geometry-derived turns are an ATC input only. Publish after existing
     # section/bump/ramp decisions, which require their original explicit TBT.

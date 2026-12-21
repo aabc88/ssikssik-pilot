@@ -595,6 +595,16 @@ pub fn update(
         speed_limit: f64::from(ret.reborrow_as_reader().get_speed_limit()),
         ..Output::default()
     };
+    // Capture the current HDA limit before 0x093 can override the camera target.
+    if state.navigation.ev4 {
+        let fresh = input.hda.is_some()
+            && input.hda_timestamp > 0
+            && input
+                .last_update
+                .checked_sub(input.hda_timestamp)
+                .is_some_and(|age| i128::from(age) <= HDA_TIMEOUT_NS);
+        ret.set_vehicle_navi_road_limit(if fresh { float32(output.speed_limit)? } else { 0. });
+    }
     let warning = (camera, output.speed_limit);
     let camera = if canfd {
         state
