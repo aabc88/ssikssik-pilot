@@ -77,16 +77,79 @@ static uint32_t auto_ack_backoff_us[CANS_ARRAY_SIZE] = {0U};
 
 static uint32_t last_reset[CANS_ARRAY_SIZE] = {0U};
 
-void can_clear_send(FDCAN_GlobalTypeDef *FDCANx, uint8_t can_number) {
-  uint32_t time = microsecond_timer_get();
+#ifndef PANDA_JUNGLE
+typedef struct {
+  uint32_t count;
+  uint32_t id;
+  uint8_t tec;
+  uint8_t lec;
+  uint8_t dlec;
+  bool bus_off_irq;
+  bool pending;
+} fdcan_reset_info_t;
+
+static volatile fdcan_reset_info_t fdcan_resets[CANS_ARRAY_SIZE];
+
+// Report only the latest automatic reset per controller. Never print in the CAN IRQ.
+static void fdcan_log_resets(void) {
+  static uint32_t last_log = 0U;
+  const uint32_t now = microsecond_timer_get();
+  if (get_ts_elapsed(now, last_log) >= 1000000U) {
+    last_log = now;
+    for (uint8_t i = 0U; i < CANS_ARRAY_SIZE; i++) {
+      if (fdcan_resets[i].pending) {
+        ENTER_CRITICAL();
+        const fdcan_reset_info_t info = fdcan_resets[i];
+        fdcan_resets[i].pending = false;
+        EXIT_CRITICAL();
+        print("fdcan "); puth2(i);
+        print(info.bus_off_irq ? " BO " : " ACK ");
+        print("n="); puth(info.count);
+        print(" id="); puth(info.id);
+        print(" tec="); puth2(info.tec);
+        print(" lec="); puth2(info.lec);
+        print(" dlec="); puth2(info.dlec);
+        print("\n");
+      }
+    }
+  }
+}
+#endif
+
+static void fdcan_reset(FDCAN_GlobalTypeDef *FDCANx, uint8_t can_number, uint32_t ir_reg) {
+  const uint32_t time = microsecond_timer_get();
 
   // Resetting CAN core is a slow blocking operation, limit frequency per bus
   if ((can_number < CANS_ARRAY_SIZE) && (get_ts_elapsed(time, last_reset[can_number]) > CAN_CORE_RESET_INTERVAL_US)) {
+    const uint32_t lost = FDCAN_TX_FIFO_EL_CNT - (FDCANx->TXFQS & FDCAN_TXFQS_TFFL);
     can_health[can_number].can_core_reset_cnt += 1U;
-    can_health[can_number].total_tx_lost_cnt += (FDCAN_TX_FIFO_EL_CNT - (FDCANx->TXFQS & FDCAN_TXFQS_TFFL)); // TX FIFO msgs will be lost after reset
+    can_health[can_number].total_tx_lost_cnt += lost;
+#ifndef PANDA_JUNGLE
+    if (ir_reg != 0U) {
+      // Single-slot FIFO only. A pending ID is a snapshot, not proof of failed delivery.
+      uint32_t id = 0xFFFFFFFFU;
+      if ((FDCAN_TX_FIFO_EL_CNT == 1U) && (lost == 1U) && ((FDCANx->TXBRP & 1U) != 0U)) {
+        const uintptr_t addr = FDCAN_START_ADDRESS + (can_number * FDCAN_OFFSET) + (FDCAN_RX_FIFO_0_EL_CNT * FDCAN_RX_FIFO_0_EL_SIZE);
+        const volatile canfd_fifo *fifo = (const volatile canfd_fifo *)addr;
+        const uint32_t header = fifo->header[0];
+        id = ((header & (1UL << 30)) != 0U) ? (header & 0x1FFFFFFFU) : ((header >> 18) & 0x7FFU);
+      }
+      fdcan_resets[can_number] = (fdcan_reset_info_t) {
+        .count = can_health[can_number].can_core_reset_cnt, .id = id,
+        .tec = can_health[can_number].transmit_error_cnt, .lec = can_health[can_number].last_error,
+        .dlec = can_health[can_number].last_data_error, .bus_off_irq = (ir_reg & FDCAN_IR_BO) != 0U, .pending = true,
+      };
+    }
+#else
+    UNUSED(ir_reg);
+#endif
     llcan_clear_send(FDCANx);
     last_reset[can_number] = time;
   }
+}
+
+void can_clear_send(FDCAN_GlobalTypeDef *FDCANx, uint8_t can_number) {
+  fdcan_reset(FDCANx, can_number, 0U);
 }
 
 void update_can_health_pkt(uint8_t can_number, uint32_t ir_reg) {
@@ -123,8 +186,6 @@ void update_can_health_pkt(uint8_t can_number, uint32_t ir_reg) {
 
 
   if (ir_reg != 0U) {
-    // Clear error interrupts
-    FDCANx->IR |= (FDCAN_IR_PED | FDCAN_IR_PEA | FDCAN_IR_EP | FDCAN_IR_BO | FDCAN_IR_RF0L);
     can_health[can_number].total_error_cnt += 1U;
     // Check for RX FIFO overflow
     if ((ir_reg & (FDCAN_IR_RF0L)) != 0U) {
@@ -139,11 +200,11 @@ void update_can_health_pkt(uint8_t can_number, uint32_t ir_reg) {
     const bool passive_safety = (current_safety_mode == SAFETY_SILENT) || (current_safety_mode == SAFETY_NOOUTPUT);
     if (!passive_safety && (can_number < CANS_ARRAY_SIZE)) {
       if (bus_off_irq) {
-        can_clear_send(FDCANx, can_number);
+        fdcan_reset(FDCANx, can_number, ir_reg);
       } else if (ack_error_reset) {
         if (controls_allowed || (current_safety_mode == SAFETY_ELM327)) {
           auto_ack_backoff_us[can_number] = 0U;
-          can_clear_send(FDCANx, can_number);
+          fdcan_reset(FDCANx, can_number, ir_reg);
         } else {
           // Back off repeated ACK-error core resets while controls are disallowed so a
           // parked/noisy bus cannot starve SPI/other IRQs via llcan_init() busy-waits.
@@ -154,7 +215,7 @@ void update_can_health_pkt(uint8_t can_number, uint32_t ir_reg) {
           }
           if ((auto_ack_backoff_us[can_number] == 0U) || (quiet_elapsed >= auto_ack_backoff_us[can_number])) {
             const uint32_t prev_resets = can_health[can_number].can_core_reset_cnt;
-            can_clear_send(FDCANx, can_number);
+            fdcan_reset(FDCANx, can_number, ir_reg);
             if (can_health[can_number].can_core_reset_cnt != prev_resets) {
               last_auto_ack_reset[can_number] = time;
               if (auto_ack_backoff_us[can_number] == 0U) {
@@ -170,7 +231,7 @@ void update_can_health_pkt(uint8_t can_number, uint32_t ir_reg) {
     }
 #else
     if (ack_error_reset || bus_off_irq) {
-      can_clear_send(FDCANx, can_number);
+      fdcan_reset(FDCANx, can_number, ir_reg);
     }
 #endif
   }
@@ -185,7 +246,7 @@ void process_can(uint8_t can_number) {
     FDCAN_GlobalTypeDef *FDCANx = CANIF_FROM_CAN_NUM(can_number);
     uint8_t bus_number = BUS_NUM_FROM_CAN_NUM(can_number);
 
-    FDCANx->IR |= FDCAN_IR_TFE; // Clear Tx FIFO Empty flag
+    FDCANx->IR = FDCAN_IR_TFE; // Clear Tx FIFO Empty flag
 
     if ((FDCANx->TXFQS & FDCAN_TXFQS_TFQF) == 0U) {
       CANPacket_t to_send;
@@ -248,10 +309,10 @@ void can_rx(uint8_t can_number) {
   FDCAN_GlobalTypeDef *FDCANx = CANIF_FROM_CAN_NUM(can_number);
   uint8_t bus_number = BUS_NUM_FROM_CAN_NUM(can_number);
 
-  uint32_t ir_reg = FDCANx->IR;
-
-  // Clear all new messages from Rx FIFO 0
-  FDCANx->IR |= FDCAN_IR_RF0N;
+  // IR is write-one-to-clear. Leave TX and flags arriving during RX processing pending.
+  const uint32_t ir_reg = FDCANx->IR;
+  const uint32_t errors = ir_reg & (FDCAN_IR_PED | FDCAN_IR_PEA | FDCAN_IR_EP | FDCAN_IR_BO | FDCAN_IR_RF0L);
+  FDCANx->IR = (ir_reg & FDCAN_IR_RF0N) | errors;
   while((FDCANx->RXF0S & FDCAN_RXF0S_F0FL) != 0U) {
     can_health[can_number].total_rx_cnt += 1U;
 
@@ -339,9 +400,8 @@ void can_rx(uint8_t can_number) {
     FDCANx->RXF0A = rx_fifo_idx;
   }
 
-  // Error handling
-  if ((ir_reg & (FDCAN_IR_PED | FDCAN_IR_PEA | FDCAN_IR_EP | FDCAN_IR_BO | FDCAN_IR_RF0L)) != 0U) {
-    update_can_health_pkt(can_number, ir_reg);
+  if (errors != 0U) {
+    update_can_health_pkt(can_number, errors);
   }
 }
 
