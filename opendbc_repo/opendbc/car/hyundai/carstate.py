@@ -1264,7 +1264,9 @@ class CarState(CarStateBase):
       warning_active, int(round(warning_speed)), self.totalDistance, can_skip and (accel_rising or gas_tok),
       self.speedcamMobileZoneDecel, self.speedcamSkipBox, self.speedcamSkipMobileZone,
       # inside a section its cameras are the section's: + stays the section unlock
-      self.speedcamSkipUnknown and not getattr(ret, "vehicleNaviSectionActive", False))
+      self.speedcamSkipUnknown and not getattr(ret, "vehicleNaviSectionActive", False),
+      ev4_lead=VEHICLE_NAVI_EV4_CAMERA_WARNING_LEAD_S if self.canfd_ev4_navi else None,
+      protected=getattr(ret, "vehicleNaviSectionActive", False) or self.vehicleNaviCameraTarget is not None)
     if consume:
       self._consume_speedcam_input(accel_rising, gas_tok)
     return False if suppress else speed_limit_cam

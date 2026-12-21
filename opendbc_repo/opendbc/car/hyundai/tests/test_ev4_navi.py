@@ -1780,3 +1780,26 @@ def test_ev4_box_limit_transition_does_not_mask_next_fixed_camera(ev4):
   receive(state, parsers, 1.2, [(0x93, fixed, bus), (0x380, bytes(status), parsers[Bus.alt].bus)])
   assert school_output(state, parsers).vehicleNaviActive
   assert state.vehicleNaviCameraTarget == 1992.
+
+
+@pytest.mark.parametrize('speed,lead', [(60, 459), (80, 608), (90, 689), (100, 757)])
+def test_ev4_mobile_warning_uses_stock_lead_without_cancel_settings(ev4, speed, lead):
+  state, parsers, packer = ev4
+  state.controls_ready_count = 122
+  state.speedcamMobileZoneDecel = False
+  bus = parsers[Bus.pt].bus
+  profile = bytearray.fromhex('000000000000000013010000cde7081cffffffffffffffff')
+  profile[8:12] = (((speed // 5 + 1) << 4) | 3).to_bytes(4, 'little')
+  receive(state, parsers, 1., [(0x93, bytes(profile), bus)])
+  assert not school_output(state, parsers).vehicleNaviActive
+  state.totalDistance = 1997. - lead
+  receive(state, parsers, 2., [_hda_frame(packer, bus, speed, map_source=2)])
+  ret = SimpleNamespace(speedLimit=float(speed), vEgo=25.)
+  state._update_vehicle_navi_events(parsers[Bus.pt], ret, True, parsers[Bus.alt])
+  assert not state._apply_speedcam_policy(ret, True, True, speed, False)
+  assert state.speedcam_policy.warning_class == 1
+  state.speedcamMobileZoneDecel = True
+  assert state._apply_speedcam_policy(ret, True, True, speed, False)
+  state.speedcamMobileZoneDecel = False
+  ret.vehicleNaviSectionActive = True
+  assert state._apply_speedcam_policy(ret, True, True, speed, False)

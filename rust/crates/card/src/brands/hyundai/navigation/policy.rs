@@ -121,6 +121,8 @@ impl Policy {
             config.skip_box,
             config.skip_mobile,
             config.skip_unknown && !output.section_active,
+            nav.ev4,
+            output.section_active || nav.camera_target.is_some(),
         );
         if consume {
             self.consume(c);

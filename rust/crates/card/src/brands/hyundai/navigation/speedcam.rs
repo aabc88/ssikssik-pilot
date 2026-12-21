@@ -151,6 +151,8 @@ impl SpeedcamPolicy {
         skip_box: bool,
         skip_mobile_zone: bool,
         skip_unknown: bool,
+        ev4: bool,
+        protected: bool,
     ) -> (bool, bool) {
         if !warning_active || warning_speed <= 0. {
             self.reset_warning();
@@ -163,12 +165,46 @@ impl SpeedcamPolicy {
             self.warning_speed = warning_speed;
             self.warning_start_distance = Some(total_distance);
         }
-        if let Some(current) = self.classify(
+        let mut current = self.classify(
             warning_speed,
             total_distance,
             starting,
             self.warning_start_distance,
-        ) {
+        );
+        if ev4 {
+            // Separate EV4 onset window, without widening the generic lead or
+            // admitting an unrelated zone during an ongoing warning.
+            let lead = warning_speed * 7.6;
+            let recent = |p: &Preview| {
+                f64::from(p.speed) == warning_speed
+                    && (0.0..=2600.).contains(&(total_distance - p.received))
+            };
+            if starting
+                && current.is_none()
+                && warning_speed > 30.
+                && warning_speed <= 150.
+                && self.previews.iter().any(|p| {
+                    recent(p)
+                        && p.kind == 3
+                        && !p.flagged
+                        && (p.target - total_distance - lead).abs() <= 20.
+                })
+            {
+                current = Some(1);
+            }
+            // A competing camera may still be outside the generic lead.
+            if (current == Some(1) || self.warning_class == Some(1))
+                && (protected
+                    || self.previews.iter().any(|p| {
+                        recent(p)
+                            && (p.flagged || p.kind != 3)
+                            && (-50.0..=lead + 60.).contains(&(p.target - total_distance))
+                    }))
+            {
+                current = Some(3);
+            }
+        }
+        if let Some(current) = current {
             if self.warning_class.is_none_or(|old| current > old) {
                 self.warning_class = Some(current);
             }
@@ -185,5 +221,42 @@ impl SpeedcamPolicy {
             self.skipped = true;
         }
         (self.skipped && skippable, consume)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ev4_mobile_zone_requires_matching_onset_and_yields_to_cameras() {
+        for (ev4, ahead, expected) in [
+            (true, 608., true),
+            (true, 565., false),
+            (false, 608., false),
+        ] {
+            let mut policy = SpeedcamPolicy::default();
+            policy.add_preview(0x113, 1997., ahead - 1997.);
+            let warning = |p: &mut SpeedcamPolicy, distance, mobile, protected| {
+                p.update(
+                    true, 80., distance, false, mobile, false, false, false, ev4, protected,
+                )
+                .0
+            };
+            assert_eq!(warning(&mut policy, 0., false, false), expected);
+            assert!(!warning(&mut policy, 1., true, false));
+            assert!(!warning(&mut policy, 2., false, true));
+            assert!(!warning(&mut policy, 3., false, false));
+        }
+        for value in [0x110, 0x111, 0x112, 0x64313] {
+            let mut policy = SpeedcamPolicy::default();
+            policy.add_preview(0x113, 1997., -1389.);
+            policy.add_preview(value, 1997., -1385.);
+            assert_eq!(
+                policy.update(true, 80., 0., false, false, false, false, false, true, false),
+                (false, false)
+            );
+            assert_eq!(policy.warning_class, Some(3));
+        }
     }
 }

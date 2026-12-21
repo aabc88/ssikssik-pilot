@@ -244,3 +244,29 @@ def test_early_lead_also_covers_a_mobile_zone_but_never_a_late_start():
   late.add_preview(0xD2, 1999, -1749.0)                  # 250 m ahead: below the unchanged near end
   _update(late, 0.0)
   assert late.warning_class is None
+
+
+def test_ev4_mobile_onset_does_not_claim_other_warnings():
+  def warning(policy, distance=0., ev4=True):
+    return policy.update(True, 80, distance, False, False, False, False, ev4_lead=7.6 if ev4 else None)
+
+  for ahead, ev4 in ((565., True), (629., True), (608., False)):
+    policy = SpeedcamPolicy()
+    policy.add_preview(0x113, 1997, ahead - 1997.)
+    assert warning(policy, ev4=ev4) == (False, False)
+    assert policy.warning_class is None
+    assert warning(policy, 21., ev4) == (False, False)
+
+  for value in (0x110, 0x111, 0x112, 0x64313):
+    policy = SpeedcamPolicy()
+    policy.add_preview(0x113, 1997, -1389.)
+    policy.add_preview(value, 1997, -1385.)
+    assert warning(policy) == (False, False)
+    assert policy.warning_class == CLASS_HARD
+
+  policy = SpeedcamPolicy()
+  policy.add_preview(0x113, 1997, -1389.)
+  assert warning(policy) == (True, False)
+  policy.add_preview(0x110, 610, 2.)
+  assert warning(policy, 2.) == (False, False)
+  assert policy.warning_class == CLASS_HARD

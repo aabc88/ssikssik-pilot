@@ -151,7 +151,7 @@ class SpeedcamPolicy:
     return CLASS_MOBILE_ZONE
 
   def update(self, warning_active, warning_speed, total_distance, accel_rising,
-             mobile_zone_decel, skip_box, skip_mobile_zone, skip_unknown=False):
+             mobile_zone_decel, skip_box, skip_mobile_zone, skip_unknown=False, *, ev4_lead=None, protected=False):
     """Return (suppress_warning, consume_accel_button)."""
     if not warning_active or warning_speed <= 0:
       self.reset_warning()
@@ -165,6 +165,22 @@ class SpeedcamPolicy:
       self.warning_start_distance = total_distance
 
     current = self.classify(warning_speed, total_distance, starting=starting, start_distance=self.warning_start_distance)
+    if ev4_lead is not None:
+      # Match the separate EV4 lead only at warning onset. Never widen the
+      # intervening gap or let an unrelated zone claim a running warning.
+      lead = warning_speed * ev4_lead
+      if starting and current is None and PROTECTED_ZONE_KPH < warning_speed <= 150 and any(
+          p["kind"] == KIND_MOBILE_ZONE and not p["flagged"] and p["speed"] == warning_speed and
+          0 <= total_distance - p["received"] <= RECENT_PREVIEW_M and
+          abs(p["target"] - total_distance - lead) <= 20.0 for p in self.previews):
+        current = CLASS_MOBILE_ZONE
+      # A competing camera may still be outside the generic 6.1 m/km/h window.
+      if current == CLASS_MOBILE_ZONE or self.warning_class == CLASS_MOBILE_ZONE:
+        if protected or any(
+            p["speed"] == warning_speed and (p["flagged"] or p["kind"] != KIND_MOBILE_ZONE) and
+            0 <= total_distance - p["received"] <= RECENT_PREVIEW_M and
+            -MATCH_BEHIND_M <= p["target"] - total_distance <= lead + ZONE_LEAD_TOLERANCE_M for p in self.previews):
+          current = CLASS_HARD
     # A warning never downgrades: a fixed camera inside a mobile zone keeps it hard.
     if current is not None and (self.warning_class is None or current > self.warning_class):
       self.warning_class = current
