@@ -70,6 +70,13 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("btnGitPullAction").dataset.downloadOnly, "1");
   assert.equal(elements.get("btnGitPullLabel").textContent, "Manual update available while driving");
+  render({ state: "ok", download_only: true, behind: 80, counts_known: true });
+  assert.equal(elements.get("gitPullBadge").dataset.state, "updates");
+  assert.equal(elements.get("gitPullBadge").textContent, "{count}");
+  assert.equal(elements.get("btnGitPullLabel").textContent, "New commits");
+  assert.equal(elements.get("btnTools").dataset.gitBehind, "80");
+  assert.equal(elements.get("btnGitPullAction").disabled, false);
+  assert.equal(elements.get("btnGitPullAction").dataset.downloadOnly, "1");
   render({ state: "busy", behind: 3 });
   assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("gitPullBadge").dataset.state, "waiting");
@@ -196,6 +203,18 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   assert.equal(pulls, 4);
   finish(false);
   await requested;
+  cancel.onclick();
+
+  let downloaded = 0;
+  globalThis.getJson = async () => ({ state: "ok", download_only: true, behind: 1, commits: [{ hash: "abcd123", subject: "Update" }] });
+  openGitPreview(() => { pulls++; return Promise.resolve(false); }, async () => {}, action => errors.push(action), () => { downloaded++; });
+  await Promise.resolve();
+  assert.match(get("gitPreviewStatus").textContent, /commits/);
+  assert.ok(!pull.disabled);
+  pull.onclick();
+  assert.equal(downloaded, 1);
+  assert.equal(pulls, 4);
+  assert.ok(!dialog.open);
 });
 
 test("onroad Get only downloads, and a separate confirmation pins apply and reboot", async () => {

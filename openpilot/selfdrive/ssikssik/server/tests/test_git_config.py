@@ -776,15 +776,18 @@ def test_full_clone_listing_reads_live_refs_without_updating_local_data(web_disp
 @pytest.mark.parametrize("api", ["job", "sync"])
 def test_non_offroad_blocks_status_and_manual_git_before_any_commands(web_dispatcher, tmp_path, api):
   dispatcher, _, commands = web_dispatcher
-  for off, on in [(b"0", b"1"), (b"1", b"1"), (b"1", b""), (b"", b"0"), (b"1", b"bad")]:
+  for off, on in [(b"1", b"1"), (b"1", b""), (b"", b"0"), (b"1", b"bad")]:
     (tmp_path / "IsOffroad").write_bytes(off)
     (tmp_path / "IsOnroad").write_bytes(on)
-    assert asyncio.run(git_status.get_git_status(force=True))["state"] == "onroad"
-    blocked = ("git_branch_list", "git_reset_repo_fetch", "git_sync", "git_checkout")
-    if (off, on) != (b"0", b"1"):
-      blocked = (*blocked, "git_pull")
-    for action in blocked:
+    status = asyncio.run(git_status.get_git_status(force=True))
+    assert status["state"] == "onroad" and not status["download_only"]
+    for action in ("git_branch_list", "git_reset_repo_fetch", "git_pull", "git_sync", "git_checkout"):
       assert not dispatch(dispatcher, api, action)["ok"]
+  assert not commands
+  (tmp_path / "IsOffroad").write_bytes(b"0")
+  (tmp_path / "IsOnroad").write_bytes(b"1")
+  for action in ("git_branch_list", "git_reset_repo_fetch", "git_sync", "git_checkout"):
+    assert not dispatch(dispatcher, api, action)["ok"]
   assert not commands
 
 
@@ -944,7 +947,8 @@ def test_driving_download_is_isolated_and_offroad_pull_reuses_objects(web_dispat
 
   before = snapshot()
   target = git(tmp_path / "seed", "rev-parse", "HEAD")
-  assert asyncio.run(git_status.get_git_status())["download_only"]
+  onroad_status = asyncio.run(git_status.get_git_status())
+  assert onroad_status["state"] == "ok" and onroad_status["download_only"] and onroad_status["target_head"] == target
   first = dispatch(dispatcher, api, "git_download")
   assert first == {"ok": True, "downloaded_head": target, "behind": 1, "reboot_required": False}, first
   objects = tmp_path / ".ssikssik-git-download/objects.git/objects"
@@ -957,8 +961,10 @@ def test_driving_download_is_isolated_and_offroad_pull_reuses_objects(web_dispat
   reboots.clear()
   (tmp_path / "IsOnroad").write_bytes(b"0")
   (tmp_path / "IsOffroad").write_bytes(b"1")
+  # Cached status refreshes download_only immediately onroad -> offroad.
+  assert not asyncio.run(git_status.get_git_status())["download_only"]
   status = asyncio.run(git_status.get_git_status(force=True))
-  assert status["counts_known"] and status["behind"] == 1
+  assert status["counts_known"] and status["behind"] == 1 and not status["download_only"]
   assert [entry["subject"] for entry in asyncio.run(git_status.pending_commits(status))] == ["update"]
   assert snapshot() == before
   transfers = []

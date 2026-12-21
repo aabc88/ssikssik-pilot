@@ -307,7 +307,8 @@ function renderGitPullStatus(status = {}) {
   const hasAutoUpdateError = ["error", "reboot_blocked"].includes(autoUpdateStatus);
   const waiting = (state === "busy" || autoUpdateStatus === "waiting") && !hasAutoUpdateError;
   const onroad = state === "onroad";
-  const downloadOnly = onroad && status.download_only === true;
+  const downloadOnly = (onroad || state === "ok") && status.download_only === true;
+  const legacyDownloadOnly = onroad && status.download_only === true;
   const hasError = !onroad && (Boolean(state && !["ok", "busy"].includes(state)) || hasAutoUpdateError);
   const remoteChanged = status.counts_known === false && status.target_head && status.head !== status.target_head;
   const hasUpdates = Boolean(behind > 0 || remoteChanged) && !onroad && !hasError && !waiting;
@@ -319,7 +320,7 @@ function renderGitPullStatus(status = {}) {
   badge.textContent = hasUpdates && !remoteChanged ? getUIText("tools_commit_count", "{count}", { count: label }) : label;
   const leadLabel = document.getElementById("btnGitPullLabel");
   if (leadLabel) {
-    if (downloadOnly) leadLabel.textContent = getUIText("tools_download_only", "Manual update available while driving");
+    if (legacyDownloadOnly) leadLabel.textContent = getUIText("tools_download_only", "Manual update available while driving");
     else if (onroad) leadLabel.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
     else if (waiting) leadLabel.textContent = getUIText("tools_update_checking", "Checking for updates");
     else if (hasError) leadLabel.textContent = getUIText("tools_update_error", "Update check failed");
@@ -333,7 +334,7 @@ function renderGitPullStatus(status = {}) {
     leadAction.dataset.downloadOnly = downloadOnly ? "1" : "0";
     leadAction.disabled = (onroad && !downloadOnly) || leadAction.dataset.pulling === "1";
   }
-  badge.dataset.state = downloadOnly ? "download" : onroad ? "onroad" : waiting ? "waiting" : hasError ? "error" : remoteChanged ? "changed" : hasUpdates ? "updates" : "current";
+  badge.dataset.state = legacyDownloadOnly ? "download" : onroad ? "onroad" : waiting ? "waiting" : hasError ? "error" : remoteChanged ? "changed" : hasUpdates ? "updates" : "current";
 
   renderGitPullNotes(hasUpdates ? status.notes : null);
 

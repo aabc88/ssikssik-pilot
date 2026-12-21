@@ -122,6 +122,10 @@ pub(crate) fn onroad(params: &openpilot_params::Params) -> bool {
     road_flags(params, b'0', b'1')
 }
 
+pub(crate) fn road_known(params: &openpilot_params::Params) -> bool {
+    offroad(params) || onroad(params)
+}
+
 fn road_flags(params: &openpilot_params::Params, off: u8, on: u8) -> bool {
     // Bypass Params caching when deciding whether to start or continue a transfer.
     let flag = |name: &str, value: u8| {
@@ -275,7 +279,11 @@ impl Service {
     }
 
     fn fresh(&self, force: bool) -> Result<Option<Status>, Failure> {
-        if self.params.as_ref().is_some_and(|params| !offroad(params)) {
+        if self
+            .params
+            .as_ref()
+            .is_some_and(|params| !road_known(params))
+        {
             let mut status = Status::error("Git checks require offroad mode", (self.now)())?;
             status.state = State::Onroad;
             return Ok(Some(status));
@@ -446,9 +454,12 @@ mod tests {
         params.put_bool("IsOffroad", false).unwrap();
         assert!(service.download_only());
         assert!(!offroad(&params));
+        assert!(road_known(&params));
+        assert!(service.fresh(true).unwrap().is_none());
         params.put_bool("IsOffroad", true).unwrap();
         params.put_bool("IsOnroad", false).unwrap();
         assert!(!service.download_only());
         assert!(offroad(&params));
+        assert!(road_known(&params));
     }
 }

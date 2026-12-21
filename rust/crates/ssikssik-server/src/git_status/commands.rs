@@ -168,15 +168,15 @@ async fn run_program(
         .argv
         .get(1)
         .is_some_and(|subcommand| subcommand == "ls-remote");
-    let onroad = || {
+    let road_unknown = || {
         remote
             && context
                 .service
                 .params
                 .as_ref()
-                .is_some_and(|params| !super::offroad(params))
+                .is_some_and(|params| !super::road_known(params))
     };
-    if onroad() {
+    if road_unknown() {
         return Ok((125, "Git checks require offroad".into()));
     }
     if request.argv.first().is_some_and(|program| program == "git") && !remote {
@@ -226,7 +226,7 @@ async fn run_program(
         }) => Some(result),
         _ = stopped.changed() => None,
         () = async {
-            while !onroad() {
+            while !road_unknown() {
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
         }, if remote && context.service.params.is_some() => {

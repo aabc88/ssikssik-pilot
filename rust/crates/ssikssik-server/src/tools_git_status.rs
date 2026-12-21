@@ -82,7 +82,7 @@ fn payload(
         ("ahead", Value::integer(status.ahead)),
         ("branch", Value::text(&status.branch)),
     ];
-    if state == "onroad" {
+    if state == "onroad" || state == "ok" {
         fields.push(("download_only", Value::Bool(download_only)));
     }
     if let Some(head) = status.head {
@@ -255,5 +255,33 @@ mod tests {
             invalid_offset().encode().unwrap(),
             r#"{"ok": false, "error": "Invalid offset"}"#
         );
+    }
+
+    #[test]
+    fn ok_status_payload_includes_live_download_only_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().into());
+        let status = Status {
+            available: true,
+            state: State::Ok,
+            behind: 80,
+            ahead: 0,
+            branch: "ssikssik-rust".into(),
+            upstream: "origin/ssikssik-rust".into(),
+            checked_at: 100,
+            error: String::new(),
+            head: None,
+            target_head: None,
+            remote: None,
+            remote_branch: None,
+            fetch_error: None,
+            counts_known: true,
+            retry_at: None,
+        };
+        let onroad = payload(status.clone(), None, &store, true);
+        assert_eq!(onroad.get("state").string().ok().as_deref(), Some("ok"));
+        assert_eq!(onroad.get("download_only"), &Value::Bool(true));
+        let offroad = payload(status, None, &store, false);
+        assert_eq!(offroad.get("download_only"), &Value::Bool(false));
     }
 }

@@ -58,6 +58,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly) {
   const cancel = document.getElementById("gitPreviewCancel");
   const pull = document.getElementById("gitPreviewPull");
   let revision;
+  let isDownloadOnly = false;
 
   async function load() {
     more.disabled = true;
@@ -87,6 +88,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly) {
         return;
       }
       if (data.state !== "ok") throw new Error("Git status unavailable");
+      isDownloadOnly = data.download_only === true;
       const next = [data.branch, data.head, data.target_head].join(":");
       if (offset && revision !== next) {
         list.replaceChildren();
@@ -143,7 +145,13 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly) {
   dialog.oncancel = event => { if (busy) event.preventDefault(); };
   pull.hidden = false;
   pull.textContent = getUIText("tools_pull_action", "Get");
-  pull.onclick = () => run("git_pull");
+  pull.onclick = () => {
+    if (isDownloadOnly && downloadOnly) {
+      dialog.close();
+      return downloadOnly();
+    }
+    return run("git_pull");
+  };
   dialog.showModal();
   list.parentElement.scrollTop = 0;
   load();

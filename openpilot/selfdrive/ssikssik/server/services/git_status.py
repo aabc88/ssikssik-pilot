@@ -9,7 +9,7 @@ from typing import Any
 
 from openpilot.common.async_process import run_process
 from openpilot.common.repo_update import RepoBusyError, repo_lock
-from .git_transfer import git_offroad, git_onroad, local_git, run_transfer, transfer_thread
+from .git_transfer import git_onroad, git_road_known, local_git, run_transfer, transfer_thread
 
 
 REPO_DIR = "/data/openpilot"
@@ -54,7 +54,7 @@ def _error_state(message: str, **extra: Any) -> dict[str, Any]:
 async def _git(args: list[str], timeout: float = GIT_TIMEOUT) -> tuple[int, str]:
   try:
     if args[0] == "ls-remote":
-      return await transfer_thread(run_transfer, REPO_DIR, ["git", *args], timeout)
+      return await transfer_thread(run_transfer, REPO_DIR, ["git", *args], timeout, allow_onroad=True)
     command = local_git(*args)
     # Count and preview the advertised revision from a completed manual Get,
     # without importing it or changing the active repository's alternates.
@@ -127,8 +127,8 @@ async def _read_status() -> dict[str, Any]:
               "remote": remote, "remote_branch": remote_branch}
   if not upstream or not remote or not remote_branch:
     return _error_state("no upstream branch", state="no_upstream", **identity)
-  if not git_offroad():
-    return _error_state("Git checks require offroad", state="onroad", download_only=git_onroad())
+  if not git_road_known():
+    return _error_state("Git checks require offroad", state="onroad", download_only=False)
 
   ref = f"refs/heads/{remote_branch}"
   rc, output = await _git(["ls-remote", "--exit-code", "--heads", "--", remote, ref], timeout=STATUS_TIMEOUT)
@@ -152,20 +152,23 @@ async def _read_status() -> dict[str, Any]:
 
   return {
     **identity, "available": True, "state": "ok", "checked_at": int(_now()), "error": "",
-    "behind": behind, "ahead": ahead, "counts_known": known,
+    "behind": behind, "ahead": ahead, "counts_known": known, "download_only": git_onroad(),
   }
 
 
 async def get_git_status(force: bool = False) -> dict[str, Any]:
   global _cache, _retry_at, _failures
   async with _lock_for_loop():
-    if not git_offroad():
-      return _error_state("Git checks require offroad", state="onroad", download_only=git_onroad())
+    if not git_road_known():
+      return _error_state("Git checks require offroad", state="onroad", download_only=False)
     if _cache:
+      cached = dict(_cache)
+      if cached.get("state") == "ok":
+        cached["download_only"] = git_onroad()
       if _retry_at > time.monotonic():
-        return dict(_cache)
+        return cached
       if not _failures and not force and 0 <= _now() - float(_cache["checked_at"]) < GIT_STATUS_TTL:
-        return dict(_cache)
+        return cached
     try:
       with repo_lock():
         status = await _read_status()
