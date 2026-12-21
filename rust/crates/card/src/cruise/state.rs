@@ -72,6 +72,10 @@ pub(super) struct CruiseState {
     pub road_limit_kph: f64,
     #[serde(rename = "nRoadLimitSpeed_last")]
     pub n_road_limit_speed_last: f64,
+    #[serde(default)]
+    pub _road_speed_drop_target: f64,
+    #[serde(default)]
+    pub _road_speed_drop_count: i64,
     pub carrot_cmd_index_last: i32,
     pub carrot_cmd_index: i32,
     pub carrot_cmd: String,
@@ -182,6 +186,8 @@ impl CruiseState {
             desired_speed: 250.,
             road_limit_kph: 30.,
             n_road_limit_speed_last: 30.,
+            _road_speed_drop_target: 0.,
+            _road_speed_drop_count: 0,
             carrot_cmd_index_last: 0,
             carrot_cmd_index: 0,
             carrot_cmd: String::new(),

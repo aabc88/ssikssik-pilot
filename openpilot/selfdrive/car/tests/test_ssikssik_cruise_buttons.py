@@ -1011,22 +1011,60 @@ def test_paddle_motorway_falls_back_to_hda_only_when_ssikssik_navi_cannot_say(ca
   assert helper._activate_cruise == (0 if ignored else -2)
 
 
-def make_auto_speed_helper(upto, adjust, last, limit):
+def make_auto_speed_helper(upto, adjust, last, limit, *, enabled=True, offset=-1, safety_factor=1.):
   helper = VCruiseSsikssik.__new__(VCruiseSsikssik)
   helper._add_log = lambda log: None
   helper._pause_auto_speed_up, helper.applyModelSpeed = False, 0.
   helper.autoSpeedUptoRoadSpeedLimit, helper.autoRoadSpeedAdjust = upto, adjust
-  helper.autoRoadSpeedLimitOffset, helper.autoNaviSpeedSafetyFactor = -1, 1.
+  helper.autoRoadSpeedLimitOffset, helper.autoNaviSpeedSafetyFactor = offset, safety_factor
   helper.v_lead_kph, helper.d_rel = 0, 0
   helper.nRoadLimitSpeed_last, helper.nRoadLimitSpeed = last, limit
+  helper.enabled_last = enabled
+  helper._road_speed_drop_target = 0.0
+  helper._road_speed_drop_count = 0
   return helper
 
 
 @pytest.mark.parametrize('upto', [0., 1.])
 def test_road_speed_adjust_lowers_cruise_without_auto_speed_up(upto):
   helper = make_auto_speed_helper(upto, .39, 100, 60)
+  for _ in range(149):
+    assert helper._auto_speed_up(110) == 110
+    assert helper.nRoadLimitSpeed_last == 100
   assert helper._auto_speed_up(110) == pytest.approx(90.5)  # 60*.39 + 110*.61
   assert helper.nRoadLimitSpeed_last == 60
+
+
+def test_road_speed_adjust_debounces_uses_safety_factor_and_ignores_disengaged():
+  # Replays 0000049b--9: disengaged 100->50 must never drop vCruise.
+  helper = make_auto_speed_helper(1.1, 1.0, 100, 50, enabled=False, offset=-1, safety_factor=1.1)
+  for _ in range(200):
+    assert helper._auto_speed_up(110) == 110
+
+  # Replays 0000049c--18: engaged 100->80 waits 1.5 s (150 frames), then targets 80*1.1=88.
+  helper.enabled_last = True
+  for _ in range(149):
+    assert helper._auto_speed_up(110) == 110
+  assert helper._auto_speed_up(110) == pytest.approx(55.0)
+  # Reset to 100 -> 80 exact case
+  helper = make_auto_speed_helper(1.1, 1.0, 100, 80, enabled=True, offset=-1, safety_factor=1.1)
+  for _ in range(149):
+    assert helper._auto_speed_up(110) == 110
+  assert helper._auto_speed_up(110) == pytest.approx(88.0)
+
+  # Transient glitch (<1.5 s) cancels cleanly.
+  helper.nRoadLimitSpeed = 60
+  for _ in range(50):
+    assert helper._auto_speed_up(88) == 88
+  helper.nRoadLimitSpeed = 80
+  assert helper._auto_speed_up(88) == 88
+  assert helper._road_speed_drop_count == 0
+
+  # Non-negative offset wins over safety factor, even with AutoSpeedUptoRoadSpeedLimit=0.
+  helper = make_auto_speed_helper(0., 1.0, 80, 60, enabled=True, offset=5, safety_factor=1.1)
+  for _ in range(149):
+    assert helper._auto_speed_up(88) == 88
+  assert helper._auto_speed_up(88) == pytest.approx(65.0)
 
 
 def test_road_speed_follow_mode_stays_off_without_auto_speed_up():

@@ -253,7 +253,7 @@ impl Controller {
                     || (cs.get_right_blindspot() && direction == LCD::Right)
                 {
                     self.events.add(E::LaneChangeBlocked, false);
-                } else {
+                } else if !outermost_navi_lane_wait(cs, direction) {
                     self.events.add(
                         if direction == LCD::Left {
                             E::PreLaneChangeLeft
@@ -271,5 +271,74 @@ impl Controller {
             LCS::Off => (),
         }
         Ok(())
+    }
+}
+
+/// Suppress idle ATC wait alerts when stock navi confirms ego is already in
+/// the outermost lane and the driver did not request a blinker. Keep blind-spot
+/// warnings and manual blinker alerts untouched.
+pub(crate) fn outermost_navi_lane_wait(
+    cs: openpilot_cereal::car_capnp::car_state::Reader<'_>,
+    direction: openpilot_cereal::log_capnp::LaneChangeDirection,
+) -> bool {
+    if !cs.get_vehicle_navi_available() {
+        return false;
+    }
+    let lane = cs.get_vehicle_navi_current_lane();
+    let count = cs.get_vehicle_navi_lane_count();
+    if !(1..=count).contains(&lane) || count >= 15 {
+        return false;
+    }
+    match direction {
+        openpilot_cereal::log_capnp::LaneChangeDirection::Left => {
+            lane == 1 && !cs.get_left_blinker()
+        }
+        openpilot_cereal::log_capnp::LaneChangeDirection::Right => {
+            lane == count && !cs.get_right_blinker()
+        }
+        openpilot_cereal::log_capnp::LaneChangeDirection::None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_cereal::{car_capnp::car_state, log_capnp::LaneChangeDirection as LCD};
+
+    fn check(
+        available: bool,
+        lane: u8,
+        count: u8,
+        left_blinker: bool,
+        right_blinker: bool,
+        direction: LCD,
+    ) -> bool {
+        let mut msg = capnp::message::Builder::new_default();
+        let mut cs = msg.init_root::<car_state::Builder<'_>>();
+        cs.set_vehicle_navi_available(available);
+        cs.set_vehicle_navi_current_lane(lane);
+        cs.set_vehicle_navi_lane_count(count);
+        cs.set_left_blinker(left_blinker);
+        cs.set_right_blinker(right_blinker);
+        outermost_navi_lane_wait(cs.into_reader(), direction)
+    }
+
+    #[test]
+    fn suppresses_idle_outermost_navi_lane_wait_only() {
+        // Replays 0000049c--21: lane 1/5, fork left, no blinker -> suppressed.
+        assert!(check(true, 1, 5, false, false, LCD::Left));
+        assert!(check(true, 1, 4, false, false, LCD::Left));
+        assert!(check(true, 4, 4, false, false, LCD::Right));
+        // Manual blinker keeps the alert.
+        assert!(!check(true, 1, 5, true, false, LCD::Left));
+        assert!(!check(true, 4, 4, false, true, LCD::Right));
+        // Interior lanes keep the alert.
+        assert!(!check(true, 2, 4, false, false, LCD::Left));
+        assert!(!check(true, 3, 4, false, false, LCD::Right));
+        // Unavailable or unknown navi keeps the alert.
+        assert!(!check(false, 1, 5, false, false, LCD::Left));
+        assert!(!check(true, 0, 0, false, false, LCD::Left));
+        assert!(!check(true, 1, 15, false, false, LCD::Left));
+        assert!(!check(true, 1, 5, false, false, LCD::None));
     }
 }

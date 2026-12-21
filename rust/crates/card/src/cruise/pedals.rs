@@ -499,40 +499,76 @@ impl CruiseCarrot {
             }
         }
         let limit = self.s.n_road_limit_speed * self.s.auto_speed_upto_road_speed_limit;
-        if limit < 1. {
+        if self.s.n_road_limit_speed < 1. {
+            self.s._road_speed_drop_target = 0.;
+            self.s._road_speed_drop_count = 0;
             return speed;
         }
-        if self.s.auto_road_speed_limit_offset > 0 {
+        if limit >= 1. && self.s.auto_road_speed_limit_offset > 0 {
             self.s._v_cruise_kph_at_brake = Number::int(
                 self.s.n_road_limit_speed + f64::from(self.s.auto_road_speed_limit_offset),
             );
         }
+        let target_for = |base: f64| -> Number {
+            if self.s.auto_road_speed_limit_offset >= 0 {
+                Number::int(base + f64::from(self.s.auto_road_speed_limit_offset))
+            } else if self.s.auto_navi_speed_safety_factor > 0. {
+                Number::float(base * self.s.auto_navi_speed_safety_factor)
+            } else {
+                Number::float(base)
+            }
+        };
+        let engaged = self.s.enabled_last;
+        let mut drop_pending = false;
         if !self.s._pause_auto_speed_up
             && self.s.v_lead_kph + 5. > speed.value
             && speed.value < limit
             && self.s.d_rel < 60.
         {
             speed = Number::float((speed.value + 5.).min(limit));
-        } else if self.s.auto_road_speed_adjust < 0.
+            self.s._road_speed_drop_target = 0.;
+            self.s._road_speed_drop_count = 0;
+        } else if engaged
+            && limit >= 1.
+            && self.s.auto_road_speed_adjust < 0.
             && self.s.n_road_limit_speed != self.s.n_road_limit_speed_last
         {
-            speed = if self.s.auto_road_speed_limit_offset < 0 {
-                Number::float(self.s.n_road_limit_speed * self.s.auto_navi_speed_safety_factor)
-            } else {
-                Number::int(
-                    self.s.n_road_limit_speed + f64::from(self.s.auto_road_speed_limit_offset),
-                )
-            };
-        } else if self.s.n_road_limit_speed < self.s.n_road_limit_speed_last
+            speed = target_for(self.s.n_road_limit_speed);
+            self.s._road_speed_drop_target = 0.;
+            self.s._road_speed_drop_count = 0;
+        } else if engaged
+            && self.s.n_road_limit_speed < self.s.n_road_limit_speed_last
             && self.s.auto_road_speed_adjust > 0.
         {
-            let limit = self.s.n_road_limit_speed * self.s.auto_road_speed_adjust
-                + speed.value * (1. - self.s.auto_road_speed_adjust);
-            self.add_log(&format!("AutoSpeed change {speed} -> {limit:.1}"));
-            speed = speed.min(Number::float(limit));
+            let count = if self.s._road_speed_drop_count > 0
+                && self.s.n_road_limit_speed <= self.s._road_speed_drop_target
+            {
+                self.s._road_speed_drop_count + 1
+            } else {
+                1
+            };
+            if count >= 150 {
+                let target = target_for(self.s.n_road_limit_speed).value;
+                let adjusted = target * self.s.auto_road_speed_adjust
+                    + speed.value * (1. - self.s.auto_road_speed_adjust);
+                self.add_log(&format!("AutoSpeed change {speed} -> {adjusted:.1}"));
+                speed = speed.min(Number::float(adjusted));
+                self.s._road_speed_drop_target = 0.;
+                self.s._road_speed_drop_count = 0;
+            } else {
+                self.s._road_speed_drop_target = self.s.n_road_limit_speed;
+                self.s._road_speed_drop_count = count;
+                drop_pending = true;
+            }
+        } else {
+            self.s._road_speed_drop_target = 0.;
+            self.s._road_speed_drop_count = 0;
         }
         self.s.road_limit_kph = limit;
-        self.s.n_road_limit_speed_last = self.s.n_road_limit_speed;
+        if !drop_pending && (engaged || self.s.n_road_limit_speed >= self.s.n_road_limit_speed_last)
+        {
+            self.s.n_road_limit_speed_last = self.s.n_road_limit_speed;
+        }
         speed
     }
     pub(super) fn desired(&self, mut speed: Number) -> Result<Number, Error> {
@@ -814,5 +850,49 @@ pub(super) mod tests {
         c.s.apply_model_speed = 1.;
         c.s.n_road_limit_speed = 0.;
         assert_eq!(c.auto_speed_up(Number::float(40.)).value, 40.);
+    }
+
+    #[test]
+    fn road_speed_adjust_debounces_uses_safety_factor_and_ignores_disengaged() {
+        // Replays 0000049b--9: disengaged 100->50 must never drop vCruise.
+        let mut c = cruise();
+        c.s.enabled_last = false;
+        c.s.auto_speed_upto_road_speed_limit = 1.1;
+        c.s.auto_road_speed_adjust = 1.0;
+        c.s.auto_road_speed_limit_offset = -1;
+        c.s.auto_navi_speed_safety_factor = 1.1;
+        c.s.n_road_limit_speed_last = 100.;
+        c.s.n_road_limit_speed = 50.;
+        for _ in 0..200 {
+            assert_eq!(c.auto_speed_up(Number::float(110.)).value, 110.);
+        }
+
+        // Replays 0000049c--18: engaged 100->80 waits 1.5 s (150 frames), then targets 80*1.1=88.
+        c.s.enabled_last = true;
+        c.s.n_road_limit_speed_last = 100.;
+        c.s.n_road_limit_speed = 80.;
+        for _ in 0..149 {
+            assert_eq!(c.auto_speed_up(Number::float(110.)).value, 110.);
+        }
+        assert!((c.auto_speed_up(Number::float(110.)).value - 88.).abs() < 1e-9);
+        assert_eq!(c.s.n_road_limit_speed_last, 80.);
+
+        // Transient glitch (<1.5 s) cancels cleanly.
+        c.s.n_road_limit_speed = 60.;
+        for _ in 0..50 {
+            assert_eq!(c.auto_speed_up(Number::float(88.)).value, 88.);
+        }
+        c.s.n_road_limit_speed = 80.;
+        assert_eq!(c.auto_speed_up(Number::float(88.)).value, 88.);
+        assert_eq!(c.s._road_speed_drop_count, 0);
+
+        // Non-negative offset wins over safety factor, even with AutoSpeedUptoRoadSpeedLimit=0.
+        c.s.auto_speed_upto_road_speed_limit = 0.;
+        c.s.auto_road_speed_limit_offset = 5;
+        c.s.n_road_limit_speed = 60.;
+        for _ in 0..149 {
+            assert_eq!(c.auto_speed_up(Number::float(88.)).value, 88.);
+        }
+        assert!((c.auto_speed_up(Number::float(88.)).value - 65.).abs() < 1e-9);
     }
 }

@@ -285,6 +285,8 @@ class VCruiseSsikssik:
     self.desiredSpeed = 250
     self.road_limit_kph = 30
     self.nRoadLimitSpeed_last = 30
+    self._road_speed_drop_target = 0.0
+    self._road_speed_drop_count = 0
 
     self.ssikssik_cmd_index_last = 0
     self.ssikssik_cmd_index = 0
@@ -930,25 +932,59 @@ class VCruiseSsikssik:
 
     road_limit_kph = self.nRoadLimitSpeed * self.autoSpeedUptoRoadSpeedLimit
     if self.nRoadLimitSpeed < 1.0:
+      self._road_speed_drop_target = 0.0
+      self._road_speed_drop_count = 0
       return v_cruise_kph
 
     # AutoSpeedUptoRoadSpeedLimit=0 keeps only the downward AutoRoadSpeedAdjust below
     if road_limit_kph >= 1.0 and self.autoRoadSpeedLimitOffset > 0:
       self._v_cruise_kph_at_brake = self.nRoadLimitSpeed + self.autoRoadSpeedLimitOffset
 
+    def _road_limit_target(limit_kph):
+      if self.autoRoadSpeedLimitOffset >= 0:
+        return limit_kph + self.autoRoadSpeedLimitOffset
+      if self.autoNaviSpeedSafetyFactor > 0:
+        return limit_kph * self.autoNaviSpeedSafetyFactor
+      return limit_kph
+
+    # Require engaged cruise before road-limit transitions overwrite v_cruise_kph,
+    # apply offset/safety factor, and debounce downward drops for 1.5 s (150 frames).
+    engaged = bool(getattr(self, "enabled_last", False))
+    drop_pending = False
     if not self._pause_auto_speed_up and self.v_lead_kph + 5 > v_cruise_kph and v_cruise_kph < road_limit_kph and self.d_rel < 60:
       v_cruise_kph = min(v_cruise_kph + 5, road_limit_kph)
-    elif road_limit_kph >= 1.0 and self.autoRoadSpeedAdjust < 0 and self.nRoadLimitSpeed != self.nRoadLimitSpeed_last:  # 도로제한속도가 바뀌면, 바뀐속도로 속도를 바꿈.
-      if self.autoRoadSpeedLimitOffset < 0:
-        v_cruise_kph = self.nRoadLimitSpeed * self.autoNaviSpeedSafetyFactor
+      self._road_speed_drop_target = 0.0
+      self._road_speed_drop_count = 0
+    elif engaged and road_limit_kph >= 1.0 and self.autoRoadSpeedAdjust < 0 and self.nRoadLimitSpeed != self.nRoadLimitSpeed_last:
+      v_cruise_kph = _road_limit_target(self.nRoadLimitSpeed)
+      self._road_speed_drop_target = 0.0
+      self._road_speed_drop_count = 0
+    elif engaged and self.nRoadLimitSpeed < self.nRoadLimitSpeed_last and self.autoRoadSpeedAdjust > 0:
+      pending_target = getattr(self, "_road_speed_drop_target", 0.0)
+      pending_count = getattr(self, "_road_speed_drop_count", 0)
+      if pending_count > 0 and self.nRoadLimitSpeed <= pending_target:
+        pending_target = self.nRoadLimitSpeed
+        pending_count += 1
       else:
-        v_cruise_kph = self.nRoadLimitSpeed + self.autoRoadSpeedLimitOffset
-    elif self.nRoadLimitSpeed < self.nRoadLimitSpeed_last and self.autoRoadSpeedAdjust > 0:
-      new_road_limit_kph = self.nRoadLimitSpeed * self.autoRoadSpeedAdjust + v_cruise_kph * (1 - self.autoRoadSpeedAdjust)
-      self._add_log(f"AutoSpeed change {v_cruise_kph} -> {new_road_limit_kph:.1f}")
-      v_cruise_kph = min(v_cruise_kph, new_road_limit_kph)
+        pending_target = self.nRoadLimitSpeed
+        pending_count = 1
+      if pending_count >= 150:
+        target_kph = _road_limit_target(self.nRoadLimitSpeed)
+        new_road_limit_kph = target_kph * self.autoRoadSpeedAdjust + v_cruise_kph * (1 - self.autoRoadSpeedAdjust)
+        self._add_log(f"AutoSpeed change {v_cruise_kph} -> {new_road_limit_kph:.1f}")
+        v_cruise_kph = min(v_cruise_kph, new_road_limit_kph)
+        self._road_speed_drop_target = 0.0
+        self._road_speed_drop_count = 0
+      else:
+        self._road_speed_drop_target = pending_target
+        self._road_speed_drop_count = pending_count
+        drop_pending = True
+    else:
+      self._road_speed_drop_target = 0.0
+      self._road_speed_drop_count = 0
     self.road_limit_kph = road_limit_kph
-    self.nRoadLimitSpeed_last = self.nRoadLimitSpeed
+    if not drop_pending and (engaged or self.nRoadLimitSpeed >= self.nRoadLimitSpeed_last):
+      self.nRoadLimitSpeed_last = self.nRoadLimitSpeed
     return v_cruise_kph
 
   def _cancel_paddle_stop(self, CC, v_cruise_kph):

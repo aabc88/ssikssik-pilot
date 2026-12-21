@@ -60,6 +60,23 @@ MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
 
 
+def outermost_navi_lane_wait(CS, direction):
+  """Suppress idle ATC wait alerts when stock navi confirms ego is already in
+  the outermost lane and the driver did not request a blinker. Keep blind-spot
+  warnings and manual blinker alerts untouched."""
+  if not getattr(CS, 'vehicleNaviAvailable', False):
+    return False
+  lane = int(getattr(CS, 'vehicleNaviCurrentLane', 0) or 0)
+  count = int(getattr(CS, 'vehicleNaviLaneCount', 0) or 0)
+  if not (1 <= lane <= count < 15):
+    return False
+  if direction == LaneChangeDirection.left:
+    return lane == 1 and not CS.leftBlinker
+  if direction == LaneChangeDirection.right:
+    return lane == count and not CS.rightBlinker
+  return False
+
+
 class SelfdriveD:
   def __init__(self, CP=None):
     self.params = Params()
@@ -411,7 +428,7 @@ class SelfdriveD:
       if (CS.leftBlindspot and direction == LaneChangeDirection.left) or \
          (CS.rightBlindspot and direction == LaneChangeDirection.right):
         self.events.add(EventName.laneChangeBlocked)
-      else:
+      elif not outermost_navi_lane_wait(CS, direction):
         if direction == LaneChangeDirection.left:
           self.events.add(EventName.preLaneChangeLeft)
         else:
