@@ -111,8 +111,7 @@ test("only the commit label previews updates, and both Get actions run the same 
   assert.equal(action.disabled, false);
 });
 
-test("preview keeps progress, errors and reboot consent in the original dialog", async t => {
-  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+function previewElements(t) {
   const elements = new Map();
   const node = () => ({
     classList: { toggle() {}, remove() {}, add() {} },
@@ -135,6 +134,47 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
     globalThis[key] = value;
     t.after(() => { if (old === undefined) delete globalThis[key]; else globalThis[key] = old; });
   }
+  return get;
+}
+
+test("only Retry bypasses the preview cache and one response updates both the dialog and badge", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  const more = get("gitPreviewMore"), pull = get("gitPreviewPull");
+  const urls = [], statuses = [];
+  let finish;
+  const update = { state: "ok", head: "old", target_head: "next", behind: 2, commits: [{ hash: "ab", subject: "First" }] };
+  globalThis.getJson = async url => {
+    urls.push(url);
+    if (urls.length === 1) return { state: "fetch_error" };
+    if (urls.length === 2) return new Promise(resolve => { finish = resolve; });
+    return { ...update, commits: [{ hash: "cd", subject: "Second" }] };
+  };
+  openGitPreview(assert.fail, assert.fail, assert.fail, assert.fail, assert.fail, status => statuses.push(status));
+  await Promise.resolve();
+  assert.equal(more.textContent, "Retry");
+  assert.ok(!more.disabled && pull.disabled);
+  const pending = more.onclick();
+  await more.onclick();
+  assert.ok(more.disabled && pull.disabled);
+  finish(update);
+  await pending;
+  assert.deepEqual(statuses, [update]);
+  assert.ok(!pull.disabled && !more.disabled);
+  assert.equal(more.textContent, "Show more");
+  get("gitPreviewList").childElementCount = 1;
+  await more.onclick();
+  assert.deepEqual(urls, [
+    "/api/tools/git_status?preview=1&offset=0",
+    "/api/tools/git_status?preview=1&offset=0&retry=1",
+    "/api/tools/git_status?preview=1&offset=1",
+  ]);
+  assert.equal(statuses.length, 1);
+});
+
+test("preview keeps progress, errors and reboot consent in the original dialog", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
   const dialog = get("gitPreview"), pull = get("gitPreviewPull"), cancel = get("gitPreviewCancel");
   let pulls = 0, reboots = 0, finish;
   const errors = [];

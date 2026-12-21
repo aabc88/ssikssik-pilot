@@ -123,8 +123,9 @@ async def api_tools_git_status(request: web.Request) -> web.Response:
     (request.query.get(name) or "").strip().lower() in ("1", "true", "yes")
     for name in ("force", "refresh")
   )
-  status = await get_git_status(force=force)
-  if request.query.get("preview") == "1":
+  preview = request.query.get("preview") == "1"
+  status = await get_git_status(force=force, retry=preview and request.query.get("retry") == "1")
+  if preview:
     try:
       offset = int(request.query.get("offset", "0"))
     except ValueError:

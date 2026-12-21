@@ -1395,6 +1395,13 @@ function initToolsPage() {
       showError,
       progress => runTool("git_download", {}, progress),
       (target, progress) => runTool("git_apply_reboot", { target }, progress),
+      status => {
+        // Ignore a pending poll that may still return the previous failure.
+        gitPullStatusPromise = null;
+        lastGitStatus = status;
+        gitPullStatusLoadedAt = Date.now();
+        renderGitPullStatus(status);
+      },
     );
   });
   bindOnce("btnGitPullAction", () => getUpdate(pullAction.dataset.downloadOnly === "1"));

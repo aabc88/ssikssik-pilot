@@ -102,6 +102,25 @@ test("show more reads the next 30 commits of the same range without another requ
   assert.equal(requests.length, 2);
 });
 
+test("manual Retry skips a failed public feed while sharing successful and pending reads", async t => {
+  const input = status(205, 206);
+  let online = false;
+  const calls = respond(t, () => {
+    if (!online) throw new Error("offline");
+    return Response.json([row(206, [205]), row(205, [204])]);
+  });
+  assert.equal(await publicUpdate(input), input);
+  online = true;
+  assert.equal(await publicUpdate(input, 0), input);
+  assert.equal(calls.length, 1);
+  const retry = () => publicUpdate(input, 0, true);
+  const [first, second] = await Promise.all([retry(), retry()]);
+  assert.equal(first.behind, 1);
+  assert.deepEqual(second, first);
+  assert.deepEqual(await retry(), first);
+  assert.equal(calls.length, 2);
+});
+
 test("a stale public tip skips older pages and retries after the feed cache expires", async t => {
   const input = status(200, 201);
   let now = Date.now();

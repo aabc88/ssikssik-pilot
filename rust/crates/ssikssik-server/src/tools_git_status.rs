@@ -138,7 +138,14 @@ pub async fn handle<T>(
             .insert(header::ALLOW, header::HeaderValue::from_static("GET,HEAD"));
         return response;
     }
-    let status = match service.get(force(request)).await {
+    let preview = preview(request);
+    let result =
+        if matches!(preview, Preview::Page(_)) && first(request, "retry").as_deref() == Some("1") {
+            service.retry().await
+        } else {
+            service.get(force(request)).await
+        };
+    let status = match result {
         Ok(status) => status,
         Err(error) => {
             eprintln!("Git status request: {error}");
@@ -146,7 +153,7 @@ pub async fn handle<T>(
         }
     };
     // The original reads status first, then validates the preview offset.
-    let commits = match preview(request) {
+    let commits = match preview {
         Preview::Off => None,
         Preview::Invalid => {
             return json_response(StatusCode::BAD_REQUEST, invalid_offset(), head, "")

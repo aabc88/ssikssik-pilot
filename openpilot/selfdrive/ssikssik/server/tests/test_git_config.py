@@ -805,6 +805,42 @@ def test_onroad_manual_git_pull_and_reboot_allowed_while_unknown_blocked(web_dis
   assert reboots == [True]
 
 
+def test_preview_retry_bypasses_failure_and_shares_live_check(web_dispatcher, monkeypatch):
+  from openpilot.selfdrive.ssikssik.server.features.tools import routes
+
+  calls = []
+
+  async def read():
+    calls.append(True)
+    await asyncio.sleep(0)
+    if len(calls) < 3:
+      return git_status._error_state("Could not resolve host", state="fetch_error")
+    return {"state": "ok", "checked_at": int(git_status._now()), "behind": 0, "download_only": False}
+
+  async def request(**query):
+    return json.loads((await routes.api_tools_git_status(types.SimpleNamespace(query=query))).body)
+
+  async def run():
+    failed = await request(preview="1")
+    assert failed["state"] == "fetch_error"
+    assert await request(preview="1", force="1") == failed
+    assert (await request(retry="1"))["state"] == "fetch_error"
+    assert len(calls) == 1
+    repeated = await request(preview="1", retry="1")
+    assert repeated["state"] == "fetch_error" and repeated["retry_at"] > failed["retry_at"]
+    assert await request(preview="1") == repeated
+    assert len(calls) == 2
+    a, b = await asyncio.gather(request(preview="1", retry="1"), request(preview="1", retry="1"))
+    assert a == b == await request(preview="1")
+    assert a["state"] == "ok" and "retry_at" not in a and a["commits"] == []
+    assert len(calls) == 3
+
+  monkeypatch.setattr(git_status, "_read_status", read)
+  monkeypatch.setattr(git_status, "_lock", None)
+  monkeypatch.setattr(routes, "read_auto_update_state", dict)
+  asyncio.run(run())
+
+
 def test_failed_status_checks_back_off_even_with_forced_refresh(monkeypatch, tmp_path):
   from openpilot.common import repo_update
   monkeypatch.setattr(repo_update, "LOCK_PATH", str(tmp_path / "repo.lock"))

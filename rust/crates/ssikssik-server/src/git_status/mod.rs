@@ -75,9 +75,16 @@ pub struct Repository {
     pub launcher: PathBuf,
 }
 
+#[derive(Clone, Copy)]
+enum Check {
+    Cached,
+    Refresh,
+    Retry(Instant),
+}
+
 #[derive(Default)]
 struct Cache {
-    status: Option<Status>,
+    status: Option<(Instant, Status)>,
     failures: u32,
     retry: Option<Instant>,
 }
@@ -100,17 +107,21 @@ impl Cache {
             self.failures = 0;
             self.retry = None;
         }
-        self.status = Some(status.clone());
+        self.status = Some((now, status.clone()));
         status
     }
 
-    fn fresh(&self, wall: f64, now: Instant, force: bool) -> Option<Status> {
-        let status = self.status.as_ref()?;
+    fn fresh(&self, wall: f64, now: Instant, check: Check) -> Option<Status> {
+        let (completed, status) = self.status.as_ref()?;
+        // Manual Retry bypasses backoff but shares a result produced while it waited.
+        if let Check::Retry(started) = check {
+            return (*completed >= started).then(|| status.clone());
+        }
         if let Some(retry) = self.retry {
             return (now < retry).then(|| status.clone());
         }
         let age = wall - num_traits::ToPrimitive::to_f64(&status.checked_at)?;
-        (!force && (0.0..CACHE_TTL).contains(&age)).then(|| status.clone())
+        (matches!(check, Check::Cached) && (0.0..CACHE_TTL).contains(&age)).then(|| status.clone())
     }
 }
 
@@ -278,7 +289,7 @@ impl Service {
         })
     }
 
-    fn fresh(&self, force: bool) -> Result<Option<Status>, Failure> {
+    fn fresh(&self, check: Check) -> Result<Option<Status>, Failure> {
         if self
             .params
             .as_ref()
@@ -291,7 +302,7 @@ impl Service {
         Ok(self.cache.lock().map_err(|_| Failure::Cache)?.fresh(
             (self.now)(),
             Instant::now(),
-            force,
+            check,
         ))
     }
 
@@ -309,19 +320,25 @@ impl Service {
     }
 
     pub async fn get(self: &Arc<Self>, force: bool) -> Result<Status, Failure> {
-        self.get_with_completion(force, None).await
+        let check = if force { Check::Refresh } else { Check::Cached };
+        self.get_with_completion(check, None).await
+    }
+
+    pub(crate) async fn retry(self: &Arc<Self>) -> Result<Status, Failure> {
+        self.get_with_completion(Check::Retry(Instant::now()), None)
+            .await
     }
 
     async fn get_with_completion(
         self: &Arc<Self>,
-        force: bool,
+        check: Check,
         completion: Option<Completion>,
     ) -> Result<Status, Failure> {
-        if let Some(status) = self.fresh(force)? {
+        if let Some(status) = self.fresh(check)? {
             return Ok(status);
         }
         let transaction = self.refresh.clone().lock_owned().await;
-        if let Some(status) = self.fresh(force)? {
+        if let Some(status) = self.fresh(check)? {
             return Ok(status);
         }
         let file = Arc::new(
@@ -386,7 +403,7 @@ impl Service {
         loop {
             let (completion, mut completed) = watch::channel(false);
             tokio::select! {
-                result = self.get_with_completion(true, Some(Completion(completion))) => {
+                result = self.get_with_completion(Check::Refresh, Some(Completion(completion))) => {
                     if let Err(error) = result { eprintln!("[git_status] periodic check failed: {error}"); }
                 }
                 _ = stopped.changed() => {
@@ -411,22 +428,42 @@ mod tests {
             let status = cache.remember(Status::error("offline", 100.).unwrap(), now);
             assert_eq!(status.retry_at, Some(100 + delay));
             let retry = now + Duration::from_secs(delay.try_into().unwrap());
-            for force in [true, false] {
+            for check in [Check::Refresh, Check::Cached] {
                 assert!(cache
-                    .fresh(30000., retry - Duration::from_secs(1), force)
+                    .fresh(30000., retry - Duration::from_secs(1), check)
                     .is_some());
-                assert!(cache.fresh(0., retry, force).is_none());
+                assert!(cache.fresh(0., retry, check).is_none());
             }
         }
         let mut ok = Status::error("", 100.).unwrap();
         ok.state = State::Ok;
         cache.remember(ok, now);
-        assert!(cache.fresh(101., now, true).is_none());
-        assert!(cache.fresh(101., now, false).is_some());
+        assert!(cache.fresh(101., now, Check::Refresh).is_none());
+        assert!(cache.fresh(101., now, Check::Cached).is_some());
         cache.remember(Status::error("offline", 100.).unwrap(), now);
         assert!(cache
-            .fresh(220., now + Duration::from_secs(120), true)
+            .fresh(220., now + Duration::from_secs(120), Check::Refresh)
             .is_none());
+    }
+
+    #[test]
+    fn retry_reuses_only_a_check_completed_since_the_click() {
+        let mut cache = Cache::default();
+        let now = Instant::now();
+        cache.remember(Status::error("offline", 100.).unwrap(), now);
+        let click = now + Duration::from_secs(1);
+        let check = Check::Retry(click);
+        assert!(cache.fresh(101., click, check).is_none());
+        let done = click + Duration::from_secs(1);
+        cache.remember(Status::error("still offline", 102.).unwrap(), done);
+        assert_eq!(
+            cache.fresh(102., done, check).unwrap().error,
+            "still offline"
+        );
+        assert_eq!(
+            cache.fresh(102., done, Check::Refresh).unwrap().retry_at,
+            Some(342)
+        );
     }
 
     #[tokio::test]
@@ -449,13 +486,17 @@ mod tests {
             service.get(false).await.unwrap().state,
             State::Onroad
         ));
+        assert!(matches!(
+            service.retry().await.unwrap().state,
+            State::Onroad
+        ));
         assert!(!service.repository.lock.exists());
         assert!(!service.download_only());
         params.put_bool("IsOffroad", false).unwrap();
         assert!(service.download_only());
         assert!(!offroad(&params));
         assert!(road_known(&params));
-        assert!(service.fresh(true).unwrap().is_none());
+        assert!(service.fresh(Check::Refresh).unwrap().is_none());
         params.put_bool("IsOffroad", true).unwrap();
         params.put_bool("IsOnroad", false).unwrap();
         assert!(!service.download_only());

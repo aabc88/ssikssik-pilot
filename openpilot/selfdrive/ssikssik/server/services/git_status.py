@@ -156,8 +156,9 @@ async def _read_status() -> dict[str, Any]:
   }
 
 
-async def get_git_status(force: bool = False) -> dict[str, Any]:
+async def get_git_status(force: bool = False, *, retry: bool = False) -> dict[str, Any]:
   global _cache, _retry_at, _failures
+  previous = _cache
   async with _lock_for_loop():
     if not git_road_known():
       return _error_state("Git checks require offroad", state="onroad", download_only=False)
@@ -165,9 +166,11 @@ async def get_git_status(force: bool = False) -> dict[str, Any]:
       cached = dict(_cache)
       if cached.get("state") == "ok":
         cached["download_only"] = git_onroad()
-      if _retry_at > time.monotonic():
-        return cached
-      if not _failures and not force and 0 <= _now() - float(_cache["checked_at"]) < GIT_STATUS_TTL:
+      # Only a manual Retry bypasses backoff. Share a check completed while we waited.
+      if retry:
+        if previous is not _cache:
+          return cached
+      elif _retry_at > time.monotonic() or (not _failures and not force and 0 <= _now() - float(_cache["checked_at"]) < GIT_STATUS_TTL):
         return cached
     try:
       with repo_lock():

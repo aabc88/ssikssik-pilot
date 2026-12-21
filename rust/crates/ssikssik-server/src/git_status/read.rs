@@ -332,5 +332,18 @@ mod tests {
             service.get(true).await.unwrap().state,
             State::FetchError
         ));
+
+        // Retry goes back to the restored remote immediately, without fetching objects.
+        let store = crate::git_state::Store::new(temp.path().to_path_buf());
+        let request = hyper::Request::get("/api/tools/git_status?preview=1&offset=0&retry=1")
+            .body(())
+            .unwrap();
+        let response = crate::tools_git_status::handle(&request, &service, &store).await;
+        assert_eq!(response.status(), hyper::StatusCode::OK);
+        let recovered = service.get(false).await.unwrap();
+        assert!(matches!(recovered.state, State::Ok));
+        assert_eq!(recovered.target_head.as_deref(), Some(c3.as_str()));
+        assert_eq!(recovered.retry_at, None);
+        assert!(!marker.exists());
     }
 }

@@ -49,7 +49,7 @@ function commitRow(commit) {
   };
 }
 
-export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot) {
+export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus) {
   const dialog = document.getElementById("gitPreview");
   if (dialog.open) return;
   const status = document.getElementById("gitPreviewStatus");
@@ -59,19 +59,25 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   const pull = document.getElementById("gitPreviewPull");
   let revision;
   let isDownloadOnly = false;
+  let retry = false;
 
   async function load() {
+    if (more.disabled) return;
     more.disabled = true;
     pull.disabled = true;
+    const retrying = retry;
+    retry = false;
     status.textContent = getUIText("tools_update_checking", "Checking for updates");
     try {
       const offset = list.childElementCount || 0;
-      let data = await getJson(`/api/tools/git_status?preview=1&offset=${offset}`);
+      const url = `/api/tools/git_status?preview=1&offset=${offset}`;
+      let data = await getJson(retrying ? url + "&retry=1" : url);
       if (data.state === "ok" && data.counts_known === false && dialog.open && more.onclick === load) {
-        data = await publicUpdate(data, offset);
+        data = await publicUpdate(data, offset, retrying);
       }
       // Ignore responses left over from a previous opening of this dialog.
       if (!dialog.open || more.onclick !== load) return;
+      if (retrying) onRetryStatus?.(data);
       if (data.state === "onroad") {
         list.replaceChildren();
         if (data.download_only === true && downloadOnly) {
@@ -89,6 +95,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       const next = [data.branch, data.head, data.target_head].join(":");
       if (offset && revision !== next) {
         list.replaceChildren();
+        more.disabled = false;
         return load();
       }
       revision = next;
@@ -120,6 +127,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       pull.disabled = false;
     } catch {
       if (!dialog.open || more.onclick !== load) return;
+      retry = true;
       status.textContent = getUIText("tools_update_error", "Update check failed");
       more.textContent = getUIText("tools_preview_retry", "Retry");
       more.disabled = more.hidden = false;
@@ -129,6 +137,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   document.getElementById("gitPreviewTitle").textContent = getUIText("tools_update_notes_title", "What's in this update");
   list.replaceChildren();
   more.hidden = true;
+  more.disabled = false;
   more.onclick = load;
   const update = document.getElementById("gitPreviewUpdate");
   const message = document.getElementById("gitPreviewMessage");

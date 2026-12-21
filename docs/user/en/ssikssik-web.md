@@ -196,7 +196,7 @@ After confirming the warning dialog, **Apply and reboot** can apply the update a
 The Rust runtime package is downloaded and verified during application. If the selected build is unavailable, the device will not reboot.
 **Later** leaves the download unapplied. Select **Get** again to reuse Git files for the same version.
 With ignition off, **Get** applies the update and offers a separate reboot choice.
-Previous automatic download and reboot preferences are inactive, and background automatic updates run only with ignition off. Repeated failures increase the wait between background checks.
+Previous automatic download and reboot preferences are inactive, and background automatic updates run only with ignition off. Repeated failures increase the wait between background checks. Tap **Retry** in **What's in this update** to check again immediately. The download starts when you tap **Get**.
 
 - `git pull`: fetch and integrate new commits for the current branch.
 - `git sync`: synchronize with the remote branch; local work may be cleaned up.

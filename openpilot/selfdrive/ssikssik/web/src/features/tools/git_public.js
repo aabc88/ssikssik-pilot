@@ -119,13 +119,14 @@ function commitRow(item, waiting) {
 
 // Share in-flight requests between the badge, the dialog and "Show more".
 // Successful ranges are immutable. Back off on an incomplete feed or API failure.
-export async function publicUpdate(status, offset = null) {
+export async function publicUpdate(status, offset = null, retry = false) {
   const { head, target_head: target, remote_branch, branch } = status;
   const feed = FEEDS.get(remote_branch || branch);
   if (!feed || status.state !== "ok" || status.counts_known !== false ||
       !SHA.test(head) || !SHA.test(target) || head === target) return status;
   const key = [feed, head, target].join(":");
-  if (rangeCache?.key !== key || rangeCache.retry <= Date.now()) {
+  // A finite retry time marks a failed feed. Keep sharing in-flight and successful reads.
+  if (rangeCache?.key !== key || rangeCache.retry <= Date.now() || (retry && Number.isFinite(rangeCache.retry))) {
     const entry = { key, retry: Infinity };
     entry.promise = bounded(signal => readRange(feed, head, target, signal)).then(range => {
       if (range === STALE_FEED) {
