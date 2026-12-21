@@ -46,47 +46,76 @@ fn error_screen(paths: &Paths, message: &str, stopped: &AtomicBool) {
 }
 
 fn verify_package(repository: &std::path::Path) -> Result<(), Error> {
-    verified_package_identity(repository).map(|_| ())
+    verify_package_with(repository, None).map(|_| ())
 }
 
-fn verified_package_identity(repository: &std::path::Path) -> Result<(String, Option<i64>), Error> {
-    verify_package_with(repository, |_| ())
-}
-
-/// `before_hashing` runs once, before the full hash pass, with the identity-checked
-/// manifest (`None` for a device build, which has no package).
 fn verify_package_with(
     repository: &std::path::Path,
-    before_hashing: impl FnOnce(Option<&Manifest>),
+    spinner: Option<&mut BootSpinner>,
 ) -> Result<(String, Option<i64>), Error> {
     // Compiled on this device by rust/tools/device_build.sh, like the original
     // SCons build: the source commit is the identity and there is no package.
     if let Ok(commit) = fs::read(repository.join("rust/.device-built")) {
         use sha2::Digest;
-        before_hashing(None);
         return Ok((format!("{:x}", sha2::Sha256::digest(commit)), None));
     }
     let (manifest, digest) = Manifest::read_with_digest(repository)?;
     manifest.verify_identity(repository)?;
-    before_hashing(Some(&manifest));
-    manifest.verify_for_boot(
-        repository,
-        &[
-            "rust/bin/openpilot-launch",
-            "rust/bin/openpilot-runtime-install",
-            "rust/bin/openpilot-manager",
-            "rust/bin/openpilot-process-child",
-            "rust/bin/openpilot-reboot",
-            "rust/bin/openpilot-startup-recovery",
-            "rust/bin/openpilot-ssikssik-recovery",
-            "rust/bin/openpilot-ssikssik-web-watchdog",
-            "rust/bin/openpilot-ssikssik-server",
-            "rust/bin/openpilot-agnos",
-            "rust/bin/openpilot-agnos-updater",
-            "rust/bin/openpilot-text-window",
-            "rust/bin/openpilot-usbgpu-model",
-        ],
-    )?;
+    let verify_all = || {
+        manifest.verify_for_boot(
+            repository,
+            &[
+                "rust/bin/openpilot-launch",
+                "rust/bin/openpilot-runtime-install",
+                "rust/bin/openpilot-manager",
+                "rust/bin/openpilot-process-child",
+                "rust/bin/openpilot-reboot",
+                "rust/bin/openpilot-startup-recovery",
+                "rust/bin/openpilot-ssikssik-recovery",
+                "rust/bin/openpilot-ssikssik-web-watchdog",
+                "rust/bin/openpilot-ssikssik-server",
+                "rust/bin/openpilot-agnos",
+                "rust/bin/openpilot-agnos-updater",
+                "rust/bin/openpilot-text-window",
+                "rust/bin/openpilot-usbgpu-model",
+            ],
+        )
+    };
+    if let Some(spinner) = spinner.filter(|s| s.is_enabled()) {
+        // The spinner still has its own trust gate. Start reading the large
+        // model files immediately, but join the full check before startup.
+        thread::scope(|scope| -> Result<(), Error> {
+            let start = Instant::now();
+            let worker = thread::Builder::new().spawn_scoped(scope, move || {
+                let result = verify_all();
+                (result, start.elapsed())
+            });
+            let parallel = worker.is_ok();
+            let trusted = spinner_files_verified(repository, &manifest);
+            let precheck = start.elapsed();
+            if trusted {
+                spinner.update("Verifying runtime...");
+            }
+            let (result, full) = match worker {
+                Ok(worker) => worker.join().map_err(|_| {
+                    Error::Configuration("package verification worker panicked".into())
+                })?,
+                Err(_) => {
+                    let serial = Instant::now();
+                    (verify_all(), serial.elapsed())
+                }
+            };
+            eprintln!(
+                "runtime launcher: spinner_check_ms={} full_check_ms={} parallel={}",
+                precheck.as_millis(),
+                full.as_millis(),
+                parallel
+            );
+            result
+        })?;
+    } else {
+        verify_all()?;
+    }
     let stamp = if repository.join(".git").try_exists()? {
         None
     } else {
@@ -149,16 +178,7 @@ fn verify_with_progress(
     paths: &Paths,
     spinner: &mut BootSpinner,
 ) -> Result<(String, Option<i64>), Error> {
-    let identity = verify_package_with(&paths.repository, |manifest| {
-        // A device build has nothing to hash and goes straight to "Starting".
-        // Otherwise the spinner starts before the full hash pass, so first check
-        // what it runs and loads; on any doubt it stays hidden until that passes.
-        if manifest.is_some_and(|manifest| {
-            spinner.is_enabled() && spinner_files_verified(&paths.repository, manifest)
-        }) {
-            spinner.update("Verifying runtime...");
-        }
-    })?;
+    let identity = verify_package_with(&paths.repository, Some(spinner))?;
     spinner.update("Starting openpilot...");
     Ok(identity)
 }

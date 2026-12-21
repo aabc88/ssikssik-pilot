@@ -655,6 +655,8 @@ fn reuse_matching_files(
         return Ok(placed);
     }
 
+    use std::os::unix::fs::MetadataExt;
+    let mut shared = BTreeMap::new();
     // Pass 1: reuse verified regular files (preferring same-filesystem hard links).
     for artifact in &manifest.files {
         let expected_size = delta_files.get(&artifact.path).map(|d| d.bytes);
@@ -690,12 +692,31 @@ fn reuse_matching_files(
             archive::real_directory(staging, parent)?;
             let dst = staging.join(&artifact.path);
             let mode_matches = (meta.permissions().mode() & 0o111 != 0) == artifact.executable;
-            if !mode_matches || fs::hard_link(&src, &dst).is_err() {
+            // Link identical immutable runtime payloads to one inode in the
+            // new generation. Linux can then share their page cache even
+            // though every path is independently hashed again on each boot.
+            let key = (
+                &artifact.sha256,
+                meta.len(),
+                meta.mode(),
+                meta.uid(),
+                meta.gid(),
+            );
+            let share =
+                mode_matches && meta.len() >= 1024 * 1024 && artifact.path.starts_with("rust/bin");
+            let source = if share {
+                shared.get(&key).unwrap_or(&src)
+            } else {
+                &src
+            };
+            if !mode_matches || fs::hard_link(source, &dst).is_err() {
                 copy_bounded(&src, &dst, meta.len())?;
                 fs::set_permissions(
                     &dst,
                     fs::Permissions::from_mode(if artifact.executable { 0o755 } else { 0o644 }),
                 )?;
+            } else if share {
+                shared.entry(key).or_insert(dst);
             }
             placed.insert(artifact.path.clone());
             break;
@@ -851,4 +872,70 @@ pub(crate) fn copy_bounded(source: &Path, dest: &Path, max: u64) -> Result<()> {
     }
     output.sync_all()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod reuse_tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn incremental_reuse_shares_only_verified_matching_runtime_files() {
+        let old = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        let payload = vec![7; 1024 * 1024];
+        let mut manifest = Manifest {
+            schema: 1,
+            source_commit: "a".repeat(40),
+            agnos_version: "20.8".into(),
+            files: vec![],
+        };
+        for file in [
+            "rust/bin/a",
+            "rust/bin/sub/b",
+            "rust/bin/private",
+            "openpilot/selfdrive/assets/fonts/test.ttf",
+            "rust/bin/bad",
+        ] {
+            let path = old.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, &payload).unwrap();
+            fs::set_permissions(
+                &path,
+                fs::Permissions::from_mode(if file.ends_with("private") {
+                    0o600
+                } else {
+                    0o644
+                }),
+            )
+            .unwrap();
+            manifest.files.push(Artifact {
+                path: file.into(),
+                executable: false,
+                sha256: identity::digest(&path).unwrap(),
+            });
+        }
+        fs::write(old.path().join("rust/bin/bad"), vec![8; payload.len()]).unwrap();
+        let placed = reuse_matching_files(
+            stage.path(),
+            &manifest,
+            &[old.path().to_owned()],
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(placed.len(), 4);
+        assert!(!stage.path().join("rust/bin/bad").exists());
+        let ino = |root: &Path, file: &str| fs::metadata(root.join(file)).unwrap().ino();
+        assert_ne!(
+            ino(old.path(), "rust/bin/a"),
+            ino(old.path(), "rust/bin/sub/b")
+        );
+        let shared = ino(stage.path(), "rust/bin/a");
+        assert_eq!(shared, ino(stage.path(), "rust/bin/sub/b"));
+        assert_ne!(shared, ino(stage.path(), "rust/bin/private"));
+        assert_ne!(
+            shared,
+            ino(stage.path(), "openpilot/selfdrive/assets/fonts/test.ttf")
+        );
+    }
 }
