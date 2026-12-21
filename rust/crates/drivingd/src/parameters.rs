@@ -152,6 +152,7 @@ pub fn desire_config_for(
             )?,
             // Python shares AtcPreLaneChange across navigation sources.
             separate: false,
+            prefer_second: ev4 && bool_or_default(params, "PreferSecondLane", false)?,
             keep_right_time: clamped_int_or_default(params, "KeepRightLaneTime", 30, 0, 120)?,
             stock_pre_lane: false,
             return_after_pass: bool_or_default(params, "AutoOvertakeReturnEnabled", true)?,
@@ -231,6 +232,9 @@ mod tests {
         params.put("AutoOvertakeSlowTime", b"8").unwrap();
         params.put("AutoOvertakeCooldown", b"45").unwrap();
         params.put("KeepRightLaneTime", b"40").unwrap();
+        assert!(!desire_config(&params, true).unwrap().ev4.prefer_second);
+        params.put("PreferSecondLane", b"1").unwrap();
+        assert!(desire_config(&params, true).unwrap().ev4.prefer_second);
         params.put("VehicleNaviJunctionAssist", b"1").unwrap();
 
         let non_ev4 = desire_config(&params, false).unwrap();
@@ -248,6 +252,7 @@ mod tests {
         assert_eq!(non_ev4.ev4.slow_time, 8);
         assert_eq!(non_ev4.ev4.cooldown, 45);
         assert_eq!(non_ev4.ev4.keep_right_time, 40);
+        assert!(!non_ev4.ev4.prefer_second);
         assert!(non_ev4.ev4.junction_assist);
 
         let non_ev4_kick = desire_config_for(&params, false, true).unwrap();

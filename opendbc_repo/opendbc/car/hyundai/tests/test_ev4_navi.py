@@ -1209,6 +1209,11 @@ def test_ev4_atc_controlled_access_requires_fresh_road_evidence(ev4):
   ])
   assert output(state, parser).vehicleNaviControlledAccessRoad
 
+  assert not output(state, parser).vehicleNaviExpresswayMainline
+  for link in (2, 3, 5):
+    receive(state, parsers, 5. + .1 * link, [_hda_lc_frame(packer, parser.bus, 80, link_class=link)])
+    assert output(state, parser).vehicleNaviExpresswayMainline == (link == 5)
+
   receive(state, parsers, 8., [_hda_lc_frame(packer, parser.bus, 50, link_class=5)])
   assert not output(state, parser).vehicleNaviControlledAccessRoad
 

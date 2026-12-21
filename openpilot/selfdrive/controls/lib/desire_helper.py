@@ -354,7 +354,13 @@ class DesireHelper:
     self.merge_left_early_timer = 0.0
     self.merge_left_cooldown = 0.0
 
-    # prolonged lane-1 keep-right assist (highway >= 60 kph, leftmost lane for KeepRightLaneTime s -> move to lane 2)
+    # The opt-in EV4 mainline policy shares the lane-1 return delay.
+    self.second_lane_enabled = False
+    self.second_lane_queued = False
+    self.second_lane_origin = self.second_lane_expected = None
+    self.second_lane_clear = None
+    self.second_lane_last = self.second_lane_since = 0.
+    self.second_lane_arrival = None
     self.keepRightLaneTime = 0
     self.keep_right_lane1_timer = 0.0
     self.keep_right_clear_timer = 0.0
@@ -498,6 +504,7 @@ class DesireHelper:
         self.autoOvertakeCooldown = max(5, min(120, int(self.params.get_int("AutoOvertakeCooldown"))))
       except (KeyError, AssertionError, TypeError, ValueError):
         self.autoOvertakeCooldown = 30
+      self.second_lane_enabled = self.ev4_lane_checks and self.params.get_bool("PreferSecondLane")
       self.centerlineReturnGuard = self.params.get_bool("CenterlineReturnGuard")
       try:
         self.vehicleNaviJunctionAssist = bool(self.params.get_bool("VehicleNaviJunctionAssist"))
@@ -1247,8 +1254,13 @@ class DesireHelper:
       self.auto_overtake_rear_samples["right"].clear()
       self.auto_overtake_rear_block_until["right"] = 0.0
     if not self.auto_lane_allowed or not self.autoOvertakeEnabled:
-      self.auto_overtake_rear_samples["left"].clear()
-      self.auto_overtake_rear_block_until["left"] = 0.0
+      if self.second_lane_enabled and self.auto_lane_allowed:
+        self._update_auto_overtake_rear_clearance("left", getattr(carstate, "leftRearLongDist", 0.0), now)
+        self._bus_lane_overtake_status(carstate, carrotMan, update_hold=True)
+      else:
+        self.auto_overtake_rear_samples["left"].clear()
+        self.auto_overtake_rear_block_until["left"] = 0.0
+        self.auto_overtake_blue_lane_hold = 0.0
       self.auto_overtake_slow_timer = 0.0
       self.auto_overtake_fast_timer = 0.0
       self.auto_overtake_left_clear_timer = 0.0
@@ -1256,7 +1268,6 @@ class DesireHelper:
       self.auto_overtake_fast_triggered = False
       self.auto_overtake_return_clear_timer = 0.0
       self.auto_overtake_return_wait_timer = 0.0
-      self.auto_overtake_blue_lane_hold = 0.0
       self.auto_overtake_in_progress = False
       self.auto_overtake_return_pending = False
       self.auto_overtake_return_in_progress = False
@@ -1302,7 +1313,9 @@ class DesireHelper:
     pulse_frames = max(int(0.5 / DT_MDL), int((self.laneChangeDelay + 0.5) / DT_MDL))
 
     if self.auto_overtake_return_pending:
-      if not self.autoOvertakeReturnEnabled:
+      lane, count = self._navi_lane_position(carstate)
+      # A completed pass from lane 3 should not immediately move us back out of lane 2.
+      if not self.autoOvertakeReturnEnabled or (lane >= 2 and self._second_lane_road(carstate, count)):
         self.auto_overtake_return_pending = False
         self.auto_overtake_return_wait_timer = 0.0
         self.auto_overtake_return_clear_timer = 0.0
@@ -1743,11 +1756,87 @@ class DesireHelper:
         return False
     return True
 
+  def _second_lane_road(self, cs, count):
+    return (self.second_lane_enabled and self.keepRightLaneTime > 0 and count >= 3 and
+            cs.vehicleNaviControlledAccessRoad and (cs.vehicleNaviMainline or cs.vehicleNaviExpresswayMainline) and
+            not cs.vehicleNaviCurveIsRamp and cs.vehicleNaviMappedLaneCount in (0, count))
+
+  def _update_second_lane(self, cs, model, nav, radar, enabled, driver_busy):
+    """Queue just one step. Recheck its origin and clearance until the FSM actually starts."""
+    lane, count = self._navi_lane_position(cs)
+    left = lane > 2
+    direction = BLINKER_LEFT if left else BLINKER_RIGHT
+    queued = self.second_lane_queued
+    now = time.monotonic()
+    road = self._second_lane_road(cs, count)
+    continuous = 0 <= now - self.second_lane_last <= .15
+    # A single lane-index flicker must not unlock another step after crossing.
+    if (not continuous or not enabled or not road or not self.second_lane_expected or
+        self.lane_change_state != LaneChangeState.off or (lane != 2 and self.second_lane_expected != (lane, count))):
+      self.second_lane_arrival = None
+    elif self.second_lane_arrival is None:
+      self.second_lane_arrival = now
+    elif now - self.second_lane_arrival >= 1.:
+      self.second_lane_expected = None
+    eligible = (
+      road and lane != 2 and self.auto_lane_allowed and enabled and not driver_busy and
+      self.laneChangeNeedTorque == 0 and cs.cruiseState.enabled and not self.desire_disable_count and
+      math.isfinite(cs.vEgo) and cs.vEgo >= KEEP_RIGHT_MIN_SPEED_KPH * CV.KPH_TO_MS and not self.ev4_auto_lane_hold and
+      not self.keep_right_cooldown and not self.turn_desire_state and not self.next_lane_change and
+      not (cs.steeringPressed or cs.brakePressed or cs.gasPressed or cs.cruiseCancelState or
+           cs.steerFaultTemporary or cs.steerFaultPermanent or cs.vehicleSensorsInvalid) and
+      str(cs.gearShifter) == 'drive' and not cs.naviTunnel and not cs.naviRoundabout and
+      not self._junction_blocks_keep_right(cs, nav) and
+      not self._atc_blocks_auto_overtake(nav, self._pre_lane_distances()[0]) and
+      not self._right_exit_blocks_left_overtake(cs, nav) and not cs.vehicleNaviTurnDistanceUnconfirmed and
+      not (0 < cs.vehicleNaviTurnDistance <= ATC_PRE_LANE_MAX_DIST_M and cs.vehicleNaviTurnInfo not in (-1, 9)) and
+      not (self.auto_overtake_return_pending or self.auto_overtake_return_in_progress or self.auto_overtake_in_progress or
+           self.merge_lane_change_in_progress or self.merge_left_pending or self.keep_right_in_progress) and
+      (not self.second_lane_expected or self.second_lane_expected == (lane, count)) and
+      (self.lane_change_state == LaneChangeState.off or (queued and self.lane_change_state == LaneChangeState.preLaneChange)) and
+      (self.ssikssik_lane_change_count == 0 if not queued else
+       self.ssikssik_lane_change_count > 0 and self.ssikssik_blinker_state == direction)
+    )
+    if not eligible or self.second_lane_origin != (lane, count) or not continuous:
+      self.second_lane_since = now
+      self.second_lane_clear = None
+    self.second_lane_last = now
+    self.second_lane_origin = (lane, count) if eligible else None
+    stamp = getattr(cs, 'laneLineInfoMonoTime', 0) * 1e-9
+    indices = (0, 1) if left else (2, 3)
+    clear = (
+      eligible and not self.second_lane_expected and now - self.second_lane_since >= self.keepRightLaneTime and
+      stamp > 0 and 0 <= now - stamp < .35 and cs.tbtRearInputsAvailable and radar is not None and not radar_fault(radar) and
+      len(model.laneLineProbs) == 4 and all(AUTO_OVERTAKE_RETURN_MIN_LANE_PROB <= model.laneLineProbs[i] <= 1. for i in indices) and
+      (cs.leftLaneLine if left else cs.rightLaneLine) in (10, 15) and
+      not (cs.leftBlindspotOem if left else cs.rightBlindspotOem) and target_front_clear(radar, left=left) and
+      (not left or not self._bus_lane_overtake_status(cs, nav)[0]) and
+      (self._auto_overtake_left_safe(cs, model, radar) if left else self._auto_overtake_return_right_safe(cs, model, radar))
+    )
+    if not clear:
+      self.second_lane_clear = None
+    elif self.second_lane_clear is None:
+      self.second_lane_clear = now
+    ready = clear and now - self.second_lane_clear >= KEEP_RIGHT_CLEAR_S
+    if queued and not ready:
+      self.ssikssik_lane_change_count = 0
+      self.second_lane_queued = False
+      if self.lane_change_state == LaneChangeState.preLaneChange:
+        self.lane_change_state = LaneChangeState.off
+        self.lane_change_direction = LaneChangeDirection.none
+    elif ready and not queued:
+      self.ssikssik_lane_change_count = int((self.laneChangeDelay + .5) / DT_MDL)
+      self.ssikssik_blinker_state = direction
+      self.second_lane_queued = True
+
   def _update_keep_right_lane(self, carstate, modeldata, lateral_active, below_lane_change_speed,
                               trailer_maneuver_blocked, carrotMan, radarState, driver_enabled,
                               stalk_press, remote, driver_st=BLINKER_NONE):
     self.keep_right_cooldown = max(0.0, self.keep_right_cooldown - DT_MDL)
 
+    if self.second_lane_enabled and not self.keep_right_in_progress:
+      self.keep_right_lane1_timer = self.keep_right_clear_timer = 0.
+      return
     if not self.auto_lane_allowed or self.keepRightLaneTime <= 0:
       self.keep_right_lane1_timer = 0.0
       self.keep_right_clear_timer = 0.0
@@ -2251,6 +2340,13 @@ class DesireHelper:
 
     # counts
     self.ssikssik_lane_change_count = max(0, self.ssikssik_lane_change_count - 1)
+    if self.second_lane_queued and not self.ssikssik_lane_change_count:
+      # Drop expired ownership before another automatic request can take the pulse.
+      self.second_lane_queued = False
+      self.second_lane_origin = self.second_lane_clear = None
+      if self.lane_change_state == LaneChangeState.preLaneChange:
+        self.lane_change_state = LaneChangeState.off
+        self.lane_change_direction = LaneChangeDirection.none
     self.vetoed_pulse_frames = max(0, self.vetoed_pulse_frames - 1)
     self.lane_change_delay = max(0.0, self.lane_change_delay - DT_MDL)
 
@@ -2421,6 +2517,10 @@ class DesireHelper:
                                         carrotMan, driver_enabled, stalk_press, remote, driver_st=driver_st)
     self._update_keep_right_lane(carstate, modeldata, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
                                  carrotMan, radarState, driver_enabled, stalk_press, remote, driver_st=driver_st)
+    if self.second_lane_enabled or self.second_lane_queued:
+      self._update_second_lane(carstate, modeldata, carrotMan, radarState,
+                               atc_valid and lateral_active and not below_lane_change_speed and not trailer_maneuver_blocked,
+                               driver_enabled or physical_stalk_press or stalk_press != BLINKER_NONE or remote or lever)
     self._update_centerline_return_guard(carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
                                          carrotMan, driver_enabled, stalk_press, remote)
     pre_lane_direction = self._atc_pre_lane_direction(carstate, carrotMan, lateral_active, pre_lane_enabled, highway_distance)
@@ -3026,6 +3126,8 @@ class DesireHelper:
               # Even a turn cue can retain a pending lane change on a line edge.
               if hold_atc_lane and not torque_applied:
                 can_start = False
+              if self.second_lane_queued:
+                can_start = can_start and self.lane_change_delay == 0 and not driver_enabled and blinker_state == self.ssikssik_blinker_state
               if not self.auto_lane_allowed:
                 can_start = can_start and driver_enabled and driver_st == blinker_state and torque_applied
               if can_start and assistant_direction and not self.tesla_auto_signals and self.assistant_lane.signal_route != 'ordinary':
@@ -3094,6 +3196,12 @@ class DesireHelper:
                 if can_start:
                   signal.end(cancelled=False)
               if can_start:
+                if self.second_lane_queued:
+                  origin, count = self.second_lane_origin
+                  self.second_lane_expected = (origin - 1 if origin > 2 else 2, count)
+                  self.second_lane_origin = self.second_lane_clear = None
+                  self.second_lane_queued = False
+                  self.ssikssik_lane_change_count = 0
                 if freeway_pre_move:
                   self.freeway_pre_lane_side = blinker_state
                   self.freeway_pre_lane_start = atc_nav_lane

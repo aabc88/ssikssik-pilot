@@ -1,4 +1,4 @@
-//! Return from the passing lane after the configured dwell and a clear right lane.
+//! Timed return from lane 1, or one confirmed step toward lane 2 on EV4 mainlines.
 use super::Road;
 use crate::{
     side::SideState,
@@ -7,6 +7,9 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct KeepRight {
+    origin: Option<(u8, u8)>,
+    expected: Option<(u8, u8)>,
+    arrival: f64,
     dwell: f64,
     clear: f64,
     pub(super) cooldown: f64,
@@ -14,6 +17,15 @@ pub(super) struct KeepRight {
     until: f64,
 }
 impl KeepRight {
+    pub fn left(&self) -> bool {
+        self.origin.is_some_and(|(lane, _)| lane > 2)
+    }
+    pub fn admitted(&mut self) {
+        if let Some((lane, count)) = self.origin {
+            self.expected = Some((if lane == 1 { 2 } else { lane - 1 }, count));
+            self.arrival = 0.;
+        }
+    }
     pub fn waiting(&self) -> bool {
         self.active || self.dwell > 0.
     }
@@ -21,6 +33,8 @@ impl KeepRight {
         self.cooldown = (self.cooldown - DT).max(0.);
     }
     pub fn reset(&mut self) {
+        self.origin = None;
+        self.arrival = 0.;
         self.dwell = 0.;
         self.clear = 0.;
         self.active = false;
@@ -29,10 +43,10 @@ impl KeepRight {
         self.clear = 0.;
     }
     pub fn finish(&mut self, setting: i32, cancelled: bool) {
-        if self.active {
-            self.cooldown = self
-                .cooldown
-                .max(f64::from(setting).max(if cancelled { 60. } else { 30. }));
+        if self.active && (cancelled || self.origin.is_none()) {
+            self.cooldown =
+                self.cooldown
+                    .max(f64::from(setting).max(if cancelled { 60. } else { 30. }));
         }
         self.reset();
     }
@@ -63,6 +77,43 @@ impl KeepRight {
             self.reset();
             return false;
         }
+        if cfg.ev4.prefer_second {
+            let current = (r.lane, r.count);
+            let turn = &r.guidance;
+            if !r.second_lane_valid()
+                || r.turn_unconfirmed
+                || (turn.distance > 0. && turn.distance <= 2000. && !matches!(turn.turn, -1 | 9))
+            {
+                self.reset();
+                return false;
+            }
+            if let Some(expected) = self.expected {
+                if state != State::Off || (current != expected && r.lane != 2) {
+                    self.reset();
+                    return false;
+                }
+                self.arrival += DT;
+                if self.arrival >= 1. {
+                    self.expected = None;
+                }
+            }
+            if r.lane == 2 {
+                self.origin = None;
+                self.active = false;
+                self.dwell = 0.;
+                self.clear = 0.;
+                return false;
+            }
+            if self.origin != Some(current) {
+                self.reset();
+                if state != State::Off {
+                    return false;
+                }
+                self.origin = Some(current);
+            }
+        } else if self.origin.is_some() {
+            self.reset();
+        }
         if self.active {
             if !gap || i.indicator.now >= self.until {
                 self.active = false;
@@ -84,7 +135,7 @@ impl KeepRight {
                     && left.dist_to_edge < 3.2
                     && i.model.lane_line_probs[0] < 0.3
             };
-        if !in_first {
+        if !cfg.ev4.prefer_second && !in_first {
             self.dwell = if left.lane_available {
                 0.
             } else {
@@ -94,7 +145,10 @@ impl KeepRight {
             return false;
         }
         self.dwell += DT;
-        self.clear = if self.dwell >= f64::from(cfg.ev4.keep_right_time) && gap {
+        self.clear = if self.dwell >= f64::from(cfg.ev4.keep_right_time)
+            && gap
+            && (!cfg.ev4.prefer_second || self.expected.is_none())
+        {
             self.clear + DT
         } else {
             0.

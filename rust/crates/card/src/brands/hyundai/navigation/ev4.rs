@@ -136,6 +136,7 @@ impl Guidance {
             hda_fresh && (link == 1 || controlled_segment),
         );
         out.set_vehicle_navi_mainline(hda_fresh && link == 1);
+        out.set_vehicle_navi_expressway_mainline(hda_fresh && link == 5 && controlled_segment);
         let motorway = nav.hda.is_some()
             && nav.hda_timestamp > 0
             && now
@@ -382,6 +383,34 @@ mod road_tests {
                 }])
                 .unwrap();
             assert_eq!(mainline_lane_count(&inputs, now + 500_000_000).unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn expressway_requires_fresh_link_five_and_controlled_segment() {
+        let inputs = ev4_inputs();
+        let stamp = 1_000_000_000;
+        for (link, controlled, age, expected) in [
+            (5., true, 0, true),
+            (5., false, 0, false),
+            (5., true, 3_000_000_000, false),
+            (2., true, 0, false),
+            (3., true, 0, false),
+        ] {
+            let hda = values(&[("LinkClass", link), ("Frwinfo", 0.)]);
+            let mut msg = Builder::new_default();
+            let mut ret = msg.init_root::<car_state::Builder>();
+            Guidance::default()
+                .update(
+                    &inputs,
+                    &nav_input(Some(&hda), stamp, stamp + age),
+                    0.,
+                    controlled,
+                    0,
+                    ret.reborrow(),
+                )
+                .unwrap();
+            assert_eq!(ret.into_reader().get_vehicle_navi_expressway_mainline(), expected);
         }
     }
 

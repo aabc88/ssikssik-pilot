@@ -134,6 +134,10 @@ pub(super) fn road(
         relative: lead.get_v_rel().into(),
         lead_path: lead.get_d_path().into(),
         mainline: c.get_vehicle_navi_mainline(),
+        second_lane_road: c.get_vehicle_navi_controlled_access_road()
+            && (c.get_vehicle_navi_mainline() || c.get_vehicle_navi_expressway_mainline())
+            && !c.get_vehicle_navi_curve_is_ramp(),
+        turn_unconfirmed: c.get_vehicle_navi_turn_distance_unconfirmed(),
         mainline_clear: c.get_vehicle_navi_mainline()
             && 1 < lane
             && lane < count

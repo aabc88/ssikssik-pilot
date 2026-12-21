@@ -3691,6 +3691,7 @@ class CarState(CarStateBase):
        and self.vehicleNaviRouteState in (0, 1) and self.navi_segment_4b9 is not None
        and self.vehicleNaviRoadClass in VEHICLE_NAVI_CONTROLLED_ACCESS_ROAD_CLASSES)
     )
+    ret.vehicleNaviExpresswayMainline = ret.vehicleNaviControlledAccessRoad and link_class == 5
     on_controlled_access_road = self._vehicle_navi_is_controlled_access_road()
     if on_controlled_access_road:
       self._clear_vehicle_navi_school_zone()

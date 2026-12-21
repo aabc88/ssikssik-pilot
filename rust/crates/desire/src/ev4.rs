@@ -32,6 +32,7 @@ const fn default_true() -> bool {
 #[serde(default)]
 pub struct Settings {
     pub keep_right_time: i32,
+    pub prefer_second: bool,
     pub pre_lane: bool,
     #[serde(default = "default_pre_lane_distance")]
     pub pre_lane_distance: i32,
@@ -59,6 +60,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             keep_right_time: 0,
+            prefer_second: false,
             pre_lane: false,
             pre_lane_distance: default_pre_lane_distance(),
             city_pre_lane_distance: default_city_pre_lane_distance(),
@@ -139,6 +141,10 @@ pub struct Road {
     pub turn_source: u8,
     #[serde(default)]
     pub mainline: bool,
+    #[serde(default)]
+    pub second_lane_road: bool,
+    #[serde(default)]
+    pub turn_unconfirmed: bool,
     pub controlled: bool,
     pub prohibited: bool,
     pub junction: bool,
@@ -252,6 +258,12 @@ fn pass_speed_ok_for(speed: f64, cruise: f64, configured_drop: i32, ev4_strict: 
 }
 
 impl Road {
+    fn second_lane_valid(&self) -> bool {
+        self.second_lane_road
+            && self.known()
+            && self.count >= 3
+            && (self.guidance.mapped == 0 || self.guidance.mapped == self.count)
+    }
     pub(crate) fn known(&self) -> bool {
         self.lane > 0 && self.lane <= self.count && self.count < 15
     }
@@ -569,7 +581,7 @@ impl Policy {
         let queued = self.pass != 0 || self.return_pending || self.keep_right.waiting();
         let moving = if executing {
             direction
-        } else if self.pass == 1 {
+        } else if self.pass == 1 || self.keep_right.left() {
             1
         } else if queued {
             2
@@ -777,6 +789,9 @@ impl Policy {
         matches!(direction, 1 | 2) && self.dashed_frames[usize::from(direction - 1)] > 4
     }
     pub fn admitted(&mut self, request: Request, i: &Input) {
+        if request.passing && self.keep_right.active {
+            self.keep_right.admitted();
+        }
         if request.passing && self.pass == 1 {
             self.pass_start = i
                 .ev4
@@ -856,7 +871,7 @@ impl Policy {
             if lines[s] % 10 == 1 {
                 self.solid_until[s] = now + 1.;
             }
-            if cfg.pass || s == 1 && cfg.keep_right_time > 0 {
+            if cfg.pass || (s == 1 || cfg.prefer_second) && cfg.keep_right_time > 0 {
                 self.approach[s].update(now, r.rear[s]);
             } else {
                 self.approach[s] = rear::Approach::default();
@@ -1061,7 +1076,12 @@ impl Policy {
             return Request::default();
         }
         if self.return_pending || self.pass == 2 {
-            if !cfg.return_after_pass {
+            if !cfg.return_after_pass
+                || (cfg.prefer_second
+                    && cfg.keep_right_time > 0
+                    && r.lane >= 2
+                    && r.second_lane_valid())
+            {
                 self.cancel();
                 return Request::default();
             }
@@ -1089,12 +1109,23 @@ impl Policy {
                 passing: clear && self.pass != 0,
             };
         }
+        let exit_reserved = fork == 2
+            && d > 0.
+            && d <= window_for(remaining.saturating_add(1), route_prep_limit) + i.car.v_ego * 10.;
         if self.pass == 0 && !self.return_pending && config.need_torque == 0 {
+            let left = cfg.prefer_second && r.lane > 2;
+            let s = usize::from(!left);
             let gap = cfg.keep_right_time > 0
-                && self.clear_side(i, r, sides[1], 1, Move::KeepRight, true);
+                && (!cfg.prefer_second
+                    || (!hold_route
+                        && !exit_reserved
+                        && fresh_line(i)
+                        && matches!(lines[s], 10 | 15)
+                        && (!left || now >= self.blue_until)))
+                && self.clear_side(i, r, sides[s], s, Move::KeepRight, true);
             if self.keep_right.update(i, r, config, sides, state, gap) {
                 return Request {
-                    side: 2,
+                    side: if left { 1 } else { 2 },
                     passing: true,
                 };
             }
@@ -1108,9 +1139,6 @@ impl Policy {
         let entering = !r.known() || r.lane <= 2;
         let bus = (entering && restricted == Some(true))
             || (restricted != Some(false) && (now < self.blue_until || (entering && r.bus_zone)));
-        let exit_reserved = fork == 2
-            && d > 0.
-            && d <= window_for(remaining.saturating_add(1), route_prep_limit) + i.car.v_ego * 10.;
         let allowed = !exit_reserved
             && !bus
             && (!r.known() || r.lane > 1)
@@ -2272,6 +2300,68 @@ mod tests {
             assert_eq!(step(&mut policy, &mut i, &cfg), 0);
         }
         assert_eq!(step(&mut policy, &mut i, &cfg), 1);
+    }
+
+    #[test]
+    fn second_lane_rechecks_queued_move_before_start() {
+        for block in [
+            "road", "map", "position", "rear", "bsd", "junction", "exit", "stale", "solid", "blue",
+            "radar", "driver", "disabled",
+        ] {
+            let (mut i, mut cfg, sides) = scene();
+            cfg.ev4.pass = false;
+            cfg.ev4.prefer_second = true;
+            cfg.ev4.keep_right_time = 1;
+            let r = i.ev4.as_mut().unwrap();
+            r.second_lane_road = true;
+            r.rear = [0.; 2];
+            r.lane = 3;
+            let mut policy = Policy::default();
+            let mut armed = false;
+            for _ in 0..100 {
+                i.indicator.now += DT;
+                i.car.lane_line_info_mono_time = ((i.indicator.now - 0.01) * 1e9) as u64;
+                if policy
+                    .update(&i, &cfg, [&sides[0], &sides[1]], State::Off, false, false)
+                    .side
+                    == 1
+                {
+                    armed = true;
+                    break;
+                }
+            }
+            assert!(armed);
+            let r = i.ev4.as_mut().unwrap();
+            match block {
+                "road" => r.second_lane_road = false,
+                "map" => r.guidance.mapped = 3,
+                "position" => r.lane = 2,
+                "rear" => r.rear_block[0] = true,
+                "bsd" => r.oem_blind[0] = true,
+                "junction" => r.junction = true,
+                "exit" => {
+                    i.navigation.atc_type = "fork right prepare".into();
+                    i.navigation.x_dist_to_turn = 900.;
+                }
+                "stale" => i.car.lane_line_info_mono_time = 0,
+                "solid" => i.car.left_lane_line = 11,
+                "blue" => i.car.left_lane_line = 30,
+                "radar" => r.radar_valid = false,
+                "driver" => i.car.steering_pressed = true,
+                "disabled" => cfg.ev4.prefer_second = false,
+                _ => unreachable!(),
+            }
+            i.indicator.now += DT;
+            let req = policy.update(
+                &i,
+                &cfg,
+                [&sides[0], &sides[1]],
+                State::PreLaneChange,
+                false,
+                false,
+            );
+            assert!(!req.passing && !policy.keep_right.active, "{block}");
+        }
     }
 
     #[test]

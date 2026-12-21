@@ -2217,6 +2217,13 @@ impl DesireHelper {
                                     input.navigation.noo_line_block,
                                     blinker,
                                 );
+                                if self.ev4_enabled
+                                    && self.config.ev4.prefer_second
+                                    && self.ev4.keep_right_active()
+                                    && !driver_enabled
+                                {
+                                    can_start &= ev4_automatic && self.lane_change_delay == 0.;
+                                }
                                 if self.noo_line_blocked || (pending_turn && !torque) {
                                     can_start = false;
                                 }
@@ -4586,6 +4593,48 @@ mod non_ev4_auto_lane_tests {
             },
             ..Config::default()
         }
+    }
+
+    #[test]
+    fn ev4_second_lane_waits_for_each_crossing_and_stops_in_two() {
+        let mut helper = DesireHelper::new(false, None)
+            .with_ev4(true)
+            .with_oem_bsm(true, false);
+        let mut cfg = base_config();
+        cfg.ev4.pass = false;
+        cfg.ev4.prefer_second = true;
+        cfg.ev4.keep_right_time = 2;
+        cfg.delay_tenths = 0.;
+        helper.config = cfg.clone();
+        let mut input = highway_input();
+        input.car.left_lane_line = 10;
+        input.car.right_lane_line = 15;
+        let r = input.ev4.as_mut().unwrap();
+        r.second_lane_road = true;
+        r.lane = 4;
+        r.rear_available = true;
+        r.rear = [23.; 2];
+        let step = |helper: &mut DesireHelper, input: &mut Input, n: usize| {
+            let mut started = vec![];
+            for _ in 0..n {
+                input.indicator.now += 0.05;
+                input.car.lane_line_info_mono_time = ((input.indicator.now - 0.01) * 1e9) as u64;
+                let previous = helper.lane_change_state;
+                helper.update(input, || cfg.clone(), |_| None).unwrap();
+                if helper.lane_change_state == State::Starting && previous != State::Starting {
+                    started.push(helper.lane_change_direction);
+                }
+            }
+            started
+        };
+        assert!(step(&mut helper, &mut input, 98).is_empty());
+        assert_eq!(step(&mut helper, &mut input, 300), vec![1]);
+        input.ev4.as_mut().unwrap().lane = 3;
+        assert_eq!(step(&mut helper, &mut input, 300), vec![1]);
+        input.ev4.as_mut().unwrap().lane = 2;
+        assert!(step(&mut helper, &mut input, 200).is_empty());
+        input.ev4.as_mut().unwrap().lane = 1;
+        assert_eq!(step(&mut helper, &mut input, 200), vec![2]);
     }
 
     #[test]
