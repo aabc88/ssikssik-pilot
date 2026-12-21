@@ -212,11 +212,11 @@ class MainlineExit:
     return self.dashed_samples >= 5 and self.dashed_since is not None and self.stamp - self.dashed_since >= ATC_DASHED_CONFIRM_S
 
 
-def _ev4_rear_gap_clear(distance: float, display_active: bool, receded_out: bool) -> bool:
+def _ev4_rear_gap_clear(distance: float, display_active: bool, receded_out: bool, object_clear: bool = False) -> bool:
   if not math.isfinite(distance) or distance < 0.0:
     return False
   if distance == 0.0:
-    return bool(display_active)
+    return bool(display_active or object_clear)
   if distance < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
     return False
   if distance < SIDE_REAR_FAR_MIN_DIST:
@@ -773,7 +773,7 @@ class DesireHelper:
     if self.ev4_lane_checks and check_rear_approach and (
       not getattr(carstate, "tbtRearInputsAvailable", False)
       or not _ev4_rear_gap_clear(right_rear_dist, getattr(carstate, "ev4RearDisplayActive", False),
-                                 self.right.rear_far_receded_out)
+                                 self.right.rear_far_receded_out, getattr(carstate, "ev4RearObjectClear", 0) in (2, 3))
     ):
       return False
     if 0.0 < right_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
@@ -890,7 +890,7 @@ class DesireHelper:
 
     return True
 
-  def _auto_overtake_left_safe(self, carstate, modeldata, radarState) -> bool:
+  def _auto_overtake_left_safe(self, carstate, modeldata, radarState, *, passing=True) -> bool:
     """Confirm the target lane is clear before an automatic overtake."""
     if not self.left.lane_change_available or not self.left.lane_available:
       return False
@@ -912,12 +912,12 @@ class DesireHelper:
     if 0.0 < left_front_dist < AUTO_OVERTAKE_RETURN_CORNER_FRONT_M:
       return False
     left_rear_dist = float(getattr(carstate, "leftRearLongDist", 0.0) or 0.0)
-    # Empty slots clear only while 0x1E0 HDA_CntrlModSta > 0 and 0x1EA are fresh;
+    # HDA-off object evidence applies only to zero slots on the observed side.
     # saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
     if self.ev4_lane_checks and (
       not getattr(carstate, "tbtRearInputsAvailable", False)
       or not _ev4_rear_gap_clear(left_rear_dist, getattr(carstate, "ev4RearDisplayActive", False),
-                                 self.left.rear_far_receded_out)
+                                 self.left.rear_far_receded_out, passing and getattr(carstate, "ev4RearObjectClear", 0) in (1, 3))
     ):
       return False
     if 0.0 < left_rear_dist < AUTO_OVERTAKE_RETURN_CORNER_REAR_M:
@@ -1811,7 +1811,7 @@ class DesireHelper:
       (cs.leftLaneLine if left else cs.rightLaneLine) in (10, 15) and
       not (cs.leftBlindspotOem if left else cs.rightBlindspotOem) and target_front_clear(radar, left=left) and
       (not left or not self._bus_lane_overtake_status(cs, nav)[0]) and
-      (self._auto_overtake_left_safe(cs, model, radar) if left else self._auto_overtake_return_right_safe(cs, model, radar))
+      (self._auto_overtake_left_safe(cs, model, radar, passing=False) if left else self._auto_overtake_return_right_safe(cs, model, radar))
     )
     if not clear:
       self.second_lane_clear = None

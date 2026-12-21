@@ -31,6 +31,7 @@ pub mod detection;
 pub mod ev4_lead_restart;
 pub mod ev4_pedals;
 mod fd_buttons;
+mod ev4_rear_objects;
 mod fd_corner;
 mod fd_cruise;
 pub mod flags;

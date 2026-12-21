@@ -42,6 +42,7 @@ pub struct State {
     pub monitor: Monitor,
     pub navigation: Navigation,
     stock_can: Option<Box<super::stock_can::Profile>>,
+    pub(super) rear_objects: super::ev4_rear_objects::RearObjects,
     pub vehicle_gps: super::vehicle_gps::VehicleGps,
     /// Optional GV80 ACAN `0x241..0x24F` / `0x279..0x287` corner-radar blindspot supplement.
     pub gv80_radar: Option<(
@@ -186,6 +187,7 @@ impl State {
             monitor,
             navigation_config,
             navigation,
+            rear_objects: Default::default(),
             vehicle_gps: super::vehicle_gps::VehicleGps::default(),
             gv80_radar,
             navigation_policy: super::navigation::policy::Policy::default(),
@@ -258,6 +260,9 @@ impl State {
             })?;
         } else {
             self.inputs.update(packets)?;
+        }
+        if self.config.candidate == "KIA_EV4" {
+            self.rear_objects.update(packets);
         }
         if let Some((parser, _)) = &mut self.gv80_radar {
             parser.update(packets)?;

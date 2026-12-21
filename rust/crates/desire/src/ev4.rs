@@ -168,6 +168,7 @@ pub struct Road {
     pub rear_available: bool,
     #[serde(default)]
     pub rear_display_active: bool,
+    pub rear_object_clear: u8,
     pub rear_block: [bool; 2],
     pub rear: [f64; 2],
     pub front: [f64; 2],
@@ -1693,10 +1694,11 @@ impl Policy {
             || side.side_object_detected
             || side.bsd_hold_counter > 0
             || i.car.steering_pressed
-            // Empty slots clear only while 0x1E0 HDA_CntrlModSta > 0 and 0x1EA are fresh;
+            // The HDA-off fallback applies only to zero slots and the observed side.
             // saturated (>=24.85 m) slots clear only on a confirmed receding track while active.
             || (ev4_strict
                 && matches!(purpose, Move::Overtake | Move::KeepRight)
+                && !(purpose == Move::Overtake && r.rear[s] == 0. && r.rear_object_clear <= 3 && r.rear_object_clear & (1 << s) != 0)
                 && !rear_gap_clear(r.rear[s], r.rear_display_active, side.rear.receded_out))
             || (ev4_strict && !r.rear_available)
             || (r.rear_available && r.rear_block[s])
@@ -1985,6 +1987,7 @@ mod tests {
             speed: 27.,
             rear_available: true,
             rear_display_active: true,
+            rear_object_clear: 0,
             rear: [23.; 2],
             radar_valid: true,
             ..Default::default()
@@ -2181,6 +2184,26 @@ mod tests {
         assert_eq!(p.unverified_lamp, 2);
         p.verify_lamp(&i, 2, 2, 2);
         assert_eq!(p.unverified_lamp, 0);
+    }
+
+    #[test]
+    fn hda_off_requires_the_observed_side_until_start() {
+        let (mut i, cfg, sides) = scene();
+        let mut p = Policy::default();
+        for (mask, steps) in [(2, 24), (1, 12), (0, 1), (1, 16)] {
+            let r = i.ev4.as_mut().unwrap();
+            r.rear_display_active = false;
+            r.rear_object_clear = mask;
+            r.rear[0] = 0.;
+            for n in 1..=steps {
+                i.indicator.now += DT;
+                let req = p.update(&i, &cfg, [&sides[0], &sides[1]], State::Off, false, false);
+                assert_eq!(req.side, if n == 16 && mask == 1 { 1 } else { 0 });
+            }
+        }
+        i.ev4.as_mut().unwrap().rear_object_clear = 0;
+        i.indicator.now += DT;
+        assert_eq!(p.update(&i, &cfg, [&sides[0], &sides[1]], State::PreLaneChange, false, false).side, 0);
     }
 
     #[test]

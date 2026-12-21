@@ -16,6 +16,7 @@ from opendbc.car.hyundai.navi_speedcam import KIND_BOX, SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
 from opendbc.car.hyundai.steering_touch import HyundaiSteeringTouch
+from opendbc.car.hyundai.ev4_rear_objects import Ev4RearObjects
 from opendbc.car.hyundai.rear_gap import _fresh as rear_input_fresh, ev4_rear_display_active, ev4_rear_targets, tbt_bsd_inputs
 from opendbc.car.hyundai.canfd_signals import (
   SteeringRateSign, ev4_drive_power_estimate, ev4_lane_position, ev4_mainline_lane_count, ev4_stop_motion, fresh_values, front_bsd,
@@ -395,6 +396,7 @@ class CarState(CarStateBase):
     self.lfa = None
     self.lfa_alt = None
     self.lfahda_cluster = None
+    self.ev4_rear_objects = Ev4RearObjects()
     self.adrv_0x161 = None
     self.adrv_0x200 = None
     self.adrv_0x1ea = None
@@ -4211,6 +4213,12 @@ class CarState(CarStateBase):
       if self.CP.carFingerprint == CAR.KIA_EV4:
         ev4_rear_targets(cp_cam, now, self.adrv_0x1ea, self.ccnc_0x162, ret)
         ret.ev4RearDisplayActive = ev4_rear_display_active(cp_cam, now, self.lfahda_cluster, self.adrv_0x1ea)
+        if (self.enable_corner_radar > 0 and self.CP.extFlags & _HEF.CORNER_RADAR_OBJECTS_235 and
+            self.lfahda_cluster is not None and self.lfahda_cluster.get("HDA_CntrlModSta") == 0 and
+            self.adrv_0x1ea is not None and rear_input_fresh(cp_cam, "LFAHDA_CLUSTER", 0x1E0, 16, now) and
+            rear_input_fresh(cp_cam, "ADRV_0x1ea", 0x1EA, 32, now) and
+            rear_input_fresh(cp_cam, "BLINDSPOTS_REAR_CORNERS", 0x1BA, 24, now)):
+          ret.ev4RearObjectClear = self.ev4_rear_objects.mask(now)
         self.lr_distance, self.rr_distance = ret.leftRearLongDist, ret.rightRearLongDist
       else:
         ret.leftRearLongDist = self.lr_distance = corner_max("LR_DETECT_DISTANCE")

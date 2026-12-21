@@ -592,3 +592,35 @@ def test_ev4_receding_249_requires_active_display():
   assert h._auto_overtake_left_safe(car, _model(), radar)
   car.ev4RearDisplayActive = False
   assert not h._auto_overtake_left_safe(car, _model(), radar)
+
+
+@pytest.mark.parametrize("direction,mask", [("pass", 1), ("return", 2)])
+@pytest.mark.parametrize("case", ["clear", "opposite", "saturated", "near", "lost", "bsd"])
+def test_hda_off_object_observation(direction, mask, case):
+  h, car, radar = _queue(direction)
+  car.ev4RearDisplayActive = False
+  car.ev4RearObjectClear = 3 - mask if case == "opposite" else mask
+  side = "left" if direction == "pass" else "right"
+  setattr(car, side + "RearLongDist", {"saturated": 25., "near": 9.}.get(case, 0.))
+  setattr(car, side + "Blindspot", case == "bsd")
+  for i in range(16):
+    if case == "lost" and i == 0:
+      car.ev4RearObjectClear = 0
+    _step(h, car, radar)
+    if case != "clear":
+      assert h.lane_change_state != State.laneChangeStarting
+  if case == "clear":
+    assert h.lane_change_state == State.laneChangeStarting
+
+
+def test_object_observation_interruption_restarts_pass_wait():
+  h, car, radar = _helper(), _car(), _radar()
+  car.ev4RearDisplayActive = False
+  car.leftRearLongDist = 0.
+  for mask, count in [(2, 50), (1, 12), (0, 1), (1, 15)]:
+    car.ev4RearObjectClear = mask
+    for _ in range(count):
+      _step(h, car, radar)
+      assert h.lane_change_state == State.off
+  _step(h, car, radar)
+  assert h.lane_change_state == State.preLaneChange

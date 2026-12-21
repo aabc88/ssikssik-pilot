@@ -1,0 +1,250 @@
+//! EV4 ECAN object list. Require recent same-side OEM corroboration, live front tracking and consecutive clear scans.
+use openpilot_can::Packet;
+
+#[derive(Default)]
+pub(super) struct RearObjects {
+    pending: u8,
+    data: [[u8; 32]; 4],
+    start: u64,
+    stamp: u64,
+    counter: Option<u8>,
+    bsd_stamp: u64,
+    bsd_counter: Option<u8>,
+    bsd: u8,
+    witness: [u64; 2],
+    hits: [u8; 2],
+    front: Option<i32>,
+    front_changed: u64,
+    count: [u8; 2],
+}
+
+fn checksum(addr: u32, data: &[u8]) -> u16 {
+    let mut crc = 0u16;
+    for byte in data[2..]
+        .iter()
+        .copied()
+        .chain(addr.to_le_bytes().into_iter().take(2))
+    {
+        crc ^= u16::from(byte) << 8;
+        for _ in 0..8 {
+            crc = (crc << 1) ^ if crc & 0x8000 != 0 { 0x1021 } else { 0 };
+        }
+    }
+    crc ^ if data.len() == 24 { 0x819d } else { 0x9f5b }
+}
+
+fn bits(data: &[u8; 32], bit: usize, width: usize) -> i32 {
+    let i = bit / 8;
+    let word = u32::from_le_bytes([data[i], data[i + 1], data[i + 2], 0]);
+    ((word >> (bit % 8)) & ((1 << width) - 1)) as i32
+}
+
+impl RearObjects {
+    pub(super) fn update(&mut self, packets: &[Packet]) {
+        for p in packets {
+            let now = p.mono_time;
+            for f in &p.frames {
+                let bsd = f.bus == 2 && f.address == 0x1ba;
+                if !bsd && (f.bus != 0 || !(0x1db..=0x1de).contains(&f.address)) {
+                    continue;
+                }
+                let d = &f.data;
+                if d.len() != (if bsd { 24 } else { 32 })
+                    || now == 0
+                    || checksum(f.address, d) != u16::from_le_bytes([d[0], d[1]])
+                {
+                    *self = Self::default();
+                    continue;
+                }
+                if bsd {
+                    if d[3] & 63 != 3
+                        || d[3] >> 6 > 1
+                        || d[4] & 3 > 1
+                        || d[8] != 3
+                        || d[17] & 3 != 1
+                        || d[23] != 15
+                        || self.bsd_counter.is_some_and(|c| {
+                            d[2] != c.wrapping_add(1)
+                                || now <= self.bsd_stamp
+                                || now - self.bsd_stamp > 100_000_000
+                        })
+                    {
+                        *self = Self::default();
+                        continue;
+                    }
+                    self.bsd_stamp = now;
+                    self.bsd_counter = Some(d[2]);
+                    self.bsd = u8::from(d[3] >> 6 == 1) | (u8::from(d[4] & 3 == 1) << 1);
+                    for s in 0..2 {
+                        if self.bsd & (1 << s) != 0 {
+                            self.count[s] = 0;
+                        }
+                    }
+                    continue;
+                }
+                let i = (f.address - 0x1db) as usize;
+                if self.pending != 0 {
+                    if self.pending & (1 << i) != 0
+                        || self.counter != Some(d[2])
+                        || now < self.start
+                        || now - self.start > 25_000_000
+                    {
+                        *self = Self::default();
+                        continue;
+                    }
+                } else {
+                    if self.counter.is_some_and(|prev| {
+                        prev.wrapping_add(1) != d[2]
+                            || !(65_000_000..=135_000_000).contains(&now.saturating_sub(self.stamp))
+                    }) {
+                        *self = Self::default();
+                    }
+                    self.counter = Some(d[2]);
+                    self.start = now;
+                }
+                self.data[i].copy_from_slice(d);
+                self.pending |= 1 << i;
+                if self.pending == 15 {
+                    self.complete(now);
+                }
+            }
+        }
+    }
+
+    fn complete(&mut self, now: u64) {
+        if self.bsd_stamp == 0 || now < self.bsd_stamp || now - self.bsd_stamp > 100_000_000 {
+            *self = Self::default();
+            return;
+        }
+        let (mut occupied, mut rear, mut used) = (0u8, 0u8, 0);
+        let mut front: Option<i32> = None;
+        for d in &self.data {
+            for bit in [31, 92, 145, 199] {
+                let kind = bits(d, bit - 7, 7);
+                let x = (bits(d, bit, 12) ^ 2048) - 2048;
+                let y = (bits(d, bit + 12, 11) ^ 1024) - 1024;
+                if (kind, x, y) == (0, 2047, 0) {
+                    continue;
+                }
+                if !(33..=58).contains(&kind) || matches!(x, -2048 | 2047) || y.abs() >= 1023 {
+                    *self = Self::default();
+                    return;
+                }
+                used += 1;
+                // Signed decimetres, positive forward/left. Veto the entire approach, not just the blind spot.
+                let side = if y > 0 { 1 } else { 2 };
+                if x <= 120 && y.abs() <= 100 {
+                    occupied |= if y.abs() < 5 { 3 } else { side };
+                }
+                if kind == 42 && (-300..=-40).contains(&x) && (20..=55).contains(&y.abs()) {
+                    rear |= side;
+                }
+                if kind == 42 && (121..=800).contains(&x) && y.abs() <= 12 {
+                    front = Some(front.map_or(x, |old| old.min(x)));
+                }
+            }
+        }
+        if used == 16 {
+            *self = Self::default();
+            return;
+        }
+        let live = front
+            .zip(self.front)
+            .is_some_and(|(a, b)| (a - b).abs() <= 25);
+        if live && front != self.front {
+            self.front_changed = now;
+        }
+        let live = live
+            && self.front_changed != 0
+            && now.saturating_sub(self.front_changed) <= 1_000_000_000;
+        for s in 0..2 {
+            let bit = 1 << s;
+            self.hits[s] = if rear & self.bsd & bit != 0 {
+                (self.hits[s] + 1).min(5)
+            } else {
+                0
+            };
+            if self.hits[s] == 5 {
+                self.witness[s] = now;
+            }
+            self.count[s] = if live && (occupied | self.bsd) & bit == 0 {
+                (self.count[s] + 1).min(21)
+            } else {
+                0
+            };
+        }
+        self.front = front;
+        self.pending = 0;
+        self.stamp = now;
+    }
+    pub(super) fn mask(&self, now: u64) -> u8 {
+        if self.pending != 0
+            || self.stamp == 0
+            || now < self.stamp
+            || now - self.stamp > 150_000_000
+            || self.bsd_stamp == 0
+            || now < self.bsd_stamp
+            || now - self.bsd_stamp > 100_000_000
+        {
+            return 0;
+        }
+        let mut mask = 0;
+        for s in 0..2 {
+            let w = self.witness[s];
+            if self.count[s] == 21 && w != 0 && now >= w && now - w <= 60_000_000_000 {
+                mask |= 1 << s;
+            }
+        }
+        mask
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openpilot_can::Frame;
+
+    #[test]
+    fn captured_list_checksum_and_signed_positions() {
+        // Recorded ECAN list, approaching from left rear.
+        let data = [
+            0x2e, 0x13, 0x80, 0xaa, 0x97, 0x0f, 0x01, 0x00, 0x39, 0x10, 0x40, 0x95, 0x0c, 0xff,
+            0xe7, 0x3f, 0x02, 0x8c, 0x3e, 0x22, 0xfe, 0xfd, 0x17, 0x00, 0x2a, 0x9d, 0x10, 0x00,
+            0xff, 0x09, 0, 0,
+        ];
+        assert_eq!(checksum(0x1db, &data), 0x132e);
+        assert_eq!((bits(&data, 31, 12) ^ 2048) - 2048, -209);
+        assert_eq!((bits(&data, 43, 11) ^ 1024) - 1024, 33);
+    }
+
+    #[test]
+    fn partial_duplicate_and_bad_crc_revoke_a_clear_window() {
+        let t = 20_000_000_000;
+        for corrupt in [false, true] {
+            let mut state = RearObjects {
+                stamp: t - 100_000_000,
+                bsd_stamp: t,
+                witness: [t - 10_000_000_000, 0],
+                count: [21, 21],
+                ..Default::default()
+            };
+            assert_eq!(state.mask(t), 1);
+            assert_eq!(state.mask(t + 151_000_000), 0);
+            let mut data = vec![0; 32];
+            let crc = checksum(0x1db, &data) ^ u16::from(corrupt);
+            data[..2].copy_from_slice(&crc.to_le_bytes());
+            let packet = Packet {
+                mono_time: t,
+                frames: vec![Frame {
+                    address: 0x1db,
+                    bus: 0,
+                    data,
+                }],
+            };
+            state.update(std::slice::from_ref(&packet));
+            assert_eq!(state.mask(t), 0);
+            state.update(&[packet]);
+            assert_eq!(state.witness, [0; 2]);
+        }
+    }
+}

@@ -367,6 +367,8 @@ struct CarState {
 
   vehicleNaviExpresswayMainline @177 :Bool; # Fresh controlled-access road class with non-ramp LinkClass 5
 
+  ev4RearObjectClear @178 :UInt8; # HDA off, validated ECAN object window. Left=1, right=2, unavailable=0.
+
   struct StockHudLanes {
     receivedMonoTime @0 :UInt64;
     leftCode @1 :UInt8; # OEM 0x161 display state, not a lane paint classification

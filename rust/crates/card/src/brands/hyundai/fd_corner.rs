@@ -141,6 +141,16 @@ pub fn update(state: &State, mut ret: car_state::Builder<'_>) -> Result<(), Erro
             lfahda.as_ref(),
             adrv.as_ref(),
         )?);
+        if lfahda.as_ref().and_then(|v| v.get("HDA_CntrlModSta")) == Some(&0.)
+            && adrv.is_some()
+            && state.inputs.message_fresh(Channel::Cam, "LFAHDA_CLUSTER", 16, latest, REAR_INPUT_MAX_AGE_NS)
+            && state.inputs.message_fresh(Channel::Cam, "ADRV_0x1ea", 32, latest, REAR_INPUT_MAX_AGE_NS)
+            && state.inputs.message_fresh(Channel::Cam, "BLINDSPOTS_REAR_CORNERS", 24, latest, REAR_INPUT_MAX_AGE_NS)
+            && state.config.ext_flags & f::ext::CORNER_235 != 0
+            && setting_int(&state.settings, "EnableCornerRadar")? > 0
+        {
+            ret.set_ev4_rear_object_clear(state.rear_objects.mask(latest));
+        }
         ev4_rear_targets(
             &state.inputs,
             latest,
