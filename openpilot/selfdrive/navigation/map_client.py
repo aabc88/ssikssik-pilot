@@ -23,6 +23,10 @@ def _read_nav_model_command(params) -> int:
     return 0
 
 
+def _accepts_nav_map(model) -> bool:
+  return 'nav_map' in getattr(model, 'input_shapes', {}) or 'nav_map' in getattr(model, 'views', {})
+
+
 class MapInput:
   def __init__(self, *, nav_command_enabled: bool | None = None):
     self.client = None
@@ -39,6 +43,11 @@ class MapInput:
     self._command_mode = int(nav_command_enabled or 0)
     self.unmapped = UnmappedTurn()
     self.blank = False
+
+  def fill_noo_status(self, msg, model, external: bool, inputs) -> None:
+    # Check the actual backend after run(): Jetlink can fall back on the same frame.
+    msg.nooModel = external and _accepts_nav_map(model)
+    msg.nooMapValid = msg.nooModel and 'nav_map' in inputs and not self.blank
 
   def observe_camera(self, event):
     if self._command_mode == 2:
@@ -62,7 +71,7 @@ class MapInput:
     # The active external model can fall back inside run() on this very frame.
     # JoiningModelState always reads this flag from the internal policy.
     k_nav = getattr(getattr(model, 'small', model), 'k_navigation', False)
-    if not k_nav and 'nav_map' not in getattr(model, 'input_shapes', {}) and 'nav_map' not in getattr(model, 'views', {}):
+    if not k_nav and not _accepts_nav_map(model):
       self.image = None
       self.nav_tracker.reset()
       self.unmapped.reset()

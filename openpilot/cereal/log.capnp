@@ -1116,6 +1116,9 @@ struct ModelDataV2 {
   # UI-only driver predictions. Carrot does not issue horn commands or alerts.
   modelRequests @32 :ModelRequests;
   nooReadout @33 :NooReadout;
+  # Display only, for the external model that produced this frame.
+  nooModel @34 :Bool;     # accepts the route map
+  nooMapValid @35 :Bool;  # received a fresh, matching, nonblank map input
 
   # Curvature in 1/m at the on-device NOO readout boundary. The Jetson
   # turn/curb merge has already run. These are not unmodified stock outputs.

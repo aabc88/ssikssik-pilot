@@ -77,6 +77,7 @@ def control_fixture(*, clock=None, entry_lead=0):
   params = NS(get=lambda k, **kw: settings.get(k), get_float=lambda k: float(settings.get(k, 0)), get_int=lambda k: int(settings.get(k, 0)),
               get_bool=lambda k: bool(settings.get(k, False)))
   control = NS(CP=cp, CI=ci, sm=sm, params=params, VM=VehicleModel(cp), LaC=LatControlTorque(cp, ci),
+               lead_entry=None,
                LoC=NS(reset=lambda: None, update=lambda *args, **kwargs: (0.0, 0.0, 0.0), long_control_state='off',
                       smooth_lead_stop=False),
                ssikssik_controls=NS(lat_suspend_control=lambda cs, active: active), is_vw_meb=False,

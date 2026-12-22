@@ -381,6 +381,18 @@ class HudRenderer(Widget):
       model = self._draw_egpu_badge(right, bottom, opacity)
       if model is not None:
         bounds = model
+
+    if ui_state.noo_badge is not None:
+      if bounds is not None:
+        bottom = bounds.y - BADGE_GAP
+      if ui_state.noo_badge == "active":
+        fill = outline = rl.Color(0, 200, 70, round(235 * opacity))
+        color = rl.Color(0, 0, 0, round(255 * opacity))
+      else:
+        fill = rl.Color(0, 0, 0, round(150 * opacity))
+        color = outline = (rl.Color(255, 255, 255, round(210 * opacity)) if ui_state.noo_badge == "waiting"
+                           else rl.Color(255, 165, 0, round(230 * opacity)))
+      bounds = self._draw_corner_label("NOO", right, bottom, color, fill, outline)
     return math.ceil(rect.y + rect.height - bounds.y + BADGE_OUTLINE) if bounds is not None else 0
 
   def show_side_labels(self) -> bool:

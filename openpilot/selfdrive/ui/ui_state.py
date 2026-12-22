@@ -14,6 +14,7 @@ from openpilot.selfdrive.modeld.big_model_status import delivery_badge, read_big
 from openpilot.selfdrive.ui.ssikssik_param_cache import RealtimeUiParamSnapshot, TimedSnapshotCache, read_realtime_ui_params
 from openpilot.selfdrive.ui.lib.prime_state import PrimeState
 from openpilot.selfdrive.ui.device_temperature import comma_temperature_badge
+from openpilot.selfdrive.ui.noo_badge import NooBadge
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.hardware import HARDWARE, PC
 
@@ -157,6 +158,8 @@ class UIState:
     self.usbgpu_startup_failed: bool = False
     self.jetlink_badge = None
     self.jetlink_temperature_badge = None
+    self._noo_tracker = None if gui_app.big_ui() else NooBadge()
+    self.noo_badge = None
     self.comma_temperature_badge = None
     self.obd_ble_dongle: bool = False  # mici HUD tire panel (obdData)
 
@@ -196,6 +199,8 @@ class UIState:
       self.comma_temperature_badge = None
     self._update_state()
     self._update_status()
+    if self._noo_tracker is not None:
+      self.noo_badge = self._noo_tracker.update(self.sm, self.started_frame, self.started, now)
     if now - self._param_update_time > 2.5:
       self.update_params(phase=self._param_update_phase)
       self._param_update_phase ^= 1

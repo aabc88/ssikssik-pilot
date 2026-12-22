@@ -1,16 +1,22 @@
-# Parallax V4.2.5 for ssikssik Cruise
+# Parallax V4.2.6 for ssikssik Cruise
 
 The [Korean guide](../../../../docs/carrot_parallax_guide.ko.md) covers setup, automatic sections and the onroad indicators. The two JetLink protocols run the same Parallax head in different places.
 
+[Upstream V4.2.6](https://github.com/commaai/openpilot/commit/c252ee6ea07c009c946a58255da1478c08d5c109) keeps the V4.2.5 base weights. The personal training stage adds 116 driver takeovers, mostly on highways, and disables creep labels. The vision ONNX, feature layout and control eligibility are unchanged. Update both devices together. The standard and NOO v8 packages require `carrot_parallax_v426_bsd` and `carrot_springbock_noo_v8_px426_bsd`, respectively. The 2,214 floats in the reply include 144 scene values. Watch for highway lane drift and failure to stop for pedestrians.
+
+## Missing camera frames
+
+The [source frame fix](https://github.com/commaai/openpilot/commit/0417b2f2582d4ea9cbafdf45c918433bc19414ed) keeps the ID and timestamp of the most recent real input across a gap within the configured limit. A context that bridges two missing frames now uses the real frame before the gap for its history. Both Jetson hosts still bridge at most one missing frame. With two consecutive frames missing, they reset the context and warm up again. The model weights and USB format are unchanged.
+
 | Connection | Jetson | comma |
 |---|---|---|
-| ssikssik JetLink V3 | Runs the existing Parallax camera engine and returns 22,040 floats for `WANT_HIDDEN` | Runs V4.2.5 locally, including history, sensor inputs, control candidates and scene geometry |
-| Signed JetLink V2 | Runs the camera engine and V4.2.5 policy and returns 2,214 floats | Prepares inputs, checks freshness and publishes the action and scene |
+| ssikssik JetLink V3 | Runs the existing Parallax camera engine and returns 22,040 floats for `WANT_HIDDEN` | Runs V4.2.6 locally, including history, sensor inputs, control candidates and scene geometry |
+| Signed JetLink V2 | Runs the camera engine and V4.2.6 policy and returns 2,214 floats | Prepares inputs, checks freshness and publishes the action and scene |
 | Signed JetLink V2 with Springbok NOO v8 | Also runs the signed turn and curb engines | Supplies navigation inputs and computes the steering corrections |
 
 ## Model selection
 
-While parked, choose Springbok on Jetson and select `CarrotCruiseMode` 1, 2 or 3. The effective name is **Springbok + Parallax V4.2.5**. Mode 0 stops policy requests. Restart both devices after changing the boot profile and wait for the selected model to become ready.
+While parked, choose Springbok on Jetson and select `CarrotCruiseMode` 1, 2 or 3. The effective name is **Springbok + Parallax V4.2.6**. Mode 0 stops policy requests. Restart both devices after changing the boot profile and wait for the selected model to become ready.
 
 V3 reuses the pinned Parallax camera ONNX and its compatible engine. Updating the local head alone requires no Jetson server replacement or engine rebuild. Ordinary Springbok uses a different graph without the necessary intermediate features. The V2 NOO v8 entry requires its own signed release. The opt-in V3 path requires JetlinkOrinNooV8, Springbok and a host that echoes the exact camera SHA under ssikssik_noo_v8 after checking the helper. V3 carries 64 float controls and 65,536 map bytes. Its reply carries the unmodified 22,040 camera outputs followed by 166 corrected lateral channels. Only the local model parser and NOO readouts see the corrected channels. The Parallax head keeps the original row. A failed or late response invalidates the session.
 
@@ -21,7 +27,7 @@ V2 verifies the selected release at boot. The pins in [parallax.json](../model_c
 
 ## Inputs and outputs
 
-The head reads the previous real camera frame, blinker and blind spot history, side strips and optional audio. V4.2.5 masks normalized motion inputs, while speed and curvature still participate in input checks. It ignores Big's plan and lane columns. Sixteen historical grids are sampled every eight frames relative to the source frame. A missing grid is masked. The PCA projection in `heads/parallax_v4.npz` is column-major. Shared occupancy statistics come from `heads/parallax_v2.npz`.
+The head reads the previous real camera frame, blinker and blind spot history, side strips and optional audio. V4.2.6 masks normalized motion inputs, while speed and curvature still participate in input checks. It ignores Big's plan and lane columns. Sixteen historical grids are sampled every eight frames relative to the source frame. A missing grid is masked. The PCA projection in `heads/parallax_v4.npz` is column-major. Shared occupancy statistics come from `heads/parallax_v2.npz`.
 
 The comma extracts two calibrated 80×80 wide-camera luma strips and up to 1.6 seconds of masked log-mel features. V3 processes them locally. V2 sends the features and side strips with the motion sample over USB. This path sends no raw audio or driver-camera frames. Missing or fully masked audio contributes zero. Set `CARROT_PARALLAX_AUDIO=0` before modeld starts to disable the microphone input.
 

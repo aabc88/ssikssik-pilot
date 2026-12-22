@@ -31,5 +31,5 @@ def write_preview(image, path=PREVIEW_PATH, *, reason='ready'):
 def preview_reason():
   try:
     return str(json.loads(STATUS_PATH.read_text(encoding='utf-8'))['reason'])
-  except (OSError, ValueError, KeyError):
+  except (OSError, ValueError, KeyError, TypeError):
     return 'waiting'

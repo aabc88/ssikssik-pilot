@@ -580,18 +580,13 @@ impl Context {
             ];
         }
 
-        // The source is one frame old. A gap can move it back one more
-        // frame only when that older image was observed.
+        // Skip the current view and any synthesized copies in a bridged gap.
         let view = self
             .views
-            .get(1)
-            .map(|previous| {
-                if !previous.real && self.views[0].real {
-                    &self.views[0]
-                } else {
-                    previous
-                }
-            })
+            .iter()
+            .rev()
+            .skip(1)
+            .find(|view| view.real)
             .ok_or_else(|| "missing delayed Parallax view".to_owned())?;
         self.source_frame = Some(view.frame_id);
         self.source_timestamp_ns = Some(view.timestamp_ns);
@@ -727,7 +722,7 @@ impl Context {
                 .insert(frame_id, Arc::new(super::head::past_frame(&grid)?));
         }
         let view_grid = Arc::clone(&grid);
-        if self.views.len() == 3 {
+        if self.views.len() as u64 >= self.max_bridge.saturating_add(3) {
             self.views.pop_front();
         }
         self.views.push_back(View {
@@ -962,6 +957,45 @@ mod tests {
             for row in &context.history.rows {
                 let id = start + (row.time * RATE).round() as u64;
                 assert_eq!(id % 4, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn two_missing_frames_keep_the_last_real_source_only_within_bridge_limit() {
+        let step = |ctx: &mut Context, id: u64| {
+            ctx.step(
+                id,
+                id * 50_000_000,
+                12.0,
+                0.001,
+                false,
+                false,
+                Some([0.0; 4]),
+                Some([[0.0; 5]; 2]),
+                Box::new([[0.0; 512]; 32]),
+                &[[0.0; 24]; 128],
+                [0.0; 512],
+                false,
+            )
+            .unwrap()
+        };
+        for limit in [1, 2] {
+            let mut ctx = Context::new(limit).unwrap();
+            for id in 0..40 {
+                step(&mut ctx, id);
+            }
+            let result = step(&mut ctx, 42);
+            if limit == 1 {
+                assert!(result.is_none());
+                assert_eq!(ctx.source_frame, None);
+            } else {
+                assert!(result.is_some());
+                assert_eq!(ctx.source_frame, Some(39));
+                assert_eq!(ctx.source_timestamp_ns, Some(39 * 50_000_000));
+                assert!(step(&mut ctx, 43).is_some());
+                assert_eq!(ctx.source_frame, Some(42));
+                assert_eq!(ctx.source_timestamp_ns, Some(42 * 50_000_000));
             }
         }
     }
