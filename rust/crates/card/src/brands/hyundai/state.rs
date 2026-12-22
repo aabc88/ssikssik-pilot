@@ -254,6 +254,13 @@ impl State {
         now: u64,
     ) -> Result<Builder<HeapAllocator>, Error> {
         if let Some(profile) = &mut self.stock_can {
+            profile.refresh_display(now, || {
+                setting_int(&self.settings, "ClusterHud").ok() == Some(1)
+                    && matches!(
+                        setting_int(&self.settings, "ClusterHudScreenMode"),
+                        Ok(8 | 9)
+                    )
+            });
             profile.begin_cycle();
             self.inputs.update_observed(packets, |ts, frame, decoded| {
                 profile.observe(now, ts, frame, decoded);
@@ -307,6 +314,15 @@ impl State {
         ret.set_can_timeout(timeout);
         if let Some(profile) = &mut self.stock_can {
             profile.publish(now, ret.reborrow());
+            if let Some(display) = profile.display.as_mut() {
+                display.publish(
+                    &self.inputs,
+                    self.navigation.total_distance,
+                    self.navigation.non_ev4.turn.display_point(),
+                    !packets.is_empty(),
+                    ret.reborrow(),
+                );
+            }
         }
         if super::vehicle_gps::supports_any(&self.inputs.pt.dbc) {
             let speed = f64::from(ret.reborrow_as_reader().get_v_ego_raw());

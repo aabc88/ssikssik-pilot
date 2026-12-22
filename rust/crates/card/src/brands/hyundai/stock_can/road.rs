@@ -7,7 +7,8 @@ use openpilot_cereal::car_capnp::car_state;
 const MAX_BURST: usize = 64;
 const MAX_AGE_NS: u64 = 500_000_000;
 
-enum Detail {
+#[derive(Clone, Copy)]
+pub(super) enum Detail {
     Segment {
         state: u8,
         attrs: u8,
@@ -26,12 +27,13 @@ enum Detail {
     Warning(Profile),
 }
 
-struct Sample {
-    stamp: u64,
-    address: u16,
-    path: u8,
-    offset: u16,
-    detail: Detail,
+#[derive(Clone, Copy)]
+pub(super) struct Sample {
+    pub(super) stamp: u64,
+    pub(super) address: u16,
+    pub(super) path: u8,
+    pub(super) offset: u16,
+    pub(super) detail: Detail,
 }
 
 impl Sample {
@@ -65,7 +67,7 @@ impl Sample {
                 };
                 (p.path, p.offset as u16, Detail::Warning(p))
             }
-            0x4b9 => {
+            0x4b9 | 0x4c1 => {
                 // The segment DBC exposes the header as bytes, not named fields.
                 let header = field("BYTE_1", 0, 255)
                     | (field("BYTE_2", 8, 255) << 8)
@@ -183,17 +185,29 @@ impl Burst {
         ts: u64,
         frame: &Frame,
         decoded: Option<Decoded<'_>>,
+        display: Option<&mut super::display::Display>,
     ) {
-        if frame.bus != bus
-            || self.0.len() >= MAX_BURST
-            || ts == 0
-            || ts > now
-            || now - ts > MAX_AGE_NS
-        {
+        if frame.bus != bus {
             return;
         }
-        if let Some(sample) = Sample::decode(ts, frame, decoded) {
-            self.0.push(sample);
+        if self.0.len() >= MAX_BURST || ts == 0 || ts > now || now - ts > MAX_AGE_NS {
+            if let Some(display) = display {
+                display.invalidate();
+            }
+            return;
+        }
+        let sample = Sample::decode(ts, frame, decoded);
+        if let Some(display) = display {
+            if frame.address != 0x4be {
+                display.observe(frame, sample);
+            }
+        }
+        // 0x4C1 is an alternate SEGMENT for display only. Never publish it
+        // among the original eleven messages or register it on the primary bus.
+        if frame.address != 0x4c1 {
+            if let Some(sample) = sample {
+                self.0.push(sample);
+            }
         }
     }
 
@@ -216,7 +230,7 @@ mod tests {
         let mut samples = Burst::default();
         for packet in packets {
             for f in &packet.frames {
-                samples.observe(bus, now, packet.mono_time, f, None);
+                samples.observe(bus, now, packet.mono_time, f, None, None);
             }
         }
         samples.publish(out);
