@@ -528,6 +528,27 @@ function finish_build_marker {
     echo "Cannot flush build outputs; retaining power-loss recovery marker"
     return 1
   fi
+  # Inputs matched the last finished build, nothing forced a rebuild and the marker
+  # was never armed, so the build only re-checked outputs. Hash the inputs again off
+  # the boot path: if they changed during the build, forget the record so the next
+  # boot arms the marker. This job only ever deletes the record. It closes FD 6-9 so
+  # the clock monitor sees EOF and no lock is held, and takes no optional git locks
+  # because a Git update may already be running.
+  if [ "${FORCE_REBUILD:-0}" != "1" ] && [ ! -e "$BUILD_MARKER" ] && [ ! -L "$BUILD_MARKER" ] &&
+     [ -n "$BUILD_INPUT_STAMP" ] &&
+     [ "$BUILD_INPUT_STAMP" = "$(cat "$BUILD_OK_STAMP" 2>/dev/null)" ]; then
+    (
+      exec 6>&- 7>&- 8>&- 9>&-
+      renice -n 10 -p "$BASHPID" >/dev/null 2>&1 || true
+      ionice -c 3 -p "$BASHPID" >/dev/null 2>&1 || true
+      export GIT_OPTIONAL_LOCKS=0
+      if [ "$(build_input_stamp)" != "$BUILD_INPUT_STAMP" ]; then
+        rm -f "$BUILD_OK_STAMP"
+        sync -f "$(dirname "$BUILD_OK_STAMP")" 2>/dev/null || true
+      fi
+    ) </dev/null >/dev/null 2>&1 &
+    return 0
+  fi
   if stamp="$(build_input_stamp)" && [ -n "$stamp" ] && [ "$stamp" = "$BUILD_INPUT_STAMP" ] &&
      printf '%s\n' "$stamp" > "$BUILD_OK_STAMP.tmp" && sync -f "$BUILD_OK_STAMP.tmp" &&
      mv -f "$BUILD_OK_STAMP.tmp" "$BUILD_OK_STAMP"; then

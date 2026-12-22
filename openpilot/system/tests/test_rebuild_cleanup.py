@@ -303,6 +303,47 @@ timeout() { echo simulated-clean; return 2; }
     self.assertEqual(r.returncode, 0, r.stderr)
     self.assertFalse(self.ok_stamp.exists())
 
+  # A boot that only re-checked outputs hashes git again in the background, not before returning.
+  def test_recheck_only_boot_hashes_again_off_the_boot_path(self):
+    stamp = self.current_stamp()
+    self.ok_stamp.write_text(stamp)
+    gate = self.root / 'gate'
+    # A synchronous second hash would wait out the gate, fail and drop the record.
+    # The wait is bounded so a regression leaves no process behind.
+    r = self.shell('BUILD_INPUT_STAMP=$(build_input_stamp); '
+                   f'git() {{ for _ in $(seq 100); do [ -e {gate} ] && echo test-head && return; sleep 0.05; done; return 1; }}; '
+                   f'finish_build_marker; echo returned; touch {gate}; wait')
+    self.assertEqual(r.returncode, 0, r.stderr)
+    self.assertIn('returned', r.stdout)
+    self.assertEqual(self.ok_stamp.read_text(), stamp)
+    self.assertFalse(self.marker.exists())
+
+  # Inputs changed during a marker-less build (later reverted A -> B -> A) must not stay certified.
+  def test_recheck_only_boot_forgets_record_when_inputs_changed_during_build(self):
+    for mock in ('git() { echo changed; }', 'git() { return 1; }'):
+      with self.subTest(mock=mock):
+        self.ok_stamp.write_text(self.current_stamp())
+        r = self.shell(f'BUILD_INPUT_STAMP=$(build_input_stamp); {mock}; finish_build_marker; wait')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(self.ok_stamp.exists())
+        self.assertFalse(self.marker.exists())
+
+  # A forced rebuild, an armed marker or a different record still hashes again before returning.
+  def test_real_builds_still_hash_inputs_again_before_returning(self):
+    calls = self.root / 'second-hash'
+    for setup in ('FORCE_REBUILD=1', 'arm_build_marker', f'echo older > {self.ok_stamp}',
+                  f'ln -sfn {self.root}/missing {self.marker}'):
+      with self.subTest(setup=setup):
+        self.ok_stamp.write_text(self.current_stamp())
+        self.marker.unlink(missing_ok=True)
+        calls.unlink(missing_ok=True)
+        r = self.shell(f'BUILD_INPUT_STAMP=$(build_input_stamp); {setup}; '
+                       f'git() {{ echo called >> {calls}; return 1; }}; finish_build_marker')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(calls.exists())
+        self.assertFalse(self.ok_stamp.exists())
+        self.assertFalse(self.marker.exists() or self.marker.is_symlink())
+
 
 if __name__ == '__main__':
   unittest.main()
