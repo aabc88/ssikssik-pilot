@@ -6,6 +6,7 @@ import time
 import pyray as rl
 
 from openpilot.selfdrive.ui.b1_badge import current_status as b1_status
+from openpilot.selfdrive.ui.onroad.jetlink_badge import BADGE_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import COMPACT_WIDTH, SIDE_MARGIN
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, font_fallback, gui_app
 from openpilot.system.ui.lib.multilang import multilang, tr, tr_noop
@@ -189,13 +190,9 @@ def draw_navigation(rect, ui):
     return
   right_margin = 8
   if lowered:
-    # B1 pushes the panel down beside the model badge. Long eGPU status labels can reach 128 px.
-    if ui.usbgpu_active:
-      right_margin += 136 if ui.usbgpu_startup_failed or ui.usbgpu_compile_pending else 84
-    elif ui.jetlink_badge and not ui.usbgpu_recovery_badge:
-      right_margin += 84
-    elif ui.usbgpu_recovery_badge or ui.usbgpu_delivery_badge or ui.usbgpu_present or ui.usbgpu_loading or ui.usbgpu_startup_failed:
-      right_margin += 136
+    if (ui.usbgpu_active or ui.jetlink_badge or ui.usbgpu_recovery_badge or ui.usbgpu_delivery_badge
+        or ui.usbgpu_present or ui.usbgpu_loading or ui.usbgpu_startup_failed):
+      right_margin += BADGE_WIDTH + 4
     if debug:
       right_margin = max(right_margin, SIDE_MARGIN + COMPACT_WIDTH + 4)
   if ui.obd_ble_dongle and _obd_side_visible(ui.sm, time.monotonic_ns()):

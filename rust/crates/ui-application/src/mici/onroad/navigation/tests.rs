@@ -130,8 +130,9 @@ impl Draw for Recorder {
     fn rounded_outline(
         &mut self,
         _: Rect,
-        _: openpilot_ui_framework::draw::RoundedOutline,
+        outline: openpilot_ui_framework::draw::RoundedOutline,
     ) -> Result<(), Error> {
+        assert_eq!(outline.thickness, 2.);
         Ok(())
     }
     fn border(&mut self, _: Rect, _: f32, _: u32) -> Result<(), Error> {
@@ -467,7 +468,11 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
         style: "active".into(),
     });
     slow.usbgpu_compiled = true;
-    for nav in [None, Some((wordmark, badges::NAVI_COLOR))] {
+    for nav in [
+        None,
+        Some((wordmark, badges::NAVI_COLOR)),
+        Some((wordmark, badges::VNAVI_COLOR)),
+    ] {
         for egpu in [false, true] {
             slow.usbgpu_active = egpu;
             let mut draw = Recorder::default();
@@ -477,6 +482,8 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             let frames = draw.rounded();
             let i = usize::from(nav.is_some());
             assert_eq!(frames.len(), i + 2);
+            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (448., 80., 34.)));
+            assert_eq!(height, if i == 0 { 86. } else { 128. });
             let (model, label) = (frames[i], frames[i + 1]);
             assert_eq!(model.0 + model.2, 528.);
             assert_eq!(
@@ -501,6 +508,40 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             };
             let (x, _) = origin(VIEW, placement, true).unwrap();
             assert!(x + PANEL_WIDTH < f64::from(label.0));
+        }
+    }
+}
+
+#[test]
+fn long_model_status_keeps_both_words_in_the_same_box() {
+    use crate::{mici::onroad::hud::badges, state::SlowParams};
+    let slow = SlowParams {
+        usbgpu_present: true,
+        usbgpu_compile_pending: true,
+        ..Default::default()
+    };
+    let logo = openpilot_ui_framework::assets::Texture {
+        id: 1,
+        width: 246.,
+        height: 87.,
+    };
+    let mut draw = Recorder::default();
+    let height = badges::draw_stack(&mut draw, VIEW, 1., None, logo, &slow, None).unwrap();
+    assert_eq!(height, 44.);
+    assert_eq!(draw.rounded(), [(448., 198., 80., 34.)]);
+    let text = draw.texts();
+    assert_eq!(text.len(), 2);
+    assert_eq!((&*text[0].0, &*text[1].0), ("eGPU", "REBOOT"));
+    for op in &draw.ops {
+        if let Op::Text {
+            text,
+            position,
+            size,
+            ..
+        } = op
+        {
+            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 488.);
+            assert!(position.1 >= 198. && position.1 + size <= 232.);
         }
     }
 }

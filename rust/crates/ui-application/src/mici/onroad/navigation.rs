@@ -484,15 +484,10 @@ impl Navigation {
         let slow = &ui.slow;
         let lowered = crate::indicator_display::b1_current_status(now).is_some();
         // A lane label under the instruction reaches the third badge even without B1.
-        let badge_margin = if lowered {
-            match super::hud::badges::egpu(slow) {
-                Some((text, _)) if text != "eGPU" => 136, // 108 px text + padding and gap
-                Some(_) => 84,
-                None if slow.jetlink_badge.is_some() || noo => 84,
-                None => 0,
-            }
-        } else if debug && instruction.is_some() && noo {
-            84
+        let beside_model = lowered
+            && (slow.jetlink_badge.is_some() || super::hud::badges::egpu(slow).is_some() || noo);
+        let badge_margin = if beside_model || (debug && instruction.is_some() && noo) {
+            super::hud::badges::BADGE_WIDTH + 4
         } else {
             0
         };

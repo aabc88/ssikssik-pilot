@@ -41,13 +41,17 @@ def test_both_device_huds_render_egpu_badge_with_shared_runtime_state():
       arg.annotation = None
     state = SimpleNamespace(usbgpu_present=True)
     ns = {"ui_state": state}
-    exec(compile(ast.Module(body=[policy, badge], type_ignores=[]), str(path), 'exec'), ns)
+    methods = [policy, badge]
+    if compact:
+      methods.append(_method(path, "HudRenderer", "_draw_corner_label"))
+    exec(compile(ast.Module(body=methods, type_ignores=[]), str(path), 'exec'), ns)
     draw = Mock(return_value=SimpleNamespace(x=700, y=10, height=20))
     colors = SimpleNamespace(GREEN_210='active', YELLOW_210='loading', RED_210='error',
                              ORANGE_230='orange', WHITE_210='ready')
     rl = Mock()
     rl.Rectangle.side_effect = lambda x, y, w, h: SimpleNamespace(x=x, y=y, width=w, height=h)
     rl.Vector2.side_effect = lambda x, y: SimpleNamespace(x=x, y=y)
+    ns['draw_badge_box'] = lambda right, bottom, *_: SimpleNamespace(x=right - 80, y=bottom - 34, width=80, height=34)
     ns.update(COLORS=colors, rl=rl, gui_app=Mock(), FontWeight=SimpleNamespace(DISPLAY=0),
               measure_text_cached=lambda *args: SimpleNamespace(x=100, y=20))
     badge_policy = ns['usbgpu_badge_state']
@@ -66,6 +70,7 @@ def test_both_device_huds_render_egpu_badge_with_shared_runtime_state():
       if "UI_CONFIG" in ast.unparse(badge):
         ns['UI_CONFIG'] = SimpleNamespace(border_size=20, button_size=80)
       if compact:
+        owner._draw_corner_label = ns['_draw_corner_label'].__get__(owner)
         bounds = ns['_draw_egpu_badge'](owner, 992, 492, 1.)
         assert (bounds.x + bounds.width, bounds.y + bounds.height) == (992, 492)
       else:
@@ -75,7 +80,8 @@ def test_both_device_huds_render_egpu_badge_with_shared_runtime_state():
         assert draw.call_args.args[1] == expected
         assert draw.call_args.args[2] > 500
       else:
-        rl.draw_text_ex.assert_called_once()
+        words = ["eGPU"] + {"error": ["ERROR"], "compile_pending": ["REBOOT"]}.get(expected, [])
+        assert [c.args[1] for c in rl.draw_text_ex.call_args_list] == words
         assert rl.draw_text_ex.call_args.args[2].x > 500
 
 

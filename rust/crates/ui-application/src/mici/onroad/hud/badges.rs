@@ -14,9 +14,9 @@ use openpilot_ui_framework::{
     Error,
 };
 
-pub(crate) const BADGE_SCALE: f64 = 1.0;
-// DrawRectangleRoundedLinesEx expands 1.7 px outward on each badge; 8 px between inner
-// bounds leaves ~4.6 px of visible gap between stacked outlines instead of 0.6 px.
+pub(crate) const BADGE_WIDTH: u8 = 80;
+const BADGE_HEIGHT: f64 = 34.;
+// Two 2 px outward outlines leave 4 px clear between badges.
 pub(crate) const BADGE_GAP: f64 = 8.0;
 const BADGE_OUTLINE_MARGIN: f64 = 2.0;
 pub(crate) const VNAVI_COLOR: u32 = color(199, 125, 255, 230);
@@ -78,22 +78,13 @@ pub(crate) fn jetlink_color(text: &str, style: &str) -> Option<u32> {
     })
 }
 
-/// `draw_jetlink_badge`'s bounds for a wordmark of `size`, anchored at its
-/// bottom-right corner.
-pub(crate) fn wordmark_bounds(size: (f64, f64), right: f64, bottom: f64) -> Rect {
-    let wordmark_scale = 0.25 * BADGE_SCALE;
-    let scale = 0.85 * BADGE_SCALE;
-    let width = size.0 * wordmark_scale + 2. * 10. * scale;
-    let height = size.1 * wordmark_scale + 2. * 5. * scale;
-    badge_bounds(width, height, right, bottom)
-}
-
-fn badge_bounds(width: f64, height: f64, right: f64, bottom: f64) -> Rect {
+fn badge_bounds(right: f64, bottom: f64) -> Rect {
+    let width = f64::from(BADGE_WIDTH);
     Rect {
         x: float(right - width),
-        y: float(bottom - height),
+        y: float(bottom - BADGE_HEIGHT),
         width: float(width),
-        height: float(height),
+        height: float(BADGE_HEIGHT),
     }
 }
 
@@ -110,8 +101,28 @@ fn alpha(value: f64) -> u8 {
     num_traits::ToPrimitive::to_u8(&value.clamp(0., 255.).round_ties_even()).unwrap_or(0)
 }
 
-/// `draw_jetlink_badge`.
-pub(crate) fn draw_wordmark(
+fn draw_box(
+    draw: &mut dyn Draw,
+    right: f64,
+    bottom: f64,
+    fill: u32,
+    outline: u32,
+) -> Result<Rect, Error> {
+    let bounds = badge_bounds(right, bottom);
+    draw.rounded_segments(bounds, 0.35, 8, fill, false)?;
+    draw.rounded_outline(
+        bounds,
+        RoundedOutline {
+            roundness: 0.35,
+            segments: 8,
+            thickness: float(BADGE_OUTLINE_MARGIN),
+            color: outline,
+        },
+    )?;
+    Ok(bounds)
+}
+
+fn draw_wordmark(
     draw: &mut dyn Draw,
     wordmark: Texture,
     tint: u32,
@@ -119,39 +130,25 @@ pub(crate) fn draw_wordmark(
     bottom: f64,
     opacity: f64,
 ) -> Result<Rect, Error> {
-    let wordmark_scale = 0.25 * BADGE_SCALE;
-    let scale = 0.85 * BADGE_SCALE;
-    let bounds = wordmark_bounds(
-        (f64::from(wordmark.width), f64::from(wordmark.height)),
+    let tint = faded(tint, opacity);
+    let bounds = draw_box(
+        draw,
         right,
         bottom,
-    );
-    let tint = faded(tint, opacity);
-    draw.rounded_segments(
-        bounds,
-        0.35,
-        8,
         color(0, 0, 0, alpha(150. * opacity)),
-        false,
+        tint,
     )?;
-    draw.rounded_outline(
-        bounds,
-        RoundedOutline {
-            roundness: 0.35,
-            segments: 8,
-            thickness: float(2. * scale),
-            color: tint,
-        },
-    )?;
+    let width = wordmark.width * 0.25;
+    let height = wordmark.height * 0.25;
     crate::paint::image(
         draw,
         Image {
             texture: wordmark,
             rect: Rect {
-                x: float(f64::from(bounds.x) + 10. * scale),
-                y: float(f64::from(bounds.y) + 5. * scale),
-                width: float(f64::from(wordmark.width) * wordmark_scale),
-                height: float(f64::from(wordmark.height) * wordmark_scale),
+                x: bounds.x + (bounds.width - width) / 2.,
+                y: bounds.y + (bounds.height - height) / 2.,
+                width,
+                height,
             },
             origin: Point::default(),
             rotation: 0.,
@@ -255,45 +252,49 @@ fn draw_label(
     opacity: f64,
 ) -> Result<Rect, Error> {
     let (fill, outline, tint) = colors;
-    let font = if text.is_ascii() {
-        Font::SemiBold
-    } else {
-        Font::Display
-    };
-    let mut size = 22.;
-    let mut measured = text_layout::measure(draw, font, text, size, 0.);
-    if f64::from(measured.x) > 108. {
-        size *= 108. / f64::from(measured.x);
-        measured = text_layout::measure(draw, font, text, size, 0.);
-    }
-    let (pad_x, pad_y) = (10., 5.);
-    let width = f64::from(measured.x) + pad_x * 2.;
-    let height = f64::from(measured.y) + pad_y * 2.;
-    let badge = badge_bounds(width, height, right, bottom);
-    draw.rounded_segments(badge, 0.35, 8, faded(fill, opacity), false)?;
-    draw.rounded_outline(
-        badge,
-        RoundedOutline {
-            roundness: 0.35,
-            segments: 8,
-            thickness: 2.,
-            color: faded(outline, opacity),
-        },
-    )?;
-    crate::paint::text(
+    let badge = draw_box(
         draw,
-        Point {
-            x: float(f64::from(badge.x) + pad_x),
-            y: float(f64::from(badge.y) + pad_y),
-        },
-        crate::paint::Text {
-            value: text,
-            font,
-            size,
-            color: faded(tint, opacity),
-            spacing: 0.,
-        },
+        right,
+        bottom,
+        faded(fill, opacity),
+        faded(outline, opacity),
     )?;
+    // A status such as "eGPU REBOOT" stays legible on two centered lines.
+    let two_lines = text.contains(' ');
+    let row_height = if two_lines {
+        BADGE_HEIGHT / 2.
+    } else {
+        BADGE_HEIGHT
+    };
+    let limit = f64::from(BADGE_WIDTH) - 10.;
+    for (index, line) in text.splitn(2, ' ').enumerate() {
+        let font = if line.is_ascii() {
+            Font::SemiBold
+        } else {
+            Font::Display
+        };
+        let mut size = if two_lines { 13. } else { 22. };
+        let mut measured = text_layout::measure(draw, font, line, size, 0.);
+        if f64::from(measured.x) > limit {
+            size *= limit / f64::from(measured.x);
+            measured = text_layout::measure(draw, font, line, size, 0.);
+        }
+        crate::paint::text(
+            draw,
+            Point {
+                x: badge.x + (badge.width - measured.x) / 2.,
+                y: badge.y
+                    + float(index as f64 * row_height + (row_height - f64::from(measured.y)) / 2.),
+            },
+            crate::paint::Text {
+                value: line,
+                font,
+                size,
+                color: faded(tint, opacity),
+                spacing: 0.,
+            },
+        )?;
+    }
     Ok(badge)
 }
 
@@ -365,30 +366,25 @@ mod tests {
     }
 
     #[test]
-    fn wordmarks_stack_from_the_bottom_right() {
-        // 246 x 87 canvases at 0.25, padding 8.5 x 4.25.
-        let bounds = wordmark_bounds((246., 87.), 528., 232.);
-        let width = 246. * 0.25 + 17.0;
-        let height = 87. * 0.25 + 8.5;
-        assert!((f64::from(bounds.width) - width).abs() < 1e-4);
-        assert!((f64::from(bounds.height) - height).abs() < 1e-4);
-        assert!((f64::from(bounds.x) - (528. - width)).abs() < 1e-4);
-        assert!((f64::from(bounds.y) - (232. - height)).abs() < 1e-4);
+    fn badges_stack_from_the_bottom_right() {
+        let bounds = badge_bounds(528., 232.);
+        assert_eq!(
+            (bounds.x, bounds.y, bounds.width, bounds.height),
+            (448., 198., 80., 34.)
+        );
         let view = Rect {
             x: 0.,
             y: 0.,
             width: 536.,
             height: 240.,
         };
-        // One badge: ceil(240 - 201.75 + 2) = 41.
-        assert_eq!(reserved_height(view, Some(240. - 8. - height)), 41.);
-        // A second badge BADGE_GAP (8 px) above the first: ceil(240 - 163.5 + 2) = 79.
-        let second = 240. - 8. - height - BADGE_GAP - height;
-        assert_eq!(reserved_height(view, Some(second)), 79.);
-        // DrawRectangleRoundedLinesEx expands outward by 2 * 0.85 * BADGE_SCALE on each badge.
-        let outline = 2. * 0.85 * BADGE_SCALE;
-        let outer_gap = BADGE_GAP - 2. * outline;
-        assert!(outer_gap >= 4.0, "outer border gap {outer_gap} too tight");
+        let mut bottom = 232.;
+        for expected in [44., 86., 128.] {
+            let top = f64::from(badge_bounds(528., bottom).y);
+            assert_eq!(reserved_height(view, Some(top)), expected);
+            bottom = top - BADGE_GAP;
+        }
+        assert_eq!(BADGE_GAP - 2. * BADGE_OUTLINE_MARGIN, 4.);
         assert_eq!(reserved_height(view, None), 0.);
         assert_eq!(faded(NAVI_COLOR, 0.5), color(244, 172, 54, 115));
         assert_eq!(faded(NAVI_COLOR, 1.), NAVI_COLOR);

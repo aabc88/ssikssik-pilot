@@ -5,7 +5,7 @@ import pyray as rl
 from openpilot.selfdrive.ssikssik.deceleration_source import external_navigation_connected, navigation_status_presentation
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import COMPACT_TOP
 from openpilot.selfdrive.ui.mici.onroad.wayon_hud import WayonHud
-from openpilot.selfdrive.ui.onroad.jetlink_badge import JETLINK_COLORS, draw_jetlink_badge
+from openpilot.selfdrive.ui.onroad.jetlink_badge import BADGE_GAP, BADGE_OUTLINE, JETLINK_COLORS, draw_badge_box, draw_jetlink_badge
 from openpilot.selfdrive.ui.signal_status import draw_signal_pause, signal_detection_paused
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
@@ -33,10 +33,6 @@ _LANE_CHANGE_ACTIVE_EVENTS = (
 SET_SPEED_NA = 255
 VNAVI_COLOR = rl.Color(199, 125, 255, 230)
 NAVI_COLOR = rl.Color(244, 172, 54, 230)
-# DrawRectangleRoundedLinesEx expands 1.7 px outward on each badge; 8 px between inner
-# bounds leaves ~4.6 px of visible gap between stacked outlines instead of 0.6 px.
-CORNER_BADGE_GAP = 8
-CORNER_BADGE_OUTLINE_MARGIN = 2
 _OBD_RED = rl.Color(255, 70, 70, 255)
 _OBD_UNIT_COLOR = rl.Color(170, 170, 170, 235)
 _OBD_UNIT_SIDE_COLOR = rl.Color(170, 170, 170, 140)
@@ -332,15 +328,6 @@ class HudRenderer(Widget):
       text, state = delivery_badge
     if recovery_badge and not ui_state.usbgpu_active:
       text, state = recovery_badge
-    font = (getattr(self, "_font_display", None) or gui_app.font(FontWeight.DISPLAY)) if not text.isascii() else self._font_semi_bold
-    font_size = 22
-    text_size = measure_text_cached(font, text, font_size)
-    if text_size.x > 108:
-      font_size *= 108 / text_size.x
-      text_size = measure_text_cached(font, text, font_size)
-    pad_x, pad_y = 10, 5
-    badge_w, badge_h = text_size.x + pad_x * 2, text_size.y + pad_y * 2
-    badge = rl.Rectangle(right - badge_w, bottom - badge_h, badge_w, badge_h)
     r, g, b, a = {
       "active": (0, 255, 0, 230),
       "loading": (255, 255, 0, 230),
@@ -350,16 +337,24 @@ class HudRenderer(Widget):
       "ready": (255, 255, 255, 210),
     }[state]
     color = rl.Color(r, g, b, round(a * opacity))
-    rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(0, 0, 0, round(150 * opacity)))
-    rl.draw_rectangle_rounded_lines_ex(badge, 0.35, 8, 2, color)
-    rl.draw_text_ex(
-      font,
-      text,
-      rl.Vector2(badge.x + pad_x, badge.y + pad_y),
-      font_size,
-      0,
-      color,
-    )
+    return self._draw_corner_label(text, right, bottom, color, rl.Color(0, 0, 0, round(150 * opacity)), color)
+
+  def _draw_corner_label(self, text, right, bottom, color, fill, outline):
+    badge = draw_badge_box(right, bottom, fill, outline)
+    # Extended eGPU statuses keep both words without widening the column.
+    lines = text.split(" ", 1)
+    row_height = badge.height / len(lines)
+    for i, line in enumerate(lines):
+      font = self._font_semi_bold if line.isascii() else self._font_display
+      size = 22 if len(lines) == 1 else 13
+      measured = measure_text_cached(font, line, size)
+      limit = badge.width - 10
+      if measured.x > limit:
+        size *= limit / measured.x
+        measured = measure_text_cached(font, line, size)
+      x = badge.x + (badge.width - measured.x) / 2
+      y = badge.y + i * row_height + (row_height - measured.y) / 2
+      rl.draw_text_ex(font, line, rl.Vector2(x, y), size, 0, color)
     return badge
 
   def draw_corner_badges(self, rect: rl.Rectangle, alert=None) -> int:
@@ -376,7 +371,7 @@ class HudRenderer(Widget):
     if status is not None:
       wordmark, color = (self._navi_wordmark, NAVI_COLOR) if status[0] == "NAVI" else (self._vnavi_wordmark, VNAVI_COLOR)
       bounds = draw_jetlink_badge(wordmark, color, right, bottom, opacity)
-      bottom = bounds.y - CORNER_BADGE_GAP
+      bottom = bounds.y - BADGE_GAP
 
     if ui_state.jetlink_badge and not ui_state.usbgpu_active and not ui_state.usbgpu_recovery_badge:
       color = JETLINK_COLORS.get(ui_state.jetlink_badge[1])
@@ -386,7 +381,7 @@ class HudRenderer(Widget):
       model = self._draw_egpu_badge(right, bottom, opacity)
       if model is not None:
         bounds = model
-    return math.ceil(rect.y + rect.height - bounds.y + CORNER_BADGE_OUTLINE_MARGIN) if bounds is not None else 0
+    return math.ceil(rect.y + rect.height - bounds.y + BADGE_OUTLINE) if bounds is not None else 0
 
   def show_side_labels(self) -> bool:
     """Start the OBD_SIDE_LABEL_SEC labels. False when they are already up, so a tap then does its normal job."""
