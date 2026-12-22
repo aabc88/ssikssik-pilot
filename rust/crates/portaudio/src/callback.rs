@@ -20,7 +20,10 @@ pub unsafe extern "C" fn render(
     let Ok(count) = usize::try_from(frames) else {
         return 2;
     };
-    if user.is_null() || count > isize::MAX.unsigned_abs() / size_of::<f32>() {
+    if user.is_null()
+        || !user.cast::<Callback>().is_aligned()
+        || count > isize::MAX.unsigned_abs() / size_of::<f32>()
+    {
         return 2;
     }
     let completed = std::panic::catch_unwind(|| {
@@ -32,7 +35,7 @@ pub unsafe extern "C" fn render(
         };
         match &mut *handler {
             Handler::Output(function) => {
-                if output.is_null() {
+                if output.is_null() || !output.cast::<f32>().is_aligned() {
                     return false;
                 }
                 // SAFETY: PortAudio owns an exclusive aligned mono float32 output
@@ -44,7 +47,7 @@ pub unsafe extern "C" fn render(
                 function(samples, flags)
             }
             Handler::Input(function) => {
-                if input.is_null() {
+                if input.is_null() || !input.cast::<f32>().is_aligned() {
                     return false;
                 }
                 // SAFETY: PortAudio supplies frameCount initialized, aligned,
@@ -116,6 +119,37 @@ mod tests {
             0
         );
     }
+    #[test]
+    fn rejects_misaligned_foreign_buffers() {
+        let mut storage = [0u64; 2];
+        let bad = storage
+            .as_mut_ptr()
+            .cast::<u8>()
+            .wrapping_add(1)
+            .cast::<c_void>();
+        for handler in [
+            Handler::Input(Box::new(|_, _| true)),
+            Handler::Output(Box::new(|_, _| true)),
+        ] {
+            let mut callback = Callback(Mutex::new(handler));
+            // SAFETY: valid storage for both arguments. Misaligned pointers must be rejected before access.
+            assert_eq!(
+                unsafe {
+                    render(
+                        bad,
+                        bad,
+                        1,
+                        std::ptr::null(),
+                        0,
+                        std::ptr::from_mut(&mut callback).cast(),
+                    )
+                },
+                2
+            );
+        }
+        assert_eq!(storage, [0; 2]);
+    }
+
     #[test]
     fn callback_panic_aborts_instead_of_unwinding_across_c() {
         let callback = Box::new(Callback(Mutex::new(Handler::Input(Box::new(|_, _| {

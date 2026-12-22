@@ -110,6 +110,12 @@ pub unsafe extern "C" fn carrot_hud_new(
     })
 }
 
+// These numeric checks cannot establish ownership or the actual allocation
+// length. The foreign caller must still supply a live, non-aliasing buffer.
+fn valid_span(data: *const u8, len: usize) -> bool {
+    !data.is_null() && len <= isize::MAX as usize && data.addr().checked_add(len).is_some()
+}
+
 /// Accepts one 0x4000 snapshot payload. Returns 0, or -1 on error.
 ///
 /// # Safety
@@ -117,10 +123,13 @@ pub unsafe extern "C" fn carrot_hud_new(
 #[no_mangle]
 pub unsafe extern "C" fn carrot_hud_feed(handle: *mut Handle, data: *const u8, len: usize) -> c_int {
     guarded(-1, || {
+        if !handle.is_aligned() {
+            return Err("misaligned handle".into());
+        }
         // SAFETY: caller passes a live handle from carrot_hud_new.
         let handle = unsafe { handle.as_mut() }.ok_or("null handle")?;
-        if data.is_null() {
-            return Err("null snapshot".into());
+        if !valid_span(data, len) {
+            return Err("invalid snapshot".into());
         }
         // SAFETY: caller passes `len` readable bytes.
         let payload = unsafe { std::slice::from_raw_parts(data, len) };
@@ -163,10 +172,13 @@ fn split_navi_piece(rest: &[u8]) -> Result<(&[u8], &[u8]), String> {
 #[no_mangle]
 pub unsafe extern "C" fn carrot_hud_navi(handle: *mut Handle, data: *const u8, len: usize) -> c_int {
     guarded(-1, || {
+        if !handle.is_aligned() {
+            return Err("misaligned handle".into());
+        }
         // SAFETY: caller passes a live handle from carrot_hud_new.
         let handle = unsafe { handle.as_mut() }.ok_or("null handle")?;
-        if data.is_null() {
-            return Err("null navigation media".into());
+        if !valid_span(data, len) {
+            return Err("invalid navigation media".into());
         }
         // SAFETY: caller passes `len` readable bytes.
         let mut rest = unsafe { std::slice::from_raw_parts(data, len) };
@@ -197,10 +209,13 @@ pub unsafe extern "C" fn carrot_hud_render(
     capacity: usize,
 ) -> c_int {
     guarded(-1, || {
+        if !handle.is_aligned() {
+            return Err("misaligned handle".into());
+        }
         // SAFETY: caller passes a live handle from carrot_hud_new.
         let handle = unsafe { handle.as_mut() }.ok_or("null handle")?;
-        if out.is_null() {
-            return Err("null frame buffer".into());
+        if !valid_span(out, capacity) {
+            return Err("invalid frame buffer".into());
         }
         let started = std::time::Instant::now();
         let frame = match handle.hud.render(utc_offset_seconds) {
@@ -244,7 +259,7 @@ pub extern "C" fn carrot_hud_error() -> *const c_char {
 /// `handle` comes from [`carrot_hud_new`] and is not used afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn carrot_hud_free(handle: *mut Handle) {
-    if handle.is_null() {
+    if handle.is_null() || !handle.is_aligned() {
         return;
     }
     guarded((), || {
@@ -262,6 +277,15 @@ pub mod jni;
 #[cfg(test)]
 mod tests {
     use super::{navi_piece_end, split_navi_piece};
+
+    #[test]
+    fn rejects_invalid_foreign_spans_before_borrowing() {
+        let data = [1u8; 4];
+        assert!(super::valid_span(data.as_ptr(), data.len()));
+        assert!(!super::valid_span(std::ptr::null(), 0));
+        assert!(!super::valid_span(data.as_ptr(), isize::MAX as usize + 1));
+        assert!(!super::valid_span(std::ptr::without_provenance(usize::MAX - 1), 2));
+    }
 
     #[test]
     fn navi_piece_end_rejects_checked_add_overflow_and_truncation() {

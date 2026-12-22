@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use crate::Error;
 use openpilot_modeld::camera::{CameraSource, Captured, FrameMeta};
 use openpilot_msgq::{VisionClient, VisionMetadata};
@@ -16,24 +17,27 @@ use std::{
 /// consumer that needs bytes.
 pub struct Image {
     pub layout: VisionMetadata,
-    address: usize,
+    pixels: openpilot_msgq::PixelMapping,
     bytes: OnceCell<Vec<u8>>,
     spare: Rc<RefCell<Spare>>,
 }
 
 impl Image {
-    /// Pixels in place; mapped until the camera generation ends, which ends
-    /// this process.
+    pub(crate) fn mapping(&self) -> &openpilot_msgq::PixelMapping {
+        &self.pixels
+    }
+
+    /// Pixels in place; mapped for the lifetime of this image.
     pub fn address(&self) -> usize {
-        self.address
+        self.pixels.data_address()
     }
 
     pub fn len(&self) -> usize {
-        self.layout.len
+        self.pixels.data_len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.layout.len == 0
+        self.pixels.data_len() == 0
     }
 
     /// A CPU copy, made on first use.
@@ -41,25 +45,20 @@ impl Image {
         self.bytes.get_or_init(|| {
             let mut bytes = {
                 let mut spare = self.spare.borrow_mut();
-                if spare.len != self.layout.len {
-                    spare.len = self.layout.len;
+                if spare.len != self.pixels.data_len() {
+                    spare.len = self.pixels.data_len();
                     spare.bytes = None;
                 }
                 spare
                     .bytes
                     .take()
-                    .unwrap_or_else(|| vec![0; self.layout.len])
+                    .unwrap_or_else(|| vec![0; self.pixels.data_len()])
             };
-            // SAFETY: the VisionIPC mapping holds `layout.len` pixel bytes at
-            // `address` for the client's lifetime, which outlives this frame.
-            // Like the source API, the producer may recycle the buffer.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    self.address as *const u8,
-                    bytes.as_mut_ptr(),
-                    self.layout.len,
-                );
-            }
+            // The immutable imported layout determines both the allocation
+            // and copy size, even when a caller retains an old generation.
+            self.pixels
+                .copy_into(&mut bytes)
+                .expect("validated VisionIPC mapping and exact spare length");
             bytes
         })
     }
@@ -119,7 +118,7 @@ impl CameraSource for Source {
             return Ok(None);
         };
         let layout = *frame.metadata();
-        let address = frame.data_address();
+        let pixels = frame.retain_mapping();
         Ok(Some(Captured {
             metadata: FrameMeta {
                 frame_id: layout.frame_id,
@@ -128,7 +127,7 @@ impl CameraSource for Source {
             },
             buffer: Image {
                 layout,
-                address,
+                pixels,
                 bytes: OnceCell::new(),
                 spare: Rc::clone(&self.spare),
             },

@@ -6,11 +6,11 @@
 //! it and sends a small token instead of the frame. One matching reply ends
 //! the frame. Any failure retires the whole connection: a late reader still
 //! sees the old mapping, and no slot is ever reused by another connection.
+#![forbid(unsafe_code)]
 use crate::{contract, rpc, Deadline, Error};
 use rustix::{
-    fd::{AsFd, OwnedFd},
+    fd::AsFd,
     fs::{MemfdFlags, SealFlags},
-    mm::{MapFlags, ProtFlags},
     net::{
         RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
         SendAncillaryMessage, SendFlags,
@@ -19,6 +19,7 @@ use rustix::{
 use std::{
     io::{IoSlice, IoSliceMut},
     mem::MaybeUninit,
+    os::unix::fs::FileExt,
     os::unix::net::UnixStream,
 };
 
@@ -37,58 +38,27 @@ fn seals() -> SealFlags {
 }
 
 pub fn size_for(packed_count: usize) -> Result<usize, Error> {
-    let size = contract::WARPED_BYTES + packed_count * 4;
+    let size = packed_count
+        .checked_mul(4)
+        .and_then(|n| n.checked_add(contract::WARPED_BYTES))
+        .ok_or(Error::Contract("shared input size overflow"))?;
     if size == 0 || size > MAX_BYTES || !contract::WARPED_BYTES.is_multiple_of(4) {
         return Err(Error::Contract("invalid shared input size"));
     }
     Ok(size)
 }
 
-struct Mapping {
-    ptr: *mut std::ffi::c_void,
-    len: usize,
-}
-// The mapping is owned by one connection and only touched by its thread.
-unsafe impl Send for Mapping {}
-impl Mapping {
-    fn new(fd: &OwnedFd, len: usize, writable: bool) -> Result<Self, Error> {
-        let prot = if writable {
-            ProtFlags::READ | ProtFlags::WRITE
-        } else {
-            ProtFlags::READ
-        };
-        // SAFETY: a fresh shared mapping of a sealed memfd of exactly `len`
-        // bytes; it is unmapped only in Drop.
-        let ptr =
-            unsafe { rustix::mm::mmap(std::ptr::null_mut(), len, prot, MapFlags::SHARED, fd, 0) }
-                .map_err(std::io::Error::from)?;
-        Ok(Self { ptr, len })
-    }
-    fn bytes(&self) -> &[u8] {
-        // SAFETY: `ptr` maps `len` readable bytes for the life of `self`.
-        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) }
-    }
-    fn bytes_mut(&mut self) -> &mut [u8] {
-        // SAFETY: writable mapping created by `Writer`, exclusively borrowed.
-        unsafe { std::slice::from_raw_parts_mut(self.ptr.cast::<u8>(), self.len) }
-    }
-}
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        // SAFETY: unmaps exactly the region mapped in `new`.
-        let _ = unsafe { rustix::mm::munmap(self.ptr, self.len) };
-    }
-}
-
+// Use positional I/O on the sealed memfd. Neither peer borrows memory that
+// the other can mutate, and neither depends on a shared file cursor.
 fn nonce() -> Result<[u8; 16], Error> {
     let mut value = [0; 16];
     std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut value)?;
     Ok(value)
 }
 
-/// Daemon side: owns the read-only view of one connection's slot.
+/// Daemon side: only reads the contents of one connection's slot.
 pub struct Reader {
-    mapping: Mapping,
+    slot: std::fs::File,
     nonce: [u8; 16],
     sequence: u64,
     packed_count: usize,
@@ -108,8 +78,6 @@ impl Reader {
         .map_err(std::io::Error::from)?;
         rustix::fs::ftruncate(&fd, size as u64).map_err(std::io::Error::from)?;
         rustix::fs::fcntl_add_seals(&fd, seals()).map_err(std::io::Error::from)?;
-        // Only modeld writes; the daemon's view cannot change the frame.
-        let mapping = Mapping::new(&fd, size, false)?;
         let nonce = nonce()?;
         stream.set_write_timeout(Some(deadline.remaining()?))?;
         let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
@@ -130,7 +98,7 @@ impl Reader {
         }
         rpc::send_packet(stream, &nonce, deadline)?;
         Ok(Self {
-            mapping,
+            slot: fd.into(),
             nonce,
             sequence: 0,
             packed_count,
@@ -157,7 +125,9 @@ impl Reader {
         let mut request = Vec::with_capacity(1 + rpc::REQUEST_BYTES + size + 8);
         request.push(b'I');
         request.extend_from_slice(header);
-        request.extend_from_slice(&self.mapping.bytes()[..size]);
+        let start = request.len();
+        request.resize(start + size, 0);
+        self.slot.read_exact_at(&mut request[start..], 0)?;
         if source_sof > 0 {
             request.extend(source_sof.to_le_bytes());
         }
@@ -167,7 +137,8 @@ impl Reader {
 
 /// modeld side: owns the writable view of the slot it was given.
 pub struct Writer {
-    mapping: Mapping,
+    slot: std::fs::File,
+    packed_bytes: Vec<u8>,
     nonce: [u8; 16],
     sequence: u64,
     packed_count: usize,
@@ -226,7 +197,8 @@ impl Writer {
             return Err(Error::Contract("invalid shared input session"));
         }
         Ok(Self {
-            mapping: Mapping::new(&fd, size, true)?,
+            slot: fd.into(),
+            packed_bytes: vec![0; size - contract::WARPED_BYTES],
             nonce,
             sequence: 0,
             packed_count,
@@ -246,11 +218,12 @@ impl Writer {
         {
             return Err(Error::Contract("shared input does not fit this frame"));
         }
-        let slot = self.mapping.bytes_mut();
-        slot[..warped.len()].copy_from_slice(warped);
-        for (chunk, value) in slot[warped.len()..].chunks_exact_mut(4).zip(packed) {
+        self.slot.write_all_at(warped, 0)?;
+        for (chunk, value) in self.packed_bytes.chunks_exact_mut(4).zip(packed) {
             chunk.copy_from_slice(&value.to_le_bytes());
         }
+        self.slot
+            .write_all_at(&self.packed_bytes, warped.len() as u64)?;
         self.sequence = self.sequence.wrapping_add(1);
         let mut token = Vec::with_capacity(TOKEN_BYTES);
         token.push(TOKEN_KIND);
@@ -269,6 +242,13 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn size_rejects_wraparound() {
+        assert!(size_for(usize::MAX).is_err());
+        assert!(size_for(usize::MAX / 4 + 1).is_err());
+        assert!(size_for(MAX_BYTES / 4).is_err());
+    }
+
+    #[test]
     fn token_carries_the_frame_and_rejects_replay_and_foreign_slots() {
         let (mut daemon, mut model) = UnixStream::pair().unwrap();
         let deadline = Deadline::after(Duration::from_secs(2)).unwrap();
@@ -281,6 +261,8 @@ mod tests {
         let mut writer = Writer::request(&mut model, 12, deadline).unwrap();
         let (mut reader, _daemon) = offer.join().unwrap();
 
+        use std::io::{Seek, SeekFrom};
+        writer.slot.seek(SeekFrom::Start(37)).unwrap();
         let warped: Vec<u8> = (0..contract::WARPED_BYTES)
             .map(|i| (i % 251) as u8)
             .collect();
@@ -290,9 +272,14 @@ mod tests {
         let token = writer.token(header, &warped, &packed, 0).unwrap();
         assert_eq!(token.len(), TOKEN_BYTES);
         assert_eq!(reader.read(&token).unwrap(), copied);
+        assert_eq!(reader.slot.stream_position().unwrap(), 37);
         // Same token again is a replay.
         assert!(reader.read(&token).is_err());
 
+        let next = writer.token(header, &warped, &packed, 9).unwrap();
+        let mut expected = copied.clone();
+        expected.extend(9u64.to_le_bytes());
+        assert_eq!(reader.read(&next).unwrap(), expected);
         let mut foreign = writer.token(header, &warped, &packed, 9).unwrap();
         foreign[1 + rpc::REQUEST_BYTES] ^= 1;
         assert!(reader.read(&foreign).is_err());
