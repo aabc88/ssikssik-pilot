@@ -208,18 +208,18 @@ mod tests {
         let mut settings = RuntimeParameters(Params::open(root.path(), "defaults").unwrap());
 
         assert!(!settings.boolean("SmoothLeadStop").unwrap());
-        assert_eq!(settings.integer_or_default("LaneAvoidanceMode", 1).unwrap(), 1);
+        assert_eq!(settings.integer_or_default("PaddleSignalPriority", 1).unwrap(), 1);
         assert!(settings.boolean_or_default("ClampEnable", true).unwrap());
         assert!(settings.boolean_or_default("LaneChangeIgnoreLead", true).unwrap());
 
-        settings.0.put("LaneAvoidanceMode", b"").unwrap();
-        assert_eq!(settings.integer_or_default("LaneAvoidanceMode", 1).unwrap(), 1);
-        settings.0.put("LaneAvoidanceMode", b"corrupt").unwrap();
-        assert_eq!(settings.integer_or_default("LaneAvoidanceMode", 1).unwrap(), 1);
-        settings.0.put("LaneAvoidanceMode", b" 2 \n").unwrap();
-        assert_eq!(settings.integer_or_default("LaneAvoidanceMode", 1).unwrap(), 2);
-        settings.0.put("LaneAvoidanceMode", b"0").unwrap();
-        assert_eq!(settings.integer_or_default("LaneAvoidanceMode", 1).unwrap(), 0);
+        settings.0.put("PaddleSignalPriority", b"").unwrap();
+        assert_eq!(settings.integer_or_default("PaddleSignalPriority", 1).unwrap(), 1);
+        settings.0.put("PaddleSignalPriority", b"corrupt").unwrap();
+        assert_eq!(settings.integer_or_default("PaddleSignalPriority", 1).unwrap(), 1);
+        settings.0.put("PaddleSignalPriority", b" 2 \n").unwrap();
+        assert_eq!(settings.integer_or_default("PaddleSignalPriority", 1).unwrap(), 2);
+        settings.0.put("PaddleSignalPriority", b"0").unwrap();
+        assert_eq!(settings.integer_or_default("PaddleSignalPriority", 1).unwrap(), 0);
 
         settings.0.put("ClampEnable", b"").unwrap();
         assert!(settings.boolean_or_default("ClampEnable", true).unwrap());
@@ -235,7 +235,7 @@ mod tests {
         settings.0.put("SmoothLeadStop", b"0").unwrap();
         assert!(!settings.boolean("SmoothLeadStop").unwrap());
         assert!(settings.boolean("../SmoothLeadStop").is_err());
-        assert!(settings.integer_or_default("../LaneAvoidanceMode", 1).is_err());
+        assert!(settings.integer_or_default("../PaddleSignalPriority", 1).is_err());
         assert!(settings.boolean_or_default("../ClampEnable", true).is_err());
     }
 }

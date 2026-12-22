@@ -17,7 +17,7 @@ from openpilot.selfdrive.selfdrived.vehicle_faults import inhibit_faulted_contro
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
-from openpilot.selfdrive.controls.lib.drive_helpers import CameraOffsetCorrector, ClampSteerCorrector, EntryLeadCorrector, LaneCenterCorrector, clip_curvature, laneless_curvature_smooth_tau, read_lat_accel_limits
+from openpilot.selfdrive.controls.lib.drive_helpers import CameraOffsetCorrector, ClampSteerCorrector, EntryLeadCorrector, clip_curvature, laneless_curvature_smooth_tau, read_lat_accel_limits
 from openpilot.selfdrive.controls.lib.early_route_turn import EarlyRouteTurn
 from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
 from openpilot.selfdrive.controls.lib.latcontrol import MIN_LATERAL_CONTROL_SPEED
@@ -85,10 +85,32 @@ def control_fixture(*, clock=None, entry_lead=0):
                parallax_lat_active=False, px_steering=ParallaxSteering(),
                early_route_turn=None, narrow_curve=None, high_speed_curve=None, steer_limited_by_safety=False,
                clamp_steer_corrector=ClampSteerCorrector(params),
-               lane_center_corrector=LaneCenterCorrector(params),
                camera_offset_corrector=CameraOffsetCorrector(params),
                entry_lead_corrector=EntryLeadCorrector(params))
   return control, lambda: ns['state_control'](control)
+
+
+@pytest.mark.parametrize("offset", [-0.4, 0.4])
+def test_retired_centering_settings_cannot_change_model_curvature(monkeypatch, offset):
+  from openpilot.selfdrive.controls.lib import drive_helpers
+  from openpilot.selfdrive.controls.tests.test_lane_clamp import model
+
+  clock = NS(now=10.)
+  clock.monotonic = lambda: clock.now
+  monkeypatch.setattr(drive_helpers, "time", clock)
+  control, step = control_fixture(clock=clock)
+  control.sm['modelV2'] = model(offset)
+  control.sm['carState'].vEgo = 10.
+  old = {"LaneCenterEnable": True, "LaneCenterThreshold": 5, "LaneCenterMinSpeed": 0,
+         "LaneCenterGain": 20, "LaneAvoidanceMode": 2}
+  get = control.params.get
+  control.params.get = lambda key, **kw: old[key] if key in old else get(key, **kw)
+  for _ in range(150):
+    clock.now += .01
+    control.sm['modelV2'].timestampEof = round(clock.now * 1e9)
+    cc, _ = step()
+    assert control.desired_curvature_target == control.sm["modelV2"].action.desiredCurvature
+  assert cc.latActive
 
 
 @pytest.mark.parametrize('fault', ['pandaCanFault', 'stockSccFault', 'stockSccLeadFrozen', 'stockSccLeadUnavailable', 'stockFcaFault'])

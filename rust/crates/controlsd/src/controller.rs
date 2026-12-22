@@ -152,7 +152,6 @@ struct PathState<'a> {
     centering: &'a mut Centering,
     lane_change_boost: &'a mut crate::lane_change_boost::LaneChangeBoost,
     pocket_hold: &'a mut crate::pocket_hold::PocketHold,
-    lane_center: &'a mut crate::lane_center::LaneCenterCorrector,
     camera_offset: &'a mut crate::camera_offset::CameraOffsetCorrector,
     desired: &'a mut f64,
     target: &'a mut f64,
@@ -287,20 +286,13 @@ fn step_lateral_path(
             path_y: &model.path_y,
         });
         let lane_changing = model.maneuver || model.lane_change || cs.blinker;
-        let avoidance = crate::lane_center::active_avoidance(input, lane_changing);
-        let center_kappa =
-            state
-                .lane_center
-                .update(input, lane_changing, avoidance, params)?;
         let offset_kappa = state.camera_offset.update(input, lane_changing, params)?;
-        let target =
-            model_curvature + boundary + center_kappa + offset_kappa + correction + boost + pocket;
+        let target = model_curvature + boundary + offset_kappa + correction + boost + pocket;
         let growing = *state.desired * target > 0. && state.desired.abs() < target.abs();
         let clear = ev4
             && cs.can_valid
             && !cs.can_timeout
             && boundary == 0.
-            && center_kappa == 0.
             && offset_kappa == 0.
             && correction == 0.
             && boost == 0.
@@ -402,8 +394,6 @@ pub struct Controls {
     pub lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
     /// PocketLaneHold's state (see `pocket_hold.rs`).
     pub pocket_hold: crate::pocket_hold::PocketHold,
-    /// LaneCenterCorrector's state (see `lane_center.rs`).
-    pub lane_center: crate::lane_center::LaneCenterCorrector,
     /// CameraOffsetCorrector's state (see `camera_offset.rs`).
     pub camera_offset: crate::camera_offset::CameraOffsetCorrector,
     pub turn_speed: i32,
@@ -471,7 +461,6 @@ impl Controls {
             centering: Centering::default(),
             lane_change_boost: crate::lane_change_boost::LaneChangeBoost::default(),
             pocket_hold: crate::pocket_hold::PocketHold::default(),
-            lane_center: crate::lane_center::LaneCenterCorrector::default(),
             camera_offset: crate::camera_offset::CameraOffsetCorrector::default(),
             turn_speed,
             calibration: [0.; 3],
@@ -597,7 +586,6 @@ impl Controls {
                 centering: &mut self.centering,
                 lane_change_boost: &mut self.lane_change_boost,
                 pocket_hold: &mut self.pocket_hold,
-                lane_center: &mut self.lane_center,
                 camera_offset: &mut self.camera_offset,
                 desired: &mut self.desired,
                 target: &mut self.target,
@@ -934,7 +922,6 @@ mod tests {
         centering: crate::centering::Centering,
         lane_change_boost: crate::lane_change_boost::LaneChangeBoost,
         pocket_hold: crate::pocket_hold::PocketHold,
-        lane_center: crate::lane_center::LaneCenterCorrector,
         camera_offset: crate::camera_offset::CameraOffsetCorrector,
         desired: f64,
         target: f64,
@@ -951,7 +938,6 @@ mod tests {
                 centering: Default::default(),
                 lane_change_boost: Default::default(),
                 pocket_hold: Default::default(),
-                lane_center: Default::default(),
                 camera_offset: Default::default(),
                 desired: 0.,
                 target: 0.,
@@ -982,7 +968,6 @@ mod tests {
                     centering: &mut self.centering,
                     lane_change_boost: &mut self.lane_change_boost,
                     pocket_hold: &mut self.pocket_hold,
-                    lane_center: &mut self.lane_center,
                     camera_offset: &mut self.camera_offset,
                     desired: &mut self.desired,
                     target: &mut self.target,
@@ -1184,8 +1169,8 @@ mod tests {
     }
 
     #[test]
-    fn lane_center_and_camera_offset_apply_on_non_meb_and_suppress_curve_eligibility() {
-        // Non-MEB applies LaneCenterCorrector & CameraOffsetCorrector; VW MEB skips both.
+    fn camera_offset_applies_on_non_meb_and_suppresses_curve_eligibility() {
+        // A legacy centering setting must not add curvature, even with a sustained path offset.
         let mut ev6 = Harness::new("KIA_EV6", "hyundai", 0);
         let mut meb = Harness::new("VOLKSWAGEN_ID4", "volkswagen", 16);
         let mut params = TestParams::default();
@@ -1217,30 +1202,17 @@ mod tests {
             ev6.step(&s, &mut params, true);
             meb.step(&s, &mut params, true);
         }
-        assert!(ev6.lane_center.last_correction > 0.);
         assert!(ev6.camera_offset.last_correction > 0.);
-        assert!(
-            (ev6.target
-                - (0.001 + ev6.lane_center.last_correction + ev6.camera_offset.last_correction))
-                .abs()
-                < 1e-12
-        );
+        assert!((ev6.target - (0.001 + ev6.camera_offset.last_correction)).abs() < 1e-12);
         assert_eq!(meb.target, 0.001);
-        assert_eq!(meb.lane_center.last_correction, 0.);
         assert_eq!(meb.camera_offset.last_correction, 0.);
 
-        // Verify curve_eligible suppresses high_speed_curve when either center_kappa != 0
-        // or offset_kappa != 0, while remaining active when both are 0.
-        let run_high_speed_curve = |center_on: bool, offset_cm: &str, path_offset: f64| {
+        let run_high_speed_curve = |offset_cm: &str| {
             let mut ev4 = Harness::new("KIA_EV4", "hyundai", 0);
             let mut ev6 = Harness::new("KIA_EV6", "hyundai", 0);
             let mut p = TestParams::default();
             p.0.insert("ClampEnable", "0".into());
             p.0.insert("LatEntryLead", "25".into());
-            p.0.insert(
-                "LaneCenterEnable",
-                if center_on { "1" } else { "0" }.into(),
-            );
             p.0.insert("CameraOffset", offset_cm.into());
 
             let mut inp = Inputs::default();
@@ -1270,39 +1242,21 @@ mod tests {
                 let center_y = |x: f64| 0.5 * k * x * x + 0.000012 * x.powi(3) / 6.;
                 inp.model.left_y = xs.iter().map(|&x| center_y(x) - 1.75).collect();
                 inp.model.right_y = xs.iter().map(|&x| center_y(x) + 1.75).collect();
-                inp.model.path_y = xs.iter().map(|&x| center_y(x) + path_offset).collect();
+                inp.model.path_y = xs.iter().map(|&x| center_y(x)).collect();
                 for j in 0..5u32 {
                     inp.now = 10.06 + f64::from(i) * 0.05 + f64::from(j) * 0.01;
                     ev4_lead = ev4.step(&inp, &mut p, true).2;
                     ev6_lead = ev6.step(&inp, &mut p, true).2;
                 }
             }
-            (
-                ev4_lead,
-                ev6_lead,
-                ev4.lane_center.last_correction,
-                ev4.camera_offset.last_correction,
-            )
+            (ev4_lead, ev6_lead, ev4.camera_offset.last_correction)
         };
 
-        let (base_ev4, base_ev6, base_c, base_o) = run_high_speed_curve(false, "0", 0.0);
-        assert_eq!(base_c, 0.);
+        let (base_ev4, base_ev6, base_o) = run_high_speed_curve("0");
         assert_eq!(base_o, 0.);
-        assert!(
-            base_ev4 - base_ev6 > 1e-5,
-            "high_speed_curve should add lead when center_kappa == 0 and offset_kappa == 0"
-        );
+        assert!(base_ev4 - base_ev6 > 1e-5);
 
-        let (center_ev4, center_ev6, center_c, center_o) = run_high_speed_curve(true, "0", -0.35);
-        assert!(center_c > 0.);
-        assert_eq!(center_o, 0.);
-        assert!(
-            (center_ev4 - center_ev6).abs() < 1e-12,
-            "center_kappa != 0 must suppress curve_eligible"
-        );
-
-        let (offset_ev4, offset_ev6, offset_c, offset_o) = run_high_speed_curve(false, "30", 0.0);
-        assert_eq!(offset_c, 0.);
+        let (offset_ev4, offset_ev6, offset_o) = run_high_speed_curve("30");
         assert!(offset_o > 0.);
         assert!(
             (offset_ev4 - offset_ev6).abs() < 1e-12,
@@ -1314,11 +1268,9 @@ mod tests {
         let mut without_offset = Harness::new("KIA_EV4", "hyundai", 0);
         let mut p_on = TestParams::default();
         p_on.0.insert("ClampEnable", "0".into());
-        p_on.0.insert("LaneCenterEnable", "0".into());
         p_on.0.insert("CameraOffset", "30".into());
         let mut p_off = TestParams::default();
         p_off.0.insert("ClampEnable", "0".into());
-        p_off.0.insert("LaneCenterEnable", "0".into());
         p_off.0.insert("CameraOffset", "0".into());
 
         let x = vec![1., 5., 10.];

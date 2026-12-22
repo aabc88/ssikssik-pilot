@@ -1,6 +1,6 @@
 use crate::{
     carrot::CarrotPlanner, config::Config, fast_radar::FastRadarOverlay,
-    lane_avoidance::LaneAvoidanceGuard, lane_departure::LaneDeparture,
+    lane_departure::LaneDeparture,
     lateral_planner::LateralPlanner, longitudinal_planner::LongitudinalPlanner,
     parameters::Parameters, stopping_lead::StoppingLeadFilter, Error,
 };
@@ -48,7 +48,6 @@ pub struct Planner {
     pub lateral: LateralPlanner,
     pub carrot: CarrotPlanner,
     fast: FastRadarOverlay,
-    lane_avoidance: Option<LaneAvoidanceGuard>,
     stopping: StoppingLeadFilter,
     departure: LaneDeparture,
     live_tracks: bool,
@@ -80,7 +79,6 @@ impl Planner {
         let longitudinal = LongitudinalPlanner::load(config.longitudinal, artifact, 0., 0., 0.05)?;
         let lateral = LateralPlanner::load(config.lateral, artifact, parameters)?;
         let fast = FastRadarOverlay::new(config.front_delay);
-        let lane_avoidance = LaneAvoidanceGuard::for_vehicle(&config.car_fingerprint);
         let stopping = StoppingLeadFilter::default();
         let attached = setup(options(live_tracks))?;
         let signal_constructed_at =
@@ -96,7 +94,6 @@ impl Planner {
                 lateral,
                 carrot,
                 fast,
-                lane_avoidance,
                 stopping,
                 departure,
                 live_tracks,

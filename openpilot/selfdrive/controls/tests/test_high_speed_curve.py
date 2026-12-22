@@ -107,7 +107,7 @@ def test_no_extra_on_unwind_or_without_entry_lead():
 
 
 @pytest.mark.parametrize('lead_time,avoidance,stale,expected', [(15, False, False, True), (0, False, False, False),
-                                                               (15, True, False, False), (15, False, True, False)])
+                                                               (15, True, False, True), (15, False, True, False)])
 def test_control_loop_respects_settings_and_other_corrections(lead_time, avoidance, stale, expected):
   from openpilot.selfdrive.controls.tests.test_lateral_startup_control import control_fixture
 
@@ -118,6 +118,7 @@ def test_control_loop_respects_settings_and_other_corrections(lead_time, avoidan
   c.sm['selfdriveState'].enabled = c.sm['selfdriveState'].active = True
   c.sm.valid.update(radarState=True, carrotMan=True, lateralPlan=True)
   c.sm.recv_time = dict.fromkeys(c.sm, 9.95)
+  # Historical logs can still carry the retired flag. It must not gate curve entry.
   c.sm['lateralPlan'].laneAvoidance.applyEnabled = avoidance
   for _, args, _ in drive():
     cs, m, now = args[:3]

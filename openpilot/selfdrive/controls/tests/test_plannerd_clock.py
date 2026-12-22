@@ -8,7 +8,6 @@ from openpilot.cereal import car, log
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
 from openpilot.selfdrive.ssikssik.radar import effective_radar_track_mode
 from openpilot.selfdrive.ssikssik.radar_motion.timing import front_radar_distance_delay_s
-from openpilot.selfdrive.controls.lib.lane_avoidance import LaneAvoidanceGuard
 from openpilot.selfdrive.controls.lib.longitudinal_fast_radar import RadarStateOverride
 from openpilot.selfdrive.controls.lib.longitudinal_stopping_lead import StoppingLeadFilter
 
@@ -94,7 +93,7 @@ def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopp
     'RadarStateOverride': RadarStateOverride,
     'StoppingLeadFilter': StoppingLeadFilter,
     'LaneDepartureWarning': mocker.Mock(),
-    'LaneAvoidanceGuard': LaneAvoidanceGuard,
+    'SignalModelShadow': mocker.Mock(),
     'SsikssikPlanner': planner_factory,
     'effective_radar_track_mode': effective_radar_track_mode,
     'front_radar_distance_delay_s': front_radar_distance_delay_s,

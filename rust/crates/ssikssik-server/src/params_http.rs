@@ -300,6 +300,22 @@ mod tests {
     }
 
     #[test]
+    fn old_backups_cannot_restore_removed_ej_corrections() {
+        for name in [
+            "LaneCenterEnable",
+            "LaneCenterMinSpeed",
+            "LaneCenterThreshold",
+            "LaneCenterGain",
+            "LaneAvoidanceMode",
+        ] {
+            assert!(crate::params::backup_excluded(name), "{name}");
+        }
+        for name in ["ClampEnable", "CameraOffset", "LatEntryLead"] {
+            assert!(!crate::params::backup_excluded(name), "{name}");
+        }
+    }
+
+    #[test]
     fn secret_params_are_excluded_from_bulk_and_backups() {
         for name in [
             "AccessToken",

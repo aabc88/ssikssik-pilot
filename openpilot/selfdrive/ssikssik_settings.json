@@ -198,19 +198,6 @@
               ]
             },
             {
-              "id": "EJ_CENTER",
-              "ko": "차선 중앙 유지",
-              "en": "Lane Centering",
-              "zh": "车道居中",
-              "params": [
-                "LaneCenterEnable",
-                "LaneCenterMinSpeed",
-                "LaneCenterThreshold",
-                "LaneCenterGain",
-                "LaneAvoidanceMode"
-              ]
-            },
-            {
               "id": "EJ_LATACCEL",
               "ko": "횡가속 한도",
               "en": "Lateral accel limits",
@@ -1758,7 +1745,7 @@
       "group": "크루즈",
       "name": "CarrotResearchMode",
       "title": "조향 연구 참여 (Jetson)",
-      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기를 재시작하세요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교합니다. 차량 제어와 자동 전송은 없습니다. 시동을 끈 뒤 도구 → Settings에서 요약을 저장할 수 있습니다. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지합니다.",
+      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기 재시작 필요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교함. 차량 제어와 자동 전송 없음. 시동을 끈 뒤 도구 → Settings에서 요약 저장 가능. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지함.",
       "egroup": "CRUISE",
       "etitle": "Steering research (Jetson)",
       "edescr": "Off by default. Requires comma four, Jetson Springbock NOO v8, Carrot Cruise mode 1–3 and logging enabled. Enable in Carrot Web on the same network and restart both devices. Compares predictions from visual features during manual steering at 3.6–36 km/h. No control commands or automatic upload. Download summaries offroad via Tools → Settings. Switching off stops collection and keeps up to eight summaries.",
@@ -5992,72 +5979,6 @@
     },
     {
       "group": "차량 조향",
-      "name": "LaneCenterEnable",
-      "title": "차선 중앙 유지 사용",
-      "descr": "레인리스에서 모델 경로가 양쪽 차선 중앙을 벗어나면 중앙 방향 곡률을 추가함(양쪽 차선 인식 필요).\n5km/h 이하, 차선변경·방향지시등·자동 회전 중과 종료 후 2초간 중단함. 끄면 보정 즉시 해제. 재부팅 없이 적용.",
-      "egroup": "Steering",
-      "etitle": "Enable lane centering",
-      "edescr": "Adds curvature toward the midpoint of both model lane lines in laneless mode. Requires both lane lines; suppressed at or below 5km/h, during lane changes, blinkers or automatic turns, and for two seconds afterward. Existing final steering limits remain. Off immediately clears the added correction while existing target smoothing remains. Applies without reboot.",
-      "cgroup": "转向",
-      "ctitle": "启用车道居中",
-      "cdescr": "无车道模式下向模型两侧车道线中点增加曲率修正。需要双侧车道识别；5km/h及以下、变道、转向灯或自动转弯期间及结束后2秒暂停。保留最终转向限制。关闭立即清零附加修正，保留目标曲率原有平滑，无需重启。",
-      "min": 0,
-      "max": 1,
-      "default": 1,
-      "unit": 1,
-      "control": "toggle"
-    },
-    {
-      "group": "차량 조향",
-      "name": "LaneCenterMinSpeed",
-      "title": "중앙 유지 최소 작동 속도",
-      "descr": "레인리스 중앙 유지 보정이 적용되는 최소 차량 속도(미만 시 서서히 감소).\n0: 추가 속도 제한 없음. 저장 즉시 적용.",
-      "egroup": "Steering",
-      "etitle": "Minimum speed for lane centering",
-      "edescr": "Laneless centering applies at or above this vehicle speed. Below it, the correction gradually fades out. 0 keeps the existing behavior without an additional speed limit. Applies immediately without restarting.",
-      "cgroup": "转向",
-      "ctitle": "车道居中最低车速",
-      "cdescr": "车速达到或超过设定值时，无车道线模式下的居中修正才会生效。低于此速度时逐步减小修正。0 表示保留原有行为，不增设车速限制。保存后立即生效，无需重启。",
-      "min": 0,
-      "max": 150,
-      "default": 0,
-      "unit": 1,
-      "display_unit": "speedKph"
-    },
-    {
-      "group": "차량 조향",
-      "name": "LaneCenterThreshold",
-      "title": "중앙 유지 시작 거리(cm, 20)",
-      "descr": "모델 경로가 차로 중앙에서 설정 거리 초과 이탈을 0.3초 유지 시 중앙 보정을 시작함.\n0.4초에 걸쳐 증가하며 편차가 설정 거리의 절반 미만이면 서서히 감소함. 저장 즉시 적용.",
-      "egroup": "Steering",
-      "etitle": "Centering start distance (cm)",
-      "edescr": "Centering starts after the model path stays beyond this distance from the lane center for 0.3 seconds. Correction builds over 0.4 seconds and fades out when the distance drops below half the setting. Applies immediately without restarting.",
-      "cgroup": "转向",
-      "ctitle": "居中启动距离（厘米）",
-      "cdescr": "模型路径偏离车道中心超过设定距离并持续 0.3 秒后开始居中修正。修正力度在 0.4 秒内逐步提高，距离低于设定值一半时逐步减小。保存后立即生效，无需重启。",
-      "min": 5,
-      "max": 50,
-      "default": 20,
-      "unit": 1
-    },
-    {
-      "group": "차량 조향",
-      "name": "LaneCenterGain",
-      "title": "중앙 유지 보정 게인",
-      "descr": "차선 중앙으로 이끄는 보정 강도(10 = 1.0배, 0: 끔).\n높일수록 강하게 복귀하나 과하면 출렁일 수 있음. 저장 즉시 적용.",
-      "egroup": "Steering",
-      "etitle": "Centering correction gain",
-      "edescr": "How strongly steering guides the car back to the lane center. 10 = 1.0x, 0 disables the correction. Higher values pull to center harder but may oscillate if too high. Applies immediately without restarting.",
-      "cgroup": "转向",
-      "ctitle": "居中修正增益",
-      "cdescr": "引导车辆回到车道中央的修正强度。10 = 1.0倍，0 关闭修正。数值越大回正越强，但过高可能摆动。保存后立即生效，无需重启。",
-      "min": 0,
-      "max": 20,
-      "default": 10,
-      "unit": 1
-    },
-    {
-      "group": "차량 조향",
       "name": "LatEntryLead",
       "title": "커브 진입 선행 조향",
       "descr": "커브 진입 시 목표 회전 증가량만큼 미리 더 조향함(0.01초 단위, 0: 끔).\n일정 커브·탈출 구간은 미영향. EV4 기준 25~35부터 시험 권장, 높으면 안쪽으로 파고들 수 있음. 저장 후 0.5초 내 적용.",
@@ -6073,51 +5994,16 @@
       "unit": 1
     },
     {
-      "group": "차량 조향",
-      "name": "LaneAvoidanceMode",
-      "title": "장애물 회피 중 차선 보정",
-      "descr": "K8 하이브리드·KIA EV4 시험 기능(EV4 실차 검증 미완료).\n0: 사용 안 함\n1: 회피 후보 기록(기본)\n2: 전방·코너 레이더 교차 확인 및 같은 차로 여유 시 차선 중앙 유지(LaneCenter) 보정만 축소\n모드 2는 통제된 시험 환경에서만 사용 필요.",
-      "egroup": "Steering",
-      "etitle": "Lane correction during obstacle avoidance",
-      "edescr": "Trial for K8 Hybrid and KIA EV4 (EV4 physical validation incomplete).\n0: Off\n1: Record avoidance candidates (default)\n2: Reduce LaneCenter correction when front and corner radar confirm a stopped or slow-moving edge vehicle with room inside the same lane\nUse mode 2 only in controlled tests.",
-      "cgroup": "转向",
-      "ctitle": "避障时的车道修正",
-      "cdescr": "K8 混动与 KIA EV4 试验功能（EV4 实车验证未完成）。\n0: 关闭\n1: 仅记录避让候选（默认）\n2: 前向和角雷达交叉确认车道边缘静止或缓行车辆且同车道内有空间时，仅减小车道居中（LaneCenter）修正\n模式 2 仅限受控测试环境使用。",
-      "min": 0,
-      "max": 2,
-      "default": 1,
-      "unit": 1,
-      "risk": "high",
-      "control": "select",
-      "options": {
-        "ko": [
-          "끄기",
-          "기록만",
-          "실험 적용"
-        ],
-        "en": [
-          "Off",
-          "Log only",
-          "Apply (experimental)"
-        ],
-        "zh": [
-          "关闭",
-          "仅记录",
-          "应用（实验）"
-        ]
-      }
-    },
-    {
       "group": "조향일반",
       "name": "CameraOffset",
       "title": "카메라 오프셋",
-      "descr": "레인리스에서 모델 경로 기준으로 차량을 옆으로 이동함(+ 오른쪽, − 왼쪽, 0: 끔).\n왼쪽 차선만 보이거나 최좌측 차로일 때만 작동함(차선 0·1개도 동작).\n중앙 유지와 동시 사용 시 충돌하므로 하나만 사용 권장. 저장 즉시 적용.",
+      "descr": "레인리스에서 모델 경로 기준으로 차량을 옆으로 이동함(+ 오른쪽, − 왼쪽, 0: 끔).\n왼쪽 차선만 보이거나 최좌측 차로일 때만 작동함(차선 0·1개도 동작).\n저장 즉시 적용.",
       "egroup": "LAT",
       "etitle": "Camera offset",
-      "edescr": "Shifts the car sideways by a fixed amount in laneless mode. (+) moves right, (-) moves left. Works with 0 or 1 lane lines since it shifts relative to the model path. Only active when only the left lane line is visible or in the leftmost lane. 0 disables it. Do not use together with lane centering — they fight each other. Applies immediately without restarting.",
+      "edescr": "Shifts the car sideways by a fixed amount in laneless mode. (+) moves right, (-) moves left. Works with 0 or 1 lane lines since it shifts relative to the model path. Only active when only the left lane line is visible or in the leftmost lane. 0 disables it. Applies immediately without restarting.",
       "cgroup": "转向",
       "ctitle": "摄像头偏移",
-      "cdescr": "在无车道线模式下将车辆横向移动固定距离。(+)向右，(-)向左。基于模型路径移动，因此0条或1条车道线时也能工作。仅在只看到左侧车道线或处于最左侧车道时生效。0 关闭。请勿与车道居中同时使用，两者会互相冲突。保存后立即生效，无需重启。",
+      "cdescr": "在无车道线模式下将车辆横向移动固定距离。(+)向右，(-)向左。基于模型路径移动，因此0条或1条车道线时也能工作。仅在只看到左侧车道线或处于最左侧车道时生效。0 关闭。保存后立即生效，无需重启。",
       "min": -50,
       "max": 50,
       "default": 0,

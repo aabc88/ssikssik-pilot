@@ -59,7 +59,7 @@ On a fresh install, `Tools > Web Settings > Layout` starts with **Area 1 full sc
 
 Expand the options below the overtaking or external HUD switch even when the feature is off. The two volumes and the CPU and GPU clocks are grouped in pairs.
 
-Clamp, lane centering, ATC lane preparation distances, stock navigation curves and speed bumps start expanded. Tap a heading to collapse or expand its rows. The accelerator tap threshold is fixed at 0 km/h. You can adjust the speed step under **Start & Auto → Auto Cruise**.
+Clamp, ATC lane preparation distances, stock navigation curves and speed bumps start expanded. Tap a heading to collapse or expand its rows. The accelerator tap threshold is fixed at 0 km/h. You can adjust the speed step under **Start & Auto → Auto Cruise**.
 
 ssikssik Web provides:
 

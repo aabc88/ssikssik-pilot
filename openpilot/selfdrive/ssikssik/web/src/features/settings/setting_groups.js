@@ -57,8 +57,6 @@ export function groupSettingRows(root, language) {
   const features = [
     ["ClampEnable", ["ClampMinDistLane", "ClampMinDistEdge", "ClampSteerGain", "ClampSteerAlert"],
       label("클램프 세부 설정", "Clamp options", "限位详细设置")],
-    ["LaneCenterEnable", ["LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain"],
-      label("차선 중앙 유지 세부 설정", "Lane centering options", "车道居中详细设置")],
     ["AtcPreLaneChange", ["AtcPreLaneChangeDistance", "AtcCityPreLaneChangeDistance"],
       label("사전 차로 이동 거리", "Lane preparation distances", "提前变道距离")],
     [null, ["VehicleNaviCurveControl", "VehicleNaviCurveMppControl", "VehicleNaviRampCurveControl", "VehicleNaviCurveSpeedFactor", "VehicleNaviCurveCtrlEnd"],
