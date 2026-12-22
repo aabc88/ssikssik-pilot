@@ -1,6 +1,13 @@
 --- a/JetlinkKit/Sources/JetlinkServer/ModelSpec.swift
 +++ b/JetlinkKit/Sources/JetlinkServer/ModelSpec.swift
-@@ -159,5 +159,6 @@
+@@ -130,4 +130,5 @@
+   private var extraShapes: [NamedShape] {
+-    let consumed = stateful ? ModelConstants.statefulInputs.union(statePairs.map(\.input)) : ModelConstants.queuedInputs
++    let consumed = (stateful ? ModelConstants.statefulInputs.union(statePairs.map(\.input)) : ModelConstants.queuedInputs)
++      .union(["nav_map", "navigation"])
+     return inputShapes.filter { !consumed.contains($0.name) }.sorted { $0.name < $1.name }
+   }
+@@ -159,5 +160,6 @@
      if stateful {
        // the pulse is the graph's own input
 -      return [NamedShape("desire", [(input("desire") ?? []).reduce(1, *)])] + scalars

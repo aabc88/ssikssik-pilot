@@ -27,7 +27,7 @@ MAX_BYTES = 64 << 20
 def revision(version):
   if version == BRIDGE:
     return (4, 0, "")
-  match = re.fullmatch(re.escape(PREFIX) + r"([1-9][0-9]{0,5})(?:\.([1-9][0-9]{0,5})([a-z]?))?", version)
+  match = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-ssikssik-0\.([1-9][0-9]{0,5})(?:\.([1-9][0-9]{0,5})([a-z]?))?", version)
   if not match or int(match[1]) < 5:
     raise ValueError("unsupported release")
   return (int(match[1]), int(match[2] or 0), match[3] or "")

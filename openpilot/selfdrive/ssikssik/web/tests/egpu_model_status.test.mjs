@@ -286,6 +286,7 @@ test("parked USB reports can show the last IP without reviving old sensor readin
   };
   assert.equal(render({}), "Last confirmed IP: 192.0.2.17");
   assert.equal(elements.get("jetlinkVersionName").textContent, "Jetson server 0.9.2a");
+  assert.equal(elements.get("jetlinkVersionName").title, "0.9.2a");
   assert.equal(render({ addresses: [] }), "Last confirmed IP: No Wi-Fi or Ethernet IPv4 address");
   assert.equal(render({ reports_ip: false }), "Host IP: Waiting for IP address");
   assert.match(render({ reports_ip: false }, "0.10.4-ssikssik-0.5"), /Update the Jetson/);

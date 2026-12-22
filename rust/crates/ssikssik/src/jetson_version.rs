@@ -3,7 +3,8 @@
 //! (0.9.2 < 0.9.2a < 0.9.2b < 0.9.3) once the receiver understands it.
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
-pub const TARGET: &str = "0.10.4-ssikssik-0.9.2a";
+pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.3";
+pub const TARGET: &str = "0.11.2-ssikssik-0.9.3a";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 
 fn number(s: &str) -> Option<u32> {
@@ -13,8 +14,24 @@ fn number(s: &str) -> Option<u32> {
     s.parse().ok()
 }
 
+fn semver_prefix(prefix: &str) -> bool {
+    let mut parts = prefix.split('.');
+    let Some(a) = parts.next() else { return false };
+    let Some(b) = parts.next() else { return false };
+    let Some(c) = parts.next() else { return false };
+    if parts.next().is_some() {
+        return false;
+    }
+    [a, b, c]
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|ch| ch.is_ascii_digit()))
+}
+
 fn revision(version: &str) -> Option<(u32, u32, u8)> {
-    let value = version.strip_prefix("0.10.4-ssikssik-0.")?;
+    let (prefix, value) = version.split_once("-ssikssik-0.")?;
+    if !semver_prefix(prefix) {
+        return None;
+    }
     match value.split_once('.') {
         Some((minor, patch)) => {
             let (digits, letter) = match patch.as_bytes().last() {
@@ -49,6 +66,7 @@ fn next_for(version: &str, target: &'static str) -> Option<&'static str> {
             let bridge = revision(PATCH_BRIDGE)?;
             let wanted = revision(target)?;
             let letters = revision(LETTER_BRIDGE)?;
+            let prefixes = revision(PREFIX_BRIDGE)?;
             if current < (5, 0, 0) || current >= wanted {
                 None
             } else if current < bridge {
@@ -56,6 +74,12 @@ fn next_for(version: &str, target: &'static str) -> Option<&'static str> {
             } else if wanted.2 != 0 && current < letters {
                 // 0.9 and 0.9.1 accept only numeric patch versions.
                 (letters < wanted).then_some(LETTER_BRIDGE)
+            } else if !target.starts_with("0.10.4-ssikssik-0.")
+                && version.starts_with("0.10.4-ssikssik-0.")
+                && current < prefixes
+            {
+                // Pre-0.9.3 receivers accept only the 0.10.4-ssikssik-0.* prefix.
+                Some(PREFIX_BRIDGE)
             } else {
                 Some(target)
             }
@@ -87,12 +111,13 @@ mod tests {
         assert_eq!(next_for(LETTER_BRIDGE, A), Some(A));
         assert_eq!(next_for(A, B), Some(B));
         assert_eq!(next_for(B, NEXT), Some(NEXT));
-        assert_eq!(next_for(A, A), None);
-        assert_eq!(next_for(B, A), None);
-        assert_eq!(next_for(NEXT, A), None);
-        assert!(known(A) && integrated_noo(A));
-        assert_eq!(TARGET, A);
-        assert!(!newer(A) && newer(B) && next(A).is_none());
+        assert_eq!(next_for(A, TARGET), Some(PREFIX_BRIDGE));
+        assert_eq!(next_for(B, TARGET), Some(PREFIX_BRIDGE));
+        assert_eq!(next_for(PREFIX_BRIDGE, TARGET), Some(TARGET));
+        assert_eq!(next_for(TARGET, TARGET), None);
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.3b", TARGET), None);
+        assert!(known(TARGET) && integrated_noo(TARGET));
+        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.3b") && next(TARGET).is_none());
     }
 
     #[test]
@@ -104,7 +129,8 @@ mod tests {
         assert_eq!(next_for("0.10.4-ssikssik-0.9.2", FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.11", FIX), None);
         assert_eq!(next(PATCH_BRIDGE), Some(LETTER_BRIDGE));
-        assert_eq!(next(LETTER_BRIDGE), Some(TARGET));
+        assert_eq!(next(LETTER_BRIDGE), Some(PREFIX_BRIDGE));
+        assert_eq!(next(PREFIX_BRIDGE), Some(TARGET));
         assert_eq!(next(TARGET), None);
         assert!(!integrated_noo(PATCH_BRIDGE));
         assert!(integrated_noo("0.10.4-ssikssik-0.9.1"));

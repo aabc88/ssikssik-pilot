@@ -191,7 +191,7 @@ function renderServerVersion(server) {
   const pending = state === "pending" || state === "confirming";
   const name = document.getElementById("jetlinkVersionName");
   name.textContent = `${t("version_server")} ${current}` + (pending ? ` → ${short(target)}` : "");
-  name.title = version || "";
+  name.title = version ? current : "";
   row.dataset.state = state;
   document.getElementById("jetlinkVersionState").textContent = t(`version_${state}`);
   const date = new Date(checked * 1000);

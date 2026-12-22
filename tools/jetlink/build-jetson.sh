@@ -3,7 +3,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 src=${1:?supply an empty build directory}
-rev=214c31c81e7d983a3853808d8afd1a1376bf0711
+rev=c4261f1b319141aee654194625a6d95c15c33667
 mkdir -p "$src"
 [[ -z $(ls -A "$src") ]] || { echo "Build directory is not empty" >&2; exit 1; }
 git -C "$src" init -q
@@ -17,17 +17,17 @@ cp "$here/NooV8.swift" "$here/JetsonAddresses.swift" "$here/USBUpdate.swift" "$h
 cp "$here/NooV8Tests.swift" "$here/JetsonAddressesTests.swift" "$here/TrtSpaceTests.swift" "$src/JetlinkKit/Tests/JetlinkServerTests/"
 cp "$here/ssikssik_update.py" "$here/ssikssik_wifi.py" "$src/"
 cd "$src"
-export JETLINK_VERSION=0.10.4-ssikssik-0.9.2a
+export JETLINK_VERSION=0.11.2-ssikssik-0.9.3a
 if [[ ${2:-} == --source-only ]]; then exit 0; fi
 curl -fsSL --retry 3 https://raw.githubusercontent.com/ssikssik/ssikssik-jetson/2bfc8edc0db6379c7fb0c9f65b3dc57773bf9e78/install-n16.sh -o usb-install.sh
 echo '4e11e96962b51222c3004da32fe05959bc021e71c2782e708d15d6f63b38220d  usb-install.sh' | sha256sum -c -
 # The signed-off server digest covers the receiver and the complete opt-in
 # installer. Fetch only reviewed sources. No TensorRT artifacts ship in it.
-helper_rev=8d3605f0d9a043d14df1a20ba5b660842cd22b27
+helper_rev=a37322c87ffbb5dbda659a71bcd05a6fc0404cfa
 # Keep the published 0.9.2 helper unchanged. Letter builds require a
 # matching version check in both the engine preparer and the inference test.
 if [[ $JETLINK_VERSION =~ [a-z]$ ]]; then
-  helper_rev=1409657c535289b8b3534aeab2ef26c30f6c2bb3
+  helper_rev=a37322c87ffbb5dbda659a71bcd05a6fc0404cfa
 fi
 git init -q helper-src
 git -C helper-src fetch --depth 1 https://github.com/ssikssik/ssikssik-jetson.git "$helper_rev"
