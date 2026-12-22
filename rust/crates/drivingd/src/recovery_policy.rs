@@ -55,8 +55,11 @@ impl Policy {
             last_publication: None,
         }
     }
+    pub(crate) fn can_start(&self) -> bool {
+        !self.budget.stopped && self.budget.attempts < DELAYS.len()
+    }
     pub fn startup(&mut self) {
-        if self.budget.stopped || self.budget.attempts >= DELAYS.len() {
+        if !self.can_start() {
             self.stop("attempts_exhausted");
         } else {
             self.first_start = true;

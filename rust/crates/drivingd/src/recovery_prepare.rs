@@ -1,4 +1,4 @@
-//! Source-matched AMD-only preparation, called solely by the recovery worker.
+//! Shared artifact validation for cold boot and background recovery.
 mod probe;
 use crate::{
     usb_model::{Controls, UsbModel},
@@ -82,7 +82,7 @@ impl Preparation {
         self.prepare_inner(cancelled, startup)
             .map_err(|error| error.to_string())
     }
-    fn prepare_inner(self, cancelled: Arc<AtomicBool>, startup: bool) -> Result<UsbModel, Error> {
+    fn validated_binding(&self, startup: bool) -> Result<worker_artifact::Binding, Error> {
         let identity: serde_json::Value = serde_json::from_slice(&fs::read(&self.identity_file)?)
             .map_err(openpilot_usbgpu::Error::from)?;
         if identity != self.identity
@@ -95,12 +95,14 @@ impl Preparation {
                 "eGPU recovery artifact changed or rejected",
             ));
         }
-        let available = mem_available(&fs::read_to_string("/proc/meminfo")?)
-            .ok_or(Error::Contract("recovery MemAvailable missing"))?;
-        if !startup && available < memory_floor(self.model.metadata()?.len()) {
-            return Err(Error::Contract(
-                "insufficient memory for background eGPU recovery",
-            ));
+        if !startup {
+            let available = mem_available(&fs::read_to_string("/proc/meminfo")?)
+                .ok_or(Error::Contract("recovery MemAvailable missing"))?;
+            if available < memory_floor(self.model.metadata()?.len()) {
+                return Err(Error::Contract(
+                    "insufficient memory for background eGPU recovery",
+                ));
+            }
         }
         let binding = worker_artifact::bind(&self.model, &self.assets).map_err(|error| {
             openpilot_usbgpu::Error::Protocol(format!("native model assets: {error}"))
@@ -116,6 +118,37 @@ impl Preparation {
             )
             .into());
         }
+        Ok(binding)
+    }
+
+    // Only before the first live frame. Late discovery still goes through
+    // prepare_inner, even if this is the first device seen this drive.
+    pub(crate) fn launch_initial(
+        &self,
+        cancelled: Arc<AtomicBool>,
+        deadline: Instant,
+    ) -> Result<UsbModel, Error> {
+        let binding = self.validated_binding(true)?;
+        if cancelled.load(Ordering::Acquire) {
+            return Err(openpilot_usbgpu::Error::Cancelled.into());
+        }
+        let timeout = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(Error::Contract("eGPU initial load timed out"))?;
+        UsbModel::launch_with_assets(
+            Launch {
+                worker: &self.worker,
+                model: &self.model,
+                camera: self.camera,
+                timeout,
+                cancelled,
+            },
+            &binding,
+        )
+    }
+
+    fn prepare_inner(self, cancelled: Arc<AtomicBool>, startup: bool) -> Result<UsbModel, Error> {
+        let binding = self.validated_binding(startup)?;
         let mut model = UsbModel::launch_recovery_with_assets(
             Launch {
                 worker: &self.worker,
@@ -235,6 +268,75 @@ mod tests {
         assert!(captured
             .asset_manifest_sha256
             .starts_with("python-precompiled:"));
+
+        // A cold boot must stop at the ready handshake. This worker rejects
+        // --recovery and any synthetic inference or reset before the live frame.
+        let info = openpilot_usbgpu::worker::Info::new(
+            serde_json::from_value(json!({
+                "model_sha256": sha, "checkpoint": "test",
+                "inputs": [
+                    {"name":"desire", "shape":[8]},
+                    {"name":"traffic_convention", "shape":[1,2]},
+                    {"name":"action_t", "shape":[1,2]}
+                ],
+                "output_count": 4, "output_slices": {"outputs":[0,4,null]}
+            }))
+            .unwrap(),
+            [1344, 760],
+        )
+        .unwrap();
+        fs::write(
+            &script,
+            format!(
+                r#"import sys
+assert len(sys.argv) == 5
+with open(sys.argv[2], 'r+b') as f:
+    f.truncate({})
+print(r'{}', flush=True)
+assert sys.stdin.buffer.read(1) == b'r'
+print('1', flush=True)
+sys.stdin.buffer.read(2)
+"#,
+                info.size,
+                serde_json::to_string(&info).unwrap()
+            ),
+        )
+        .unwrap();
+        let launch = |cancel| {
+            captured.launch_initial(
+                Arc::new(AtomicBool::new(cancel)),
+                Instant::now() + Duration::from_secs(5),
+            )
+        };
+        assert!(launch(true).is_err());
+        let mut live = launch(false).unwrap();
+        live.client.use_live_timeout();
+        let frame = vec![0; info.frame_size];
+        let output = live
+            .client
+            .run(openpilot_usbgpu::client::Frame {
+                main: &frame,
+                extra: &frame,
+                transforms: [[0.; 9]; 2],
+                inputs: &[0.; 12],
+            })
+            .unwrap();
+        assert_eq!(output, &[0.; 4]);
+        // The mock reads the second request but never returns another frame.
+        let timeout = live
+            .client
+            .run(openpilot_usbgpu::client::Frame {
+                main: &frame,
+                extra: &frame,
+                transforms: [[0.; 9]; 2],
+                inputs: &[0.; 12],
+            })
+            .unwrap_err();
+        assert!(timeout.to_string().contains("timed out"));
+        drop(live);
+        fs::write(model_dir.join("rejected"), "1").unwrap();
+        assert!(launch(false).is_err());
+        fs::remove_file(model_dir.join("rejected")).unwrap();
 
         // Without precompiled_worker.py, fallback capture fails closed.
         fs::remove_file(&script).unwrap();

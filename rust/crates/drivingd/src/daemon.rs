@@ -22,7 +22,9 @@ use openpilot_messaging::{
 };
 use openpilot_model_runtime::catalog::Catalog;
 use openpilot_modeld::{
-    calibration::DrivingCalibration, camera::receive_pair_traced, inputs::DropTracker,
+    calibration::DrivingCalibration,
+    camera::{receive_pair_traced, CameraSource},
+    inputs::DropTracker,
     model_wire::ModelTiming,
 };
 use std::{
@@ -76,6 +78,17 @@ pub fn run(
         .client
         .layout()
         .ok_or(Error::Contract("connected camera has no layout"))?;
+    let camera = [
+        u32::try_from(layout.width).map_err(|_| Error::Contract("camera width"))?,
+        u32::try_from(layout.height).map_err(|_| Error::Contract("camera height"))?,
+    ];
+    let usb_selection::Initial {
+        model,
+        mut recovery,
+    } = usb_selection::initial(&usb_config, &params, camera)?;
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
     // Only the legacy profile can substitute CD210. The ssikssik catalog
     // above is already the exact selected model or startup has failed.
     let mut selection_error = None;
@@ -124,15 +137,45 @@ pub fn run(
         .to_string()
         .as_bytes(),
     )?;
-    let camera = [
-        u32::try_from(layout.width).map_err(|_| Error::Contract("camera width"))?,
-        u32::try_from(layout.height).map_err(|_| Error::Contract("camera height"))?,
-    ];
-    let usb_discovery = usb_selection::monitor(usb_config, params.clone(), camera)
-        .map_err(|error| eprintln!("eGPU discovery unavailable: {error}"))
-        .ok();
-    let mut recovery = None;
-    let mut usb_first_publication = false;
+    let usb_discovery =
+        usb_selection::monitor(usb_config, params.clone(), camera, recovery.is_some())
+            .map_err(|error| eprintln!("eGPU discovery unavailable: {error}"))
+            .ok();
+    if let Some(model) = model {
+        // Warm the fallback on one main-camera buffer, without publishing
+        // synthetic history or waiting for the wide stream to catch up.
+        // Scarab already runs three passes when its graph is loaded.
+        let mut ready = runtime.model_id() == "scarab";
+        if !ready {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if stop.load(Ordering::Acquire) {
+                    params.put_bool("UsbGpuLoading", false)?;
+                    return Ok(());
+                }
+                if let Some(frame) = main.receive()? {
+                    runtime.validate_frame(&frame.buffer.layout)?;
+                    runtime.warm_internal(&frame.buffer)?;
+                    ready = true;
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    params.put_bool("UsbGpuLoading", false)?;
+                    eprintln!("eGPU startup: no standby camera frame, deferring to recovery");
+                    if let Some(candidate) = &mut recovery {
+                        candidate.policy.startup();
+                    }
+                    break;
+                }
+            }
+        }
+        if ready {
+            runtime.enable_usb(model);
+            eprintln!("eGPU startup: selected for first live frame, internal model on standby");
+        }
+    }
+    let mut usb_first_publication = runtime.uses_usb();
+    let mut cold_usb_frame = runtime.uses_usb();
     let mut subscribers = SubMaster::for_runtime(bus::TOPICS, SubscriberOptions::default())?;
     let mut publishers = PubMaster::for_runtime(bus::OUTPUTS)?;
     let Some(car_params) = process::car_params(&params, stop)? else {
@@ -552,6 +595,18 @@ pub fn run(
                 dropped.prepare_only,
             )
         };
+        // First-use initialization can outlive its camera pair. Never publish
+        // that stale prediction or finish startup until a fresh pair arrives.
+        if runtime.uses_usb()
+            && matches!(prediction, Ok(Some(_)))
+            && std::mem::take(&mut cold_usb_frame)
+        {
+            let age = process::monotonic() - frame.metadata.timestamp_eof as f64 * 1e-9;
+            if !(0. ..0.15).contains(&age) {
+                eprintln!("eGPU startup: skipping stale first result ({age:.3}s)");
+                continue;
+            }
+        }
         let prediction = match prediction {
             Ok(prediction) => prediction,
             Err(error) if runtime.uses_usb() => {
@@ -571,6 +626,8 @@ pub fn run(
                     }
                 }
                 usb_selection::fail(&params)?;
+                usb_first_publication = false;
+                cold_usb_frame = false;
                 runtime.disable_usb();
                 runtime.reset_internal_after_usb()?;
                 drops.reset_warmup();

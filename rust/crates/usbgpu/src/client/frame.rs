@@ -4,7 +4,6 @@ use std::{
     fs::File,
     io::{self, Write},
     os::unix::fs::FileExt,
-    time::Duration,
 };
 
 // Both validated layouts end with contiguous img and big_img bytes. Write
@@ -107,7 +106,7 @@ impl Client {
             if self.first {
                 FIRST_RUN_TIMEOUT
             } else {
-                Duration::from_secs(1)
+                self.frame_timeout
             },
             &self.cancelled,
         )?;

@@ -1,9 +1,11 @@
+mod startup;
 use crate::{recovery::Recovery, recovery_prepare::Preparation, Error};
 use openpilot_params::Params;
 use openpilot_usbgpu::{
     hardware,
     model::{self, Paths},
 };
+pub use startup::{initial, Initial};
 use std::{
     path::PathBuf,
     sync::{
@@ -62,8 +64,8 @@ pub fn monitor(
     config: Configuration,
     params: Params,
     camera: [u32; 2],
+    already_selected: bool,
 ) -> Result<Receiver<Recovery>, Error> {
-    clear_activity(&params)?;
     let (send, receive) = mpsc::channel();
     thread::Builder::new()
         .name("egpu-discovery".into())
@@ -72,7 +74,7 @@ pub fn monitor(
                 if std::path::Path::new("/TICI").is_file() {
                     crate::recovery_task::background_scheduling()?;
                 }
-                let mut selected = false;
+                let mut selected = already_selected;
                 while !config.cancelled.load(Ordering::Acquire) {
                     let present = config.present()?;
                     refresh_status(&params, "UsbGpuPresent", present)?;

@@ -57,6 +57,7 @@ pub struct Client {
     output: Vec<u8>,
     values: Vec<f32>,
     first: bool,
+    frame_timeout: Duration,
     failed: bool,
     cancelled: Arc<AtomicBool>,
     /// carrot's own precompiled_worker.py (pinned tinygrad USB+AMD runtime)
@@ -411,6 +412,7 @@ impl Client {
             output: Vec::new(),
             values: Vec::new(),
             first: true,
+            frame_timeout: Duration::from_secs(1),
             failed: false,
             cancelled,
             python,
@@ -468,6 +470,11 @@ impl Client {
                 Err(error)
             }
         }
+    }
+    /// Live inference follows the three-period limit of precompiled_runner.
+    /// First-use initialization, standalone smoke tests and probes have their own deadlines.
+    pub fn use_live_timeout(&mut self) {
+        self.frame_timeout = Duration::from_millis(150);
     }
     pub fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
@@ -595,7 +602,9 @@ mod worker_choice_tests {
         let (_, python) =
             worker_command_with_fallback(&worker, &springbock_model, false, false).unwrap();
         assert!(!python);
-        assert!(super::python_worker_script_with_override(&worker, &springbock_model, false).is_none());
+        assert!(
+            super::python_worker_script_with_override(&worker, &springbock_model, false).is_none()
+        );
         let (chosen, repo) =
             super::python_worker_script_with_override(&worker, &springbock_model, true)
                 .expect("explicit override selects cached Python worker");
@@ -603,7 +612,9 @@ mod worker_choice_tests {
         assert_eq!(repo, repository);
         // A legacy Python binding still requires its worker.
         fs::remove_file(&script).unwrap();
-        assert!(super::python_worker_script_with_override(&worker, &springbock_model, true).is_none());
+        assert!(
+            super::python_worker_script_with_override(&worker, &springbock_model, true).is_none()
+        );
         assert!(worker_command_with_fallback(&worker, &oob_model, true, true).is_err());
     }
 

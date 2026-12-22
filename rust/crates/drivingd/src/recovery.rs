@@ -68,6 +68,13 @@ impl Recovery {
     fn save(&self) -> Result<(), Error> {
         write(&self.budget, &self.policy.budget)
     }
+    pub(crate) fn initial_load_failed(&mut self, now: f64, detail: &str) -> Result<(), Error> {
+        self.policy
+            .completed(now, retryable_preparation(detail, &self.runtime_sha256));
+        self.save()?;
+        self.event("startup_failed", detail);
+        self.publish(now, true)
+    }
     pub fn failed(&mut self, now: f64, detail: &str) -> Result<(), Error> {
         let rejected = self
             .preparation
