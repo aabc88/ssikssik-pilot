@@ -200,7 +200,7 @@ pub(crate) enum Arrow {
     None,
 }
 
-/// The original 1.4x arrow shapes. An unsided fork must not imply a turn.
+/// Keep the round joins inside the top row. An unsided fork must not imply a turn.
 pub(crate) fn arrow(kind: &str, modifier: &str) -> Arrow {
     match kind {
         "roundabout" | "rotary" => return Arrow::Symbol("O"),
@@ -241,7 +241,7 @@ pub(crate) fn arrow(kind: &str, modifier: &str) -> Arrow {
     Arrow::Shape(
         shape
             .into_iter()
-            .map(|(x, y)| (f64::from(x) * 1.4, f64::from(y) * 1.4))
+            .map(|(x, y)| (f64::from(x) * 1.5, f64::from(y) * 1.5))
             .collect(),
     )
 }
@@ -331,16 +331,27 @@ fn label(
     )
 }
 
+fn text_width(draw: &dyn Draw, text: &str, size: f64) -> f64 {
+    f64::from(text_layout::measure(draw, Font::SemiBold, text, size, 0.).x)
+}
+
+fn fit_size(draw: &dyn Draw, text: &str, width: f64, maximum: f64) -> f64 {
+    maximum.min((maximum * width / text_width(draw, text, maximum).max(1.)).trunc())
+}
+
 fn draw_arrow(draw: &mut dyn Draw, x: f64, y: f64, arrow: &Arrow) -> Result<(), Error> {
     match arrow {
-        Arrow::Symbol(symbol) => label(
-            draw,
-            bounds(x - 25., y - 24., 50., 48.),
-            symbol,
-            22.,
-            ACCENT,
-            Horizontal::Center,
-        ),
+        Arrow::Symbol(symbol) => {
+            let size = fit_size(draw, symbol, 50., 52.);
+            label(
+                draw,
+                bounds(x - 25., y - 24., 50., 48.),
+                symbol,
+                size,
+                ACCENT,
+                Horizontal::Center,
+            )
+        }
         Arrow::Shape(shape) => {
             let points: Vec<_> = shape
                 .iter()
@@ -350,10 +361,10 @@ fn draw_arrow(draw: &mut dyn Draw, x: f64, y: f64, arrow: &Arrow) -> Result<(), 
                 })
                 .collect();
             for pair in points.windows(2) {
-                draw.line(pair[0], pair[1], 7., ACCENT)?;
+                draw.line(pair[0], pair[1], 7.5, ACCENT)?;
             }
             for &point in &points {
-                draw.circle(point, 3.5, ACCENT)?;
+                draw.circle(point, 3.75, ACCENT)?;
             }
             Ok(())
         }
@@ -386,23 +397,38 @@ fn draw_instruction(
         PANEL_BACKGROUND,
         false,
     )?;
-    draw_arrow(draw, x + 30., y + 29., &arrow(kind, modifier))?;
+    draw_arrow(draw, x + 28., y + 29., &arrow(kind, modifier))?;
+    // Keep the digits large and scale both parts together on longer distances.
     let distance = distance_text(instruction.distance, metric);
-    let width = f64::from(text_layout::measure(draw, Font::SemiBold, &distance, 42., 0.).x);
-    let size = 42f64.min((42. * 160. / width.max(1.)).trunc());
+    let (number, unit) = distance.split_once(' ').unwrap_or((&distance, ""));
+    let (width, gap) = (160., 6.);
+    let total = text_width(draw, number, 60.) + text_width(draw, unit, 40.);
+    let scale = 1f64.min((width - gap) / total.max(1.));
+    let digits = (60. * scale).trunc().max(1.);
+    let units = (40. * scale).trunc().max(1.);
+    let offset = text_width(draw, number, digits) + gap;
+    // Wanted Sans digits and units share a baseline 0.34 em below the line centre.
+    let baseline = (digits - units) * 0.34;
     label(
         draw,
-        bounds(x + 56., y, 160., 58.),
-        &distance,
-        size.max(1.),
+        bounds(x + 56., y, offset, 56.),
+        number,
+        digits,
         WHITE,
         Horizontal::Left,
     )?;
-    let width = f64::from(text_layout::measure(draw, Font::SemiBold, &caption, 22., 0.).x);
-    let caption_size = (22. * 208. / width.max(1.)).trunc().clamp(17., 22.);
     label(
         draw,
-        bounds(x + 8., y + 58., 208., 32.),
+        bounds(x + 56. + offset, y + baseline, width - offset, 56.),
+        unit,
+        units,
+        WHITE,
+        Horizontal::Left,
+    )?;
+    let caption_size = fit_size(draw, &caption, 208., 32.).max(17.);
+    label(
+        draw,
+        bounds(x + 8., y + 56., 208., 34.),
         &caption,
         caption_size,
         ACCENT,

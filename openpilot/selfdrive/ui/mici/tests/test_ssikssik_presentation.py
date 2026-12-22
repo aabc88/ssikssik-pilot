@@ -425,6 +425,37 @@ def test_guidance_and_lane_stay_right_when_obd_alive_without_side_rows(monkeypat
       assert all(p.x + p.width == rect.width - 4 for p in panels)
 
 
+@pytest.mark.parametrize("meters,metric,caption,expected", [
+  (30, True, "좌회전", [("30", 60), ("m", 40), ("좌회전", 32)]),
+  (350, True, "강남대로", [("350", 56), ("m", 37), ("강남대로", 32)]),
+  (299.9, False, "가" * 30, [("1000", 38), ("ft", 25), ("가" * 30, 17)]),
+])
+def test_guidance_scales_distance_and_unit_together(monkeypatch, meters, metric, caption, expected):
+  monkeypatch.setattr(navigation, "measure_text_cached", lambda _, text, size: NS(x=len(text) * 0.75 * size))
+  labels = navigation._instruction_labels(308, 4, None, distance_text(meters, metric), caption)
+  assert [(text, size) for _, text, size, _ in labels] == expected
+  (number, digits, size, _), (unit, suffix, unit_size, _), (description, _, _, _) = labels
+  assert unit.x == pytest.approx(number.x + len(digits) * 0.75 * size + 6)
+  assert unit.y + 0.34 * unit_size == pytest.approx(number.y + 0.34 * size)
+  assert unit.x + len(suffix) * 0.75 * unit_size <= 532 - 8
+  assert description.x == 316 and description.y == 60 and description.width == 208
+
+
+@pytest.mark.parametrize("kind,modifier", [("turn", "left"), ("turn", "right"), ("turn", "uturn"), ("turn", "straight"), ("fork", "")])
+def test_guidance_arrow_stays_inside_the_top_row(monkeypatch, kind, modifier):
+  lines = Mock()
+  monkeypatch.setattr(rl, "draw_line_ex", lines)
+  monkeypatch.setattr(rl, "draw_poly", Mock())
+  navigation._draw_arrow(28, 29, kind, modifier)
+  assert lines.called
+  for call in lines.call_args_list:
+    start, end, thickness, _ = call.args
+    assert thickness == 7.5
+    for point in (start, end):
+      assert thickness / 2 <= point.x <= 56 - thickness / 2
+      assert thickness / 2 <= point.y <= 56 - thickness / 2
+
+
 @pytest.mark.parametrize("meters,metric,text", [(350, True, "350 m"), (1200, True, "1.2 km"),
                                               (100, False, "350 ft"), (1609, False, "1.0 mi")])
 def test_distance_units(meters, metric, text):
