@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         egpu: v[5] == true,
                         jetson: v[6] == true,
                         stalled: v[7] == true,
-                        peripheral_off: false,
+                        ..Cable::default()
                     },
                     |action| {
                         actions.push(action.name());
