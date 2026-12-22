@@ -23,6 +23,7 @@ impl PreWarp {
 
 pub struct NativeRuntime<B: HcqBus> {
     pub model: Model<HcqGpu<B>>,
+    checkpoint: Option<crate::hcq_model::Checkpoint>,
     last_map: Vec<u8>,
     startup_frames: u8,
     local: Option<PreWarp>,
@@ -31,6 +32,7 @@ impl<B: HcqBus> NativeRuntime<B> {
     pub fn new(model: Model<HcqGpu<B>>) -> Self {
         Self {
             model,
+            checkpoint: None,
             last_map: Vec::new(),
             startup_frames: 0,
             local: None,
@@ -38,7 +40,9 @@ impl<B: HcqBus> NativeRuntime<B> {
     }
     pub fn load_warp(&mut self, descriptor: &[u8]) -> Result<(), Error> {
         self.model
-            .prepare_input("new_img", |gpu, output| gpu.load_warp(descriptor, output))
+            .prepare_input("new_img", |gpu, output| gpu.load_warp(descriptor, output))?;
+        self.checkpoint = Some(self.model.create_checkpoint()?);
+        Ok(())
     }
     #[cfg(feature = "native-skip-miri")]
     pub fn enable_local(
@@ -137,6 +141,13 @@ impl<B: HcqBus> NativeRuntime<B> {
     }
 }
 impl<B: HcqBus> Runtime for NativeRuntime<B> {
+    fn checkpoint(&mut self, restore: bool) -> Result<(), Error> {
+        let state = self
+            .checkpoint
+            .as_ref()
+            .ok_or(Error::Contract("HCQ checkpoint missing"))?;
+        self.model.checkpoint(state, restore)
+    }
     fn reset(&mut self) -> Result<(), Error> {
         self.startup_frames = u8::MAX;
         self.model.reset_recurrent()

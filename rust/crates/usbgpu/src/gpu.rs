@@ -602,6 +602,12 @@ impl<B: RuntimeBus> Gpu<B> {
         Ok(())
     }
     fn copy_staged(&mut self, source: Buffer, destination: Buffer) -> Result<u32, Error> {
+        self.copy_buffers([(source, destination)])
+    }
+    pub(crate) fn copy_buffers(
+        &mut self,
+        copies: impl IntoIterator<Item = (Buffer, Buffer)>,
+    ) -> Result<u32, Error> {
         let value = self.next_signal()?;
         let mut queue = CopyPackets::new(
             &self.heap.asic.hw.catalog,
@@ -614,7 +620,12 @@ impl<B: RuntimeBus> Gpu<B> {
             0x400000
         };
         queue.wait(self.timeline.address(), value - 1)?;
-        queue.copy(destination.address(), source.address(), destination.size())?;
+        for (source, destination) in copies {
+            if destination.size() == 0 || destination.size() > source.size() {
+                return Err(Error::Contract("invalid SDMA copy length"));
+            }
+            queue.copy(destination.address(), source.address(), destination.size())?;
+        }
         queue.signal(self.timeline.address(), value, true)?;
         let (words, sizes) = (queue.words, queue.command_sizes);
         self.submit_copy_words(&words, &sizes)?;
@@ -915,11 +926,7 @@ mod tests {
 
     #[test]
     fn queue_gart_and_signal_zeroing_clears_stale_vram() {
-        use crate::{
-            amd_bus::Bus,
-            amd_metadata::Catalog,
-            runtime_bus::CpuLocation,
-        };
+        use crate::{amd_bus::Bus, amd_metadata::Catalog, runtime_bus::CpuLocation};
         struct StaleBus {
             vram: Vec<u8>,
         }

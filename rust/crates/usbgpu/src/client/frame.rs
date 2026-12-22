@@ -1,4 +1,4 @@
-use super::{protocol::receive, Client, Frame, FIRST_RUN_TIMEOUT};
+use super::{protocol::receive_bounded, Client, Frame, FIRST_RUN_TIMEOUT};
 use crate::Error;
 use std::{
     fs::File,
@@ -85,7 +85,11 @@ impl Client {
             }
         }
         write_input(self.shared.as_file(), &self.input_prefix, &frame)?;
-        self.child
+        let child = self
+            .child
+            .as_mut()
+            .ok_or(Error::Contract("worker already stopped"))?;
+        child
             .stdin
             .as_mut()
             .ok_or(Error::Contract("missing worker input"))?
@@ -96,23 +100,34 @@ impl Client {
             } else {
                 b"r"
             })?;
-        let stdout = self
-            .child
+        let stdout = child
             .stdout
             .as_mut()
             .ok_or(Error::Contract("missing worker output"))?;
-        let response = receive(
-            stdout,
-            if self.first {
-                FIRST_RUN_TIMEOUT
-            } else {
-                self.frame_timeout
-            },
-            &self.cancelled,
-        )?;
-        // '0': no new output this cycle (Rust worker: prepare only; carrot's
-        // worker: it restored recurrent history and holds the last output).
-        if response == b"0\n" && (prepare_only || (self.python && !self.first)) {
+        let limit = if self.first {
+            FIRST_RUN_TIMEOUT
+        } else {
+            self.frame_timeout
+        };
+        let progress = self
+            .progress
+            .as_ref()
+            .filter(|_| self.first)
+            .map(|p| p.path());
+        let response = receive_bounded(stdout, limit, limit, &self.cancelled, progress, || None)?;
+        self.held = false;
+        if response == b"0\n" && !self.python && prepare_only {
+            return Ok(false);
+        }
+        if (self.python && response == b"0\n") || (!self.python && response == b"h\n") {
+            if self
+                .last_good
+                .take()
+                .is_none_or(|t| t.elapsed() > crate::worker::MAX_HOLD)
+            {
+                return Err(Error::Contract("invalid or expired eGPU output hold"));
+            }
+            self.held = true;
             return Ok(false);
         }
         if response != b"1\n" {
@@ -130,6 +145,7 @@ impl Client {
         if !self.values.iter().all(|value| value.is_finite()) {
             return Err(Error::Contract("non-finite model output"));
         }
+        self.last_good = Some(std::time::Instant::now());
         Ok(true)
     }
 }

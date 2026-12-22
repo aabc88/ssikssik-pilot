@@ -187,7 +187,24 @@ impl Info {
             .ok_or(Error::Contract("worker input outside shared buffer"))
     }
 }
+pub(crate) const MAX_HOLD: std::time::Duration = std::time::Duration::from_millis(100);
+
+pub(crate) fn finite(bytes: &[u8]) -> bool {
+    bytes.len().is_multiple_of(4)
+        && bytes
+            .chunks_exact(4)
+            .all(|v| f32::from_le_bytes(v.try_into().unwrap()).is_finite())
+}
+
 pub trait Runtime {
+    // Only generic graphs have verified input/output aliases for rollback.
+    fn checkpoint(&mut self, restore: bool) -> Result<(), Error> {
+        if restore {
+            Err(Error::Contract("invalid precompiled model output"))
+        } else {
+            Ok(())
+        }
+    }
     fn reset(&mut self) -> Result<(), Error> {
         Err(Error::Contract(
             "model worker does not support recurrent reset",
@@ -218,6 +235,29 @@ pub fn watch_parent_progress(progress: Option<std::path::PathBuf>) -> bool {
     });
     true
 }
+fn accept_output(
+    runtime: &mut impl Runtime,
+    last_good: &mut Option<std::time::Instant>,
+    output: &[u8],
+) -> Result<bool, Error> {
+    if finite(output) {
+        runtime.checkpoint(false)?;
+        *last_good = Some(std::time::Instant::now());
+        return Ok(true);
+    }
+    // Take, never renew, the single opportunity to skip a publication.
+    let previous = last_good
+        .take()
+        .filter(|t| t.elapsed() <= MAX_HOLD)
+        .ok_or(Error::Contract("invalid precompiled model output"))?;
+    runtime.checkpoint(true)?;
+    if previous.elapsed() > MAX_HOLD {
+        return Err(Error::Contract("eGPU recovery state expired"));
+    }
+    eprintln!("eGPU restored recurrent state, skipping one invalid output");
+    Ok(false)
+}
+
 pub fn serve(
     runtime: &mut impl Runtime,
     file: &File,
@@ -234,12 +274,14 @@ pub fn serve(
     control_out.write_all(b"\n")?;
     control_out.flush()?;
     crate::worker_progress::mark("idle");
+    let mut last_good = None;
     let mut command = [0];
     while control_in.read(&mut command)? != 0 {
         match command[0] {
             b'q' => break,
             b'z' => {
                 runtime.reset()?;
+                last_good = None;
                 packed.fill(0);
                 output.fill(0);
                 file.write_all_at(&packed, 0)?;
@@ -262,11 +304,13 @@ pub fn serve(
                     control_out.flush()?;
                     continue;
                 }
-                if output
-                    .chunks_exact(4)
-                    .any(|value| !f32::from_le_bytes(value.try_into().unwrap()).is_finite())
-                {
-                    return Err(Error::Contract("invalid precompiled model output"));
+                if !accept_output(runtime, &mut last_good, &output)? {
+                    // Distinguish a rollback from prepare-only (0), even if p
+                    // ran the entire fused graph. Never overwrite shared output.
+                    crate::worker_progress::mark("idle");
+                    control_out.write_all(b"h\n")?;
+                    control_out.flush()?;
+                    continue;
                 }
                 crate::worker_progress::mark("publish");
                 file.write_all_at(&output, info.input_bytes as u64)?;
@@ -322,3 +366,7 @@ pub fn report_error(error: &Error, control: &mut impl Write) -> std::io::Result<
     control.write_all(b"\n")?;
     control.flush()
 }
+
+#[cfg(test)]
+#[path = "worker/rollback_tests.rs"]
+mod rollback_tests;

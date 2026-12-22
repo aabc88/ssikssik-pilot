@@ -136,6 +136,24 @@ fn read_record(path: &Path) -> std::io::Result<[u8; SIZE]> {
     Ok(first)
 }
 
+/// Only a stable first-frame transform record can shorten the 20s deadline.
+/// C4 pre-upload transforms use local_prepare instead of warp.
+pub(crate) fn first_warp_stalled(path: &Path) -> bool {
+    let Ok(record) = read_record(path) else {
+        return false;
+    };
+    let word = |n: usize| u64::from_le_bytes(record[n * 8..n * 8 + 8].try_into().unwrap());
+    let age = seconds(rustix::time::ClockId::Monotonic) - f64::from_bits(word(3));
+    word(0) != 0
+        && word(0).is_multiple_of(2)
+        && word(2) == 1
+        && matches!(
+            STAGES.get(word(1) as usize),
+            Some(&"warp" | &"local_prepare")
+        )
+        && (5.0..86400.0).contains(&age)
+}
+
 /// Only completed weight uploads can renew the ready handshake's inactivity timer.
 pub(crate) fn upload_generation(path: &Path) -> Option<u64> {
     let record = read_record(path).ok()?;
@@ -188,6 +206,39 @@ pub fn snapshot(path: &Path, pid: u32, proc_root: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_deadline_requires_stable_first_transform() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("progress");
+        assert!(!first_warp_stalled(&path));
+        let check = |stage: &str, frame: u64, generation: u64, age: f64| {
+            let words = [
+                generation,
+                STAGES.iter().position(|s| *s == stage).unwrap() as u64,
+                frame,
+                (seconds(rustix::time::ClockId::Monotonic) - age).to_bits(),
+                0,
+                0,
+            ];
+            std::fs::write(
+                &path,
+                words
+                    .into_iter()
+                    .flat_map(u64::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            first_warp_stalled(&path)
+        };
+        for stage in ["warp", "local_prepare"] {
+            assert!(check(stage, 1, 2, 5.1));
+            assert!(!check(stage, 1, 2, 3.));
+            assert!(!check(stage, 2, 2, 6.));
+            assert!(!check(stage, 1, 3, 6.));
+        }
+        assert!(!check("model_call", 1, 2, 7.));
+        assert!(!check("input_upload", 1, 2, 7.));
+    }
     #[test]
     fn actual_shared_record_tracks_all_source_stages_and_frames() {
         let root = tempfile::tempdir().unwrap();

@@ -1,3 +1,5 @@
+mod checkpoint;
+pub(crate) use checkpoint::Checkpoint;
 mod load;
 mod manifest;
 mod storage;

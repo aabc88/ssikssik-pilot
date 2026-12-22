@@ -155,8 +155,8 @@ impl Policy {
         if self.state == State::Stopped {
             return;
         }
-        if self.budget.attempts >= DELAYS.len() || !retryable {
-            self.stop(if self.budget.attempts >= DELAYS.len() {
+        if !self.can_start() || !retryable {
+            self.stop(if !self.can_start() {
                 "attempts_exhausted"
             } else {
                 "probe_failed"
@@ -164,6 +164,30 @@ impl Policy {
         } else {
             self.state = State::Waiting;
             self.next_attempt = now + DELAYS[self.budget.attempts];
+        }
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    #[test]
+    fn cold_load_failure_does_not_reopen_exhausted_or_corrupt_budget() {
+        for saved in [
+            Budget {
+                attempts: 0,
+                stopped: true,
+            },
+            Budget {
+                attempts: 3,
+                stopped: false,
+            },
+            Budget::parse(b"bad"),
+        ] {
+            let mut policy = Policy::new(saved);
+            policy.completed(1., true);
+            assert_eq!(policy.state, State::Stopped);
+            assert!(policy.budget.stopped);
         }
     }
 }

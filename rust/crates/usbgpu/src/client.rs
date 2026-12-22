@@ -48,7 +48,7 @@ fn python_progress_path(shared: &Path) -> PathBuf {
 }
 
 pub struct Client {
-    child: Child,
+    child: Option<Child>,
     shared: tempfile::NamedTempFile,
     progress: Option<ProgressFile>,
     pub info: Info,
@@ -57,6 +57,8 @@ pub struct Client {
     output: Vec<u8>,
     values: Vec<f32>,
     first: bool,
+    last_good: Option<Instant>,
+    held: bool,
     frame_timeout: Duration,
     failed: bool,
     cancelled: Arc<AtomicBool>,
@@ -65,6 +67,9 @@ pub struct Client {
     /// worker held the previous output for this cycle, and 'z' returns 'Z\n'.
     python: bool,
 }
+
+// Keep a retiring worker visible until wait() releases the old USB owner.
+static RETIRING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 pub(crate) const FIRST_RUN_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -317,12 +322,16 @@ impl Client {
         }
         let result = (|| {
             self.child
+                .as_mut()
+                .ok_or(Error::Contract("worker already stopped"))?
                 .stdin
                 .as_mut()
                 .ok_or(Error::Contract("missing worker input"))?
                 .write_all(b"z")?;
             let stdout = self
                 .child
+                .as_mut()
+                .ok_or(Error::Contract("worker already stopped"))?
                 .stdout
                 .as_mut()
                 .ok_or(Error::Contract("missing worker output"))?;
@@ -330,6 +339,8 @@ impl Client {
             if receive(stdout, Duration::from_secs(5), &self.cancelled)? != expected {
                 return Err(Error::Contract("invalid worker reset response"));
             }
+            self.last_good = None;
+            self.held = false;
             self.input_prefix.fill(0);
             self.output.fill(0);
             self.values.fill(0.0);
@@ -337,8 +348,7 @@ impl Client {
         })();
         let result = result.map_err(|error| self.capture_failure(error));
         if result.is_err() {
-            self.failed = true;
-            self.stop();
+            self.abort();
         }
         result
     }
@@ -369,6 +379,9 @@ impl Client {
             cancelled,
             ..
         } = launch;
+        if RETIRING.load(std::sync::atomic::Ordering::Acquire) != 0 {
+            return Err(Error::Contract("previous eGPU worker is still exiting"));
+        }
         let shared = tempfile::NamedTempFile::new()?;
         let progress = if python {
             command.env_remove("USBGPU_PROGRESS_PATH");
@@ -404,7 +417,7 @@ impl Client {
             frame_size: 0,
         };
         let mut client = Self {
-            child,
+            child: Some(child),
             shared,
             progress,
             info: placeholder,
@@ -412,8 +425,11 @@ impl Client {
             output: Vec::new(),
             values: Vec::new(),
             first: true,
+            last_good: None,
+            held: false,
             frame_timeout: Duration::from_secs(1),
-            failed: false,
+            // A failed or timed-out handshake also needs fast cleanup.
+            failed: true,
             cancelled,
             python,
         };
@@ -422,6 +438,8 @@ impl Client {
         }
         let stdout = client
             .child
+            .as_mut()
+            .ok_or(Error::Contract("worker already stopped"))?
             .stdout
             .as_mut()
             .ok_or(Error::Contract("missing worker output"))?;
@@ -430,13 +448,14 @@ impl Client {
         } else {
             timeout
         };
-        let response = protocol::receive_bounded(stdout, timeout, limit, &client.cancelled, || {
-            client
-                .progress
-                .as_ref()
-                .and_then(|file| crate::worker_progress::upload_generation(file.path()))
-        })
-        .map_err(|error| client.capture_failure(error))?;
+        let response =
+            protocol::receive_bounded(stdout, timeout, limit, &client.cancelled, None, || {
+                client
+                    .progress
+                    .as_ref()
+                    .and_then(|file| crate::worker_progress::upload_generation(file.path()))
+            })
+            .map_err(|error| client.capture_failure(error))?;
         let info: Info = serde_json::from_slice(&response)?;
         validate(&info, camera)?;
         if client.shared.as_file().metadata()?.len() != info.size as u64 {
@@ -446,6 +465,7 @@ impl Client {
         client.output = vec![0; info.output_count * 4];
         client.values = vec![0.0; info.output_count];
         client.info = info;
+        client.failed = false;
         Ok(client)
     }
     pub fn run(&mut self, frame: Frame<'_>) -> Result<&[f32], Error> {
@@ -465,8 +485,7 @@ impl Client {
             Ok(false) => Ok(None),
             Err(error) => {
                 let error = self.capture_failure(error);
-                self.failed = true;
-                self.stop();
+                self.abort();
                 Err(error)
             }
         }
@@ -476,8 +495,13 @@ impl Client {
     pub fn use_live_timeout(&mut self) {
         self.frame_timeout = Duration::from_millis(150);
     }
+    pub fn held_output(&self) -> bool {
+        self.held
+    }
     pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
     pub fn raw_output(&self) -> &[u8] {
         &self.output
@@ -492,27 +516,51 @@ impl Client {
                 self.progress
                     .as_ref()
                     .map_or(Path::new(""), |file| file.path()),
-                self.child.id(),
+                self.child.as_ref().map_or(0, Child::id),
                 Path::new("/proc"),
             ),
         }
     }
+    pub fn abort(&mut self) {
+        self.failed = true;
+        self.stop();
+    }
     fn stop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(Some(_))) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        if matches!(child.try_wait(), Ok(Some(_))) {
             return;
         }
-        if let Some(pid) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) {
-            let _ = kill_process(pid, Signal::TERM);
-        }
+        let wait = if self.failed {
+            // A failed inference must not hold up the internal model while
+            // the driver tears down a dead USB context.
+            let _ = child.kill();
+            Duration::from_millis(100)
+        } else {
+            if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+                let _ = kill_process(pid, Signal::TERM);
+            }
+            Duration::from_secs(2)
+        };
         let started = Instant::now();
-        while started.elapsed() < Duration::from_secs(2) {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
+        while started.elapsed() < wait {
+            if matches!(child.try_wait(), Ok(Some(_))) {
                 return;
             }
             thread::sleep(Duration::from_millis(5));
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = child.kill();
+        RETIRING.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if let Err(error) = thread::Builder::new()
+            .name("egpu-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+                RETIRING.fetch_sub(1, std::sync::atomic::Ordering::Release);
+            })
+        {
+            eprintln!("eGPU worker reaper unavailable: {error}");
+        }
     }
 }
 impl Drop for Client {
@@ -745,3 +793,7 @@ while True:
 
 #[cfg(test)]
 mod installed_tests;
+
+#[cfg(test)]
+#[path = "client/live_tests.rs"]
+mod live_tests;

@@ -20,7 +20,7 @@ use std::{
 pub(crate) const WAIT_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct HcqGpu<B: HcqBus> {
-    gpu: Gpu<B>,
+    pub(super) gpu: Gpu<B>,
     buffers: Vec<Option<Buffer>>,
     scratch: Option<(u64, Buffer)>,
     timeline: Option<Buffer>,
@@ -92,7 +92,7 @@ impl<B: HcqBus> HcqGpu<B> {
             .ok_or(Error::Contract("HCQ warp is not loaded"))?
             .run(&mut self.gpu, frames, transforms)
     }
-    fn owned(&self, allocation: Allocation) -> Result<Buffer, Error> {
+    pub(crate) fn owned(&self, allocation: Allocation) -> Result<Buffer, Error> {
         let index = usize::try_from(allocation.key)
             .map_err(|_| Error::Contract("HCQ GPU buffer key overflow"))?;
         let buffer = self

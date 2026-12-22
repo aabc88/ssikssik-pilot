@@ -12,7 +12,7 @@ pub(super) fn receive(
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, Error> {
-    receive_bounded(stdout, timeout, timeout, cancelled, || None)
+    receive_bounded(stdout, timeout, timeout, cancelled, None, || None)
 }
 
 pub(super) fn receive_bounded(
@@ -20,6 +20,7 @@ pub(super) fn receive_bounded(
     inactivity: Duration,
     limit: Duration,
     cancelled: &AtomicBool,
+    first_progress: Option<&std::path::Path>,
     mut progress: impl FnMut() -> Option<u64>,
 ) -> Result<Vec<u8>, Error> {
     let started = Instant::now();
@@ -27,6 +28,7 @@ pub(super) fn receive_bounded(
     let mut generation = None;
     let mut next_sample = Duration::ZERO;
     let mut line = Vec::new();
+    let mut check_warp = Duration::from_secs(5);
     loop {
         if cancelled.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
@@ -55,7 +57,15 @@ pub(super) fn receive_bounded(
             tv_nsec: i64::from(interval_duration.subsec_nanos()),
         };
         match poll(&mut descriptors, Some(&interval)) {
-            Ok(0) => continue,
+            Ok(0) => {
+                if let Some(path) = first_progress.filter(|_| started.elapsed() >= check_warp) {
+                    check_warp = started.elapsed() + Duration::from_millis(250);
+                    if crate::worker_progress::first_warp_stalled(path) {
+                        return Err(Error::Contract("precompiled eGPU worker timed out"));
+                    }
+                }
+                continue;
+            }
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => continue,
             Err(error) => return Err(std::io::Error::from(error).into()),

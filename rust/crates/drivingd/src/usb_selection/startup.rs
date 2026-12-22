@@ -25,16 +25,12 @@ pub fn initial(
     camera: [u32; 2],
 ) -> Result<Initial, Error> {
     clear_activity(params)?;
-    // The frame thread is FIFO. Do not let the worker inherit that priority.
+    // Match modeld.py: the cold worker inherits modeld's CPU and FIFO
+    // policy. Only concurrent discovery and recovery yield to live inference.
     let result = thread::scope(|scope| {
         thread::Builder::new()
             .name("egpu-boot".into())
-            .spawn_scoped(scope, || {
-                if std::path::Path::new("/TICI").is_file() {
-                    crate::recovery_task::background_scheduling()?;
-                }
-                load(config, params, camera)
-            })?
+            .spawn_scoped(scope, || load(config, params, camera))?
             .join()
             .map_err(|_| Error::Contract("eGPU loader panicked"))?
     });
@@ -75,9 +71,8 @@ fn load(config: &Configuration, params: &Params, camera: [u32; 2]) -> Result<Ini
     let deadline = Instant::now() + LOAD;
     let prep = Preparation::capture(&path, &config.worker, &config.paths.assets, camera)?;
     let mut recovery = Recovery::new(prep.clone())?;
-    if !recovery.policy.can_start() {
-        return Err(Error::Contract("eGPU retry budget exhausted"));
-    }
+    // The saved budget belongs to background retries, never to cold boot.
+    // Do not reset it here: runtime failures still respect exhausted budgets.
     eprintln!("eGPU startup: loading before internal standby");
     let mut result = prep.launch_initial(config.cancelled.clone(), deadline);
     if result

@@ -30,6 +30,7 @@ impl Controls {
 pub struct UsbModel {
     pub client: Client,
     pub controls: Controls,
+    previous_controls: Controls,
     last_map_render: Option<u64>,
     inputs: PolicyInputs,
     artifact: Option<PathBuf>,
@@ -74,6 +75,7 @@ impl UsbModel {
                 .map_or(1, |section| section[1] - section[0]),
         )?;
         self.controls = Controls::default();
+        self.previous_controls = Controls::default();
         Ok(())
     }
     pub fn from_client(client: Client) -> Result<Self, Error> {
@@ -92,6 +94,7 @@ impl UsbModel {
         Ok(Self {
             client,
             controls: Controls::default(),
+            previous_controls: Controls::default(),
             last_map_render: None,
             artifact: None,
             inputs: PolicyInputs::new(
@@ -103,6 +106,7 @@ impl UsbModel {
         })
     }
     pub fn update(&mut self, controls: Controls) {
+        self.previous_controls = self.controls;
         self.controls = controls;
         controls.apply(&mut self.inputs);
     }
@@ -166,6 +170,12 @@ impl UsbModel {
             }
         };
         let Some(values) = values else {
+            if self.client.held_output() {
+                // Replay a dropped desire edge on the next frame, matching the
+                // restored GPU queues. Ordinary catch-up frames still advance.
+                self.controls = self.previous_controls;
+                self.controls.apply(&mut self.inputs);
+            }
             return Ok(None);
         };
         Ok(Some(DrivingPrediction::parse(&RawOutputs::new(

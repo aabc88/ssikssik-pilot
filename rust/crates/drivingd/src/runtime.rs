@@ -542,7 +542,8 @@ impl<'a> DrivingRuntime<'a> {
             .filter(|model| model.client.info.layout.contains_key("navigation"))
     }
     pub fn disable_usb(&mut self) {
-        if let Some(usb) = self.usb.take() {
+        if let Some(mut usb) = self.usb.take() {
+            usb.client.abort();
             usb.controls.apply(&mut self.inputs);
         }
     }
