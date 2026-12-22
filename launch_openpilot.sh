@@ -164,7 +164,7 @@ bootstrap_rust_runtime() {
     echo "Cannot bootstrap 100% Rust runtime: invalid Git HEAD at $DIR" >&2
     return 1
   fi
-  dl_root="https://github.com/ssikssik/ssikssik-pilot/releases/download"
+  dl_root="https://github.com/aabc88/ssikssik-pilot/releases/download"
   base="${dl_root}/runtime-${head}"
   tmp="$(mktemp -d /tmp/ssikssik-rust-bootstrap.XXXXXXXX)" || return 1
 

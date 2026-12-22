@@ -2464,7 +2464,7 @@ mod tests {
         let mut bin_regulars = Vec::new();
         let mut delta_files = std::collections::BTreeMap::new();
         let base = format!(
-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}"
+            "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{sha}"
         );
         for name in identity::REQUIRED {
             let rel = format!("rust/bin/{name}");
@@ -2568,7 +2568,7 @@ mod tests {
             delta_files,
         });
         dl.put(
-            format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
+            format!("https://github.com/aabc88/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
             comp_gz,
         );
         dl.put(format!("{base}/{bins_name}"), bins_gz);
@@ -2816,7 +2816,7 @@ mod tests {
             &lib_elf,
         );
         let tampered_url = format!(
-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{v2}/bin-openpilot-ssikssik-server.gz"
+            "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{v2}/bin-openpilot-ssikssik-server.gz"
         );
         let orig = dl.assets.get(&tampered_url).unwrap().clone();
         let mut bad = orig;
@@ -3273,7 +3273,7 @@ mod tests {
             let asset = format!("bin-{name}-{}.gz", &sha256[..16]);
             dl.put(
                 format!(
-                    "https://github.com/ssikssik/ssikssik-pilot/releases/download/{pool_tag}/{asset}"
+                    "https://github.com/aabc88/ssikssik-pilot/releases/download/{pool_tag}/{asset}"
                 ),
                 gz.clone(),
             );
@@ -3360,14 +3360,14 @@ mod tests {
             delta_files,
         });
         let base = format!(
-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}"
+            "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{sha}"
         );
         dl.put(
-            format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
+            format!("https://github.com/aabc88/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
             comp_gz,
         );
         dl.put(
-            format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/{metadata_tag}/{meta_name}"),
+            format!("https://github.com/aabc88/ssikssik-pilot/releases/download/{metadata_tag}/{meta_name}"),
             meta_gz,
         );
         dl.put(format!("{base}/runtime-manifest.json"), manifest_bytes);
@@ -3384,7 +3384,7 @@ mod tests {
         let root = temp.path().join("openpilot");
         let sha = init_repo(&root);
         let tag = "runtime-companions-1111222233334444";
-        let base = "https://github.com/ssikssik/ssikssik-pilot/releases/download";
+        let base = "https://github.com/aabc88/ssikssik-pilot/releases/download";
         let lib = valid_aarch64_elf(b"libfoo-v3");
         let mut dl = MapDownload::new();
         publish_v3_release(

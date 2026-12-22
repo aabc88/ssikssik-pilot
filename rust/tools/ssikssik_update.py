@@ -316,7 +316,7 @@ def fetch_prebuilt_archive(entry):
       return cached
     cached.unlink(missing_ok=True)
 
-  base_url = getattr(rt, "PULL_PREBUILT_BASE_URL", "https://github.com/ssikssik/ssikssik-pilot/releases/download").rstrip("/")
+  base_url = getattr(rt, "PULL_PREBUILT_BASE_URL", "https://github.com/aabc88/ssikssik-pilot/releases/download").rstrip("/")
   require(base_url.startswith("https://"), "prebuilt download requires HTTPS")
   url = f"{base_url}/{release_tag}/{asset_name}"
   part = prebuilt_dir / f".{archive_sha256}.part.{os.getpid()}"
