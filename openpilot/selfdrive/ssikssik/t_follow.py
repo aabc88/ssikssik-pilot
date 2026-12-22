@@ -2,30 +2,32 @@ T_FOLLOW_RISE_RATE = 0.30  # seconds of time gap per second
 T_FOLLOW_DECEL_RISE_RATE = 0.60
 T_FOLLOW_DECEL_EXTRA_THRESHOLD = 0.02
 
-# One preset for all gap-button positions. Zero (also the missing-param value)
-# keeps the original times. The web preview uses the same integer centiseconds.
+# Step zero selects the original common table for every vehicle.
+MAX_GAP_STEP = 50
 BASE_GAPS_CS = (110, 120, 140, 160)
 GAP_PRESETS_CS = {
   key: tuple(base * percent // 100 for base in BASE_GAPS_CS)
   for key, percent in ((-2, 50), (-1, 70), (0, 100), (1, 120))
 }
-# The EV4 previously used independent time gaps. Applying the common scale
-# to all four positions must not shorten those gaps, even on a saved preset.
-EV4_MIN_GAPS_CS = (70, 100, 120, 160)
-EV4_GAP_PRESETS_CS = {
-  key: tuple(max(gap, minimum) for gap, minimum in zip(gaps, EV4_MIN_GAPS_CS, strict=True))
-  for key, gaps in GAP_PRESETS_CS.items()
-}
 EV4_MIN_DECEL_BOOST_PCT = 20
 
 
-def read_gap_times_cs(params, *, is_ev4=False):
+def read_gap_times_cs(params):
   try:
     preset = params.get("TFollowPreset", return_default=True)
   except Exception:  # Older Params builds do not register the preset.
     return BASE_GAPS_CS
-  presets = EV4_GAP_PRESETS_CS if is_ev4 else GAP_PRESETS_CS
-  return presets.get(preset, BASE_GAPS_CS) if type(preset) is int else BASE_GAPS_CS
+  if type(preset) is not int or preset not in GAP_PRESETS_CS:
+    return BASE_GAPS_CS
+  try:
+    step = params.get("TFollowStep", return_default=True)
+  except Exception:  # Older registries only have the preset.
+    step = None
+  if type(step) is not int or not 1 <= step <= MAX_GAP_STEP:
+    return GAP_PRESETS_CS[preset]
+  # Round each level once, directly from the effective first gap.
+  first = GAP_PRESETS_CS[preset][0]
+  return tuple((first * (100 + i * step) + 50) // 100 for i in range(4))
 
 
 def decel_boost_factor(value: float, *, is_ev4: bool = False) -> float:

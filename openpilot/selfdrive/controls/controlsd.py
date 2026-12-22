@@ -25,7 +25,7 @@ from opendbc.car.volkswagen.values import MEB_CURVATURE_PID_KP, MEB_CURVATURE_PI
 
 from openpilot.selfdrive.car.voice_indicator import set_lane_change_blinkers
 from openpilot.selfdrive.controls.lib.drive_helpers import (
-  CameraOffsetCorrector, ClampSteerCorrector, EntryLeadCorrector, LaneCenterCorrector,
+  CameraOffsetCorrector, ClampSteerCorrector, EntryLeadCorrector,
   clip_curvature, is_volkswagen_meb, laneless_curvature_smooth_tau, read_lat_accel_limits,
 )
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
@@ -146,7 +146,6 @@ class Controls:
     # 레인리스 조향용 최소거리 클램프 보정기. 레인리스에서는 lateral planner의
     # 경로 클램프가 조향에 닿지 않으므로, 여기서 모델 곡률에 직접 보정한다.
     self.clamp_steer_corrector = ClampSteerCorrector(self.params)
-    self.lane_center_corrector = LaneCenterCorrector(self.params)
     # 커브 진입 동안만 미리 꺾는 선행 보정 (LatEntryLead, 기본 0=꺼짐)
     self.entry_lead_corrector = EntryLeadCorrector(self.params)
     # 레인리스 조향용 카메라 오프셋 보정기. 모델 경로 기준으로 차를 옆으로
@@ -300,7 +299,6 @@ class Controls:
     actuators.smoothLeadStop = self.LoC.smooth_lead_stop
 
     # Steering PID loop and lateral MPC
-    lat_plan = self.sm['lateralPlan']
     def smooth_value(val, prev_val, tau):
       alpha = 1 - np.exp(-DT_CTRL / tau) if tau > 0 else 1
       return alpha * val + (1 - alpha) * prev_val
@@ -346,23 +344,13 @@ class Controls:
         clamp_time = self.clamp_steer_corrector._prev_time
         if clamp_time is not None and clamp_time >= now:
           self.path_clamp_ns = round(clamp_time * 1e9)
-      avoidance = None
-      lane_avoidance = lat_plan.laneAvoidance
-      if (lane_avoidance.applyEnabled and self.sm.valid['lateralPlan'] and not lane_changing
-          and not (CS.steeringPressed or CS.brakePressed or CS.gasPressed)
-          and 0 <= boottime() - self.sm.logMonoTime['lateralPlan'] * 1e-9 <= 0.20
-          and abs(self.sm.logMonoTime['modelV2'] - lat_plan.modelMonoTime) <= 150_000_000
-          and lane_avoidance.side in (-1, 1) and 0.0 < lane_avoidance.strength <= 1.0
-          and math.isfinite(lane_avoidance.approachStart)):
-        avoidance = lane_avoidance
-      center_kappa = self.lane_center_corrector.update(model_v2, CS.vEgo, lane_changing, avoidance=avoidance)
       offset_kappa = self.camera_offset_corrector.update(model_v2, CS.vEgo, lane_changing)
-      target_curvature = model_curvature + clamp_kappa + center_kappa + offset_kappa
+      target_curvature = model_curvature + clamp_kappa + offset_kappa
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature)
       if self.narrow_curve is not None or self.high_speed_curve is not None:
         eligible = (fresh and self.sm.valid['lateralPlan'] and 0 <= now - self.sm.recv_time['lateralPlan'] < .25 and
-                    not lane_changing and not lane_avoidance.applyEnabled and
-                    not (clamp_kappa or center_kappa or offset_kappa) and model_curvature == model_v2.action.desiredCurvature)
+                    not lane_changing and not (clamp_kappa or offset_kappa) and
+                    model_curvature == model_v2.action.desiredCurvature)
       if self.narrow_curve is not None:
         weight = self.narrow_curve.update(CS, model_v2, self.sm['radarState'], self.sm['carrotMan'], now, eligible)
         # Slow only a same-direction increase. Keep the original steady target,

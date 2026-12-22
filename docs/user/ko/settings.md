@@ -59,7 +59,7 @@ ssikssik pilot의 세부 설정은 **ssikssik Web에서 모두 확인하고 변�
 
 자동 추월과 외부 HUD는 스위치 아래에서 세부 설정을 펼칠 수 있습니다. 기능이 꺼져 있어도 값을 확인하거나 편집할 수 있습니다. 일반·인게이지 볼륨과 CPU·GPU 클럭은 각각 한 묶음으로 표시합니다.
 
-클램프, 차선 중앙 유지, ATC 사전 차로 이동 거리, 순정 내비 커브 감속, 방지턱은 처음에 펼쳐져 있습니다. 제목을 누르면 각 묶음을 접거나 펼칠 수 있습니다. 엑셀톡 시작 속도는 0km/h로 고정됩니다. **시작·오토 → 오토크루즈**에서 엑셀톡 속도 단위만 조절할 수 있습니다.
+클램프, ATC 사전 차로 이동 거리, 순정 내비 커브 감속, 방지턱은 처음에 펼쳐져 있습니다. 제목을 누르면 각 묶음을 접거나 펼칠 수 있습니다. 엑셀톡 시작 속도는 0km/h로 고정됩니다. **시작·오토 → 오토크루즈**에서 엑셀톡 속도 단위만 조절할 수 있습니다.
 
 ssikssik Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
@@ -306,7 +306,7 @@ GV80은 전용 NNFF v4 모델을 지원합니다. 이 모델은 평지 직진 �
 | [가속 성향·드라이브 모드](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | 연비, 안전, 일반, 고속 모드와 자동 전환 |
 | [정차·재출발](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting`, `StopGoLongAssist` | 정지 위치, 정지 진입과 재출발 특성 |
 | [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용 |
-| [차간거리](cruise-gap.md#following-gap) | `TFollowPreset`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차로 변경, 속도와 감속에 따른 차간 보정 |
+| [차간거리](cruise-gap.md#following-gap) | `TFollowPreset`, `TFollowStep`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차로 변경, 속도와 감속에 따른 차간 보정 |
 | [추종 반응](cruise-gap.md#lead-response) | `LeadAccelResponse` | 모든 차간거리 단계의 앞차 추종 반응 |
 | 앞의 앞차 선행 대응 | `Lead2PreDecelEnable` | 앞의 앞차가 감속하면 재가속을 억제하고 차간시간을 일시적으로 늘립니다. 기본값은 꺼짐입니다. |
 | [씩씩 크루즈](cruise-gap.md#carrot-cruise) | `CarrotResearchMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 씩씩 크루즈 감속 특성 모드 2·3에서 차로 변경 중이거나 운전자가 조향하면 기본 조향으로 전환됩니다. |
@@ -325,7 +325,7 @@ V4.2.9의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 작
 
 모드별 앞차 반응 상한은 연비 2, 안전 3이며 일반·고속은 선택값을 유지합니다. 모든 차간 단계에 같은 반응을 적용하며 낮은 값과 0은 올리지 않습니다. TF 배율은 연비 ×1.1·안전 ×1.2를 유지하며 모드 여유는 복귀 때 서서히 줄입니다. 자동전환은 정지 접근·지속 서행에서 안전을 선택합니다. 정지 접근이 아니며 앞차 가속도가 1.0m/s² 초과로 약 0.5초 유지되면 일반/연비로 복귀하고, 그 외에는 흐름 회복 3초 또는 앞차 없이 15km/h 이상 주행 4초를 확인합니다.
 
-갭 버튼은 차종별 3단계 또는 4단계를 사용합니다. 기본 시간은 1단계 1.10초, 2단계 1.20초, 3단계 1.40초, 4단계 1.60초입니다. 이전 단계 수와 시간, 단계별 추종 반응은 사용하지 않습니다. **차간거리 배율**에서 한 번 선택하면 다음 주행부터 모든 단계에 같은 배율이 적용됩니다. 기본값은 100%입니다.
+갭 버튼은 차종별 3단계 또는 4단계를 사용합니다. 기본 시간은 1단계 1.10초, 2단계 1.20초, 3단계 1.40초, 4단계 1.60초입니다. 이전 단계 수와 시간, 단계별 추종 반응은 사용하지 않습니다. **차간거리 배율**에서 1단계 기준을 선택하고 **단계별 증가폭** 눈금자 하나로 2~4단계를 조절합니다. 손을 떼면 가운데 눈금의 값이 저장됩니다. −와 + 버튼으로 1%씩 조절할 수 있습니다. 기본값은 100%와 기본 간격표입니다. 변경한 값은 다음 주행부터 적용됩니다.
 
 
 `LeadAccelResponse`: 앞차가 출발하거나 속도를 높일 때 따라가는 반응을 조절합니다. 낮을수록 차간을 천천히 좁히고, 높을수록 빠르게 따라갑니다. 0은 가속 반응 강화를 끄고, 5는 가장 적극적으로 따라가는 시험 단계입니다. 자세한 동작은 [추종응답성 설명](cruise-gap.md#lead-response)을 확인하세요. 추가 여유의 유지 조건은 TF 거리(속도×TF＋정지거리)의 1.2배까지 적용하고, 1.2~1.5배에서 점차 해제합니다. 1.5배 이상에서는 앞차 속도와 관계없이 여유를 회수합니다.

@@ -383,7 +383,11 @@ SECRET_PARAMS = frozenset({
   "GithubSshKeys",
   "MapboxSecretKey",
 })
-BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled", "ModelVSignalDecel", "CarrotResearchMode"}) | SECRET_PARAMS
+BACKUP_EXCLUDED_PARAMS = frozenset({
+  "DriverMonitoringEnabled", "ModelVSignalDecel", "CarrotResearchMode",
+  # Older backups and native Params builds may still contain the retired ej controls.
+  "LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode",
+}) | SECRET_PARAMS
 
 
 def _canonical_backup_values(values: dict) -> dict:

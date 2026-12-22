@@ -188,7 +188,11 @@ On vehicles with adjustable gains, tune delay first only if acceleration and bra
 <a id="following-gap"></a>
 ## 5. Following gap
 
-The gap button and voice commands use the vehicle’s three or four supported levels. When the car reports a stock gap selection, the physical button follows that selection. **Following time scale** (`TFollowPreset`) changes all base times together from the next drive. Previous per-level settings are ignored.
+The gap button and voice commands use the vehicle’s three or four supported levels. When the car reports a stock gap selection, the physical button follows that selection. **Following time scale** (`TFollowPreset`) sets gap 1. The **Increase per level** ruler (`TFollowStep`) sets a single increment from 1% to 50%. Drag left to increase or right to decrease, then release to save the value at the center marker. Use − and + for 1% steps or tap the number to enter a value. Changes apply on the next drive.
+
+At +10%, gaps 2–4 add 10%, 20% and 30% of gap 1. At 100% scale the times are 1.10, 1.21, 1.32 and 1.43 seconds.
+
+Select **Default gaps** or align zero with the center marker to store zero and use the table below. New installations and upgrades without a saved step also use this table.
 
 | Scale | Gap 1 | Gap 2 | Gap 3 | Gap 4 |
 |---|---:|---:|---:|---:|
@@ -197,7 +201,7 @@ The gap button and voice commands use the vehicle’s three or four supported le
 | 100% Normal (default) | 1.10 s | 1.20 s | 1.40 s | 1.60 s |
 | 120% Grandpa | 1.32 s | 1.44 s | 1.68 s | 1.92 s |
 
-**EV4** applies minimum base gaps of 0.70, 1.00, 1.20 and 1.60 seconds for levels 1–4 after scaling. At 70%, level 1 stays at 0.77 seconds. The settings preview shows the resulting times. Longer gaps are preserved.
+The **EV4** uses the same table and increments. Existing 50% and 70% presets now produce shorter gaps. At 50% with a +10% step, the times are 0.55, 0.61, 0.66 and 0.72 seconds.
 
 These times precede speed, drive mode and deceleration adjustments. The two shorter settings leave less time to respond to sudden braking.
 

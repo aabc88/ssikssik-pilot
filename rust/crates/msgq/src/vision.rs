@@ -18,7 +18,7 @@ pub struct VisionClient {
     socket_path: PathBuf,
     stream: VisionStream,
     queue: Queue,
-    buffers: Vec<Buffer>,
+    buffers: Vec<Rc<Buffer>>,
     connected: bool,
     thread: PhantomData<Rc<()>>,
 }
@@ -86,7 +86,7 @@ impl VisionClient {
         let buffers: Result<Vec<_>, _> = records
             .into_iter()
             .zip(descriptors)
-            .map(|(wire, fd)| Buffer::import(wire, fd))
+            .map(|(wire, fd)| Buffer::import(wire, fd).map(Rc::new))
             .collect();
         self.buffers = buffers?;
         self.connected = true;
@@ -168,12 +168,38 @@ impl VisionClient {
 /// Keeps the imported mapping alive and excludes another receive/reconnect.
 /// The producer may still recycle the buffer: this is not a producer lease.
 pub struct VisionFrame<'a> {
-    buffer: &'a Buffer,
+    buffer: &'a Rc<Buffer>,
     metadata: VisionMetadata,
     client: PhantomData<&'a mut VisionClient>,
 }
 
+/// Keeps one imported mapping and its FD alive across disconnects. This
+/// retains storage only, never a lease on the producer's frame contents.
+#[derive(Clone)]
+pub struct PixelMapping(Rc<Buffer>);
+
+impl PixelMapping {
+    /// Maximum number of live buffers advertised by one VisionIPC stream.
+    pub const MAX_PER_STREAM: usize = vision_wire::MAX_FDS;
+
+    pub fn data_address(&self) -> usize {
+        self.0.mapping.address()
+    }
+
+    pub fn data_len(&self) -> usize {
+        self.0.wire.layout.len
+    }
+
+    pub fn copy_into(&self, destination: &mut [u8]) -> Result<(), Error> {
+        self.0.mapping.copy_into(destination)
+    }
+}
+
 impl VisionFrame<'_> {
+    pub fn retain_mapping(&self) -> PixelMapping {
+        PixelMapping(Rc::clone(self.buffer))
+    }
+
     pub fn metadata(&self) -> &VisionMetadata {
         &self.metadata
     }
@@ -198,6 +224,16 @@ impl VisionFrame<'_> {
         self.buffer.mapping.address()
     }
 
+    /// Read selected pixels into owned storage using the same atomic accesses as
+    /// copy_into. A producer can still recycle the frame between samples.
+    pub fn copy_samples(
+        &self,
+        offsets: impl Iterator<Item = usize> + Clone,
+        destination: &mut [u8],
+    ) -> Result<(), Error> {
+        self.buffer.mapping.copy_samples(offsets, destination)
+    }
+
     /// Copies the original mapped bytes into exactly `metadata().len` bytes.
     /// Like the source API, copying does not make producer updates atomic.
     pub fn copy_into(&self, destination: &mut [u8]) -> Result<(), Error> {
@@ -209,4 +245,64 @@ impl AsFd for VisionFrame<'_> {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         self.buffer.fd.as_fd()
     }
+}
+
+#[cfg(all(test, not(feature = "visionipc-ion")))]
+#[test]
+fn retained_pixels_outlive_client_storage_and_release_on_last_drop() {
+    let layout = VisionLayout {
+        width: 4,
+        height: 4,
+        stride: 4,
+        uv_offset: 16,
+        len: 24,
+    };
+    let wire = vision_wire::Buffer {
+        layout,
+        mapped_length: 32,
+        server_id: 1,
+        index: 0,
+        stream: VisionStream::Road,
+    };
+    let owner = Rc::new(Buffer::allocate(wire).unwrap());
+    let weak = Rc::downgrade(&owner);
+    owner.mapping.write(0, &[17; 24]).unwrap();
+    let frame = VisionFrame {
+        buffer: &owner,
+        metadata: VisionMetadata {
+            width: 4,
+            height: 4,
+            stride: 4,
+            uv_offset: 16,
+            len: 24,
+            timestamp_sof: 0,
+            timestamp_eof: 0,
+            frame_id: 1,
+            valid: true,
+            received: true,
+            index: 0,
+            fd: owner.fd.as_raw_fd(),
+        },
+        client: PhantomData,
+    };
+    let mut samples = [0; 3];
+    frame
+        .copy_samples([23, 0, 16].into_iter(), &mut samples)
+        .unwrap();
+    assert_eq!(samples, [17; 3]);
+    assert!(frame
+        .copy_samples([0, 24, 1].into_iter(), &mut samples)
+        .is_err());
+    let pixels = frame.retain_mapping();
+    assert_eq!(pixels.data_address(), frame.data_address());
+    let retained = pixels.clone();
+    drop(owner);
+    let mut copied = [0; 24];
+    pixels.copy_into(&mut copied).unwrap();
+    assert_eq!(copied, [17; 24]);
+    assert!(pixels.copy_into(&mut copied[..23]).is_err());
+    drop(pixels);
+    retained.copy_into(&mut copied).unwrap();
+    drop(retained);
+    assert!(weak.upgrade().is_none());
 }

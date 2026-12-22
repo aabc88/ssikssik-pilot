@@ -80,6 +80,12 @@ fn reject_edit(name: &str, value: &Value) -> Option<(StatusCode, &'static str)> 
     {
         return Some((StatusCode::BAD_REQUEST, "invalid following time preset"));
     }
+    if name == "TFollowStep" {
+        let raw = value.string().unwrap_or_default();
+        if !raw.parse::<u8>().is_ok_and(|n| n <= 50 && n.to_string() == raw) {
+            return Some((StatusCode::BAD_REQUEST, "invalid gap step"));
+        }
+    }
     if crate::params::internal_session(name) {
         let message = if name == "DriverMonitoringSessionDisabled" {
             "driver monitoring is controlled by the vehicle CANCEL gesture"
@@ -279,6 +285,16 @@ mod tests {
     }
 
     #[test]
+    fn gap_step_requires_exact_whole_percentages() {
+        for raw in ["0", "50", r#""25""#] {
+            assert_eq!(reject_edit("TFollowStep", &Value::parse(raw).unwrap()), None);
+        }
+        for raw in ["-1", "51", "1.5", "true", "null", r#""01""#] {
+            assert!(reject_edit("TFollowStep", &Value::parse(raw).unwrap()).is_some());
+        }
+    }
+
+    #[test]
     fn internal_edits_report_the_correct_reason() {
         for name in [
             "JetsonLegacyUpdatePending",
@@ -297,6 +313,22 @@ mod tests {
                 "driver monitoring is controlled by the vehicle CANCEL gesture"
             ))
         );
+    }
+
+    #[test]
+    fn old_backups_cannot_restore_removed_ej_corrections() {
+        for name in [
+            "LaneCenterEnable",
+            "LaneCenterMinSpeed",
+            "LaneCenterThreshold",
+            "LaneCenterGain",
+            "LaneAvoidanceMode",
+        ] {
+            assert!(crate::params::backup_excluded(name), "{name}");
+        }
+        for name in ["ClampEnable", "CameraOffset", "LatEntryLead"] {
+            assert!(!crate::params::backup_excluded(name), "{name}");
+        }
     }
 
     #[test]

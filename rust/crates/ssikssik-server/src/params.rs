@@ -39,7 +39,16 @@ pub fn secret_param(name: &str) -> bool {
 pub fn backup_excluded(name: &str) -> bool {
     internal_session(name)
         || secret_param(name)
-        || matches!(name, "DriverMonitoringEnabled" | "ModelVSignalDecel")
+        || matches!(
+            name,
+            "DriverMonitoringEnabled"
+                | "ModelVSignalDecel"
+                | "LaneCenterEnable"
+                | "LaneCenterMinSpeed"
+                | "LaneCenterThreshold"
+                | "LaneCenterGain"
+                | "LaneAvoidanceMode"
+        )
 }
 
 pub(crate) const LEGACY_USB: &str = "SsikJetlinkUSB";

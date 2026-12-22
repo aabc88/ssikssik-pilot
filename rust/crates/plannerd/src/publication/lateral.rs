@@ -1,28 +1,10 @@
 use super::values;
 use crate::{
-    lane_avoidance::LaneAvoidance, lane_departure::Warning, lateral_planner::LateralPlanner,
-    model::ModelMeta, number::float32, Error,
+    lane_departure::Warning, lateral_planner::LateralPlanner, model::ModelMeta, number::float32, Error,
 };
 use capnp::{message::Builder, serialize};
-use openpilot_cereal::log_capnp::{event, lateral_plan};
+use openpilot_cereal::log_capnp::event;
 
-fn write_lane_avoidance(
-    mut plan: lateral_plan::Builder<'_>,
-    avoidance: Option<LaneAvoidance>,
-    apply_avoidance: bool,
-) -> Result<(), Error> {
-    if let Some(avoidance) = avoidance {
-        let mut diagnostic = plan.reborrow().init_lane_avoidance();
-        diagnostic.set_status(avoidance.status);
-        diagnostic.set_side(avoidance.side);
-        diagnostic.set_strength(float32(avoidance.strength)?);
-        diagnostic.set_apply_enabled(apply_avoidance && avoidance.strength > 0.0);
-        diagnostic.set_approach_start(float32(avoidance.start)?);
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
 pub fn lateral(
     owner: &LateralPlanner,
     metadata: &ModelMeta,
@@ -30,8 +12,6 @@ pub fn lateral(
     model_ns: u64,
     valid: bool,
     debug: bool,
-    avoidance: Option<LaneAvoidance>,
-    apply_avoidance: bool,
 ) -> Result<Vec<u8>, Error> {
     let output = owner.output();
     let mut message = Builder::new_default();
@@ -69,7 +49,6 @@ pub fn lateral(
     plan.set_lane_change_state(metadata.lane_change_state);
     plan.set_lane_change_direction(metadata.lane_change_direction);
     plan.set_lane_width(float32(output.lane_width)?);
-    write_lane_avoidance(plan.reborrow(), avoidance, apply_avoidance)?;
     let mut position = plan.reborrow().init_position();
     values(position.reborrow().init_x(33), &output.position[0])?;
     values(position.reborrow().init_y(33), &output.position[1])?;
@@ -87,63 +66,4 @@ pub fn assistance(warning: Warning, now_ns: u64, valid: bool) -> Vec<u8> {
     assistance.set_left_lane_departure(warning.left);
     assistance.set_right_lane_departure(warning.right);
     serialize::write_message_to_words(&message)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use capnp::message::ReaderOptions;
-
-    #[test]
-    fn lane_avoidance_serializes_fields_and_gates_apply_enabled() -> Result<(), Error> {
-        let mut none_msg = Builder::new_default();
-        write_lane_avoidance(
-            none_msg
-                .init_root::<event::Builder<'_>>()
-                .init_lateral_plan(),
-            None,
-            true,
-        )?;
-        let none_bytes = serialize::write_message_to_words(&none_msg);
-        let decoded_none = serialize::read_message(none_bytes.as_slice(), ReaderOptions::new())?;
-        let event::LateralPlan(none_plan) =
-            decoded_none.get_root::<event::Reader<'_>>()?.which()?
-        else {
-            panic!("expected lateralPlan");
-        };
-        assert!(!none_plan?.has_lane_avoidance());
-
-        for (strength, apply_flag, expected_apply) in [
-            (0.75, true, true),
-            (0.75, false, false),
-            (0.0, true, false),
-        ] {
-            let mut msg = Builder::new_default();
-            write_lane_avoidance(
-                msg.init_root::<event::Builder<'_>>().init_lateral_plan(),
-                Some(LaneAvoidance {
-                    status: "tracked",
-                    side: -1,
-                    strength,
-                    start: 12.5,
-                }),
-                apply_flag,
-            )?;
-            let bytes = serialize::write_message_to_words(&msg);
-            let decoded = serialize::read_message(bytes.as_slice(), ReaderOptions::new())?;
-            let event::LateralPlan(plan) = decoded.get_root::<event::Reader<'_>>()?.which()?
-            else {
-                panic!("expected lateralPlan");
-            };
-            let plan = plan?;
-            assert!(plan.has_lane_avoidance());
-            let av = plan.get_lane_avoidance()?;
-            assert_eq!(av.get_status()?.to_str()?, "tracked");
-            assert_eq!(av.get_side(), -1);
-            assert!((f64::from(av.get_strength()) - strength).abs() < 1e-6);
-            assert_eq!(av.get_apply_enabled(), expected_apply);
-            assert!((f64::from(av.get_approach_start()) - 12.5).abs() < 1e-6);
-        }
-        Ok(())
-    }
 }

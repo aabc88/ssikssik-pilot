@@ -8,7 +8,7 @@ use openpilot_model_runtime::{
     CpuModel,
 };
 use openpilot_modeld::{inputs::PolicyInputs, parse::RawOutputs, prediction::DrivingPrediction};
-use openpilot_msgq::VisionMetadata;
+use openpilot_msgq::{PixelMapping, VisionMetadata};
 use std::collections::BTreeMap;
 
 /// Each binding is resolved once. DTR6 keeps the five raw plans in the
@@ -79,15 +79,24 @@ impl Decoder {
 
 enum Backend {
     Cpu(CpuModel),
-    Qcom(QcomModel),
+    // Fields drop in declaration order. Release GPU imports before mappings.
+    Qcom(QcomModel, Vec<PixelMapping>),
 }
 
 impl Backend {
     /// Bind a camera frame in place on the QCOM GPU; copy it elsewhere.
     fn frame(&mut self, name: &str, image: &Image) -> Result<(), Error> {
-        if let Self::Qcom(model) = self {
-            // SAFETY: VisionIPC keeps the frame mapped at this address until
-            // the camera generation ends, which restarts this process.
+        if let Self::Qcom(model, mappings) = self {
+            // Cache by live virtual address. A retained mapping cannot be remapped
+            // at that address. Limit retention to one road + wide generation.
+            if !mappings.iter().any(|m| m.data_address() == image.address()) {
+                if mappings.len() >= 2 * PixelMapping::MAX_PER_STREAM {
+                    return self.write(name, image.bytes());
+                }
+                mappings.push(image.mapping().clone());
+            }
+            // SAFETY: retain before binding, including on partial import failure.
+            // The model drops first and the length comes from the same mapping.
             if unsafe { model.bind_input(name, image.address(), image.len()) }.is_ok() {
                 return Ok(());
             }
@@ -98,7 +107,7 @@ impl Backend {
     fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), Error> {
         match self {
             Self::Cpu(model) => model.write_input(name, bytes)?,
-            Self::Qcom(model) => model.write_input(name, bytes)?,
+            Self::Qcom(model, _) => model.write_input(name, bytes)?,
         }
         Ok(())
     }
@@ -106,7 +115,7 @@ impl Backend {
     fn execute(&mut self, name: &str) -> Result<(), Error> {
         match self {
             Self::Cpu(model) => model.run_entry(name)?,
-            Self::Qcom(model) => model.run_entry(name)?,
+            Self::Qcom(model, _) => model.run_entry(name)?,
         }
         Ok(())
     }
@@ -114,7 +123,7 @@ impl Backend {
     fn read(&self, name: &str, bytes: &mut [u8]) -> Result<(), Error> {
         match self {
             Self::Cpu(model) => model.read_output(name, bytes)?,
-            Self::Qcom(model) => {
+            Self::Qcom(model, _) => {
                 let source = model.read_output(name)?;
                 if source.len() != bytes.len() {
                     return Err(Error::Contract("model output size changed"));
@@ -210,7 +219,7 @@ impl<'a> DrivingRuntime<'a> {
         let mut runtime = Self {
             bundle: None,
             spring: Some(SpringFrames::new()),
-            backend: Backend::Qcom(gpu),
+            backend: Backend::Qcom(gpu, Vec::new()),
             decoder: Decoder::new(meta)?,
             inputs,
             hidden,
@@ -297,7 +306,10 @@ impl<'a> DrivingRuntime<'a> {
             // SAFETY: the caller guarantees trusted immutable executable kernels.
             "cpu-clang" | "cpu-llvm" => Backend::Cpu(unsafe { CpuModel::load(&bundle.directory) }?),
             // SAFETY: the caller guarantees the QCOM kernel memory contract.
-            "qcom-cl" => Backend::Qcom(unsafe { QcomModel::load(&bundle.directory, priority) }?),
+            "qcom-cl" => Backend::Qcom(
+                unsafe { QcomModel::load(&bundle.directory, priority) }?,
+                Vec::new(),
+            ),
             _ => return Err(Error::Contract("unsupported driving backend")),
         };
         Ok(Self {
@@ -326,7 +338,7 @@ impl<'a> DrivingRuntime<'a> {
     pub fn reset_internal(&mut self) -> Result<(), Error> {
         match &mut self.backend {
             Backend::Cpu(model) => model.reset_mutable()?,
-            Backend::Qcom(model) => model.reset_mutable()?,
+            Backend::Qcom(model, _) => model.reset_mutable()?,
         }
         if let Some(spring) = &mut self.spring {
             spring.odd = false;

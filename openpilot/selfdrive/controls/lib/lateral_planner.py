@@ -149,7 +149,7 @@ class LateralPlanner:
   
     self.x_sol = self.lat_mpc.x_sol
 
-  def publish(self, sm, pm, ssikssik, avoidance=None, *, apply_avoidance=False):
+  def publish(self, sm, pm, ssikssik):
     plan_solution_valid = self.solution_invalid_cnt < 2
     plan_send = messaging.new_message('lateralPlan')
     plan_send.valid = sm.all_checks(service_list=['carState', 'controlsState', 'modelV2'])
@@ -190,13 +190,6 @@ class LateralPlanner:
     lateralPlan.laneChangeState = sm['modelV2'].meta.laneChangeState
     lateralPlan.laneChangeDirection = sm['modelV2'].meta.laneChangeDirection
     lateralPlan.laneWidth = float(self.LP.lane_width)
-    if avoidance is not None:
-      diagnostic = lateralPlan.laneAvoidance
-      diagnostic.status = avoidance.status
-      diagnostic.side = avoidance.side
-      diagnostic.strength = avoidance.strength
-      diagnostic.applyEnabled = apply_avoidance and avoidance.strength > 0.0
-      diagnostic.approachStart = avoidance.start
 
     #lateralPlan.laneWidthLeft = float(self.DH.lane_width_left)
     #lateralPlan.laneWidthRight = float(self.DH.lane_width_right)

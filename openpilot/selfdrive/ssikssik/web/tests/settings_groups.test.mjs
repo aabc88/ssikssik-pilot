@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { groupSettingRows } from "../src/features/settings/setting_groups.js";
 
-const { menu } = JSON.parse(readFileSync(new URL("../../../ssikssik_settings.json", import.meta.url)));
+const { menu, params: settings } = JSON.parse(readFileSync(new URL("../../../ssikssik_settings.json", import.meta.url)));
 
 function renderGroup(id, member) {
   const group = menu.flatMap(category => category.groups).find(item => item.id === id);
@@ -68,10 +68,21 @@ test("auto cruise keeps the accelerator tap step without a start speed setting",
   assert.ok(!params.includes("AutoGasTokSpeed"));
 });
 
+test("removed ej centering controls are absent from the entire menu and setting registry", () => {
+  const retired = new Set(["LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode"]);
+  const visit = group => {
+    assert.notEqual(group.id, "EJ_CENTER");
+    for (const key of group.params || []) assert.ok(!retired.has(key), key);
+    group.groups?.forEach(visit);
+  };
+  menu.forEach(visit);
+  for (const { name } of settings) assert.ok(!retired.has(name), name);
+  for (const key of ["ClampEnable", "CameraOffset", "LatEntryLead"]) assert.ok(settings.some(s => s.name === key), key);
+});
+
 test("collapsible sections start open and remember an independent collapse", () => {
   for (const [group, keys] of [
     ["STEER", ["ClampMinDistLane", "ClampMinDistEdge", "ClampSteerGain", "ClampSteerAlert"]],
-    ["STEER", ["LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain"]],
     ["ATC_GENERAL", ["AtcPreLaneChangeDistance", "AtcCityPreLaneChangeDistance"]],
     ["ATC_GENERAL", ["VehicleNaviCurveControl", "VehicleNaviCurveMppControl", "VehicleNaviRampCurveControl",
       "VehicleNaviCurveSpeedFactor", "VehicleNaviCurveCtrlEnd"]],

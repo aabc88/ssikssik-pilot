@@ -64,7 +64,7 @@ pub struct Model {
     pub maneuver: bool,
     pub turn_sign: i8,
     pub eof: f64,
-    /// Exact `modelV2.timestampEof` in nanoseconds (`LaneCenterCorrector`).
+    /// Exact `modelV2.timestampEof` in nanoseconds.
     pub eof_ns: u64,
     pub right_x: Vec<f64>,
     pub edges: [Option<(Vec<f64>, Vec<f64>, f64)>; 2],
@@ -127,13 +127,6 @@ pub struct LongPlan {
     pub signal_observation_color: u8,
     pub desired_distance: f64,
 }
-#[derive(Clone, Copy, Default)]
-pub struct LaneAvoidance {
-    pub apply_enabled: bool,
-    pub side: i8,
-    pub strength: f64,
-    pub approach_start: f64,
-}
 #[derive(Default)]
 pub struct LateralPlan {
     pub valid: bool,
@@ -143,7 +136,6 @@ pub struct LateralPlan {
     pub psis: Vec<f64>,
     pub curvatures: Vec<f64>,
     pub distances: Vec<f64>,
-    pub lane_avoidance: LaneAvoidance,
 }
 #[derive(Default)]
 pub struct Lead {

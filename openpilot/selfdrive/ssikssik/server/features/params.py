@@ -122,6 +122,10 @@ async def api_param_set(request: web.Request) -> web.Response:
   if not name:
     return web.json_response({"ok": False, "error": "missing name"}, status=400)
   # Never round or clamp an invalid choice into a shorter following time.
+  if name == "TFollowStep":
+    from openpilot.selfdrive.ssikssik.t_follow import MAX_GAP_STEP
+    if str(value) not in {str(i) for i in range(MAX_GAP_STEP + 1)}:
+      return web.json_response({"ok": False, "error": "invalid gap step"}, status=400)
   if name == "TFollowPreset":
     from openpilot.selfdrive.ssikssik.t_follow import GAP_PRESETS_CS
     if str(value) not in {str(key) for key in GAP_PRESETS_CS}:

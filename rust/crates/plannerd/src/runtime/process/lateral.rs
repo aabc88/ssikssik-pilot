@@ -29,56 +29,6 @@ impl Planner {
             (started - crate::number::timestamp_seconds(model_topic.log_mono_time)?) * 1000.;
         self.model_frame += 1;
         let current = state.topic("carrotMan")?.fresh(started, 1.);
-        let avoidance_mode = if self.lane_avoidance.is_some() {
-            parameters.integer_or_default("LaneAvoidanceMode", 1)?
-        } else {
-            0
-        };
-        let avoidance = if let Some(guard) = &mut self.lane_avoidance {
-            if matches!(avoidance_mode, 1 | 2) {
-                let now = clock.monotonic();
-                let topic_status = |name: &str| -> Result<(bool, u64), Error> {
-                    let topic = state.topic(name)?;
-                    Ok((topic.seen && topic.valid, topic.log_mono_time))
-                };
-                let services = [
-                    topic_status("modelV2")?,
-                    topic_status("liveTracks")?,
-                    topic_status("carState")?,
-                    topic_status("carControl")?,
-                    topic_status("controlsState")?,
-                ];
-                let tracks = views.tracks()?;
-                let tracks_healthy = crate::radar_decode::healthy(tracks.get_errors()?);
-                let points = if services[1].0 && tracks_healthy {
-                    crate::radar_decode::points(tracks)?
-                } else {
-                    Vec::new()
-                };
-                let car = views.car()?;
-                Some(guard.update_live(&crate::lane_avoidance::LiveInput {
-                    now,
-                    services,
-                    lat_active: views.control()?.get_lat_active(),
-                    car: &decoded.car,
-                    can_valid: car.get_can_valid() && !car.get_can_timeout(),
-                    atc_active: current && self.carrot.atc_active,
-                    model: &decoded.model,
-                    tracks_healthy,
-                    tracks_mono_ns: services[1].1,
-                    points: &points,
-                    curvature: f64::from(views.controls()?.get_curvature()),
-                    front_delay: self.config.front_delay,
-                }))
-            } else {
-                guard.reset("inactive");
-                None
-            }
-        } else {
-            None
-        };
-        let apply_avoidance =
-            avoidance_mode == 2 && parameters.boolean_or_default("ClampEnable", true)?;
         let warning = self.lateral.update(
             lateral_planner::Input {
                 car: &decoded.car,
@@ -106,8 +56,6 @@ impl Planner {
             model_topic.log_mono_time,
             state.all_checks(&["carState", "controlsState", "modelV2"])?,
             false,
-            avoidance,
-            apply_avoidance,
         )?;
         output.send("lateralPlan", &bytes)?;
         let (warning, available) = departure_result(self.departure.update_model(

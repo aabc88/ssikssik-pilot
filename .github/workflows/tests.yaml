@@ -88,11 +88,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install pytest numpy pycapnp
-      - name: Check model path publication, roadside clearance and lateral readiness
+      - name: Check model path publication and lateral readiness
         run: >-
           python -m pytest -c /dev/null --rootdir=. --confcutdir=openpilot/selfdrive/controls/tests -q
           openpilot/selfdrive/controls/tests/test_model_path_planner.py
-          openpilot/selfdrive/controls/tests/test_lane_avoidance.py
           openpilot/selfdrive/controls/tests/test_lateral_readiness.py
 
   git_update:

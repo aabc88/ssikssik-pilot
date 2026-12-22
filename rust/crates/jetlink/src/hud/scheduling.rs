@@ -69,10 +69,5 @@ fn core_online(core: usize) -> bool {
 }
 
 fn set_nice(nice: i32) {
-    let tid = rustix::thread::gettid().as_raw_nonzero().get();
-    // SAFETY: setpriority only reads its scalar arguments; PRIO_PROCESS with a
-    // Linux thread id changes that one thread.
-    unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, nice);
-    }
+    let _ = rustix::process::setpriority_process(Some(rustix::thread::gettid()), nice);
 }

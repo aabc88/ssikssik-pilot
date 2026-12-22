@@ -330,16 +330,13 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     };
     let lateral = service!(state, "lateralPlan", LateralPlan);
     let lateral_topic = state.topic("lateralPlan")?;
-    let lane_avoidance = lateral.get_lane_avoidance()?;
-    let avoidance_enabled = lane_avoidance.get_apply_enabled();
     let early_route_fresh = recent_valid(
         state,
         &["carState", "modelV2", "radarState", "carrotMan"],
         now,
     );
     let path_topics_fresh = early_route_fresh && recent_valid(state, &["lateralPlan"], now);
-    let curve_clear = !driver_signal && !avoidance_enabled && path_topics_fresh;
-    let narrow_road = narrow_road && !avoidance_enabled;
+    let curve_clear = !driver_signal && path_topics_fresh;
     let lateral = LateralPlan {
         valid: lateral_topic.seen && lateral_topic.valid,
         model_mono_time: lateral.get_model_mono_time(),
@@ -348,12 +345,6 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
         psis: floats(lateral.get_psis()?),
         curvatures: floats(lateral.get_curvatures()?),
         distances: floats(lateral.get_distances()?),
-        lane_avoidance: LaneAvoidance {
-            apply_enabled: avoidance_enabled,
-            side: lane_avoidance.get_side(),
-            strength: f64::from(lane_avoidance.get_strength()),
-            approach_start: f64::from(lane_avoidance.get_approach_start()),
-        },
     };
     let radar = service!(state, "radarState", RadarState);
     let errors = radar.get_radar_errors()?;
@@ -793,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_model_eof_far_left_prob_and_lateral_lane_avoidance() {
+    fn decodes_model_eof_far_left_prob_and_plan_timestamp() {
         let mut state = State::new(&crate::SERVICES, Default::default()).unwrap();
         let make = |mono_ns: u64, fill: &dyn Fn(&mut event::Builder<'_>)| {
             let mut message = capnp::message::Builder::new_default();
@@ -815,11 +806,6 @@ mod tests {
         let lateral = make(10_050_000_000, &|ev| {
             let mut l = ev.reborrow().init_lateral_plan();
             l.set_model_mono_time(9_980_000_000);
-            let mut av = l.init_lane_avoidance();
-            av.set_apply_enabled(true);
-            av.set_side(-1);
-            av.set_strength(0.75);
-            av.set_approach_start(12.5);
         });
         state.update(10.10, &[model, lateral]).unwrap();
         let d = decode(&state, 10.10).unwrap();
@@ -829,10 +815,6 @@ mod tests {
         assert!((d.model.right_prob - 0.82).abs() < 1e-6);
         assert!(d.lateral.valid);
         assert_eq!(d.lateral.model_mono_time, 9_980_000_000);
-        assert!(d.lateral.lane_avoidance.apply_enabled);
-        assert_eq!(d.lateral.lane_avoidance.side, -1);
-        assert!((d.lateral.lane_avoidance.strength - 0.75).abs() < 1e-6);
-        assert!((d.lateral.lane_avoidance.approach_start - 12.5).abs() < 1e-6);
     }
 
     #[test]

@@ -417,6 +417,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LaneChangeIgnoreLead", {PERSISTENT, BOOL, "1"}},
     {"TFollowDecelBoost", {PERSISTENT, INT, "0"}},
     {"TFollowPreset", {PERSISTENT, INT, "0"}},
+    {"TFollowStep", {PERSISTENT, INT, "0"}},
     {"SpeedTFFactor", {PERSISTENT, INT, "10"}},
     {"AChangeCostStarting", {PERSISTENT, INT, "10"}},
     {"StopGoLongAssist", {PERSISTENT, INT, "0"}},
@@ -445,16 +446,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ClampSteerGain", {PERSISTENT, INT, "10"}},
     {"ClampSteerAlert", {PERSISTENT, BOOL, "1"}},
 
-    {"LaneCenterEnable", {PERSISTENT, BOOL, "1"}},
-    {"LaneCenterMinSpeed", {PERSISTENT, INT, "0"}},
-    {"LaneCenterThreshold", {PERSISTENT, INT, "20"}},
-    {"LaneCenterGain", {PERSISTENT, INT, "10"}},
     {"AutoCurveSpeedResponse", {PERSISTENT, INT, "10"}},
     {"LatAccelMaxLow", {PERSISTENT, INT, "45"}},
     {"LatAccelMaxHigh", {PERSISTENT, INT, "30"}},
     {"LatJerkMax", {PERSISTENT, INT, "50"}},
     {"LatEntryLead", {PERSISTENT, INT, "0"}},
-    {"LaneAvoidanceMode", {PERSISTENT, INT, "1"}},
 
     {"CameraOffset", {PERSISTENT, INT, "0"}},
 

@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from openpilot.selfdrive.controls.lib.lane_avoidance import LaneAvoidance
 from opendbc.car.lateral_geometry import LateralGeometry
 
 
@@ -63,7 +62,7 @@ def make_planner(cp=None):
     'time': SimpleNamespace(monotonic=lambda: 0),
     'log': SimpleNamespace(Desire=SimpleNamespace(none=0)),
     'messaging': SimpleNamespace(new_message=lambda _: SimpleNamespace(
-      lateralPlan=SimpleNamespace(useLaneLines=False, laneAvoidance=SimpleNamespace(), position=SimpleNamespace()),
+      lateralPlan=SimpleNamespace(useLaneLines=False, position=SimpleNamespace()),
     )),
   }
   for node in tree.body:
@@ -99,7 +98,7 @@ def update(planner, sm):
   planner.update(sm, SimpleNamespace(atc_active=False))
 
 
-def test_experimental_diagnostic_preserves_published_model_path():
+def test_published_model_path_without_avoidance_diagnostics():
   class PlannerMessages(dict):
     logMonoTime = {'modelV2': 123}
 
@@ -114,22 +113,9 @@ def test_experimental_diagnostic_preserves_published_model_path():
   sm['modelV2'].position.y[:] = -0.45
   for _ in range(21):
     planner.update(sm, ssikssik)
-  candidate = LaneAvoidance("tracked", side=1, strength=1.0, start=5.0)
-
   planner.publish(sm, pm, ssikssik)
-  planner.publish(sm, pm, ssikssik, candidate)
-  planner.publish(sm, pm, ssikssik, candidate, apply_avoidance=True)
-
-  baseline, shadow, experimental = published
-  assert not any(msg.useLaneLines for msg in published)
-  np.testing.assert_allclose(planner.path_xyz[:, 1], -0.45 + planner.pathOffset)
-  assert not shadow.laneAvoidance.applyEnabled
-  assert experimental.laneAvoidance.applyEnabled
-  assert experimental.laneAvoidance.approachStart == 5.0
-  for msg in (shadow, experimental):
-    assert msg.dPathPoints == baseline.dPathPoints
-    assert msg.position == baseline.position
-    assert msg.psis == baseline.psis
-    assert msg.distances == baseline.distances
-    assert msg.curvatures == baseline.curvatures
-    assert msg.curvatureRates == baseline.curvatureRates
+  msg, = published
+  assert not msg.useLaneLines
+  assert not hasattr(msg, 'laneAvoidance')
+  np.testing.assert_allclose(msg.dPathPoints, -0.45 + planner.pathOffset)
+  np.testing.assert_allclose(msg.dPathPoints, planner.path_xyz[:, 1])

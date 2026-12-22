@@ -1,6 +1,7 @@
 //! `tools/jetlink/hud_camera.py` (comma half): small display previews only;
 //! model camera buffers and transforms are untouched. Started only while a
 //! panel can show them, stopped (and freed) otherwise.
+#![forbid(unsafe_code)]
 use super::{scheduling::DisplayScheduler, Shared};
 use base64::Engine;
 use openpilot_msgq::{VisionClient, VisionMetadata, VisionStream};
@@ -22,33 +23,39 @@ const MAX_AGE: f64 = 0.3;
 
 /// Downscale an NV12 frame to the preview's NV12, keeping the whole field of
 /// view, with carrot's nearest-neighbour index arithmetic.
+fn offsets(
+    meta: &VisionMetadata,
+    len: usize,
+) -> Option<impl Iterator<Item = usize> + Clone + use<>> {
+    let (width, height, stride, uv) = (meta.width, meta.height, meta.stride, meta.uv_offset);
+    let rows = height / 2;
+    if width < 2
+        || height < 2
+        || stride < width
+        || uv < (height - 1).checked_mul(stride)?.checked_add(width)?
+        || uv.checked_add(rows.checked_mul(stride)?)? > len
+    {
+        return None;
+    }
+    // Bound the intermediate nearest-neighbour numerators too.
+    width.checked_mul(WIDTH)?;
+    height.checked_mul(HEIGHT)?;
+    let y = (0..HEIGHT).flat_map(move |row| {
+        let start = row * height / HEIGHT * stride;
+        (0..WIDTH).map(move |x| start + x * width / WIDTH)
+    });
+    let chroma = (0..HEIGHT / 2).flat_map(move |row| {
+        let start = uv + row * rows / (HEIGHT / 2) * stride;
+        (0..WIDTH / 2).flat_map(move |x| {
+            let i = start + x * (width / 2) / (WIDTH / 2) * 2;
+            [i, i + 1]
+        })
+    });
+    Some(y.chain(chroma))
+}
+
 pub fn preview_nv12(data: &[u8], meta: &VisionMetadata) -> Option<Vec<u8>> {
-    let (width, height, stride, uv_offset) = (meta.width, meta.height, meta.stride, meta.uv_offset);
-    if width < 2 || height < 2 || stride < width {
-        return None;
-    }
-    let uv_rows = height / 2;
-    if data.len() < uv_offset + uv_rows * stride || uv_offset < (height - 1) * stride + width {
-        return None;
-    }
-    let mut out = vec![0u8; WIDTH * HEIGHT * 3 / 2];
-    for row in 0..HEIGHT {
-        let source = row * height / HEIGHT * stride;
-        for column in 0..WIDTH {
-            out[row * WIDTH + column] = data[source + column * width / WIDTH];
-        }
-    }
-    let uv = &data[uv_offset..];
-    for row in 0..HEIGHT / 2 {
-        let source = row * uv_rows / (HEIGHT / 2) * stride;
-        for column in 0..WIDTH / 2 {
-            let x = column * (width / 2) / (WIDTH / 2) * 2;
-            let target = WIDTH * HEIGHT + row * WIDTH + column * 2;
-            out[target] = uv[source + x];
-            out[target + 1] = uv[source + x + 1];
-        }
-    }
-    Some(out)
+    Some(offsets(meta, data.len())?.map(|i| data[i]).collect())
 }
 
 /// The preview NV12 as JFIF YCbCr, converted to RGB for the encoder, which
@@ -130,12 +137,10 @@ fn preview(client: &mut VisionClient) -> Option<Value> {
     }
     let frame = client.receive(Duration::ZERO).ok()??;
     let meta = *frame.metadata();
-    // SAFETY: the client keeps this frame's buffer mapped for `meta.len` bytes
-    // while `frame` borrows it; the bytes are only read. A producer may
-    // rewrite them meanwhile, as the original API allows: a torn preview is
-    // display-only and replaced by the next one.
-    let data = unsafe { std::slice::from_raw_parts(frame.data_address() as *const u8, meta.len) };
-    let small = preview_nv12(data, &meta)?;
+    let mut small = vec![0; WIDTH * HEIGHT * 3 / 2];
+    frame
+        .copy_samples(offsets(&meta, meta.len)?, &mut small)
+        .ok()?;
     let jpeg = jpeg_preview(&small)?;
     Some(json!({
         "width": WIDTH, "height": HEIGHT, "frame": meta.frame_id,
@@ -207,6 +212,27 @@ mod tests {
             index: 0,
             fd: -1,
         };
+        assert!(offsets(&meta, data.len() - 1).is_none());
+        for bad in [
+            VisionMetadata {
+                stride: usize::MAX,
+                ..meta
+            },
+            VisionMetadata {
+                height: usize::MAX,
+                ..meta
+            },
+            VisionMetadata {
+                uv_offset: usize::MAX,
+                ..meta
+            },
+            VisionMetadata {
+                uv_offset: 0,
+                ..meta
+            },
+        ] {
+            assert!(offsets(&bad, data.len()).is_none());
+        }
         let small = preview_nv12(&data, &meta).unwrap();
         assert_eq!(small.len(), WIDTH * HEIGHT * 3 / 2);
         assert_eq!(small[WIDTH * 10], 20); // row 10 samples source row 20
