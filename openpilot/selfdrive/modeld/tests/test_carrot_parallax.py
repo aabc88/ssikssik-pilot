@@ -1,5 +1,6 @@
 """Real NumPy head, Jetlink parsing, mode selection and loss of eligibility."""
 from types import SimpleNamespace as NS
+import hashlib
 import json
 from pathlib import Path
 
@@ -16,6 +17,19 @@ from openpilot.selfdrive.modeld.parallax.context.v4 import V4Context
 from openpilot.selfdrive.modeld.parallax.heads.v4 import V4Head
 from openpilot.selfdrive.modeld.parallax.runner import ParallaxRunner
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
+
+
+def test_parallax_release_identity():
+  from openpilot.selfdrive.modeld.parallax.heads import v4
+
+  digest = hashlib.sha256(v4.WEIGHTS.read_bytes()).hexdigest()
+  card = json.loads(v4.WEIGHTS.with_name('model_card.json').read_text())
+  assert digest == json.loads(v4.MANIFEST.read_text())['sha256'] == px.WEIGHTS_SHA
+  assert card['id'] == digest[:12]
+  assert card['name'] == V4Head.name
+  version = card['name'][1:].replace('.', '')
+  assert px.STANDARD_CAPABILITY == f'carrot_parallax_v{version}_bsd'
+  assert px.NOO_CAPABILITY == f'carrot_springbock_noo_v8_px{version}_bsd'
 
 
 class State(dict):
@@ -314,7 +328,7 @@ def test_sensor_history_and_reply():
   for section in card['sections']:
     assert 1 <= len(section['items']) <= 4 and all(0 < len(line) <= 34 for line in section['items'])
   assert not host.runner.heads.motion_mask.any() and host.runner.context.lamp_width == 160
-  assert host.runner.heads.name == 'V4.2.6' and host.runner.heads.has_read
+  assert host.runner.heads.name == 'V4.2.7' and host.runner.heads.has_read
   assert host.runner.heads.has_audio and host.runner.heads.side is not None
   rng = np.random.default_rng(43)
   row = np.zeros(22040, np.float32)
