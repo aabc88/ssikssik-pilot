@@ -22,14 +22,19 @@ pub enum Kind {
 
 #[must_use]
 pub fn pcie_not_ready(detail: &str) -> bool {
-    let lower = detail.to_lowercase();
+    if terminal::bulk_out_io_failure(detail) {
+        return true;
+    }
+    let lower = detail.trim_end().rsplit('\n').next().unwrap_or("").to_lowercase();
+    if matches!(lower.as_str(), "f0 out failed: -1" | "runtimeerror: f0 out failed: -1") {
+        return true;
+    }
     [
         "pcie link not up",
         "pcie power off failed",
         "pcie power on failed",
         "usb bridge reset failed",
         "read(0xb450",
-        "f0 out failed: -1",
         "libusb_open: no such device",
         "amd:0 does not exist",
     ]
@@ -207,8 +212,38 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn only_complete_zero_progress_bulk_io_errors_retry_immediately() {
+        for text in [
+            "RuntimeError: bulk OUT 0x02 failed: Input/Output Error",
+            "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error",
+            "F0 OUT failed: -1",
+        ] {
+            assert!(pcie_not_ready(text));
+            assert!(!pcie_not_ready(&format!("{text}\nchecksum mismatch")));
+        }
+        for text in [
+            "bulk OUT 0x02 failed after 1 attempts (4/4096 bytes): Input/Output Error",
+            "bulk OUT 0x02 failed after 1 attempts (0/4096 bytes): Operation timed out",
+            "F0 OUT failed: -10",
+        ] {
+            assert!(!pcie_not_ready(text));
+        }
+    }
+
+    #[test]
     fn native_worker_errors_invalidate_validation_without_blocking_the_model() {
         for error in [
+            Error::UsbApi {
+                operation: "F3 PCIe power failed",
+                code: -7,
+                message: "Operation timed out".into(),
+            },
+            Error::UsbApi {
+                operation: "F2 setup failed",
+                code: -1,
+                message: "Input/Output Error".into(),
+            },
+            Error::Protocol("F0 IN failed: -7".into()),
             Error::Timeout {
                 operation: "flush_tlb timeout".into(),
                 milliseconds: 10000,

@@ -137,7 +137,6 @@ fn read_record(path: &Path) -> std::io::Result<[u8; SIZE]> {
 }
 
 /// Only a stable first-frame transform record can shorten the 20s deadline.
-/// C4 pre-upload transforms use local_prepare instead of warp.
 pub(crate) fn first_warp_stalled(path: &Path) -> bool {
     let Ok(record) = read_record(path) else {
         return false;
@@ -152,17 +151,6 @@ pub(crate) fn first_warp_stalled(path: &Path) -> bool {
             Some(&"warp" | &"local_prepare")
         )
         && (5.0..86400.0).contains(&age)
-}
-
-/// Only completed weight uploads can renew the ready handshake's inactivity timer.
-pub(crate) fn upload_generation(path: &Path) -> Option<u64> {
-    let record = read_record(path).ok()?;
-    let generation = u64::from_le_bytes(record[..8].try_into().ok()?);
-    let stage = usize::try_from(u64::from_le_bytes(record[8..16].try_into().ok()?)).ok()?;
-    (generation != 0
-        && generation.is_multiple_of(2)
-        && STAGES.get(stage) == Some(&"upload_weights"))
-    .then_some(generation)
 }
 
 /// Bounded, nonblocking best-effort reads, also usable with a fixture proc root.

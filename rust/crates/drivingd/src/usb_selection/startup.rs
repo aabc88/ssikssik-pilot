@@ -96,7 +96,11 @@ fn load(config: &Configuration, params: &Params, camera: [u32; 2]) -> Result<Ini
         return Ok(Initial::default());
     }
     let model = match result {
-        Ok(model) => Some(model),
+        Ok(model) => {
+            // Active selects the backend. Loading stays true until publication.
+            params.put_bool("UsbGpuActive", true)?;
+            Some(model)
+        }
         Err(error) => {
             fail(params)?;
             recovery.initial_load_failed(crate::clock::monotonic(), &error.to_string())?;

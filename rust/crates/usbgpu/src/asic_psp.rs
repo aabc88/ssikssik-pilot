@@ -7,6 +7,8 @@ use crate::{
     Error,
 };
 use std::time::Duration;
+const TMR_RESERVE: u64 = 0x1300000;
+
 impl<B: Bus> Asic<B> {
     pub(crate) fn init_psp_software(&mut self) -> Result<(), Error> {
         let version = self.hw.version(15)?;
@@ -50,7 +52,7 @@ impl<B: Bus> Asic<B> {
         } else {
             let align = u64::from(self.hw.constant("PSP_TMR_ALIGNMENT")?);
             self.memory
-                .palloc(&mut self.hw, 0x1300000, align, false, true, false)?
+                .palloc(&mut self.hw, TMR_RESERVE, align, false, true, false)?
         };
         self.psp = Some(PspState {
             prefix,
@@ -67,6 +69,23 @@ impl<B: Bus> Asic<B> {
             autoload_tmr,
         });
         Ok(())
+    }
+    // Non-boot TMR already has a fixed reservation in init_psp_software.
+    // Reuse it at the same address. Never allocate a second region on resume.
+    pub(crate) fn restore_tmr(&mut self) -> Result<bool, Error> {
+        let size = u64::from(self.hw.read("regSCRATCH_REG5", 0)?);
+        if size > TMR_RESERVE {
+            return Ok(false);
+        }
+        self.psp
+            .as_mut()
+            .ok_or(Error::Contract("PSP state missing"))?
+            .tmr_size = size;
+        Ok(true)
+    }
+    pub(crate) fn save_tmr(&mut self) -> Result<(), Error> {
+        let size = self.psp_state()?.tmr_size;
+        self.hw.write("regSCRATCH_REG5", 0, size as u32, &[])
     }
     fn psp_state(&self) -> Result<&PspState, Error> {
         self.psp
@@ -339,7 +358,7 @@ impl<B: Bus> Asic<B> {
                 &["resp", "tmr_size"],
                 &response,
             )?;
-            if size > 0x1300000 {
+            if size > TMR_RESERVE {
                 return Err(Error::Contract("PSP TMR exceeds boot reserve"));
             }
             self.psp.as_mut().unwrap().tmr_size = size;

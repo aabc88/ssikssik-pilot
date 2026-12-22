@@ -5,8 +5,13 @@ pub const IMAGE_BYTES: usize = 393216;
 pub fn device_family(model: &str) -> bool {
     matches!(
         model.trim_end_matches('\0').trim().split("comma ").last(),
-        Some("tici" | "tizi")
+        Some("tici" | "tizi" | "c3x")
     )
+}
+
+// Comma four and background recovery use the model's AMD warp directly.
+pub fn use_qcom_warp(camera: [u32; 2], model: &str, amd_only: bool) -> bool {
+    !amd_only && camera == [1928, 1208] && device_family(model)
 }
 
 pub fn sampling_boundary_only(
@@ -108,4 +113,14 @@ pub fn sampling_boundary_only(
         }
     }
     Ok(true)
+}
+
+#[test]
+fn only_c3_family_uses_local_warp_outside_recovery() {
+    for model in ["comma tici", "comma tizi", "comma c3x"] {
+        assert!(use_qcom_warp([1928, 1208], model, false));
+        assert!(!use_qcom_warp([1928, 1208], model, true));
+        assert!(!use_qcom_warp([1344, 760], model, false));
+    }
+    assert!(!use_qcom_warp([1344, 760], "comma mici", false));
 }

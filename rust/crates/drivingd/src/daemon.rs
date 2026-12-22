@@ -150,7 +150,7 @@ pub fn run(
             let deadline = Instant::now() + Duration::from_secs(2);
             loop {
                 if stop.load(Ordering::Acquire) {
-                    params.put_bool("UsbGpuLoading", false)?;
+                    usb_selection::clear_activity(&params)?;
                     return Ok(());
                 }
                 if let Some(frame) = main.receive()? {
@@ -160,7 +160,7 @@ pub fn run(
                     break;
                 }
                 if Instant::now() >= deadline {
-                    params.put_bool("UsbGpuLoading", false)?;
+                    usb_selection::clear_activity(&params)?;
                     eprintln!("eGPU startup: no standby camera frame, deferring to recovery");
                     if let Some(candidate) = &mut recovery {
                         candidate.policy.startup();
@@ -876,6 +876,7 @@ pub fn run(
                         runtime.enable_usb(model);
                         usb_first_publication = true;
                         params.put_bool("UsbGpuStartupFailed", false)?;
+                        params.put_bool("UsbGpuActive", true)?;
                         params.put_bool("UsbGpuLoading", true)?;
                         drops.reset_warmup();
                     }

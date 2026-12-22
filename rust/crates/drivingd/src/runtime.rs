@@ -541,8 +541,7 @@ impl<'a> DrivingRuntime<'a> {
             .internal_controls(controls, live_delay)
             .apply(&mut self.inputs);
     }
-    pub fn enable_usb(&mut self, mut model: UsbModel) {
-        model.client.use_live_timeout();
+    pub fn enable_usb(&mut self, model: UsbModel) {
         self.usb = Some(model);
     }
     pub fn uses_usb(&self) -> bool {

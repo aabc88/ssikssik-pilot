@@ -112,7 +112,7 @@ pub fn monitor(
     Ok(receive)
 }
 
-fn clear_activity(params: &Params) -> Result<(), Error> {
+pub fn clear_activity(params: &Params) -> Result<(), Error> {
     params.put_bool("UsbGpuActive", false)?;
     params.put_bool("UsbGpuLoading", false)?;
     Ok(())
@@ -125,7 +125,6 @@ pub fn fail(params: &Params) -> Result<(), Error> {
 }
 
 pub fn published(params: &Params) -> Result<(), Error> {
-    params.put_bool("UsbGpuActive", true)?;
     params.put_bool("UsbGpuLoading", false)?;
     Ok(())
 }

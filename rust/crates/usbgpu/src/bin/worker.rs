@@ -138,14 +138,11 @@ fn run() -> Result<(), Error> {
     runtime.load_warp(&warp)?;
     let family = fs::read_to_string("/sys/firmware/devicetree/base/model").unwrap_or_default();
     // Recovery must leave the internal GPU entirely to the live model.
-    if camera == [1344, 760] {
-        match runtime.enable_c4_cpu() {
-            Ok(()) => eprintln!("eGPU C4 CPU pre-upload warp verified (393216 bytes/frame)"),
-            Err(error) => eprintln!("eGPU C4 CPU warp validation failed; using AMD warp: {error}"),
-        }
-    } else if std::env::var_os("USBGPU_AMD_ONLY").is_none()
-        && openpilot_usbgpu::warp_validation::device_family(&family)
-    {
+    if openpilot_usbgpu::warp_validation::use_qcom_warp(
+        camera,
+        &family,
+        std::env::var_os("USBGPU_AMD_ONLY").is_some(),
+    ) {
         let qcom = assets.join(format!("warp-qcom-a630-{}x{}", camera[0], camera[1]));
         // SAFETY: startup uses the packaged immutable source warp bundle, subject to the native kernel trust boundary.
         let loaded = unsafe { openpilot_usbgpu::qcom_warp::LocalWarp::load(&qcom) }

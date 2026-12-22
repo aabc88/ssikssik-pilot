@@ -62,7 +62,8 @@ pub struct Asic<B: Bus> {
     pub(crate) booted: bool,
 }
 impl<B: Bus> Asic<B> {
-    pub const VERSION: u32 = 0xa0000008;
+    // Rust-specific layout. Older workers did not save SCRATCH_REG5.
+    pub const VERSION: u32 = 0x52530009;
     fn software(
         bus: B,
         source: &mut impl FirmwareSource,
@@ -139,7 +140,8 @@ impl<B: Bus> Asic<B> {
             result.hw.read("regSCRATCH_REG7", 0)? == Self::VERSION && !options.reset;
         if result.partial_boot
             && (result.hw.read("regSCRATCH_REG6", 0)? != 0
-                || result.hw.read(&result.fault_register("GC")?, 0)? != 0)
+                || result.hw.read(&result.fault_register("GC")?, 0)? != 0
+                || !result.restore_tmr()?)
         {
             result.partial_boot = false;
         }
@@ -176,6 +178,7 @@ impl<B: Bus> Asic<B> {
         }
         result.soc_clockgating()?;
         result.gfx_clockgating()?;
+        result.save_tmr()?;
         result.hw.write("regSCRATCH_REG7", 0, Self::VERSION, &[])?;
         result.hw.write("regSCRATCH_REG6", 0, 1, &[])?;
         result.booted = true;

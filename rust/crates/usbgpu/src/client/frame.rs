@@ -107,14 +107,14 @@ impl Client {
         let limit = if self.first {
             FIRST_RUN_TIMEOUT
         } else {
-            self.frame_timeout
+            std::time::Duration::from_millis(150)
         };
         let progress = self
             .progress
             .as_ref()
             .filter(|_| self.first)
             .map(|p| p.path());
-        let response = receive_bounded(stdout, limit, limit, &self.cancelled, progress, || None)?;
+        let response = receive_bounded(stdout, limit, &self.cancelled, progress)?;
         self.held = false;
         if response == b"0\n" && !self.python && prepare_only {
             return Ok(false);

@@ -92,6 +92,15 @@ fn native_bulk_out_no_progress(operation: &str) -> bool {
         && requested.parse::<usize>().is_ok_and(|n| n > 0)
 }
 
+// Main retries a bulk OUT I/O failure once during cold start. The native
+// bridge also reports the byte count, so never replay a partial transfer.
+pub(super) fn bulk_out_io_failure(detail: &str) -> bool {
+    let lower = runtime_terminal(detail).to_ascii_lowercase();
+    lower.strip_suffix(": input/output error").is_some_and(|op| {
+        op == "bulk out 0x02 failed" || native_bulk_out_no_progress(op)
+    })
+}
+
 #[must_use]
 pub fn gpu_transport_failure(detail: &str) -> bool {
     let lower = terminal(detail).to_ascii_lowercase();
@@ -99,6 +108,10 @@ pub fn gpu_transport_failure(detail: &str) -> bool {
     let Some((operation, error)) = line.split_once(": ") else {
         return false;
     };
+    // F0 reports raw libusb status. Positive counts are short transfers.
+    if matches!(operation, "f0 in failed" | "f0 out failed") {
+        return matches!(error, "-1" | "-4" | "-6" | "-7" | "-9" | "-10");
+    }
     let operation_matches = matches!(
         operation,
         "libusb_control_transfer"
@@ -107,6 +120,9 @@ pub fn gpu_transport_failure(detail: &str) -> bool {
             | "libusb_open"
             | "libusb_claim_interface"
             | "bulk in failed"
+            | "f3 pcie power failed"
+            | "f2 setup failed"
+            | "f2 read arm failed"
     ) || native_bulk_out_no_progress(operation)
         || operation
             .strip_prefix("bulk out 0x")
@@ -157,7 +173,9 @@ pub fn gpu_restart_failure(detail: &str, runtime_sha256: &str) -> bool {
 
 #[must_use]
 pub fn gpu_pcie_link_down(detail: &str) -> bool {
-    runtime_terminal(detail)
+    let line = runtime_terminal(detail);
+    line.strip_suffix(", custom firmware not ready")
+        .unwrap_or(line)
         .strip_prefix("PCIe link not up (LTSSM=0x")
         .and_then(|tail| tail.strip_suffix(')'))
         .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|v| v.is_ascii_hexdigit()))
@@ -253,6 +271,7 @@ mod tests {
     fn pcie_link_down_matches_only_terminal_ltssm_hex_error() {
         for matched in [
             "PCIe link not up (LTSSM=0x00)",
+            "PCIe link not up (LTSSM=0x48), custom firmware not ready",
             "RuntimeError: PCIe link not up (LTSSM=0x1a2B)",
             "traceback\nRuntimeError: PCIe link not up (LTSSM=0x0)\n",
         ] {

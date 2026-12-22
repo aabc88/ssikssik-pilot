@@ -154,7 +154,7 @@ impl Preparation {
                 worker: &self.worker,
                 model: &self.model,
                 camera: self.camera,
-                timeout: openpilot_usbgpu::client::LOAD_INACTIVITY,
+                timeout: openpilot_usbgpu::client::LOAD_TIMEOUT,
                 cancelled: Arc::clone(&cancelled),
             },
             &binding,
@@ -183,9 +183,7 @@ impl Preparation {
                 elapsed.as_secs_f64() * 1000.
             );
             if step == Step::Failed {
-                return Err(Error::Contract(
-                    "eGPU recovery probe exceeded 50ms three times",
-                ));
+                return Err(Error::Contract("eGPU recovery probe exceeded 50ms"));
             }
             let delay = Instant::now();
             while delay.elapsed() < Duration::from_millis(50) {
@@ -310,7 +308,6 @@ sys.stdin.buffer.read(2)
         };
         assert!(launch(true).is_err());
         let mut live = launch(false).unwrap();
-        live.client.use_live_timeout();
         let frame = vec![0; info.frame_size];
         let output = live
             .client

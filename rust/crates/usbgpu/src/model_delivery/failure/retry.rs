@@ -120,6 +120,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let digest = "a".repeat(64);
         for (detail, startup_only) in [
+            ("F3 PCIe power failed: Operation timed out", false),
+            ("F2 setup failed: Input/Output Error", false),
+            ("F2 read arm failed: Pipe error", false),
+            ("F0 IN failed: -7", false),
+            ("F0 OUT failed: -4", false),
             (
                 "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1)",
                 true,
