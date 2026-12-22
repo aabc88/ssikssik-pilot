@@ -36,13 +36,25 @@ impl ClusterUiRenderer {
                 height,
             )?;
         }
-        let result = self.draw_scene_geometry(scene);
+        let result = self.draw_scene_geometry(scene, state);
         let cleanup = if translated {
             self.gfx.viewport(0, 0, width, height)
         } else {
             Ok(())
         };
         result.and(cleanup)?;
+        if self.screen_mode == crate::config::CLUSTER_SCREEN_MODE_SURROUND {
+            for vehicle in scene.vehicles.iter().filter(|v| v.cut_in) {
+                self.draw_vehicle_badges(
+                    std::slice::from_ref(vehicle),
+                    &scene.camera,
+                    scene.scene_shift_x_m,
+                    crate::config::CLUSTER_RADAR_INFO_NONE,
+                    state.radar_source_color_mode,
+                )?;
+            }
+            return Ok(());
+        }
         if translated {
             self.gfx.push_matrix()?;
         }
@@ -76,7 +88,7 @@ impl ClusterUiRenderer {
         };
         result.and(cleanup)
     }
-    fn draw_scene_geometry(&mut self, scene: &ClusterScene) -> Result<()> {
+    fn draw_scene_geometry(&mut self, scene: &ClusterScene, state: &ClusterUiState) -> Result<()> {
         let start = self.profile_start();
         self.gfx.begin_mode3d(&scene.camera)?;
         self.profile_add("draw_scene.begin_mode_3d", start);
@@ -86,26 +98,55 @@ impl ClusterUiRenderer {
                 if scene.scene_shift_x_m.abs() > 0.0001 {
                     self.gfx.translate(scene.scene_shift_x_m, 0., 0.)?;
                 }
-                for (name, strips) in [
-                    ("draw_scene.highlight_lanes", &scene.highlight_lanes),
-                    ("draw_scene.road_edges", &scene.road_edges),
-                    ("draw_scene.lane_markings", &scene.lane_markings),
-                    ("draw_scene.planned_path", &scene.planned_path),
+                let surround = self.screen_mode == crate::config::CLUSTER_SCREEN_MODE_SURROUND;
+                let frozen = self.surround.lines_for(state, scene, surround);
+                let shift = frozen
+                    .as_ref()
+                    .map_or(0., |lines| lines.shift - scene.scene_shift_x_m);
+                for (name, strips, offset) in [
+                    ("draw_scene.highlight_lanes", &scene.highlight_lanes, 0.),
+                    (
+                        "draw_scene.road_edges",
+                        frozen
+                            .as_ref()
+                            .map_or(&scene.road_edges, |lines| &lines.edges),
+                        shift,
+                    ),
+                    (
+                        "draw_scene.lane_markings",
+                        frozen
+                            .as_ref()
+                            .map_or(&scene.lane_markings, |lines| &lines.markings),
+                        shift,
+                    ),
+                    ("draw_scene.planned_path", &scene.planned_path, 0.),
                 ] {
                     let start = self.profile_start();
+                    if offset.abs() > 0.0001 {
+                        self.gfx.translate(offset, 0., 0.)?;
+                    }
                     for strip in strips {
                         self.draw_strip(strip)?;
+                    }
+                    if offset.abs() > 0.0001 {
+                        self.gfx.translate(-offset, 0., 0.)?;
                     }
                     self.profile_add(name, start);
                 }
                 let start = self.profile_start();
-                for point in &scene.radar_points {
-                    self.draw_radar_point(point)?;
+                if surround {
+                    self.draw_surround_route(scene, state)?;
+                } else {
+                    for point in &scene.radar_points {
+                        self.draw_radar_point(point)?;
+                    }
                 }
                 self.profile_add("draw_scene.radar_points", start);
                 let start = self.profile_start();
                 for vehicle in &scene.vehicles {
-                    self.draw_vehicle(vehicle)?;
+                    if !self.draw_special_vehicle(vehicle, state, scene)? {
+                        self.draw_vehicle(vehicle)?;
+                    }
                 }
                 self.profile_add("draw_scene.vehicles", start);
                 Ok(())

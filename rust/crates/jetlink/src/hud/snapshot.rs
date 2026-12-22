@@ -43,10 +43,17 @@ pub const SERVICES: [&str; 26] = [
     "carrotNavi",
     "wideRoadCameraState",
 ];
-pub const PARAMS: [&str; 23] = [
+pub const PARAMS: [&str; 30] = [
     "ClusterHud",
     "ClusterHudDebug",
     "ClusterHudBrightness",
+    "ClusterHudBrightnessSource",
+    "ClusterHudVehicleBrightnessScale",
+    "ClusterHudAutoBrightnessMin",
+    "ClusterHudAutoBrightnessMax",
+    "ClusterHudDayStart",
+    "ClusterHudNightStart",
+    "ClusterHudSurroundFps",
     "ClusterHudOrientation",
     "ClusterHudMirror",
     "ClusterHudTheme",

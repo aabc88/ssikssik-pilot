@@ -28,6 +28,8 @@ pub struct Snapshot {
     pub display: DisplayPreferences,
     pub clock_visible: bool,
     pub usb_fps: f64,
+    pub surround_fps: i32,
+    pub lighting: config::Lighting,
     pub brightness: i64,
     pub orientation: i64,
     pub mirror: i64,
@@ -39,6 +41,32 @@ pub struct Snapshot {
     pub encoder: Option<i64>,
     pub gate: OutputGate,
 }
+impl Snapshot {
+    /// # Errors
+    /// Returns invalid encoder and display rate errors.
+    pub fn output_rate(
+        &self,
+        args: &RuntimeArgs,
+        board: bool,
+    ) -> Result<crate::runtime_args::OutputRate, crate::Error> {
+        let mut rate = args.output_rate(board, self.usb_fps.to_bits() == 5.0_f64.to_bits())?;
+        let screen = args
+            .screen_mode
+            .as_deref()
+            .map_or(self.screen_mode, config::normalize_cluster_screen_mode);
+        let camera = args.camera_view_mode.unwrap_or(self.camera_view_mode);
+        if rate.fixed_usb_policy
+            && screen == config::CLUSTER_SCREEN_MODE_SURROUND
+            && !config::cluster_camera_view_is_road_camera(camera)
+        {
+            rate.target_fps = f64::from(self.surround_fps);
+            rate.usb_display_fps = i64::from(self.surround_fps);
+            rate.fps_source = config::CLUSTER_SURROUND_FPS_PARAM;
+        }
+        Ok(rate)
+    }
+}
+
 pub struct Reader {
     params: Option<Params>,
 }
@@ -167,6 +195,25 @@ impl Reader {
             clock_visible: self.params.is_none()
                 || matches!(self.integer("ShowDateTime"), Some(1 | 2)),
             usb_fps: self.usb_fps(),
+            surround_fps: i32::try_from(self.radar(config::CLUSTER_SURROUND_FPS_PARAM, 30, 60))
+                .ok()
+                .filter(|v| *v >= 5)
+                .unwrap_or(30),
+            lighting: config::Lighting {
+                vehicle_brightness: self.radar("ClusterHudBrightnessSource", 0, 1) == 1,
+                vehicle_theme: self.radar(config::CLUSTER_THEME_PARAM, 0, 3) == 3,
+                minimum: self.radar("ClusterHudAutoBrightnessMin", 1, 100).max(1),
+                maximum: match self.radar("ClusterHudAutoBrightnessMax", 100, 100) {
+                    0 => 100,
+                    v => v,
+                },
+                scale: match self.radar("ClusterHudVehicleBrightnessScale", 100, 200) {
+                    0..=9 => 100,
+                    v => v,
+                },
+                day: self.radar("ClusterHudDayStart", 450, 1439),
+                night: self.radar("ClusterHudNightStart", 1010, 1439),
+            },
             brightness: self
                 .integer(config::CLUSTER_BRIGHTNESS_PARAM)
                 .unwrap_or(0)
@@ -181,7 +228,7 @@ impl Reader {
                 .unwrap_or(0)
                 .clamp(0, 3),
             screen_mode: if (config::CLUSTER_SCREEN_MODE_FULLSCREEN_3D
-                ..=config::CLUSTER_SCREEN_MODE_NAV_MODEL)
+                ..=config::CLUSTER_SCREEN_MODE_SURROUND)
                 .contains(&screen)
             {
                 screen
@@ -241,6 +288,55 @@ mod tests {
     use openpilot_params::Params;
 
     #[test]
+    fn surround_rate_tracks_preferences_without_affecting_camera_or_other_modes() {
+        let args = super::RuntimeArgs::parse_from(
+            std::path::Path::new("."),
+            &["--input", "live", "--output", "usb", "--usb-codec", "h264"],
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "d").unwrap();
+        let reader = Reader::new(Some(params.clone()));
+        params.put(CLUSTER_SCREEN_MODE_PARAM, b"8").unwrap();
+        for (value, expected) in [(5, 5), (15, 15), (30, 30), (60, 60), (0, 30), (61, 30)] {
+            params
+                .put("ClusterHudSurroundFps", value.to_string().as_bytes())
+                .unwrap();
+            let rate = reader.snapshot().output_rate(&args, true).unwrap();
+            assert_eq!(rate.usb_display_fps, expected);
+            assert_eq!(rate.target_fps.to_bits(), (expected as f64).to_bits());
+        }
+        params.put("ClusterHudCameraViewMode", b"2").unwrap();
+        assert_eq!(
+            reader
+                .snapshot()
+                .output_rate(&args, true)
+                .unwrap()
+                .usb_display_fps,
+            10
+        );
+        params.put("UsbGpuActive", b"1").unwrap();
+        assert_eq!(
+            reader
+                .snapshot()
+                .output_rate(&args, true)
+                .unwrap()
+                .usb_display_fps,
+            5
+        );
+        params.put(CLUSTER_SCREEN_MODE_PARAM, b"7").unwrap();
+        params.put("ClusterHudCameraViewMode", b"0").unwrap();
+        assert_eq!(
+            reader
+                .snapshot()
+                .output_rate(&args, true)
+                .unwrap()
+                .usb_display_fps,
+            5
+        );
+    }
+
+    #[test]
     fn snapshot_accepts_nav_model_screen_mode_and_resets_invalid_values() {
         let dir = tempfile::tempdir().unwrap();
         let params = Params::open(dir.path(), "d").unwrap();
@@ -251,7 +347,8 @@ mod tests {
             (b"0".as_slice(), CLUSTER_SCREEN_MODE_DEFAULT),
             (b"6".as_slice(), 6),
             (b"7".as_slice(), CLUSTER_SCREEN_MODE_NAV_MODEL),
-            (b"8".as_slice(), CLUSTER_SCREEN_MODE_DEFAULT),
+            (b"8".as_slice(), 8),
+            (b"9".as_slice(), CLUSTER_SCREEN_MODE_DEFAULT),
             (b"-2".as_slice(), CLUSTER_SCREEN_MODE_DEFAULT),
         ] {
             params.put(CLUSTER_SCREEN_MODE_PARAM, raw).unwrap();

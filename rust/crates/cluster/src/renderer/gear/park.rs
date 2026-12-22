@@ -102,7 +102,10 @@ impl ClusterUiRenderer {
     }
 
     pub(super) fn draw_park_screen(&mut self, state: &ClusterUiState) -> Result<()> {
-        let colors = self.palette();
+        let mut colors = self.palette();
+        if !self.current_theme().is_dark && state.car_fingerprint == "KIA_K8_HEV_PE" {
+            colors.muted = [55, 60, 64];
+        }
         self.gear_background(colors)?;
         self.gfx.push_matrix()?;
         let result = self
@@ -306,6 +309,16 @@ impl ClusterUiRenderer {
         let (width, height) = (f64::from(texture.width), f64::from(texture.height));
         let car_w = car_h * width / height.max(1.0);
         let view = Self::texture_view(texture);
+        if state.car_fingerprint == "KIA_K8_HEV_PE" {
+            for layer in 1..=6 {
+                let t = f64::from(layer) / 6.0;
+                self.gear_ellipse(
+                    (car_cx, car_bottom - car_h * 0.085),
+                    (car_w * (0.26 + 0.22 * t), car_h * (0.04 + 0.087 * t)),
+                    [0, 0, 0, if dark { 30 } else { 15 }],
+                )?;
+            }
+        }
         let source = Rect::new(0.0, 0.0, width, height);
         let destination = Rect::new(car_cx - car_w / 2.0, car_bottom - car_h, car_w, car_h);
         self.gfx

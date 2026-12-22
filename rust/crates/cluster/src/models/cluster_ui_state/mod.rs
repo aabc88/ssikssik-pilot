@@ -168,6 +168,9 @@ pub struct ClusterUiState {
     /// `CarParams.carFingerprint`, selects the P/R screen car model.
     #[serde(default)]
     pub car_fingerprint: String,
+    /// Read-only stock observations for the external monitor. Never an ATC input.
+    #[serde(default, skip_serializing_if = "super::Surround::is_empty")]
+    pub surround: super::Surround,
     /// carrotMan position (degrees) for the parked-screen weather when the
     /// comma's `LastGPSPosition` is not readable (phone HUD).
     #[serde(default)]

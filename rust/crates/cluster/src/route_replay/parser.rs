@@ -57,6 +57,9 @@ impl Parser {
                     .ok_or_else(|| Error::Invalid("invalid log timestamp".into()))?
                     / 1e9;
                 let mut state = self.projection.car_frame(car?.into(), time);
+                if !event.get_valid() {
+                    state.surround = crate::models::Surround::default();
+                }
                 let points = match self.corner_source {
                     CornerSource::Live => Vec::new(),
                     CornerSource::Stable => self.raw_tracker.points_at(time, state.speed_kph),

@@ -1,6 +1,6 @@
 use super::{display, Graphics, Options, RenderedFrame, Result, SystemStats, TextureView};
 use crate::config::{self, ClusterTheme};
-use chrono::Timelike;
+
 use openpilot_startup_ui::renderer::{DynamicTexture, Renderer};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -53,6 +53,7 @@ pub struct ClusterUiRenderer {
     pub(super) media: BTreeMap<String, super::media::CachedMedia>,
     pub(super) media_support: super::media_support::MediaSupport,
     pub(super) nav_model: super::nav_model::NavModelMap,
+    pub(super) surround: super::surround::Display,
     pub(super) gear: super::gear::GearScreens,
     pub(super) indicator: openpilot_ui_core::indicator_display::Reader,
 }
@@ -108,6 +109,7 @@ impl ClusterUiRenderer {
             media: BTreeMap::new(),
             media_support: super::media_support::MediaSupport::default(),
             nav_model: super::nav_model::NavModelMap::default(),
+            surround: super::surround::Display::default(),
             gear: super::gear::GearScreens::default(),
             indicator: openpilot_ui_core::indicator_display::Reader::default(),
             options,
@@ -178,6 +180,7 @@ impl ClusterUiRenderer {
         self.world_text_order.clear();
         self.camera_overlay.close_resources();
         self.trip_cache.close();
+        self.surround = super::surround::Display::default();
         self.gear.close();
         self.route_video = super::route_video::RouteVideoCache::default();
         self.guidance = None;
@@ -249,7 +252,7 @@ impl ClusterUiRenderer {
     }
     pub fn set_screen_mode(&mut self, mode: i64) {
         self.screen_mode = if (config::CLUSTER_SCREEN_MODE_FULLSCREEN_3D
-            ..=config::CLUSTER_SCREEN_MODE_NAV_MODEL)
+            ..=config::CLUSTER_SCREEN_MODE_SURROUND)
             .contains(&mode)
         {
             mode
@@ -269,8 +272,7 @@ impl ClusterUiRenderer {
     }
     #[must_use]
     pub fn current_theme(&self) -> ClusterTheme {
-        let hour = chrono::Local::now().hour();
-        if self.theme_mode == "dark" || self.theme_mode == "auto" && !(6..18).contains(&hour) {
+        if self.theme_mode == "dark" || self.theme_mode == "auto" && !config::is_daytime() {
             config::dark_theme()
         } else {
             config::light_theme()
@@ -282,7 +284,7 @@ impl ClusterUiRenderer {
     }
     #[must_use]
     pub fn panel_swap_active(&self) -> bool {
-        self.panel_layout == 1 && !matches!(self.screen_mode, 3 | 6 | 7)
+        self.panel_layout == 1 && !matches!(self.screen_mode, 3 | 6 | 7 | 8)
     }
     #[must_use]
     pub fn information_panel_x(&self, x: f64) -> f64 {
@@ -414,6 +416,8 @@ mod tests {
         renderer.set_screen_mode(CLUSTER_SCREEN_MODE_NAV_MODEL);
         assert_eq!(renderer.screen_mode, CLUSTER_SCREEN_MODE_NAV_MODEL);
         renderer.set_screen_mode(8);
+        assert_eq!(renderer.screen_mode, 8);
+        renderer.set_screen_mode(9);
         assert_eq!(renderer.screen_mode, CLUSTER_SCREEN_MODE_DEFAULT);
         renderer.set_screen_mode(-2);
         assert_eq!(renderer.screen_mode, CLUSTER_SCREEN_MODE_DEFAULT);

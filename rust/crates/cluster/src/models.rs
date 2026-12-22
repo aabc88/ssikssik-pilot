@@ -1,3 +1,5 @@
+mod surround;
+pub use surround::{DisplayIcon, DisplayTurn, Surround};
 mod radar;
 pub use radar::*;
 mod enums;

@@ -47,6 +47,9 @@ impl ClusterUiRenderer {
         lights: (bool, bool),
     ) -> Result<()> {
         let mode = self.effective_screen_mode(state);
+        if mode == crate::config::CLUSTER_SCREEN_MODE_SURROUND {
+            return self.draw_surround_hud(state);
+        }
         if mode == CLUSTER_SCREEN_MODE_NAV_MODEL {
             self.draw_driving_hud_content(state, mode, lights)?;
             self.hud_stage("hud.nav_model_map", Self::draw_nav_model_map)?;

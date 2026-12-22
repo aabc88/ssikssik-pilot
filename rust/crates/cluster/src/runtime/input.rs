@@ -203,7 +203,15 @@ impl Input {
         }
     }
     /// # Errors
-    /// Returns malformed camera or device brightness errors.
+    /// Returns malformed vehicle light sensor events.
+    pub fn ambient(&self) -> Result<Option<(u16, bool)>> {
+        match &self.source {
+            Source::Live(live) => Ok(live.ambient()?),
+            _ => Ok(None),
+        }
+    }
+    /// # Errors
+    /// Returns malformed device brightness errors.
     pub fn brightness(&self) -> Result<Option<i32>> {
         match &self.source {
             Source::Live(live) => Ok(live.brightness()?),

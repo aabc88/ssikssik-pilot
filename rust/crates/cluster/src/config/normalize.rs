@@ -3,7 +3,7 @@ use super::{
     CLUSTER_SCREEN_MODE_DEBUG, CLUSTER_SCREEN_MODE_DEBUG_GRAPH,
     CLUSTER_SCREEN_MODE_DEBUG_GRAPH_RIGHT, CLUSTER_SCREEN_MODE_DEBUG_SYSTEM,
     CLUSTER_SCREEN_MODE_DEFAULT, CLUSTER_SCREEN_MODE_FULLSCREEN_3D, CLUSTER_SCREEN_MODE_NAVI,
-    CLUSTER_SCREEN_MODE_NAV_MODEL, CLUSTER_SCREEN_MODE_TRIP_REPORT,
+    CLUSTER_SCREEN_MODE_NAV_MODEL, CLUSTER_SCREEN_MODE_SURROUND, CLUSTER_SCREEN_MODE_TRIP_REPORT,
 };
 use openpilot_ui_core::typed_text::integer_text;
 
@@ -52,6 +52,7 @@ pub fn normalize_cluster_screen_mode(value: &str) -> i64 {
             CLUSTER_SCREEN_MODE_TRIP_REPORT
         }
         "navi" | "navigation" => CLUSTER_SCREEN_MODE_NAVI,
+        "surround" => CLUSTER_SCREEN_MODE_SURROUND,
         "nav-model" => CLUSTER_SCREEN_MODE_NAV_MODEL,
         _ => integer_text(&normalized)
             .and_then(|v| v.parse::<i64>().ok())
@@ -66,6 +67,7 @@ pub fn normalize_cluster_screen_mode(value: &str) -> i64 {
                     CLUSTER_SCREEN_MODE_TRIP_REPORT,
                     CLUSTER_SCREEN_MODE_NAVI,
                     CLUSTER_SCREEN_MODE_NAV_MODEL,
+                    CLUSTER_SCREEN_MODE_SURROUND,
                 ]
                 .contains(value)
             })
@@ -89,6 +91,14 @@ mod tests {
         );
         assert_eq!(
             normalize_cluster_screen_mode("8"),
+            CLUSTER_SCREEN_MODE_SURROUND
+        );
+        assert_eq!(
+            normalize_cluster_screen_mode("surround"),
+            CLUSTER_SCREEN_MODE_SURROUND
+        );
+        assert_eq!(
+            normalize_cluster_screen_mode("9"),
             CLUSTER_SCREEN_MODE_DEFAULT
         );
     }

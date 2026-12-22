@@ -25,7 +25,7 @@ SETTINGS_PATH = Path(__file__).resolve().parents[3] / "ssikssik_settings.json"
 PARAMS_KEYS_PATH = Path(__file__).resolve().parents[4] / "common" / "params_keys.h"
 
 # Mirrors SETTING_DISPLAY_UNIT_TYPES / SETTING_CONTROL_KINDS in setting.js.
-KNOWN_DISPLAY_UNITS = {"raw", "speedKph", "speedSelected", "distanceM", "distanceCm", "timeSec", "timeMs", "timeMin", "percent", "degree", "acceleration"}
+KNOWN_DISPLAY_UNITS = {"raw", "speedKph", "speedSelected", "distanceM", "distanceCm", "timeSec", "timeMs", "timeMin", "clockTime", "percent", "degree", "acceleration"}
 KNOWN_CONTROL_KINDS = {"toggle", "segmented", "select", "slider"}
 KNOWN_RISK_LEVELS = {"high", "medium"}
 
@@ -899,7 +899,7 @@ def test_shared_indicators_are_only_in_vehicle_settings(settings):
   assert {s["id"]: s["items"] for s in card["sections"]} == {
     "INDICATOR_AUTO": ["AutoBlinkerControl", "ManualLaneChangeIndicator", "ManualTurnIndicator",
                        "ModelDesireIndicator", "ModelPathIndicator"],
-    "INDICATOR_OUTPUT": ["CanfdBlinkerKick", "CanfdBlinkerKickMode", "CanfdBlinkerKickModelMode", "CanfdBlinkerSpas2Only"],
+    "INDICATOR_OUTPUT": ["CanfdBlinkerKick", "CanfdDriverCrossingSignal", "CanfdBlinkerKickMode", "CanfdBlinkerKickModelMode", "CanfdBlinkerSpas2Only"],
     "LAB_BLINKER_HOLD": ["TunnelLaneChangeHold", "RoundaboutLaneChangeHold"],
     "INDICATOR_LEVER": ["BlinkerLatchedTurn", "LaneChangeLeverWait"],
   }
@@ -924,9 +924,9 @@ def test_atc_has_one_shared_control_group_and_stock_route_switches(settings):
   shared, tbt, curve, junction, nav_model = general["sections"]
   assert len(curve["items"]) == 5
   assert junction["items"] == ["VehicleNaviJunctionAssist"]
-  assert not any(key.startswith("VehicleNaviAtc") for key in by_name)
+  assert {key for key in by_name if key.startswith("VehicleNaviAtc")} == {"VehicleNaviAtcRequireLongActive"}
   registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
-  assert '"VehicleNaviAtc' not in registry
+  assert registry.count('"VehicleNaviAtc') == 1
   for key in shared["items"] + tbt["items"]:
     assert f'"{key}"' in registry
   for key in ("AtcPreLaneChange", "VehicleNaviForkShadow"):
@@ -948,14 +948,47 @@ def test_atc_has_one_shared_control_group_and_stock_route_switches(settings):
   }
   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
   assert nav_model["items"] == ["MapCarHeading", "NavModelCommand", "NooLaneLineGuard", "NooSignalStop", "AtcLaneChangeTime", "AtcGapSeek"]
-  assert general["count"] == 22
+  assert general["count"] == 23
   assert [by_name[k]["default"] for k in ("NooLaneLineGuard", "NooSignalStop", "AtcLaneChangeTime", "AtcGapSeek")] == [0, 0, 8, 0]
-  assert tbt["items"] == ["VehicleNaviRouteDrive", "UseHiPass"]
+  assert tbt["items"] == ["VehicleNaviRouteDrive", "VehicleNaviAtcRequireLongActive", "UseHiPass"]
   assert "UseHiPass" not in lane_change["items"]
   assert by_name["UseHiPass"]["default"] == 0
   assert by_name["UseHiPass"]["control"] == "toggle"
   assert '{"UseHiPass", {PERSISTENT, BOOL, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert placements["AutoTurnControlRightLaneChange"] == ("DRIVING", "ATC_GENERAL", "ATC_SHARED")
+
+
+@pytest.mark.asyncio
+async def test_stock_atc_long_control_switch_is_independent_on_hyundai_kia(monkeypatch):
+  from openpilot.selfdrive.ssikssik.server.features import params as params_api, settings as settings_api
+  from openpilot.selfdrive.ssikssik.server.services import params as param_service, settings as settings_service
+
+  key = "VehicleNaviAtcRequireLongActive"
+  existing = {"CanfdDriverCrossingSignal": "1", "AutoTurnControl": "2", "VehicleNaviRouteDrive": "1"}
+  monkeypatch.setattr(settings_service, "settings_cache", {**settings_service.settings_cache, "path": str(SETTINGS_PATH), "data": None})
+  monkeypatch.setattr(settings_api, "settings_cache", settings_service.settings_cache)
+  monkeypatch.setattr(settings_api, "HAS_PARAMS", False)
+  monkeypatch.setattr(settings_api, "current_vehicle_settings_context", lambda: VehicleSettingsContext("hyundai", False, fingerprint="KIA_K8_HEV_PE"))
+  monkeypatch.setattr(param_service, "HAS_PARAMS", False)
+  monkeypatch.setattr(param_service, "_mem_store", existing.copy())
+  monkeypatch.setattr(params_api, "append_param_change", lambda *args, **kwargs: None)
+  monkeypatch.setattr(params_api, "is_drive_engaged", lambda request: False)
+
+  catalog = settings_api._settings_catalog_payload()
+  assert any(key in section["items"] for category in catalog["categories"] for group in category["groups"]
+             for section in group["sections"] if section["id"] == "VNAVI_TBT")
+
+  class Request:
+    def __init__(self, value):
+      self.value = value
+
+    async def json(self):
+      return {"name": key, "value": self.value}
+
+  for value in (1, 0):
+    response = await params_api.api_param_set(Request(value))
+    assert response.status == 200
+    assert param_service._mem_store == {**existing, key: str(value)}
 
 
 def test_shared_indicator_settings_are_listed_under_vehicle(settings):
@@ -1175,6 +1208,14 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   brightness = by_name["ClusterHudBrightness"]
   assert (brightness["min"], brightness["max"], brightness["default"]) == (0, 100, 0)
   assert "live_update" not in brightness
+  scale = by_name["ClusterHudVehicleBrightnessScale"]
+  assert (scale["min"], scale["max"], scale["default"], scale["unit"], scale["display_unit"]) == (10, 200, 100, 1, "percent")
+  assert '{"ClusterHudVehicleBrightnessScale", {PERSISTENT, INT, "100"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  for key, default in (("ClusterHudAutoBrightnessMin", 1), ("ClusterHudAutoBrightnessMax", 100)):
+    limit = by_name[key]
+    assert (limit["min"], limit["max"], limit["default"], limit["unit"]) == (1, 100, default, 1)
+    assert limit["display_unit"] == "percent"
+    assert f'{{"{key}", {{PERSISTENT, INT, "{default}"}}}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
 
   orientation = by_name["ClusterHudOrientation"]
   assert (orientation["min"], orientation["max"], orientation["default"]) == (0, 3, 0)
@@ -1195,7 +1236,7 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   ]
   assert panel_layout["options"]["zh"] == ["左侧驾驶 / 右侧信息", "左侧信息 / 右侧驾驶"]
   screen_mode = by_name["ClusterHudScreenMode"]
-  assert (screen_mode["min"], screen_mode["max"], screen_mode["default"]) == (-1, 7, 0)
+  assert (screen_mode["min"], screen_mode["max"], screen_mode["default"]) == (-1, 8, 0)
   assert screen_mode["descr"].startswith("-1: 3D 전체화면\n0: 기본(내비/주행 리포트)")
   assert screen_mode["edescr"].startswith("-1: 3D fullscreen\n0: Default (navigation/driving report)")
   assert screen_mode["cdescr"].startswith("-1: 3D全屏\n0: 默认(导航/驾驶报告)")
@@ -1204,14 +1245,19 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
   basic = next(group for group in hud["groups"] if group["id"] == "HUD_BASIC")
   screen = next(group for group in hud["groups"] if group["id"] == "HUD_SCREEN")
-  assert basic["params"][:3] == [
+  assert basic["params"][:7] == [
     "ClusterHud",
     "ClusterHudBrightness",
+    "ClusterHudBrightnessSource",
+    "ClusterHudVehicleBrightnessScale",
+    "ClusterHudAutoBrightnessMin",
+    "ClusterHudAutoBrightnessMax",
     "ClusterHudOrientation",
   ]
   assert screen["params"] == [
     "ClusterHudEncoder",
     "ClusterHudScreenMode",
+    "ClusterHudSurroundFps",
     "ClusterHudPanelLayout",
     "ClusterHudCameraViewMode",
     "ShowCameraWithCluster",

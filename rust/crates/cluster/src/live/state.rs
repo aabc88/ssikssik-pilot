@@ -96,7 +96,11 @@ impl Input {
                 car.log_mono_time.to_f64().ok_or(Error::Clock)? / 1e9
             };
             self.frames = self.frames.checked_add(1).ok_or(Error::Clock)?;
-            self.projection.car_frame(car.data()?, time)
+            let mut frame = self.projection.car_frame(car.data()?, time);
+            if !car.valid || !(0.0..=0.30).contains(&(now - time)) {
+                frame.surround = crate::models::Surround::default();
+            }
+            frame
         } else {
             ClusterUiState::default()
         };
@@ -113,6 +117,11 @@ impl Input {
             state.navi_live.as_ref(),
         );
         self.hud(&mut state, now)?;
+        if !state.onroad || state.external_nav_active {
+            state.surround.turn = None;
+            state.surround.total = 0;
+            state.surround.current = 0;
+        }
         state.egpu_active = self.params.as_ref().is_some_and(|params| params.egpu);
         state.external_compute_label = self
             .params

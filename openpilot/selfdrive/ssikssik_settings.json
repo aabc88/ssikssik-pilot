@@ -429,6 +429,7 @@
               "zh": "原车导航",
               "params": [
                 "VehicleNaviRouteDrive",
+                "VehicleNaviAtcRequireLongActive",
                 "UseHiPass"
               ]
             },
@@ -528,6 +529,7 @@
               "zh": "变道转向灯输出",
               "params": [
                 "CanfdBlinkerKick",
+                "CanfdDriverCrossingSignal",
                 "CanfdBlinkerKickMode",
                 "CanfdBlinkerKickModelMode",
                 "CanfdBlinkerSpas2Only"
@@ -674,9 +676,15 @@
               "params": [
                 "ClusterHud",
                 "ClusterHudBrightness",
+                "ClusterHudBrightnessSource",
+                "ClusterHudVehicleBrightnessScale",
+                "ClusterHudAutoBrightnessMin",
+                "ClusterHudAutoBrightnessMax",
                 "ClusterHudOrientation",
                 "ClusterHudMirror",
                 "ClusterHudTheme",
+                "ClusterHudDayStart",
+                "ClusterHudNightStart",
                 "ClusterNaviMapTheme",
                 "ClusterNaviMapType",
                 "ClusterNaviMapFps"
@@ -690,6 +698,7 @@
               "params": [
                 "ClusterHudEncoder",
                 "ClusterHudScreenMode",
+                "ClusterHudSurroundFps",
                 "ClusterHudPanelLayout",
                 "ClusterHudCameraViewMode",
                 "ShowCameraWithCluster"
@@ -1097,7 +1106,10 @@
       "name": "PreferSecondLane",
       "title": "EV4 본선 2차로 우선 주행",
       "descr": "편도 3차로 이상 고속도로·자동차전용도로 본선에서 60km/h 이상일 때 2차로를 향해 한 차로씩 이동함. 복귀 대기 시간 후 흰색 점선과 주변 여유를 3초간 확인함. 진출·합류와 추월 우선. 대기 시간 0이면 사용 안 함.",
-      "related": ["KeepRightLaneTime", "LaneChangeNeedTorque"],
+      "related": [
+        "KeepRightLaneTime",
+        "LaneChangeNeedTorque"
+      ],
       "egroup": "LATSET",
       "etitle": "EV4 prefer lane 2 on mainlines",
       "edescr": "On freeway and expressway mainlines with at least three lanes at 60 km/h or more, move one lane at a time toward lane 2. Wait for the return delay and 3 s of clear traffic and white dashes. Zero delay disables this feature.",
@@ -1758,7 +1770,7 @@
       "group": "크루즈",
       "name": "CarrotResearchMode",
       "title": "조향 연구 참여 (Jetson)",
-      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기를 재시작하세요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교합니다. 차량 제어와 자동 전송은 없습니다. 시동을 끈 뒤 도구 → Settings에서 요약을 저장할 수 있습니다. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지합니다.",
+      "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기를 재시작해야 함. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교함. 차량 제어와 자동 전송은 없음. 시동을 끈 뒤 도구 → Settings에서 요약을 저장할 수 있음. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지함.",
       "egroup": "CRUISE",
       "etitle": "Steering research (Jetson)",
       "edescr": "Off by default. Requires comma four, Jetson Springbock NOO v8, Carrot Cruise mode 1–3 and logging enabled. Enable in Carrot Web on the same network and restart both devices. Compares predictions from visual features during manual steering at 3.6–36 km/h. No control commands or automatic upload. Download summaries offroad via Tools → Settings. Switching off stops collection and keeps up to eight summaries.",
@@ -1777,7 +1789,9 @@
       "name": "ParallaxLaneAssist",
       "title": "Parallax 고속 차로 중앙 보정",
       "descr": "고속에서 Parallax 조향이 허용될 때 차선을 이용해 차로 중앙 쪽으로 조금 보정함. 끄면 보정만 서서히 사라지고 기존 조향은 유지됨. 약 1초마다 설정 확인.",
-      "related": ["CarrotCruiseMode"],
+      "related": [
+        "CarrotCruiseMode"
+      ],
       "egroup": "CRUISE",
       "etitle": "Parallax highway lane centering",
       "edescr": "Uses lane lines to help center the car at highway speed when Parallax steering is active. Switching off fades out the correction and keeps the underlying steering. Checked about once per second.",
@@ -2374,6 +2388,23 @@
       "control": "toggle"
     },
     {
+      "group": "순정 내비 (vNAVI)",
+      "name": "VehicleNaviAtcRequireLongActive",
+      "title": "롱컨 사용 중에만 순정 내비 자동 차선변경·턴",
+      "descr": "켜면 가속·제동 제어가 실제로 작동할 때만 순정 내비가 방향지시등·차선변경·회전을 요청할 수 있음. 조향 보조만 켰거나 롱컨 상태를 확인할 수 없으면 요청을 차단함. 길안내와 속도 계획, 레버 조작, 직접 조향에 따른 점멸은 유지함. 끄면 기존 ATC 설정을 따름.",
+      "egroup": "Stock Navi (vNAVI)",
+      "etitle": "Require active longitudinal control for stock navigation maneuvers",
+      "edescr": "When enabled, stock navigation can request indicators, lane changes and turns only while ssikssik controls acceleration and braking. Steering assistance alone or an unconfirmed control state blocks these requests. Guidance, speed planning, manual lever input and steering-triggered signals are unchanged. Disable to use the existing ATC settings.",
+      "cgroup": "原车导航 (vNAVI)",
+      "ctitle": "仅在纵向控制开启时按原车导航变道和转弯",
+      "cdescr": "开启后，仅在 ssikssik 实际控制加速和制动时，原车导航才能请求打灯、变道或转弯。仅使用转向辅助或无法确认纵向控制状态时，系统会阻止这些请求。导航提示、速度规划、手动拨杆和手动转向接近车道线时自动打灯均不受影响。关闭时沿用现有 ATC 设置。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
       "group": "조향일반",
       "name": "AutoTurnMapChange",
       "title": "ATC 작동 시 자동 지도 전환",
@@ -2905,6 +2936,24 @@
       "cgroup": "转向灯",
       "ctitle": "Panda/SPAS 转向灯输出",
       "cdescr": "支持的车辆改用既有 SPAS 输出控制转向灯，停用 USB2CAN 和 BT2CAN 输出（本分支未启用 WIP 原生 Panda Kick 与 0x417 输入）。\n开启: 下次行驶生效\n关闭: 立即停止\n更新 Panda 固件并重启后，须确认实际亮灯。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "시작",
+      "name": "CanfdDriverCrossingSignal",
+      "title": "직접 조향 시 차선 접근 깜빡이",
+      "descr": "현대·기아 CAN-FD 지원 차량에서 Panda/SPAS 방향지시등 출력이 켜져 있을 때 사용. 직접 핸들을 돌려 차선에 접근하면 해당 방향의 깜빡이를 켬. 롱컨을 꺼도 작동하며 이 신호로 자동 차선변경을 시작하지 않음. 끄면 직접 조향에 따른 점멸만 중단하고 레버와 ATC는 유지함.",
+      "egroup": "START",
+      "etitle": "Lane approach signal when steering manually",
+      "edescr": "Requires Panda/SPAS Indicator Output on a supported Hyundai or Kia CAN-FD vehicle. Signals on the side you steer toward as you approach a lane line, even with longitudinal control off.\nThis signal cannot initiate an automatic lane change. Turning it off disables only this indication. Lever and ATC requests are unchanged. Off by default.",
+      "cgroup": "启动设置",
+      "ctitle": "手动转向接近车道线时自动打灯",
+      "cdescr": "适用于支持此功能且已开启 Panda/SPAS 转向灯输出的现代和起亚 CAN-FD 车辆。驾驶员手动转向并接近车道线时，自动点亮该侧转向灯。关闭纵向控制时也可工作。\n此次闪烁不会触发自动变道。关闭本项只停用手动转向时的自动打灯，拨杆和 ATC 请求保持不变。默认关闭。",
       "min": 0,
       "max": 1,
       "default": 0,
@@ -4886,7 +4935,10 @@
       "name": "ModelVSignalDecel",
       "title": "모델 속도 감속 보조 (시험)",
       "descr": "커브에서 적색 신호와 모델 감속 예측이 겹치면 최대 3초 감속 보조.\n폐쇄 코스 전용. openpilot 가감속 제어, 신호보조 2, 신호감지 켜기 필요.\n직접 끌 때까지 다음 주행에도 유지. 공도 진입 전 끄기.\n오감속 가능. 정지는 직접 제동 필요.",
-      "related": ["SignalAssistMode", "TrafficLightDetectMode"],
+      "related": [
+        "SignalAssistMode",
+        "TrafficLightDetectMode"
+      ],
       "egroup": "SPEED",
       "etitle": "Model Speed Deceleration Assist (Trial)",
       "edescr": "Helps slow for up to 3 seconds on bends when a red light and predicted slowing coincide.\nClosed courses only. Requires openpilot longitudinal control, Signal Assist 2 and traffic light detection.\nStays on across drives until switched off. Turn off before public roads.\nMay slow unnecessarily. Brake to stop.",
@@ -5599,16 +5651,98 @@
       "group": "외부 HUD",
       "name": "ClusterHudBrightness",
       "title": "외부 HUD 밝기",
-      "descr": "0: 자동\n1~100: 밝기 직접 설정",
+      "descr": "0은 아래 자동 밝기 기준과 최저·최고 밝기를 따름. 1~100은 지정한 값으로 고정함.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD brightness",
-      "edescr": "0: Auto\n1–100: Manual brightness",
+      "edescr": "At 0 the HUD follows the selected brightness source within the automatic minimum and maximum. Values 1–100 set a fixed brightness independent of these limits. Select day or night colors in External HUD Theme.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 亮度",
-      "cdescr": "0: 自动\n1–100: 手动亮度",
+      "cdescr": "设为 0 时，按照下方选择的来源和上下限自动调节亮度。1–100 为固定亮度，不受上下限影响。日夜配色请在外部 HUD 主题中设置。",
       "min": 0,
       "max": 100,
       "default": 0,
+      "unit": 1,
+      "display_unit": "percent"
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudBrightnessSource",
+      "title": "자동 밝기 기준",
+      "descr": "밝기가 0일 때 콤마 화면 또는 차량 조도센서를 따라감. 조도 신호가 없으면 콤마 화면 밝기를 사용함.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Auto Brightness Source",
+      "edescr": "When External HUD Brightness is 0, follow the device screen or use the vehicle light sensor on supported cars. If the sensor is unavailable, the HUD follows the device.",
+      "cgroup": "外部 HUD",
+      "ctitle": "自动亮度来源",
+      "cdescr": "外部 HUD 亮度为 0 时，可选择主机屏幕或支持车型的车载光线传感器。传感器不可用时跟随主机。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "콤마 본체",
+          "차량 조도센서"
+        ],
+        "en": [
+          "Device screen",
+          "Vehicle light sensor"
+        ],
+        "zh": [
+          "主机屏幕",
+          "车载光线传感器"
+        ]
+      }
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudVehicleBrightnessScale",
+      "title": "차량 조도센서 밝기 배율",
+      "descr": "차량 조도센서로 자동 밝기를 조절할 때만 적용함. 센서 밝기가 40%이고 배율이 150%이면 60%로 표시한 뒤 최저·최고 범위 내로 제한함.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Vehicle Sensor Brightness Scale",
+      "edescr": "Applies only when External HUD Brightness is 0 and the vehicle light sensor is active. At 100% the level stays unchanged. At 150% a sensor target of 40% becomes 60%. The minimum and maximum apply after scaling.",
+      "cgroup": "外部 HUD",
+      "ctitle": "车载光线传感器亮度倍率",
+      "cdescr": "仅在外部 HUD 亮度为 0 且使用车载光线传感器时生效。100% 保持原亮度。倍率为 150% 时，传感器计算的 40% 亮度会变为 60%。调整后再应用亮度上下限。",
+      "min": 10,
+      "max": 200,
+      "default": 100,
+      "unit": 1,
+      "display_unit": "percent"
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudAutoBrightnessMin",
+      "title": "자동 밝기 최저값",
+      "descr": "자동 밝기의 하한. 최고값보다 높으면 최고값을 우선함.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Minimum Auto Brightness",
+      "edescr": "Applies when External HUD Brightness is 0. The HUD stays at this level if either source would make it dimmer. The maximum takes priority if the minimum is higher.",
+      "cgroup": "外部 HUD",
+      "ctitle": "自动亮度下限",
+      "cdescr": "仅在外部 HUD 亮度为 0 时生效。主机或传感器计算的亮度低于此值时，HUD 保持此亮度。下限高于上限时，以上限为准。",
+      "min": 1,
+      "max": 100,
+      "default": 1,
+      "unit": 1,
+      "display_unit": "percent"
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudAutoBrightnessMax",
+      "title": "자동 밝기 최고값",
+      "descr": "자동 밝기의 상한. 최저값보다 낮아도 이 값을 넘지 않음.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Maximum Auto Brightness",
+      "edescr": "Applies when External HUD Brightness is 0. Both automatic sources respect this limit. A higher minimum fixes brightness at this maximum.",
+      "cgroup": "外部 HUD",
+      "ctitle": "自动亮度上限",
+      "cdescr": "仅在外部 HUD 亮度为 0 时生效。两种自动亮度来源均遵守此上限。下限更高时，亮度固定在此上限。",
+      "min": 1,
+      "max": 100,
+      "default": 100,
       "unit": 1,
       "display_unit": "percent"
     },
@@ -5669,17 +5803,72 @@
       "group": "외부 HUD",
       "name": "ClusterHudTheme",
       "title": "외부 HUD 테마",
-      "descr": "0: 자동\n1: 다크\n2: 라이트",
+      "descr": "시간 자동은 콤마 현지 시각을 따름. 다크와 라이트는 고정. 차량 조도센서는 명암 상태가 2초간 유지되면 전환하고 신호가 없으면 시간표를 사용함. 밝기는 별도 설정.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD theme",
-      "edescr": "0: Auto\n1: Dark\n2: Light",
+      "edescr": "Schedule follows the device's local time and the day and night start times below. Dark and Light are fixed. Vehicle light sensor switches after a stable change for two seconds and falls back to the schedule if unavailable. Brightness is separate.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 主题",
-      "cdescr": "0: 自动\n1: 深色\n2: 浅色",
+      "cdescr": "定时模式按主机当地时间及下方的日夜开始时间切换。深色和浅色模式固定。车载光线传感器的明暗状态变化持续 2 秒后切换，无信号时使用定时模式。亮度单独设置。",
       "min": 0,
-      "max": 2,
+      "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "options": {
+        "ko": [
+          "시간 자동",
+          "다크",
+          "라이트",
+          "차량 조도센서"
+        ],
+        "en": [
+          "Schedule",
+          "Dark",
+          "Light",
+          "Vehicle light sensor"
+        ],
+        "zh": [
+          "定时",
+          "深色",
+          "浅色",
+          "车载光线传感器"
+        ]
+      },
+      "control": "select"
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudDayStart",
+      "title": "주간 시작 시각",
+      "descr": "주간으로 전환할 현지 시각. 야간과 같으면 기본 시간표를 사용함.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Day Start Time",
+      "edescr": "In Schedule mode, switch to Light at this local time. Tap the time to edit it to the minute. Equal day and night start times use the default schedule.",
+      "cgroup": "外部 HUD",
+      "ctitle": "日间开始时间",
+      "cdescr": "定时模式下在该当地时间切换为浅色。点击时间可精确到分钟。日夜开始时间相同时使用默认时间表。",
+      "min": 0,
+      "max": 1439,
+      "default": 450,
+      "unit": 1,
+      "display_unit": "clockTime"
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudNightStart",
+      "title": "야간 시작 시각",
+      "descr": "야간으로 전환할 현지 시각. 주간과 같으면 기본 시간표를 사용함.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Night Start Time",
+      "edescr": "In Schedule mode, switch to Dark at this local time. Tap the time to edit it to the minute. Equal day and night start times use the default schedule.",
+      "cgroup": "外部 HUD",
+      "ctitle": "夜间开始时间",
+      "cdescr": "定时模式下在该当地时间切换为深色。点击时间可精确到分钟。日夜开始时间相同时使用默认时间表。",
+      "min": 0,
+      "max": 1439,
+      "default": 1010,
+      "unit": 1,
+      "display_unit": "clockTime"
     },
     {
       "group": "외부 HUD",
@@ -5772,18 +5961,72 @@
       "group": "외부 HUD",
       "name": "ClusterHudScreenMode",
       "title": "외부 HUD 화면 모드",
-      "descr": "-1: 3D 전체화면\n0: 기본(내비/주행 리포트)\n1: 디버그\n2: 시스템 디버그\n3·4: 디버그 그래프 1·2\n5: 주행 리포트\n6: 외부 내비 전체화면\n7: 주행 화면 + 오른쪽 지도\nP·R에서는 주차·후진 참고 화면을 우선함.",
+      "descr": "-1: 3D 전체화면\n0: 기본(내비/주행 리포트)\n1: 디버그\n2: 디버그(시스템)\n3: 디버그(그래프1)\n4: 디버그(그래프2)\n5: 주행 리포트\n6: 외부 내비 전체화면\n7: 주행화면 + 오른쪽 Nav 지도\n8: 서라운드(주간·야간)\nP·R에서는 주차·후진 화면이 우선함.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD screen mode",
-      "edescr": "-1: 3D fullscreen\n0: Default (navigation/driving report)\n1: Debug\n2: System debug\n3–4: Debug graphs 1–2\n5: Driving report\n6: Fullscreen external navigation\n7: Drive view with map on right\nPark and reverse views take priority in P and R.",
+      "edescr": "-1: 3D fullscreen\n0: Default (navigation/driving report)\n1: Debug\n2: Debug (system)\n3: Debug (graph1)\n4: Debug (graph2)\n5: Driving Report\n6: External navigation fullscreen\n7: Driving view + Nav map on right\n8: Surround (day/night)\nThe Surround view follows the external HUD theme setting.\nOnroad P prioritizes the parking screen; R shows the vehicle and estimated reversing path. Other gears and offroad restore the existing screen mode.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 画面模式",
-      "cdescr": "-1: 3D全屏\n0: 默认(导航/驾驶报告)\n1: 调试\n2: 系统调试\n3–4: 调试图表 1、2\n5: 驾驶报告\n6: 外部导航全屏\n7: 驾驶画面和右侧地图\nP、R 档优先显示停车、倒车参考画面。",
+      "cdescr": "-1: 3D全屏\n0: 默认(导航/驾驶报告)\n1: 调试\n2: 调试(系统)\n3: 调试(图表1)\n4: 调试(图表2)\n5: 驾驶报告\n6: 外部导航全屏\n7: 驾驶画面 + 右侧Nav地图\n8: 环绕视图(日间/夜间)\n环绕视图随外部 HUD 主题切换。\nOnroad 状态下，P 挡优先显示驻车画面，R 挡显示车辆与预计倒车轨迹。其他挡位或 offroad 恢复原画面模式。",
       "min": -1,
-      "max": 7,
+      "max": 8,
       "default": 0,
       "unit": 1,
-      "control": "select"
+      "control": "select",
+      "options": {
+        "ko": [
+          "3D 전체화면",
+          "기본(내비/주행 리포트)",
+          "디버그",
+          "디버그(시스템)",
+          "디버그(그래프1)",
+          "디버그(그래프2)",
+          "주행 리포트",
+          "외부 내비 전체화면",
+          "주행화면 + 오른쪽 Nav 지도",
+          "서라운드(주간·야간)"
+        ],
+        "en": [
+          "3D fullscreen",
+          "Default (navigation/driving report)",
+          "Debug",
+          "Debug (system)",
+          "Debug (graph1)",
+          "Debug (graph2)",
+          "Driving Report",
+          "External navigation fullscreen",
+          "Driving view + Nav map on right",
+          "Surround (day/night)"
+        ],
+        "zh": [
+          "3D全屏",
+          "默认(导航/驾驶报告)",
+          "调试",
+          "调试(系统)",
+          "调试(图表1)",
+          "调试(图表2)",
+          "驾驶报告",
+          "外部导航全屏",
+          "驾驶画面 + 右侧Nav地图",
+          "环绕视图(日间/夜间)"
+        ]
+      }
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudSurroundFps",
+      "title": "8번 서라운드 FPS",
+      "descr": "콤마 USB에 연결한 8번 서라운드 화면의 목표 프레임 수. 기본 30 FPS이며 5~60 FPS 사이에서 조절 가능. H.264 출력은 값 변경 시 HUD 인코더를 다시 엶.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Surround mode 8 frame rate",
+      "edescr": "Target rate for 3D Surround on the device USB HUD. Default 30 FPS, adjustable from 5 to 60 in steps of 1. Changing the rate reopens the HUD encoder for H.264 output.",
+      "cgroup": "外部 HUD",
+      "ctitle": "8号环绕视图帧率",
+      "cdescr": "本机 USB HUD 的 8 号 3D 环绕视图目标帧率。默认 30 FPS，可在 5 至 60 之间以 1 FPS 为单位调节。更改 H.264 输出帧率会重启 HUD 编码器。",
+      "min": 5,
+      "max": 60,
+      "default": 30,
+      "unit": 1
     },
     {
       "group": "외부 HUD",
