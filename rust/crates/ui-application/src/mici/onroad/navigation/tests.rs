@@ -627,7 +627,7 @@ fn panel_draws_the_source_shapes_and_text() {
             color: PANEL_BACKGROUND,
         })
     );
-    // Seven points 1.2x around (336, 38): six 6.5 px strokes, then round joins.
+    // Seven points 1.3x around (336, 38): six 7 px strokes, then round joins.
     let shape = [
         (-9, 14),
         (-9, -4),
@@ -639,8 +639,8 @@ fn panel_draws_the_source_shapes_and_text() {
     ];
     let point = |(px, py): (i32, i32)| {
         (
-            float(336. + f64::from(px) * 1.2),
-            float(38. + f64::from(py) * 1.2),
+            float(336. + f64::from(px) * 1.3),
+            float(38. + f64::from(py) * 1.3),
         )
     };
     for pair in shape.windows(2) {
@@ -649,7 +649,7 @@ fn panel_draws_the_source_shapes_and_text() {
             Some(&Op::Line {
                 start: point(pair[0]),
                 end: point(pair[1]),
-                thick: 6.5,
+                thick: 7.,
                 color: ACCENT,
             })
         );
@@ -659,7 +659,7 @@ fn panel_draws_the_source_shapes_and_text() {
             ops.next(),
             Some(&Op::Circle {
                 center: point(p),
-                radius: 3.25,
+                radius: 3.5,
                 color: ACCENT,
             })
         );

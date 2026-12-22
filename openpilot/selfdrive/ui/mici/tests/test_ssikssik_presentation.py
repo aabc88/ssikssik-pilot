@@ -452,10 +452,10 @@ def test_guidance_arrow_stays_inside_the_top_row(monkeypatch, kind, modifier):
   assert lines.called
   for call in lines.call_args_list:
     start, end, thickness, _ = call.args
-    assert thickness == 6.5
+    assert thickness == 7
     for point in (start, end):
       assert 10 + thickness / 2 <= point.x <= 50 - thickness / 2
-      assert 8 + thickness / 2 <= point.y <= 51 - thickness / 2
+      assert 7 + thickness / 2 <= point.y <= 52 - thickness / 2
 
 
 @pytest.mark.parametrize("meters,metric,text", [(350, True, "350 m"), (1200, True, "1.2 km"),

@@ -241,7 +241,7 @@ pub(crate) fn arrow(kind: &str, modifier: &str) -> Arrow {
     Arrow::Shape(
         shape
             .into_iter()
-            .map(|(x, y)| (f64::from(x) * 1.2, f64::from(y) * 1.2))
+            .map(|(x, y)| (f64::from(x) * 1.3, f64::from(y) * 1.3))
             .collect(),
     )
 }
@@ -361,10 +361,10 @@ fn draw_arrow(draw: &mut dyn Draw, x: f64, y: f64, arrow: &Arrow) -> Result<(), 
                 })
                 .collect();
             for pair in points.windows(2) {
-                draw.line(pair[0], pair[1], 6.5, ACCENT)?;
+                draw.line(pair[0], pair[1], 7., ACCENT)?;
             }
             for &point in &points {
-                draw.circle(point, 3.25, ACCENT)?;
+                draw.circle(point, 3.5, ACCENT)?;
             }
             Ok(())
         }

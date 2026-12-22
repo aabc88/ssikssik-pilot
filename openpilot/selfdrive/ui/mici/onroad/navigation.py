@@ -141,14 +141,14 @@ def _draw_arrow(x, y, kind, modifier):
       shape = ((0, 14), (0, 1), (-11, -11), (0, 1), (11, -11))
     else:
       shape = ()
-    points = tuple(rl.Vector2(x + px * 1.2, y + py * 1.2) for px, py in shape)
+    points = tuple(rl.Vector2(x + px * 1.3, y + py * 1.3) for px, py in shape)
     _arrow_points_cache = (pts_key, points)
   if not points:
     return
   for a, b in itertools.pairwise(points):
-    rl.draw_line_ex(a, b, 6.5, ACCENT)
+    rl.draw_line_ex(a, b, 7, ACCENT)
   for point in points:
-    rl.draw_poly(point, 8, 3.25, 0.0, ACCENT)
+    rl.draw_poly(point, 8, 3.5, 0.0, ACCENT)
 
 
 def lane_position_text(sm, started_frame, now):
