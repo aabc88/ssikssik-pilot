@@ -5,7 +5,7 @@ import pyray as rl
 from openpilot.selfdrive.ssikssik.deceleration_source import external_navigation_connected, navigation_status_presentation
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import COMPACT_TOP
 from openpilot.selfdrive.ui.mici.onroad.wayon_hud import WayonHud
-from openpilot.selfdrive.ui.onroad.jetlink_badge import BADGE_GAP, BADGE_OUTLINE, JETLINK_COLORS, draw_badge_box, draw_jetlink_badge
+from openpilot.selfdrive.ui.onroad.jetlink_badge import BADGE_GAP, BADGE_OUTLINE, BADGE_SCALE, JETLINK_COLORS, draw_badge_box, draw_jetlink_badge
 from openpilot.selfdrive.ui.signal_status import draw_signal_pause, signal_detection_paused
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
@@ -346,9 +346,9 @@ class HudRenderer(Widget):
     row_height = badge.height / len(lines)
     for i, line in enumerate(lines):
       font = self._font_semi_bold if line.isascii() else self._font_display
-      size = 22 if len(lines) == 1 else 13
+      size = (22 if len(lines) == 1 else 13) * BADGE_SCALE
       measured = measure_text_cached(font, line, size)
-      limit = badge.width - 10
+      limit = badge.width - 10 * BADGE_SCALE
       if measured.x > limit:
         size *= limit / measured.x
         measured = measure_text_cached(font, line, size)

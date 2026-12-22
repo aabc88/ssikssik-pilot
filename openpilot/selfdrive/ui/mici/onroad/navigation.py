@@ -185,7 +185,7 @@ def draw_navigation(rect, ui):
   if inst is None and not debug:
     return
   lowered = b1_status()
-  y = rect.y + (84 if lowered else 8)
+  y = rect.y + (84 if lowered else 4)
   if lowered and not debug and ui.sm["carState"].rightBlindspot:
     return
   right_margin = 8

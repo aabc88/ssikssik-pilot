@@ -14,11 +14,12 @@ use openpilot_ui_framework::{
     Error,
 };
 
-pub(crate) const BADGE_WIDTH: u8 = 80;
-const BADGE_HEIGHT: f64 = 34.;
-// Two 2 px outward outlines leave 4 px clear between badges.
-pub(crate) const BADGE_GAP: f64 = 8.0;
-const BADGE_OUTLINE_MARGIN: f64 = 2.0;
+pub(crate) const BADGE_WIDTH: u8 = 76;
+const BADGE_SCALE: f64 = BADGE_WIDTH as f64 / 80.;
+const BADGE_HEIGHT: f64 = 34. * BADGE_SCALE;
+const BADGE_OUTLINE_MARGIN: f64 = 2. * BADGE_SCALE;
+// Both outlines extend outside their boxes.
+pub(crate) const BADGE_GAP: f64 = 4. + 2. * BADGE_OUTLINE_MARGIN;
 pub(crate) const VNAVI_COLOR: u32 = color(199, 125, 255, 230);
 pub(crate) const NAVI_COLOR: u32 = color(244, 172, 54, 230);
 
@@ -70,9 +71,7 @@ pub(crate) fn jetlink_color(text: &str, style: &str) -> Option<u32> {
         "ready" => color(255, 255, 255, 210),
         "loading" | "joining" => color(255, 255, 0, 230),
         "retrying" => color(255, 165, 0, 230),
-        "error" if text.ends_with("RETRY") || text.contains("재연결") => {
-            color(255, 165, 0, 230)
-        }
+        "error" if text.ends_with("RETRY") || text.contains("재연결") => color(255, 165, 0, 230),
         "error" | "unavailable" => color(255, 0, 0, 230),
         _ => return None,
     })
@@ -138,8 +137,9 @@ fn draw_wordmark(
         color(0, 0, 0, alpha(150. * opacity)),
         tint,
     )?;
-    let width = wordmark.width * 0.25;
-    let height = wordmark.height * 0.25;
+    let scale = float(0.25 * BADGE_SCALE);
+    let width = wordmark.width * scale;
+    let height = wordmark.height * scale;
     crate::paint::image(
         draw,
         Image {
@@ -266,14 +266,14 @@ fn draw_label(
     } else {
         BADGE_HEIGHT
     };
-    let limit = f64::from(BADGE_WIDTH) - 10.;
+    let limit = f64::from(BADGE_WIDTH) - 10. * BADGE_SCALE;
     for (index, line) in text.splitn(2, ' ').enumerate() {
         let font = if line.is_ascii() {
             Font::SemiBold
         } else {
             Font::Display
         };
-        let mut size = if two_lines { 13. } else { 22. };
+        let mut size = (if two_lines { 13. } else { 22. }) * BADGE_SCALE;
         let mut measured = text_layout::measure(draw, font, line, size, 0.);
         if f64::from(measured.x) > limit {
             size *= limit / f64::from(measured.x);
@@ -370,7 +370,7 @@ mod tests {
         let bounds = badge_bounds(528., 232.);
         assert_eq!(
             (bounds.x, bounds.y, bounds.width, bounds.height),
-            (448., 198., 80., 34.)
+            (452., 199.7, 76., 32.3)
         );
         let view = Rect {
             x: 0.,
@@ -379,7 +379,7 @@ mod tests {
             height: 240.,
         };
         let mut bottom = 232.;
-        for expected in [44., 86., 128.] {
+        for expected in [43., 83., 123.] {
             let top = f64::from(badge_bounds(528., bottom).y);
             assert_eq!(reserved_height(view, Some(top)), expected);
             bottom = top - BADGE_GAP;

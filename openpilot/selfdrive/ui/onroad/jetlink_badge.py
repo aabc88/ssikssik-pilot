@@ -1,9 +1,10 @@
 import pyray as rl
 
-BADGE_WIDTH = 80
-BADGE_HEIGHT = 34
-BADGE_OUTLINE = 2
-BADGE_GAP = 8  # Two outward outlines leave 4 px of clear space.
+BADGE_SCALE = 0.95
+BADGE_WIDTH = 80 * BADGE_SCALE
+BADGE_HEIGHT = 34 * BADGE_SCALE
+BADGE_OUTLINE = 2 * BADGE_SCALE
+BADGE_GAP = 4 + 2 * BADGE_OUTLINE  # Both outlines extend outside their boxes.
 
 JETLINK_COLORS = {
   'joining': rl.Color(255, 255, 0, 230),
@@ -26,7 +27,7 @@ def draw_jetlink_badge(wordmark: rl.Texture, color: rl.Color, right: float, bott
     color = rl.Color(color.r, color.g, color.b, round(color.a * opacity))
   bounds = draw_badge_box(right, bottom, rl.Color(0, 0, 0, round(150 * opacity)), color)
   # Preserve the original 4x wordmarks for jetSON, vNAVI and NAVI.
-  scale = 0.25
+  scale = 0.25 * BADGE_SCALE
   x = bounds.x + (bounds.width - wordmark.width * scale) / 2
   y = bounds.y + (bounds.height - wordmark.height * scale) / 2
   rl.draw_texture_ex(wordmark, rl.Vector2(x, y), 0, scale, color)

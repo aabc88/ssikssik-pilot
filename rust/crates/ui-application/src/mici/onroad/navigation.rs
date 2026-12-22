@@ -283,7 +283,7 @@ pub(crate) fn origin(rect: Rect, placement: Placement, instruction: bool) -> Opt
     if !instruction && !debug {
         return None;
     }
-    let y = f64::from(rect.y) + if lowered { 84. } else { 8. };
+    let y = f64::from(rect.y) + if lowered { 84. } else { 4. };
     if lowered && !debug && right_blindspot {
         return None;
     }

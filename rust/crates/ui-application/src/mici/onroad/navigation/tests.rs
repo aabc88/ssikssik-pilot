@@ -132,7 +132,7 @@ impl Draw for Recorder {
         _: Rect,
         outline: openpilot_ui_framework::draw::RoundedOutline,
     ) -> Result<(), Error> {
-        assert_eq!(outline.thickness, 2.);
+        assert_eq!(outline.thickness, 1.9);
         Ok(())
     }
     fn border(&mut self, _: Rect, _: f32, _: u32) -> Result<(), Error> {
@@ -391,7 +391,7 @@ fn lane_debug_stays_clear_of_compact_warning() {
     for b1 in [false, true] {
         let mut placement = Placement {
             lowered: b1,
-            badge_margin: if b1 { 84 } else { 0 },
+            badge_margin: if b1 { 80 } else { 0 },
             ..Default::default()
         };
         let guidance = instruction("turn", "right");
@@ -419,7 +419,7 @@ fn lane_debug_stays_clear_of_compact_warning() {
             assert_eq!((x, y), (208., 84.));
             assert!(bounds.0 + bounds.2 <= 436. - 4.);
         } else {
-            assert_eq!((x, y), (304., 8.));
+            assert_eq!((x, y), (304., 4.));
             assert!(bounds.1 + bounds.3 <= 142. - 4.);
         }
 
@@ -482,28 +482,26 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             let frames = draw.rounded();
             let i = usize::from(nav.is_some());
             assert_eq!(frames.len(), i + 2);
-            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (448., 80., 34.)));
-            assert_eq!(height, if i == 0 { 86. } else { 128. });
+            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (452., 76., 32.3)));
+            assert_eq!(height, if i == 0 { 83. } else { 123. });
             let (model, label) = (frames[i], frames[i + 1]);
             assert_eq!(model.0 + model.2, 528.);
-            assert_eq!(
-                model.1 + model.3,
-                if i == 0 { 232. } else { frames[0].1 - 8. }
-            );
+            let bottom = if i == 0 { 232. } else { frames[0].1 - 7.8 };
+            assert!((model.1 + model.3 - bottom).abs() < 0.001);
             assert_eq!(label.0 + label.2, 528.);
-            assert_eq!(label.1 + label.3 + 8., model.1);
-            assert!(240. - height <= f64::from(label.1) - 2.);
+            assert!((label.1 + label.3 + 7.8 - model.1).abs() < 0.001);
+            assert!(240. - height <= f64::from(label.1) - 1.9);
             let labels = draw.texts();
             assert_eq!(
                 labels.last().unwrap(),
-                &("NOO".into(), 22., color(255, 255, 255, 105))
+                &("NOO".into(), 20.9, color(255, 255, 255, 105))
             );
             if egpu {
-                assert_eq!(labels[0], ("eGPU".into(), 22., color(0, 255, 0, 115)));
+                assert_eq!(labels[0], ("eGPU".into(), 20.9, color(0, 255, 0, 115)));
             }
             let placement = Placement {
                 debug: true,
-                badge_margin: 84,
+                badge_margin: 80,
                 ..Default::default()
             };
             let (x, _) = origin(VIEW, placement, true).unwrap();
@@ -527,8 +525,8 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
     };
     let mut draw = Recorder::default();
     let height = badges::draw_stack(&mut draw, VIEW, 1., None, logo, &slow, None).unwrap();
-    assert_eq!(height, 44.);
-    assert_eq!(draw.rounded(), [(448., 198., 80., 34.)]);
+    assert_eq!(height, 43.);
+    assert_eq!(draw.rounded(), [(452., 199.7, 76., 32.3)]);
     let text = draw.texts();
     assert_eq!(text.len(), 2);
     assert_eq!((&*text[0].0, &*text[1].0), ("eGPU", "REBOOT"));
@@ -540,8 +538,8 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
             ..
         } = op
         {
-            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 488.);
-            assert!(position.1 >= 198. && position.1 + size <= 232.);
+            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 490.);
+            assert!(position.1 >= 199.7 && position.1 + size <= 232.);
         }
     }
 }
@@ -565,22 +563,22 @@ fn guidance_leaves_room_for_the_obd_column_above_the_badges() {
     .unwrap();
     let panel = draw.rounded()[0];
     assert!(panel.0 + panel.2 < 536. - 87.);
-    assert_eq!(at, (220., 8.));
+    assert_eq!(at, (220., 4.));
     // Only a lowered panel moves for the Jetson badge.
     let lowered = Placement {
         lowered: true,
-        badge_margin: 84,
+        badge_margin: 80,
         ..Default::default()
     };
-    assert_eq!(origin(VIEW, lowered, true), Some((220., 84.)));
+    assert_eq!(origin(VIEW, lowered, true), Some((224., 84.)));
     let jetson_only = Placement::default();
-    assert_eq!(origin(VIEW, jetson_only, true), Some((304., 8.)));
+    assert_eq!(origin(VIEW, jetson_only, true), Some((304., 4.)));
     let offset = Rect {
         x: 12.,
         y: 4.,
         ..VIEW
     };
-    assert_eq!(origin(offset, jetson_only, true), Some((316., 12.)));
+    assert_eq!(origin(offset, jetson_only, true), Some((316., 8.)));
 }
 
 #[test]
@@ -854,7 +852,7 @@ fn obd_margin_requires_visible_side_rows() {
             },
             true,
         ),
-        Some((304., 8.))
+        Some((304., 4.))
     );
 
     // Connected EV profile before any reading arrives: still no side rows.
@@ -899,7 +897,7 @@ fn obd_margin_requires_visible_side_rows() {
             },
             true,
         ),
-        Some((220., 8.))
+        Some((220., 4.))
     );
 
     // Fresh tire readings reserve the column until they expire past 30 s.
