@@ -627,7 +627,7 @@ fn panel_draws_the_source_shapes_and_text() {
             color: PANEL_BACKGROUND,
         })
     );
-    // Seven points 1.5x around (332, 37): six 7.5 px strokes, then round joins.
+    // Seven points 1.2x around (336, 38): six 6.5 px strokes, then round joins.
     let shape = [
         (-9, 14),
         (-9, -4),
@@ -639,8 +639,8 @@ fn panel_draws_the_source_shapes_and_text() {
     ];
     let point = |(px, py): (i32, i32)| {
         (
-            float(332. + f64::from(px) * 1.5),
-            float(37. + f64::from(py) * 1.5),
+            float(336. + f64::from(px) * 1.2),
+            float(38. + f64::from(py) * 1.2),
         )
     };
     for pair in shape.windows(2) {
@@ -649,7 +649,7 @@ fn panel_draws_the_source_shapes_and_text() {
             Some(&Op::Line {
                 start: point(pair[0]),
                 end: point(pair[1]),
-                thick: 7.5,
+                thick: 6.5,
                 color: ACCENT,
             })
         );
@@ -659,18 +659,18 @@ fn panel_draws_the_source_shapes_and_text() {
             ops.next(),
             Some(&Op::Circle {
                 center: point(p),
-                radius: 3.75,
+                radius: 3.25,
                 color: ACCENT,
             })
         );
     }
-    // At 0.75 em per character the 165 px pair scales to fit 154 px plus a 6 px gap.
+    // At 0.75 em per character the 148.5 px pair scales to fit 146 px plus a 6 px gap.
     assert_eq!(
         ops.next(),
         Some(&Op::Text {
             text: "350".into(),
-            position: (360., 8.),
-            size: 56.,
+            position: (362., 10.5),
+            size: 53.,
             color: WHITE,
             font: Font::SemiBold,
         })
@@ -679,8 +679,8 @@ fn panel_draws_the_source_shapes_and_text() {
         ops.next(),
         Some(&Op::Text {
             text: "m".into(),
-            position: (360. + 126. + 6., 14.46 + (56. - 37.) / 2.),
-            size: 37.,
+            position: (362. + 119.25 + 6., 14.12 + (58. - 35.) / 2.),
+            size: 35.,
             color: WHITE,
             font: Font::SemiBold,
         })
@@ -689,8 +689,8 @@ fn panel_draws_the_source_shapes_and_text() {
         ops.next(),
         Some(&Op::Text {
             text: "강남대로".into(),
-            position: (312., 65.),
-            size: 32.,
+            position: (318., 64.),
+            size: 28.,
             color: ACCENT,
             font: Font::SemiBold,
         })
@@ -726,8 +726,8 @@ fn text_shrinks_to_fit_with_the_source_bounds() {
     let mut draw = Recorder::default();
     render(&mut draw, (0., 0.), Some(&guidance), None, false, &identity).unwrap();
     let texts = draw.texts();
-    assert_eq!(texts[0], ("1000".into(), 38., WHITE));
-    assert_eq!(texts[1], ("ft".into(), 25., WHITE));
+    assert_eq!(texts[0], ("1000".into(), 36., WHITE));
+    assert_eq!(texts[1], ("ft".into(), 24., WHITE));
     assert_eq!(texts[2].1, 17.);
     assert!(texts[2].0.ends_with("..."));
 }
@@ -754,9 +754,9 @@ fn short_guidance_uses_the_full_type_sizes_without_moving_the_lane_row() {
     assert_eq!(
         draw.texts(),
         [
-            ("30".into(), 60., WHITE),
-            ("m".into(), 40., WHITE),
-            ("좌회전".into(), 32., ACCENT),
+            ("30".into(), 54., WHITE),
+            ("m".into(), 36., WHITE),
+            ("좌회전".into(), 28., ACCENT),
             ("Lane 1 / 2".into(), 22., WHITE),
         ]
     );
@@ -827,13 +827,13 @@ fn caption_and_arrow_follow_the_maneuver() {
         &identity,
     )
     .unwrap();
-    // Centred in (13, 25, 50, 48): "END" is 49.5 px at 22.
+    // Centred in (20, 26, 44, 48): "END" is 42.75 px at 19.
     assert_eq!(
         draw.ops[1],
         Op::Text {
             text: "END".into(),
-            position: (13.25, 25. + 13.),
-            size: 22.,
+            position: (20.625, 40.5),
+            size: 19.,
             color: ACCENT,
             font: Font::SemiBold,
         }

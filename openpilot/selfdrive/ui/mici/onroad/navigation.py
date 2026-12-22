@@ -86,18 +86,23 @@ def _fit_size(font, text, width, maximum):
 def _instruction_labels(x, y, font, distance, caption):
   # Keep the digits large and scale both parts together on longer distances.
   number, unit = distance.split()
-  width, gap = 160, 6
-  total = measure_text_cached(font, number, 60).x + measure_text_cached(font, unit, 40).x
+  # Inset both lines 14 px and reserve the first 44 px for the arrow.
+  inset, arrow_width = 14, 44
+  caption_width = 224 - 2 * inset
+  width, gap = caption_width - arrow_width, 6
+  left = x + inset + arrow_width
+  digits, units = 54, 36
+  total = measure_text_cached(font, number, digits).x + measure_text_cached(font, unit, units).x
   scale = min(1., (width - gap) / max(1, total))
-  digits, units = max(1, int(60 * scale)), max(1, int(40 * scale))
+  digits, units = max(1, int(digits * scale)), max(1, int(units * scale))
   offset = measure_text_cached(font, number, digits).x + gap
   # Wanted Sans digits and units share a baseline 0.34 em below the line centre.
   baseline = (digits - units) * 0.34
-  caption_size = max(17, _fit_size(font, caption, 208, 32))
+  caption_size = max(17, _fit_size(font, caption, caption_width, 28))
   return (
-    (rl.Rectangle(x + 56, y, offset, 56), number, digits, rl.WHITE),
-    (rl.Rectangle(x + 56 + offset, y + baseline, width - offset, 56), unit, units, rl.WHITE),
-    (rl.Rectangle(x + 8, y + 56, 208, 34), caption, caption_size, ACCENT),
+    (rl.Rectangle(left, y, offset, 58), number, digits, rl.WHITE),
+    (rl.Rectangle(left + offset, y + baseline, width - offset, 58), unit, units, rl.WHITE),
+    (rl.Rectangle(x + inset, y + 54, caption_width, 32), caption, caption_size, ACCENT),
   )
 
 
@@ -107,15 +112,15 @@ def _draw_arrow(x, y, kind, modifier):
   symbol = _ARROW_SYMBOLS.get(kind)
   if symbol is not None:
     if gui_label is not _DEFAULT_GUI_LABEL:
-      size = _fit_size(gui_app.font(FontWeight.SEMI_BOLD), symbol, 50, 52)
-      gui_label(rl.Rectangle(x - 25, y - 24, 50, 48), symbol, size, ACCENT, FontWeight.SEMI_BOLD, alignment=TextAlignment.CENTER)
+      size = _fit_size(gui_app.font(FontWeight.SEMI_BOLD), symbol, 44, 48)
+      gui_label(rl.Rectangle(x - 22, y - 24, 44, 48), symbol, size, ACCENT, FontWeight.SEMI_BOLD, alignment=TextAlignment.CENTER)
       return
     base_font = gui_app.font(FontWeight.SEMI_BOLD)
     sym_key = (x, y, kind, _font_id(base_font), multilang.language)
     cached_key, layout = _arrow_symbol_cache
     if cached_key != sym_key:
-      size = _fit_size(base_font, symbol, 50, 52)
-      font, display_text, size, pos, _ = _layout_label(x - 25, y - 24, 50, 48, base_font, symbol, size, alignment=TextAlignment.CENTER)
+      size = _fit_size(base_font, symbol, 44, 48)
+      font, display_text, size, pos, _ = _layout_label(x - 22, y - 24, 44, 48, base_font, symbol, size, alignment=TextAlignment.CENTER)
       layout = (font, display_text, size, pos)
       _arrow_symbol_cache = (sym_key, layout)
     font, display_text, size, pos = layout
@@ -136,14 +141,14 @@ def _draw_arrow(x, y, kind, modifier):
       shape = ((0, 14), (0, 1), (-11, -11), (0, 1), (11, -11))
     else:
       shape = ()
-    points = tuple(rl.Vector2(x + px * 1.5, y + py * 1.5) for px, py in shape)
+    points = tuple(rl.Vector2(x + px * 1.2, y + py * 1.2) for px, py in shape)
     _arrow_points_cache = (pts_key, points)
   if not points:
     return
   for a, b in itertools.pairwise(points):
-    rl.draw_line_ex(a, b, 7.5, ACCENT)
+    rl.draw_line_ex(a, b, 6.5, ACCENT)
   for point in points:
-    rl.draw_poly(point, 8, 3.75, 0.0, ACCENT)
+    rl.draw_poly(point, 8, 3.25, 0.0, ACCENT)
 
 
 def lane_position_text(sm, started_frame, now):
@@ -254,7 +259,7 @@ def _draw_instruction(x, y, inst, metric):
     if not label:
       label = tr("U-turn") if modifier == "uturn" else tr(KIND_LABELS.get(kind, "Turn"))
     rl.draw_rectangle_rounded(rl.Rectangle(x, y, 224, 92), INSTRUCTION_ROUNDNESS, 8, PANEL_BACKGROUND)
-    _draw_arrow(x + 28, y + 29, kind, modifier)
+    _draw_arrow(x + 32, y + 30, kind, modifier)
     font = gui_app.font(FontWeight.SEMI_BOLD)
     for bounds, value, size, color in _instruction_labels(x, y, font, distance, label):
       gui_label(bounds, value, size, color, FontWeight.SEMI_BOLD)
@@ -278,6 +283,6 @@ def _draw_instruction(x, y, inst, metric):
 
   panel_rect, labels = layout
   rl.draw_rectangle_rounded(panel_rect, INSTRUCTION_ROUNDNESS, 8, PANEL_BACKGROUND)
-  _draw_arrow(x + 28, y + 29, kind, modifier)
+  _draw_arrow(x + 32, y + 30, kind, modifier)
   for font, text, pos, size, color in labels:
     rl.draw_text_ex(font, text, pos, size, 0, color)
