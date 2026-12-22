@@ -20,8 +20,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!("4 numerical libraries and both acados solvers loaded");
     let driver = Catalog::load(&bin.join("driver-models"))?;
-    let c4 = driver.select(Kind::Driver, [1344, 760])?;
-    QcomBundle::load(&c4.directory)?;
+    for camera in [[1344, 760], [1928, 1208]] {
+        QcomBundle::load(&driver.select(Kind::Driver, camera)?.directory)?;
+    }
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
     let mut profiles = vec![None, Some("cd210"), Some("cheddar"), Some("dtr6")];
     if bin.join("driving-models-scarab").exists() {

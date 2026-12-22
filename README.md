@@ -10,6 +10,14 @@
 
 [원본 주요 업데이트](CHANGELOG.md)
 
+## 콤마 3X Rust 시험 지원
+
+`ssikssik-rust`에서 콤마 3X(`tizi`)는 AGNOS `20.8-carrot-bt1` 또는 `20.8`이면 Rust 런타임과 네이티브 eGPU 워커로 시작합니다. 사전빌드 설치 과정에서는 Python 도구를 사용할 수 있습니다. C4 전용 bt2는 설치하지 않습니다.
+
+- C3X의 1928×1208 카메라에서는 내장 CD210과 Cheddar를 지원합니다. Scarab·DTR6·K-model을 선택하면 저장한 선택은 유지하고 내장 모델로 CD210을 실행합니다. 외장 eGPU 모델 선택은 유지됩니다.
+- 체스트넛 인식 이력이 있는데 부팅 시 장치가 보이지 않으면 외장 USB 컨트롤러와 허브의 절전을 일시 해제하고 최대 4회 재확인합니다. 5Gbps 이상으로 연결되지 않으면 내장 모델을 사용합니다. 전원이나 케이블 이상은 자동으로 복구되지 않을 수 있습니다.
+- 실기 검증 전입니다. 기존 Python 실행 경로는 `SSIKSSIK_RUST_ALLOW_PYTHON=1`로 선택할 수 있습니다.
+
 ## 지원 기기와 버전
 
 `main`의 [앱 버전](openpilot/common/version.h)은 **`1.0-ssikssik`**입니다. EV4 조향, 가감속 플래너, vNAVI는 [carrot-ssikssik](https://github.com/ssikssik/openpilot/tree/carrot-ssikssik)을 따릅니다. 기본 주행 모델 Scarab, 운전자 모니터링 모델과 C4용 AGNOS 20.8은 [openpilot 0.11.3 소스](https://github.com/commaai/openpilot/tree/825e2ae257c71c006870175b6ad510b2e501dfe2)에서 가져왔습니다. [공식 1.0과의 차이](https://github.com/commaai/openpilot/compare/825e2ae257c71c006870175b6ad510b2e501dfe2...v1.0)는 버전 번호와 릴리스 제목뿐입니다. 두 모델의 파일 해시도 공식 1.0과 일치합니다.

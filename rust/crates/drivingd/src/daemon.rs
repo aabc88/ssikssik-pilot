@@ -53,22 +53,6 @@ pub fn run(
         usb: usb_config,
     } = config;
     let params = parameters::open()?;
-    let (wanted, catalog) = if options.ssikssik {
-        let selected = ssikssik::selected()?;
-        (
-            selected,
-            if selected.id == "scarab" {
-                None
-            } else {
-                Some(ssikssik::load(&options.catalog, selected)?)
-            },
-        )
-    } else {
-        let selected = internal_model::selected(
-            parameters::integer(&params, "InternalDrivingModel").unwrap_or(0),
-        );
-        (selected, Some(Catalog::load(&options.catalog)?))
-    };
     let Some((mut main, mut extra, main_wide)) =
         process::cameras(stop, parameters::use_wide(&params)?, logger)?
     else {
@@ -82,6 +66,23 @@ pub fn run(
         u32::try_from(layout.width).map_err(|_| Error::Contract("camera width"))?,
         u32::try_from(layout.height).map_err(|_| Error::Contract("camera height"))?,
     ];
+    let (wanted, catalog, mut selection_error) = if options.ssikssik {
+        let selected = ssikssik::selected()?;
+        let standby = ssikssik::standby(selected, camera);
+        let reason =
+            (standby.id != selected.id).then(|| format!("no {}x{} graph", camera[0], camera[1]));
+        let catalog = if standby.id == "scarab" {
+            None
+        } else {
+            Some(ssikssik::load(&options.catalog, standby)?)
+        };
+        (selected, catalog, reason)
+    } else {
+        let selected = internal_model::selected(
+            parameters::integer(&params, "InternalDrivingModel").unwrap_or(0),
+        );
+        (selected, Some(Catalog::load(&options.catalog)?), None)
+    };
     let usb_selection::Initial {
         model,
         mut recovery,
@@ -89,9 +90,6 @@ pub fn run(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    // Only the legacy profile can substitute CD210. The ssikssik catalog
-    // above is already the exact selected model or startup has failed.
-    let mut selection_error = None;
     let alternative = if options.ssikssik || wanted.directory == internal_model::CD210.directory {
         None
     } else {

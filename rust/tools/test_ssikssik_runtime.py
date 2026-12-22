@@ -97,14 +97,31 @@ def test_local_catalog_must_match_repository_model(tmp_path, monkeypatch):
   folder = base / "build"
   bundle = folder / "driver-1344x760"
   bundle.mkdir(parents=True)
-  (bundle / "pipeline.json").write_text(json.dumps({"sources": {"onnx": runtime.digest(model)}}))
-  (folder / "index.json").write_bytes(b"index")
+  pipeline = {"sources": {"onnx": runtime.digest(model)}, "outputs": [], "metadata": {"output_slices": {}}}
+  (bundle / "pipeline.json").write_text(json.dumps(pipeline))
+  (folder / "index.json").write_text(json.dumps({"version": 1, "bundles": [{"camera": [1344, 760]}]}))
   generation = runtime.digest(folder / "index.json")
   folder.rename(base / generation)
   monkeypatch.setattr(runtime, "ROOT", tmp_path)
   monkeypatch.setattr(runtime, "LOCAL_CATALOGS", {"driver-models": ("driver", model.name, generation)})
+  driver = tmp_path / "bin/driver-models"
+  upstream = driver / "pinned"
+  c3x = upstream / "driver-1928x1208"
+  c3x.mkdir(parents=True)
+  (c3x / "pipeline.json").write_text(json.dumps(pipeline))
+  (c3x / "graph.json").write_text("{}")
+  entry = {"kind": "driver", "camera": [1928, 1208], "directory": c3x.name,
+           "graph_sha256": runtime.digest(c3x / "graph.json"), "pipeline_sha256": runtime.digest(c3x / "pipeline.json")}
+  (upstream / "index.json").write_text(json.dumps({"version": 1, "bundles": [entry]}))
+  pinned = runtime.digest(upstream / "index.json")
+  upstream.rename(driver / pinned)
+  monkeypatch.setattr(runtime, "C3X_DRIVER", pinned)
   runtime.local_models(tmp_path / "bin", None, tmp_path / "inputs", tmp_path / "cache")
-  assert json.loads((tmp_path / "bin/driver-models/current.json").read_text())["generation"] == generation
+  merged = json.loads((driver / "current.json").read_text())["generation"]
+  index = runtime.checked(driver / merged / "index.json", merged)
+  assert [b["camera"] for b in json.loads(index.read_text())["bundles"]] == [[1344, 760], [1928, 1208]]
+  assert (driver / merged / c3x.name / "graph.json").is_file()
+  assert not (driver / pinned).exists()
   model.write_bytes(b"changed")
   with pytest.raises(ValueError, match="SHA-256"):
     runtime.local_models(tmp_path / "other", None, tmp_path / "inputs", tmp_path / "cache")
