@@ -146,6 +146,7 @@
                 "LaneChangeDelay",
                 "LaneChangeBsd",
                 "LaneLineCheck",
+                "JetlinkLaneChangeBoost",
                 "AutoOvertakeEnabled",
                 "AutoOvertakeMinSpeed",
                 "AutoOvertakeSpeedDropPct",
@@ -3948,6 +3949,27 @@
       "max": 2,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "조향일반",
+      "name": "JetlinkLaneChangeBoost",
+      "title": "젯슨 모델 차로 변경 조향 보강",
+      "descr": "전체 Rust 전용. 젯슨 모델로 주행 중 차로 변경을 시작하면 모델의 옆 이동 조향을 이 비율로 키움.\n100%: 끔(기본)\n최대 250%. 추가 횡가속도 최대 0.6m/s², 20km/h 이상에서만 적용.\n반경 150m보다 급한 곡선과 운전자 조향 중에는 적용 안 함. 값이 클수록 조향이 강해짐.",
+      "egroup": "LAT",
+      "etitle": "Jetson model lane-change steering boost",
+      "edescr": "Full Rust only. Scales up a Jetson model's sideways steering when a lane change starts.\n100%: Off (default)\nUp to 250%. Adds at most 0.6 m/s² lateral acceleration, from 20 km/h.\nNot applied in curves tighter than a 150 m radius or while the driver steers. Higher values steer harder.",
+      "cgroup": "转向",
+      "ctitle": "Jetson 模型变道转向增强",
+      "cdescr": "仅限全 Rust 模式。使用 Jetson 模型行驶时，变道开始后按此比例放大模型的横向转向。\n100%：关闭（默认）\n最高 250%。附加横向加速度最多 0.6m/s²，20km/h 以上生效。\n半径小于 150m 的弯道或驾驶员转向时不生效。数值越大，转向越强。",
+      "related": [
+        "LaneChangeNeedTorque"
+      ],
+      "min": 100,
+      "max": 250,
+      "default": 100,
+      "unit": 10,
+      "display_unit": "percent",
+      "risk": "high"
     },
     {
       "group": "시작",

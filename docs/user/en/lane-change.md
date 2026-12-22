@@ -219,6 +219,22 @@ Right ATC applies the same setting to a new lane that opens after a lane change.
 
 The camera or vehicle can misclassify markings, and value `2` does not make crossing a solid line safe or legal. The driver must verify road markings and applicable traffic rules.
 
+### `JetlinkLaneChangeBoost` — Jetson model lane-change steering boost (full Rust)
+
+In the full Rust runtime, while a Jetson model drives, this scales up the model's sideways steering as a lane change starts. Some Jetson models plan less sideways movement early in a lane change than the internal model.
+
+| Value | Behavior |
+|---:|---|
+| `100%` | Off (default) |
+| `101%`–`250%` | Adds (value − 100)% of the model's lane-change steering beyond the road's own curve. For example, `150%` adds half |
+
+- Works only while a Jetson model supplies the driving path. The internal model is not affected.
+- Applied only while the lane change is starting and the driver is not steering. Entry conditions (`LaneChangeNeedTorque`, BSD, lane-marking checks) do not change.
+- Requires 20 km/h or more and at least one confidently detected lane line. Not applied in curves tighter than a 150 m radius.
+- The added lateral acceleration is at most 0.6 m/s² and changes by at most 1.5 m/s² per second, so it fades out when the lane change ends.
+- A counter-steer or abort from the model is scaled by the same ratio.
+- Changes apply without a restart. Raise it in small 10% steps, and check rear and adjacent traffic first.
+
 ### Turn-signal lever (Hyundai CAN-FD)
 
 Hyundai CAN-FD cars also read the lever itself (`0x3C1`), separate from the lamp: every press is counted and the lever position (released, one-touch, latched) is known, so a press made while the lamp is already flashing is seen.
@@ -234,7 +250,7 @@ Panda/SPAS also supports the ECAN 0x417 (8-byte) lever input identified in Carni
 ## What these settings do not change
 
 - `LaneChangeDelay` delays **entry**; it does not make an active lane change slower.
-- There is no normal setting for a lane-change-specific angle, lateral speed, or path shape.
+- There is no normal setting for a lane-change-specific angle, lateral speed, or path shape. The exception is full Rust `JetlinkLaneChangeBoost`, which only scales a Jetson model's lane-change start steering.
 - `CustomSteerDeltaUpLC` and `CustomSteerDeltaDownLC` are advanced vehicle-control values that alter steering-torque rate limits during lane changes on some torque-controlled vehicles. They do not specify the model's target path or maneuver speed, and incorrect tuning can reduce tracking performance and safety margin.
 - General steering settings such as `SteerActuatorDelay` and `LatSmoothSec` can affect overall path-tracking timing and response, but they are not lane-change shape controls.
 - `DynamicTFollowLC` permits bounded relief for the old lead after predicted clearance, only with confirmed lateral movement and selected-lead spacing. Base TF and normal selected-lead spacing remain intact. It does not change the lateral angle or crossing speed. `100` disables additional relief.

@@ -207,7 +207,7 @@ ssikssik Web에는 266개 설정이 있습니다. 모든 항목은 기존 네 �
 | ONNX 차선·BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | 차선 종류 인식과 별도 카메라 BSD 실행 및 세부 조정 |
 | 중앙 보정 | `PathOffset`, `CameraOffset`, `CameraYawTrimDeg` | 기록되는 모델 계획 경로의 좌우 위치와 카메라 YAW 미세 보정 |
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate` | 조향 시점, 평활화, 일시중지 각도와 조향비 |
-| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait` | 차로 변경 진입 조건과 방향지시등 대기 시간; 우측 ATC는 연속 변경 중 새로 열린 차로에도 `LaneLineCheck`를 적용하며 이전 차선 통과 확인이 필요함(실선 감지 후 별도 1초 대기 없음) |
+| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneLineCheck`, `JetlinkLaneChangeBoost`, `BlinkerLatchedTurn`, `LaneChangeLeverWait` | 차로 변경 진입 조건과 방향지시등 대기 시간; 전체 Rust에서 젯슨 모델의 차로 변경 시작 조향 보강(기본 100%: 끔); 우측 ATC는 연속 변경 중 새로 열린 차로에도 `LaneLineCheck`를 적용하며 이전 차선 통과 확인이 필요함(실선 감지 후 별도 1초 대기 없음) |
 | 고급 토크·토크 계수 | `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
 | 고급 토크·조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |

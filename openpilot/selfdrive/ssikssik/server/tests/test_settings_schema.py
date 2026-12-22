@@ -373,6 +373,25 @@ def test_rear_camera_hold_uses_meter_values_and_persistent_default(settings, par
   assert hold["name"] in cameras["params"]
 
 
+def test_jetlink_lane_change_boost_is_an_opt_in_lane_change_setting(settings, params):
+  by_name = {p["name"]: p for p in params}
+  boost = by_name["JetlinkLaneChangeBoost"]
+  assert (boost["min"], boost["max"], boost["default"], boost["unit"]) == (100, 250, 100, 10)
+  assert (boost["display_unit"], boost["risk"]) == ("percent", "high")
+  assert boost["related"] == ["LaneChangeNeedTorque"]
+  for key in ("descr", "edescr", "cdescr"):
+    assert "250" in boost[key] and "0.6" in boost[key], key
+  registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert '{"JetlinkLaneChangeBoost", {PERSISTENT, INT, "100"}}' in registry
+  compat = PARAMS_KEYS_PATH.parents[2] / "rust" / "crates" / "params" / "ssikssik-compat.inc"
+  assert '"JetlinkLaneChangeBoost"' not in compat.read_text(encoding="utf-8")
+  driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
+  steering = next(group for group in driving["groups"] if group["id"] == "STEER")
+  lane_change = next(group for group in steering["groups"] if group["id"] == "STEER_LANECHANGE")
+  names = lane_change["params"]
+  assert names.index("JetlinkLaneChangeBoost") == names.index("LaneLineCheck") + 1
+
+
 def test_onnx_vision_toggle_uses_existing_runtime_flag_and_first_steering_section(settings, params):
   by_name = {p["name"]: p for p in params}
   vision = by_name["ShareData"]

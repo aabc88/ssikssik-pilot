@@ -57,7 +57,6 @@
 {"UseLaneLineSpeed", {PERSISTENT, INT, "0"}},
 {"UseLaneLineCurveSpeed", {PERSISTENT, INT, "0"}},
 {"LanelessCentering", {PERSISTENT, INT, "0"}},
-{"JetlinkLaneChangeBoost", {PERSISTENT, INT, "100"}},
 {"PocketLaneHold", {PERSISTENT, INT, "0"}},
 {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
 {"AtcLaneChangeNoBsd", {PERSISTENT, INT, "0"}},
