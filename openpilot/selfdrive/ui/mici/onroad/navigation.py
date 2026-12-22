@@ -29,6 +29,7 @@ KIND_LABELS = {
 }
 ACCENT = rl.Color(155, 230, 185, 255)
 PANEL_BACKGROUND = rl.Color(7, 13, 18, 205)
+INSTRUCTION_ROUNDNESS = 0.40  # 18.4 px radius inside the 24.5 px C4 screen corners.
 
 
 def _font_id(font):
@@ -230,7 +231,7 @@ def _draw_instruction(x, y, inst, metric):
     label = primary or secondary
     if not label:
       label = tr("U-turn") if modifier == "uturn" else tr(KIND_LABELS.get(kind, "Turn"))
-    rl.draw_rectangle_rounded(rl.Rectangle(x, y, 224, 92), 0.18, 4, PANEL_BACKGROUND)
+    rl.draw_rectangle_rounded(rl.Rectangle(x, y, 224, 92), INSTRUCTION_ROUNDNESS, 8, PANEL_BACKGROUND)
     _draw_arrow(x + 30, y + 29, kind, modifier)
     font = gui_app.font(FontWeight.SEMI_BOLD)
     size = min(42, int(42 * 160 / max(1, measure_text_cached(font, distance, 42).x)))
@@ -256,7 +257,7 @@ def _draw_instruction(x, y, inst, metric):
     _instruction_cache = (key, layout)
 
   panel_rect, dist_font, dist_text, dist_size, dist_pos, label_font, label_text, label_size, label_pos = layout
-  rl.draw_rectangle_rounded(panel_rect, 0.18, 4, PANEL_BACKGROUND)
+  rl.draw_rectangle_rounded(panel_rect, INSTRUCTION_ROUNDNESS, 8, PANEL_BACKGROUND)
   _draw_arrow(x + 30, y + 29, kind, modifier)
   rl.draw_text_ex(dist_font, dist_text, dist_pos, dist_size, 0, rl.WHITE)
   rl.draw_text_ex(label_font, label_text, label_pos, label_size, 0, ACCENT)

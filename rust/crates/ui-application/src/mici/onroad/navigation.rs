@@ -382,7 +382,7 @@ fn draw_instruction(
     };
     draw.rounded_segments(
         bounds(x, y, PANEL_WIDTH, 92.),
-        0.18,
+        0.40, // 18.4 px radius inside the 24.5 px C4 screen corners.
         8,
         PANEL_BACKGROUND,
         false,

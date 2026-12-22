@@ -1,8 +1,9 @@
 import pyray as rl
 
+BADGE_WIDTH = 62
+BADGE_HEIGHT = 24
+# Keep the wordmarks and text independent of the box dimensions.
 BADGE_SCALE = 0.95
-BADGE_WIDTH = 80 * BADGE_SCALE
-BADGE_HEIGHT = 34 * BADGE_SCALE
 BADGE_OUTLINE = 2 * BADGE_SCALE
 BADGE_GAP = 4 + 2 * BADGE_OUTLINE  # Both outlines extend outside their boxes.
 

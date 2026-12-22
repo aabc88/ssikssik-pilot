@@ -42,6 +42,7 @@ enum Op {
 #[derive(Default)]
 struct Recorder {
     ops: Vec<Op>,
+    char_width: Option<f32>,
 }
 
 impl Recorder {
@@ -79,11 +80,11 @@ impl Recorder {
     }
 }
 
-/// Every character 0.75 of the font size wide, one font size high.
+/// Default to 0.75 em per character for the panel layout tests.
 impl Measure for Recorder {
     fn measure(&self, _: Font, text: &str, size: f32, _: f32) -> Point {
         Point {
-            x: 0.75 * size * text.chars().count() as f32,
+            x: self.char_width.unwrap_or(0.75) * size * text.chars().count() as f32,
             y: size,
         }
     }
@@ -391,7 +392,7 @@ fn lane_debug_stays_clear_of_compact_warning() {
     for b1 in [false, true] {
         let mut placement = Placement {
             lowered: b1,
-            badge_margin: if b1 { 80 } else { 0 },
+            badge_margin: if b1 { 66 } else { 0 },
             ..Default::default()
         };
         let guidance = instruction("turn", "right");
@@ -475,15 +476,19 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
     ] {
         for egpu in [false, true] {
             slow.usbgpu_active = egpu;
-            let mut draw = Recorder::default();
+            // The 20.9 px eGPU label spans 54.2 px in the C4 font.
+            let mut draw = Recorder {
+                char_width: Some(0.65),
+                ..Default::default()
+            };
             let height =
                 badges::draw_stack(&mut draw, VIEW, 0.5, nav, wordmark, &slow, noo.colors())
                     .unwrap();
             let frames = draw.rounded();
             let i = usize::from(nav.is_some());
             assert_eq!(frames.len(), i + 2);
-            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (452., 76., 32.3)));
-            assert_eq!(height, if i == 0 { 83. } else { 123. });
+            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (466., 62., 24.)));
+            assert_eq!(height, if i == 0 { 66. } else { 98. });
             let (model, label) = (frames[i], frames[i + 1]);
             assert_eq!(model.0 + model.2, 528.);
             let bottom = if i == 0 { 232. } else { frames[0].1 - 7.8 };
@@ -501,7 +506,7 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             }
             let placement = Placement {
                 debug: true,
-                badge_margin: 80,
+                badge_margin: 66,
                 ..Default::default()
             };
             let (x, _) = origin(VIEW, placement, true).unwrap();
@@ -525,8 +530,8 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
     };
     let mut draw = Recorder::default();
     let height = badges::draw_stack(&mut draw, VIEW, 1., None, logo, &slow, None).unwrap();
-    assert_eq!(height, 43.);
-    assert_eq!(draw.rounded(), [(452., 199.7, 76., 32.3)]);
+    assert_eq!(height, 34.);
+    assert_eq!(draw.rounded(), [(466., 208., 62., 24.)]);
     let text = draw.texts();
     assert_eq!(text.len(), 2);
     assert_eq!((&*text[0].0, &*text[1].0), ("eGPU", "REBOOT"));
@@ -538,8 +543,13 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
             ..
         } = op
         {
-            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 490.);
-            assert!(position.1 >= 199.7 && position.1 + size <= 232.);
+            assert_eq!(*size, 12.35);
+            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 497.);
+            // A 12.35 px line includes leading. The C4 atlas paints these glyphs
+            // within 4.5 px of the centre of each 12 px row.
+            let center = position.1 + size / 2.;
+            assert_eq!(center, if text == "eGPU" { 214. } else { 226. });
+            assert!(center - 4.5 >= 208. && center + 4.5 <= 232.);
         }
     }
 }
@@ -567,10 +577,10 @@ fn guidance_leaves_room_for_the_obd_column_above_the_badges() {
     // Only a lowered panel moves for the Jetson badge.
     let lowered = Placement {
         lowered: true,
-        badge_margin: 80,
+        badge_margin: 66,
         ..Default::default()
     };
-    assert_eq!(origin(VIEW, lowered, true), Some((224., 84.)));
+    assert_eq!(origin(VIEW, lowered, true), Some((238., 84.)));
     let jetson_only = Placement::default();
     assert_eq!(origin(VIEW, jetson_only, true), Some((304., 4.)));
     let offset = Rect {
@@ -598,7 +608,7 @@ fn panel_draws_the_source_shapes_and_text() {
         ops.next(),
         Some(&Op::Rounded {
             rect: (304., 8., 224., 92.),
-            roundness: 0.18,
+            roundness: 0.40,
             segments: 8,
             color: PANEL_BACKGROUND,
         })

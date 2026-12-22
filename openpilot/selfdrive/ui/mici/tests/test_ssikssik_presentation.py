@@ -23,11 +23,11 @@ def test_jetson_uses_one_wordmark_in_the_bottom_corner(monkeypatch, phase, state
   ui = NS(started=True, jetlink_badge=badge, usbgpu_active=False, usbgpu_recovery_badge=None,
           sm={"carState": NS(rightBlindspot=False), "carrotMan": NS(vehicleNaviAvailable=False)})
   monkeypatch.setattr(hud_renderer, "ui_state", ui)
-  draw = Mock(return_value=rl.Rectangle(464, 203.7, 76, 32.3))
+  draw = Mock(return_value=rl.Rectangle(478, 212, 62, 24))
   monkeypatch.setattr(hud_renderer, "draw_jetlink_badge", draw)
   hud = NS(_draw_egpu_badge=Mock(return_value=None), _jetson_wordmark=object(), _status_timer_visible=False, _wayon_hud=NS(corner_badge_opacity=lambda: 1.))
   rect = rl.Rectangle(12, 4, 536, 240)
-  assert hud_renderer.HudRenderer.draw_corner_badges(hud, rect) == (43 if state else 0)
+  assert hud_renderer.HudRenderer.draw_corner_badges(hud, rect) == (34 if state else 0)
   if state:
     draw.assert_called_once_with(hud._jetson_wordmark, hud_renderer.JETLINK_COLORS[state], 540, 236, 1.)
   else:
@@ -67,13 +67,13 @@ def test_navigation_anchors_the_corner_and_only_moves_jetson_when_visible(monkey
                       lambda bounds, roundness, segs, thick, color: (frames.append(bounds), thicks.append(thick)))
   monkeypatch.setattr(rl, "draw_texture_ex", lambda texture, pos, angle, scale, color: labels.append((texture.label, color, scale)))
   draw = hud_renderer.HudRenderer.draw_corner_badges
-  assert draw(hud, rect) == (0, 43, 83)[len(expected)]
+  assert draw(hud, rect) == (0, 34, 66)[len(expected)]
   assert [label for label, _, _ in labels] == expected
   for i, (label, color, scale) in enumerate(labels):
     assert scale == pytest.approx(0.2375)
     assert thicks[i] == 1.9
-    assert frames[i].width == 76
-    assert frames[i].height == pytest.approx(32.3)
+    assert frames[i].width == 62
+    assert frames[i].height == 24
     assert frames[i].x + frames[i].width == pytest.approx(540)
     assert frames[i].y + frames[i].height == pytest.approx(236 if i == 0 else frames[0].y - 7.8)
     rgba = {"vNAVI": (199, 125, 255, 230), "NAVI": (244, 172, 54, 230), "jetSON": (0, 255, 0, 230)}[label]
@@ -112,12 +112,12 @@ def test_egpu_replaces_jetson_at_the_same_corner_and_fades(monkeypatch, navigati
   hud._navi_wordmark = NS(width=246, height=87)
   hud._status_timer_visible = False
   rect = rl.Rectangle(12, 4, 536, 240)
-  assert hud.draw_corner_badges(rect) == (83 if navigation_visible else 43)
+  assert hud.draw_corner_badges(rect) == (66 if navigation_visible else 34)
   assert border.call_count == (2 if navigation_visible else 1)
   bounds = border.call_args.args[0]
-  assert (bounds.width, bounds.height, border.call_args.args[3]) == pytest.approx((76, 32.3, 1.9))
+  assert (bounds.width, bounds.height, border.call_args.args[3]) == pytest.approx((62, 24, 1.9))
   assert bounds.x + bounds.width == 540
-  assert bounds.y + bounds.height == pytest.approx(195.9 if navigation_visible else 236)
+  assert bounds.y + bounds.height == pytest.approx(204.2 if navigation_visible else 236)
   assert text.call_args.args[1] == "eGPU"
   assert text.call_args.args[3] == pytest.approx(20.9)
   assert [draw.call_args.args[-1].a for draw in (fill, border, text)] == [75, 115, 115]
@@ -132,20 +132,21 @@ def test_corner_labels_center_each_line_in_the_same_box(monkeypatch, text):
   hud = hud_renderer.HudRenderer.__new__(hud_renderer.HudRenderer)
   hud._font_semi_bold = hud._font_display = object()
   def measure(font, value, size):
-    return NS(x=len(value) * size, y=size)
+    return NS(x=len(value) * size * .65, y=size)
   monkeypatch.setattr(hud_renderer, "measure_text_cached", measure)
   for func in ("draw_rectangle_rounded", "draw_rectangle_rounded_lines_ex", "draw_text_ex"):
     monkeypatch.setattr(rl, func, Mock())
   bounds = hud._draw_corner_label(text, 528, 232, rl.WHITE, rl.BLACK, rl.WHITE)
-  assert (bounds.x, bounds.y, bounds.width, bounds.height) == pytest.approx((452, 199.7, 76, 32.3))
+  assert (bounds.x, bounds.y, bounds.width, bounds.height) == pytest.approx((466, 208, 62, 24))
   calls = rl.draw_text_ex.call_args_list
   assert [call.args[1] for call in calls] == text.split(" ", 1)
   for i, call in enumerate(calls):
     font, line, pos, size = call.args[:4]
     measured = measure(font, line, size)
-    assert measured.x <= 66.501
-    assert pos.x + measured.x / 2 == pytest.approx(490)
-    assert pos.y + measured.y / 2 == pytest.approx(199.7 + (i + .5) * 32.3 / len(calls))
+    assert size == pytest.approx(20.9 if len(calls) == 1 else 12.35)
+    assert measured.x <= bounds.width - 4
+    assert pos.x + measured.x / 2 == pytest.approx(497)
+    assert pos.y + measured.y / 2 == pytest.approx(208 + (i + .5) * 24 / len(calls))
 
 
 @pytest.mark.parametrize("fps,mode,external", [(60, "wayon", True), (20, "wayon", False), (60, "clock", False), (60, "robot", True)])
@@ -176,7 +177,7 @@ def test_corner_badges_follow_right_blindspot_fade(monkeypatch, fps, mode, exter
     if mode == "wayon":
       wayon._blind_spots.update()
     height = hud_renderer.HudRenderer.draw_corner_badges(hud, rect)
-    assert height == (83 if alphas else 0)
+    assert height == (66 if alphas else 0)
     if not alphas:
       return 0
     # Background, border and text fade together without changing the ready colour's lower alpha.
@@ -282,12 +283,12 @@ def test_lane_debug_stays_clear_of_compact_warning(monkeypatch, gpu, b1):
   rect = rl.Rectangle(0, 0, 536, 240)
   navigation.draw_navigation(rect, ui)
   instruction.assert_called_once()
-  assert instruction.call_args.args[:2] == ((224, 84) if b1 else (304, 4))
+  assert instruction.call_args.args[:2] == ((238, 84) if b1 else (304, 4))
   label.assert_not_called()
   if b1 and gpu:
     ui.usbgpu_compile_pending = True
     navigation.draw_navigation(rect, ui)
-    assert instruction.call_args.args[:2] == (224, 84)
+    assert instruction.call_args.args[:2] == (238, 84)
     ui.usbgpu_compile_pending = False
   ui.show_lane_position = True
   navigation.draw_navigation(rect, ui)
@@ -351,6 +352,8 @@ def test_guidance_leaves_room_for_the_obd_column_above_the_badges(monkeypatch):
   navigation.draw_navigation(rl.Rectangle(0, 0, 536, 240), ui)
   panel = draw.call_args.args[0]
   assert panel.x + panel.width < 536 - 87
+  assert panel.y == 4
+  assert draw.call_args.args[1] * panel.height / 2 == pytest.approx(18.4)
 
 
 def test_guidance_and_lane_stay_right_when_obd_alive_without_side_rows(monkeypatch):

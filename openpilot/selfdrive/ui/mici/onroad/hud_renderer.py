@@ -348,7 +348,7 @@ class HudRenderer(Widget):
       font = self._font_semi_bold if line.isascii() else self._font_display
       size = (22 if len(lines) == 1 else 13) * BADGE_SCALE
       measured = measure_text_cached(font, line, size)
-      limit = badge.width - 10 * BADGE_SCALE
+      limit = badge.width - 4
       if measured.x > limit:
         size *= limit / measured.x
         measured = measure_text_cached(font, line, size)

@@ -14,9 +14,10 @@ use openpilot_ui_framework::{
     Error,
 };
 
-pub(crate) const BADGE_WIDTH: u8 = 76;
-const BADGE_SCALE: f64 = BADGE_WIDTH as f64 / 80.;
-const BADGE_HEIGHT: f64 = 34. * BADGE_SCALE;
+pub(crate) const BADGE_WIDTH: u8 = 62;
+const BADGE_HEIGHT: f64 = 24.;
+// Keep the wordmarks and text independent of the box dimensions.
+const BADGE_SCALE: f64 = 0.95;
 const BADGE_OUTLINE_MARGIN: f64 = 2. * BADGE_SCALE;
 // Both outlines extend outside their boxes.
 pub(crate) const BADGE_GAP: f64 = 4. + 2. * BADGE_OUTLINE_MARGIN;
@@ -266,7 +267,7 @@ fn draw_label(
     } else {
         BADGE_HEIGHT
     };
-    let limit = f64::from(BADGE_WIDTH) - 10. * BADGE_SCALE;
+    let limit = f64::from(BADGE_WIDTH) - 4.;
     for (index, line) in text.splitn(2, ' ').enumerate() {
         let font = if line.is_ascii() {
             Font::SemiBold
@@ -370,7 +371,7 @@ mod tests {
         let bounds = badge_bounds(528., 232.);
         assert_eq!(
             (bounds.x, bounds.y, bounds.width, bounds.height),
-            (452., 199.7, 76., 32.3)
+            (466., 208., 62., 24.)
         );
         let view = Rect {
             x: 0.,
@@ -379,7 +380,7 @@ mod tests {
             height: 240.,
         };
         let mut bottom = 232.;
-        for expected in [43., 83., 123.] {
+        for expected in [34., 66., 98.] {
             let top = f64::from(badge_bounds(528., bottom).y);
             assert_eq!(reserved_height(view, Some(top)), expected);
             bottom = top - BADGE_GAP;
