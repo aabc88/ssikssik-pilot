@@ -400,6 +400,31 @@ mod warm_join_tests {
     }
 
     #[test]
+    fn native_recovery_distinguishes_mapping_from_transport_errors() {
+        let mapping = "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1)";
+        assert!(retryable_preparation(mapping, ""));
+        assert!(!retryable(mapping, ""));
+        for error in [
+            "bulk IN failed: Operation timed out",
+            "bulk OUT 0x02 failed after 1 attempts (0/262144 bytes): Pipe error",
+        ] {
+            assert!(retryable_preparation(error, ""));
+            assert!(retryable(error, ""));
+        }
+        for error in [
+            "bulk OUT 0x02 failed after 1 attempts (4/4096 bytes): Pipe error",
+            "bulk OUT 0x02 failed after 11 attempts (0/4096 bytes): Pipe error",
+            "bulk OUT 0x02 failed after 1 attempts (0/0 bytes): Pipe error",
+            "bulk IN failed: checksum mismatch",
+            "bulk IN failed: Operation timed out\nnon-finite model output",
+            "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1) extra",
+            "precompiled PKL checksum mismatch",
+        ] {
+            assert!(!retryable_preparation(error, ""), "{error}");
+        }
+    }
+
+    #[test]
     fn retryable_preparation_accepts_gpu_mapping_timeout() {
         let detail = "Traceback (most recent call last):\n  File \"amdgpu.py\", line 1\nTimeoutError: flush_tlb timeout. Timed out after 10000 ms, condition not met: 0 != 1\n";
         assert!(retryable_preparation(detail, ""));

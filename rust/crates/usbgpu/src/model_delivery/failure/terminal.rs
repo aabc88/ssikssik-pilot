@@ -45,6 +45,12 @@ pub fn gpu_bootloader_timeout(detail: &str, phase: &str) -> bool {
 
 #[must_use]
 pub fn gpu_mapping_timeout(detail: &str, phase: &str) -> bool {
+    // Native flush_tlb waits 10 seconds for the masked VMID 0 acknowledgement.
+    if matches!(phase, "load" | "boot_validation")
+        && terminal(detail) == "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1)"
+    {
+        return true;
+    }
     timeout_condition(
         detail,
         phase,
@@ -70,6 +76,22 @@ pub fn gpu_worker_busy(detail: &str) -> bool {
     runtime_terminal(detail) == "previous eGPU worker is still exiting"
 }
 
+// Match usb3::bulk_out diagnostics only when no bytes were transferred.
+// Partial writes must not be treated as a recoverable link failure.
+fn native_bulk_out_no_progress(operation: &str) -> bool {
+    let Some((attempts, requested)) = operation
+        .strip_prefix("bulk out 0x02 failed after ")
+        .and_then(|tail| tail.strip_suffix(" bytes)"))
+        .and_then(|tail| tail.split_once(" attempts (0/"))
+    else {
+        return false;
+    };
+    decimal(attempts)
+        && matches!(attempts.parse::<u8>(), Ok(1..=10))
+        && decimal(requested)
+        && requested.parse::<usize>().is_ok_and(|n| n > 0)
+}
+
 #[must_use]
 pub fn gpu_transport_failure(detail: &str) -> bool {
     let lower = terminal(detail).to_ascii_lowercase();
@@ -84,13 +106,15 @@ pub fn gpu_transport_failure(detail: &str) -> bool {
             | "libusb_interrupt_transfer"
             | "libusb_open"
             | "libusb_claim_interface"
-    ) || operation
-        .strip_prefix("bulk out 0x")
-        .or_else(|| operation.strip_prefix("bulk in 0x"))
-        .and_then(|tail| tail.strip_suffix(" failed"))
-        .is_some_and(|address| {
-            !address.is_empty() && address.bytes().all(|v| v.is_ascii_hexdigit())
-        });
+            | "bulk in failed"
+    ) || native_bulk_out_no_progress(operation)
+        || operation
+            .strip_prefix("bulk out 0x")
+            .or_else(|| operation.strip_prefix("bulk in 0x"))
+            .and_then(|tail| tail.strip_suffix(" failed"))
+            .is_some_and(|address| {
+                !address.is_empty() && address.bytes().all(|v| v.is_ascii_hexdigit())
+            });
     operation_matches
         && matches!(
             error,

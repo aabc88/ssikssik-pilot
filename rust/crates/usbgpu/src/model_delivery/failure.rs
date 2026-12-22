@@ -207,6 +207,48 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn native_worker_errors_invalidate_validation_without_blocking_the_model() {
+        for error in [
+            Error::Timeout {
+                operation: "flush_tlb timeout".into(),
+                milliseconds: 10000,
+                last: Some(0),
+                expected: 1,
+            },
+            Error::UsbApi {
+                operation: "bulk IN failed",
+                code: -7,
+                message: "Operation timed out".into(),
+            },
+            Error::Protocol(
+                "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error".into(),
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let model = dir.path().join("model.pkl");
+            fs::write(
+                dir.path().join("installed.json"),
+                json!({"pickle":{"sha256":"a".repeat(64)}}).to_string(),
+            )
+            .unwrap();
+            let mut wire = Vec::new();
+            crate::worker::report_error(&error, &mut wire).unwrap();
+            let detail: String =
+                serde_json::from_slice(wire.strip_prefix(b"ERROR ").unwrap()).unwrap();
+            for phase in ["load", "boot_validation"] {
+                let receipt = dir.path().join("boot_validation.json");
+                fs::write(&receipt, b"old").unwrap();
+                assert!(
+                    !record_error(&model, &Error::Protocol(detail.clone()), phase, 1.).unwrap(),
+                    "{detail}"
+                );
+                assert!(!receipt.exists());
+                assert!(!dir.path().join("rejected").exists());
+            }
+        }
+    }
+
+    #[test]
     fn missing_worker_invalidates_receipt_without_quarantining_model() {
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("model.pkl");

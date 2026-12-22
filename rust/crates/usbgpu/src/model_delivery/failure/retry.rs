@@ -116,6 +116,43 @@ mod tests {
     }
 
     #[test]
+    fn native_failures_revalidate_only_for_matching_model_on_next_boot() {
+        let dir = tempfile::tempdir().unwrap();
+        let digest = "a".repeat(64);
+        for (detail, startup_only) in [
+            (
+                "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1)",
+                true,
+            ),
+            (
+                "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error",
+                false,
+            ),
+            ("bulk IN failed: Operation timed out", false),
+        ] {
+            for phase in ["load", "boot_validation", "inference"] {
+                let error = format!("worker startup\n{detail}\n");
+                write_failure(dir.path(), &digest, phase, "old", &error);
+                assert_eq!(
+                    retry_rejection(dir.path(), &digest, "new"),
+                    !startup_only || phase != "inference",
+                    "{detail}"
+                );
+                assert!(!retry_rejection(dir.path(), &digest, "old"));
+                assert!(!retry_rejection(dir.path(), &"b".repeat(64), "new"));
+                write_failure(
+                    dir.path(),
+                    &digest,
+                    phase,
+                    "old",
+                    &format!("{error}checksum mismatch"),
+                );
+                assert!(!retry_rejection(dir.path(), &digest, "new"));
+            }
+        }
+    }
+
+    #[test]
     fn missing_python_worker_retries_only_matching_startup_failure_on_new_boot() {
         let dir = tempfile::tempdir().unwrap();
         let digest = "a".repeat(64);
