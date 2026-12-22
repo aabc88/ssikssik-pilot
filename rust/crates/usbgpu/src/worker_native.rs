@@ -5,12 +5,27 @@ use crate::{
     Error,
 };
 
+enum PreWarp {
+    Cpu,
+    #[cfg(feature = "native-skip-miri")]
+    Qcom(Box<crate::qcom_warp::LocalWarp>),
+}
+
+impl PreWarp {
+    fn prepare(&mut self, frames: &[u8], transforms: &[u8]) -> Result<Vec<u8>, Error> {
+        match self {
+            Self::Cpu => crate::cpu_warp::prepare(frames, transforms),
+            #[cfg(feature = "native-skip-miri")]
+            Self::Qcom(local) => local.prepare(frames, transforms),
+        }
+    }
+}
+
 pub struct NativeRuntime<B: HcqBus> {
     pub model: Model<HcqGpu<B>>,
     last_map: Vec<u8>,
     startup_frames: u8,
-    #[cfg(feature = "native-skip-miri")]
-    local: Option<crate::qcom_warp::LocalWarp>,
+    local: Option<PreWarp>,
 }
 impl<B: HcqBus> NativeRuntime<B> {
     pub fn new(model: Model<HcqGpu<B>>) -> Self {
@@ -18,7 +33,6 @@ impl<B: HcqBus> NativeRuntime<B> {
             model,
             last_map: Vec::new(),
             startup_frames: 0,
-            #[cfg(feature = "native-skip-miri")]
             local: None,
         }
     }
@@ -29,9 +43,15 @@ impl<B: HcqBus> NativeRuntime<B> {
     #[cfg(feature = "native-skip-miri")]
     pub fn enable_local(
         &mut self,
-        mut local: crate::qcom_warp::LocalWarp,
+        local: crate::qcom_warp::LocalWarp,
         camera: [u32; 2],
     ) -> Result<(), Error> {
+        self.validate_warp(PreWarp::Qcom(Box::new(local)), camera)
+    }
+    pub fn enable_c4_cpu(&mut self) -> Result<(), Error> {
+        self.validate_warp(PreWarp::Cpu, [1344, 760])
+    }
+    fn validate_warp(&mut self, mut local: PreWarp, camera: [u32; 2]) -> Result<(), Error> {
         use crate::{
             hcq_model::Device,
             warp_validation::{sampling_boundary_only, IMAGE_BYTES},
@@ -89,12 +109,22 @@ impl<B: HcqBus> NativeRuntime<B> {
                         .map(|(index, (a, b))| format!("{index}:{a}/{b}"))
                         .collect::<Vec<_>>();
                     eprintln!(
-                        "QCOM pre-upload probe={name} mismatches={count} repeat_stable={stable} boundary_only={explained} samples={samples:?}"
+                        "eGPU pre-upload probe={name} mismatches={count} repeat_stable={stable} boundary_only={explained} samples={samples:?}"
                     );
                     if !explained {
                         return Err(Error::Contract(
-                            "QCOM pre-upload warp differs from artifact AMD warp",
+                            "pre-upload warp differs from artifact AMD warp",
                         ));
+                    }
+                }
+                if matches!(local, PreWarp::Cpu) {
+                    // Verify both SRAM chunks land in the exact model binding.
+                    self.model.prepare_input("new_img", |gpu, output| {
+                        gpu.upload_image(output, &actual)?;
+                        gpu.read(output, &mut expected)
+                    })?;
+                    if expected != actual {
+                        return Err(Error::Contract("C4 image upload readback mismatch"));
                     }
                 }
             }
@@ -127,20 +157,23 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
             .get(..72)
             .ok_or(Error::Contract("worker transforms missing"))?;
         crate::worker_progress::mark("input_upload");
-        #[cfg(feature = "native-skip-miri")]
+        let mut local_us = 0;
         if let Some(local) = &mut self.local {
             crate::worker_progress::mark("local_prepare");
             let images = local.prepare(frames, transforms)?;
+            local_us = started.map_or(0, |t| t.elapsed().as_micros());
             crate::worker_progress::mark("input_upload");
-            self.model.write_input("new_img", &images)?;
+            if matches!(local, PreWarp::Cpu) {
+                self.model
+                    .prepare_input("new_img", |gpu, output| gpu.upload_image(output, &images))?;
+            } else {
+                self.model.write_input("new_img", &images)?;
+            }
         } else {
             crate::worker_progress::mark("warp");
             self.model
                 .prepare_input("new_img", |gpu, _| gpu.warp(frames, transforms))?;
         }
-        #[cfg(not(feature = "native-skip-miri"))]
-        self.model
-            .prepare_input("new_img", |gpu, _| gpu.warp(frames, transforms))?;
         let prepared = started.map(|t| t.elapsed());
         crate::worker_progress::mark("input_upload");
         for name in ["desire", "traffic_convention", "action_t"] {
@@ -168,7 +201,7 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
         if let (Some(t), Some(a), Some(b), Some(c)) = (started, prepared, inputs, executed) {
             self.startup_frames += 1;
             eprintln!(
-                "eGPU worker frame={} image_us={} inputs_us={} model_us={} output_us={}",
+                "eGPU worker frame={} image_us={} inputs_us={} model_us={} output_us={} local_prepare_us={local_us}",
                 self.startup_frames,
                 a.as_micros(),
                 (b - a).as_micros(),

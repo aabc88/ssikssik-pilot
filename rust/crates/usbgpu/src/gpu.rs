@@ -543,6 +543,21 @@ impl<B: RuntimeBus> Gpu<B> {
         self.copy.is_some()
     }
     pub fn upload(&mut self, destination: Buffer, bytes: &[u8]) -> Result<(), Error> {
+        self.upload_buffer(destination, bytes, false)
+    }
+    pub(crate) fn upload_prepared_image(
+        &mut self,
+        destination: Buffer,
+        bytes: &[u8],
+    ) -> Result<(), Error> {
+        self.upload_buffer(destination, bytes, self.second_staging.is_some())
+    }
+    fn upload_buffer(
+        &mut self,
+        destination: Buffer,
+        bytes: &[u8],
+        double: bool,
+    ) -> Result<(), Error> {
         if bytes.len() as u64 > destination.size() {
             return Err(Error::Contract("upload exceeds GPU buffer"));
         }
@@ -552,7 +567,7 @@ impl<B: RuntimeBus> Gpu<B> {
         }
         for (index, chunk) in bytes.chunks(self.staging.size() as usize).enumerate() {
             let view = destination.view(index as u64 * self.staging.size(), chunk.len() as u64)?;
-            self.upload_chunk(view, chunk, false)?;
+            self.upload_chunk(view, chunk, double)?;
         }
         Ok(())
     }

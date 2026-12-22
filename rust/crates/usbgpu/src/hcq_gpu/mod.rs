@@ -73,6 +73,16 @@ impl<B: HcqBus> HcqGpu<B> {
         self.warp = Some(crate::warp::Warp::load(descriptor, &mut self.gpu, buffer)?);
         Ok(())
     }
+    pub(crate) fn upload_image(&mut self, output: Allocation, images: &[u8]) -> Result<(), Error> {
+        if output.bytes != images.len() as u64
+            || images.len() != crate::warp_validation::IMAGE_BYTES
+        {
+            return Err(Error::Contract("HCQ prepared image binding mismatch"));
+        }
+        let buffer = self.owned(output)?;
+        self.gpu.upload_prepared_image(buffer, images)?;
+        self.gpu.synchronize()
+    }
     pub fn warp(&mut self, frames: &[u8], transforms: &[u8]) -> Result<(), Error> {
         self.gpu.refresh_compute_position().inspect_err(|error| {
             eprintln!("eGPU warp sub-stage=refresh_compute_position failed: {error}");
