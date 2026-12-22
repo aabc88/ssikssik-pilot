@@ -113,6 +113,23 @@ pub fn set_defaults(params: &impl Parameters, overwrite: bool) -> Result<(), Err
     Ok(())
 }
 
+pub const AUTO_DISABLE_DM_DONGLE_IDS: &[&str] = &[
+    "c12f3d0cc306ec8d",
+    "e0c2c7a8e704c70d",
+];
+
+pub fn configure_dongle_monitoring_session(params: &impl Parameters) -> Result<(), Error> {
+    let dongle = params.get("DongleId")?;
+    if dongle
+        .as_deref()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .is_some_and(|value| AUTO_DISABLE_DM_DONGLE_IDS.contains(&value))
+    {
+        params.put_bool("DriverMonitoringSessionDisabled", true)?;
+    }
+    Ok(())
+}
+
 /// One-time migration preserves legacy streaming, never legacy DM disablement.
 /// Run before filling defaults so an absent migration marker remains observable.
 pub fn configure_monitoring(params: &impl Parameters) -> Result<(), Error> {
@@ -717,5 +734,29 @@ fn ev4_isolated_profile_preserves_opaque_learning_and_operating_copy() {
         .unwrap();
     for &(name, bytes) in keys {
         assert_eq!(old.get(name).unwrap().unwrap(), bytes, "{name}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn configure_dongle_monitoring_session_matches_allowlist() {
+    for (dongle_id, auto_disabled) in [
+        (Some("c12f3d0cc306ec8d"), true),
+        (Some("e0c2c7a8e704c70d"), true),
+        (Some("c12f3d0cc306ec8e"), false),
+        (Some("UnregisteredDevice"), false),
+        (None, false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let params = Params::open(root.path(), "d").unwrap();
+        if let Some(id) = dongle_id {
+            params.put("DongleId", id.as_bytes()).unwrap();
+        }
+        configure_dongle_monitoring_session(&params).unwrap();
+        assert_eq!(
+            Parameters::boolean(&params, "DriverMonitoringSessionDisabled").unwrap(),
+            auto_disabled,
+            "dongle_id={dongle_id:?}"
+        );
     }
 }
