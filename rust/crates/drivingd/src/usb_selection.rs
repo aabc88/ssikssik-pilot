@@ -83,7 +83,7 @@ pub fn monitor(
                     }
                     let path = model::compiled_path(&config.paths);
                     refresh_status(&params, "UsbGpuCompiled", path.is_some())?;
-                    if present && !selected && !params.get_bool("UsbGpuStartupFailed")? {
+                    if present && !selected {
                         if let Some(path) = path {
                             let preparation = Preparation::capture(
                                 &path,
@@ -92,7 +92,9 @@ pub fn monitor(
                                 camera,
                             )?;
                             let mut recovery = Recovery::new(preparation)?;
-                            recovery.policy.startup();
+                            if !params.get_bool("UsbGpuStartupFailed")? {
+                                recovery.policy.startup();
+                            }
                             if send.send(recovery).is_err() {
                                 return Ok(());
                             }

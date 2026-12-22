@@ -15,6 +15,7 @@ pub mod parallax_audio;
 pub mod parallax_sensors;
 pub mod parameters;
 pub mod publication;
+mod reconnect;
 pub mod recovery;
 pub mod recovery_policy;
 pub mod recovery_prepare;

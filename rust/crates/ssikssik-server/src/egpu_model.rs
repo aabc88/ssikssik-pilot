@@ -20,6 +20,14 @@ use std::{
 const STATUS_ROUTE: &str = "/api/egpu/model";
 const DIAGNOSTICS_ROUTE: &str = "/api/egpu/model/diagnostics";
 const RETRY_ROUTE: &str = "/api/egpu/model/retry-verification";
+const RECONNECT_ROUTE: &str = "/api/egpu/model/reconnect";
+const RECONNECT_SOCKET: &str = "/dev/shm/carrot-egpu-recovery.sock";
+fn reconnect_socket() -> std::io::Result<std::os::unix::net::UnixDatagram> {
+    let socket = std::os::unix::net::UnixDatagram::unbound()?;
+    socket.set_nonblocking(true)?;
+    socket.connect(RECONNECT_SOCKET)?;
+    Ok(socket)
+}
 const RESTART_ROUTE: &str = "/api/egpu/model/compile-restart";
 const DEFAULT_MANIFEST_URL: &str = model::DEFAULT_MANIFEST_URL;
 const STATES: [&str; 11] = [
@@ -63,7 +71,7 @@ pub struct ModelFiles {
 pub fn matches(path: &str) -> bool {
     matches!(
         path,
-        STATUS_ROUTE | RESTART_ROUTE | DIAGNOSTICS_ROUTE | RETRY_ROUTE
+        STATUS_ROUTE | RECONNECT_ROUTE | RESTART_ROUTE | DIAGNOSTICS_ROUTE | RETRY_ROUTE
     )
 }
 
@@ -512,6 +520,17 @@ impl ModelFiles {
             ("updated_at", status.get("updated_at").clone()),
             ("compiled", Value::Bool(compiled)),
             ("engaged", Value::Bool(engaged)),
+            (
+                "can_reconnect",
+                Value::Bool(
+                    compiled
+                        && !blocked
+                        && !active
+                        && !loading
+                        && !engaged
+                        && reconnect_socket().is_ok(),
+                ),
+            ),
             ("can_restart", Value::Bool(can_restart)),
         ]))
     }
@@ -682,10 +701,11 @@ pub async fn handle(
     path: &str,
 ) -> Response<crate::http::Body> {
     let head = request.method() == Method::HEAD;
+    let reconnect = path == RECONNECT_ROUTE;
     let restart = path == RESTART_ROUTE;
     let retry = path == RETRY_ROUTE;
     let diagnostic = path == DIAGNOSTICS_ROUTE;
-    if if restart || retry {
+    if if restart || retry || reconnect {
         request.method() != Method::POST
     } else {
         !matches!(request.method(), &Method::GET | &Method::HEAD)
@@ -697,7 +717,11 @@ pub async fn handle(
         );
         response.headers_mut().insert(
             header::ALLOW,
-            header::HeaderValue::from_static(if restart || retry { "POST" } else { "GET,HEAD" }),
+            header::HeaderValue::from_static(if restart || retry || reconnect {
+                "POST"
+            } else {
+                "GET,HEAD"
+            }),
         );
         return response;
     }
@@ -713,6 +737,26 @@ pub async fn handle(
             .map_err(|_| Error::Source("Params lock poisoned".into()))?;
         if let Some(body) = body {
             files.retry(&params, body)
+        } else if reconnect {
+            let status = files.status(&params)?;
+            if status.get("can_reconnect").truth()
+                && reconnect_socket()
+                    .and_then(|socket| socket.send(b"1"))
+                    .is_ok()
+            {
+                Ok((
+                    StatusCode::ACCEPTED,
+                    Value::object([("ok", Value::Bool(true))]),
+                ))
+            } else {
+                Ok((
+                    StatusCode::CONFLICT,
+                    Value::object([
+                        ("ok", Value::Bool(false)),
+                        ("error", Value::text("eGPU reconnect unavailable")),
+                    ]),
+                ))
+            }
         } else if restart {
             files.restart(&mut params)
         } else if diagnostic {
