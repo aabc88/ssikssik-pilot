@@ -203,7 +203,7 @@ impl Publication {
             trace.set_parallax_active(steering.is_some());
         }
         if action.parallax_mode != 0 {
-            data.set_parallax_head("V4.2.9");
+            data.set_parallax_head("V4.2.10");
             if let Some(horn) = &output.prediction.parallax_horn {
                 crate::parallax::publish_horn(data.reborrow(), horn)?;
             }

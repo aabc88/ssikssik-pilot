@@ -1815,7 +1815,7 @@ window.SsikssikTranslations.register("zh", {
     model_library_v8_warning: "⚠ 注意", model_library_v8_confirm: "此选项为已签名的 JetLink V2 实验模型。使用 V3 时，请在 Jetson 模型中选择 Springbok 并在 ssikssik 巡航中开启 V3 选项。eGPU 运行标准 Springbok。转向和加减速可能发生变化，尚未验证道路表现。请仅在停车时切换。",
     model_library_internal_failed: "K-model Nav 启动失败，本次启动使用 CD210。",
     model_library_px_changes: "训练方式变化",
-    model_library_px_summary: "采用 V4.2.7 的数据，在个性化训练阶段，每批样本中驾驶员接管案例的比例固定为三分之一。转向和加减速预测可能发生变化。",
+    model_library_px_summary: "重新整理了手动驾驶和驾驶员接管数据，排除了辅助驾驶路段。转向和加减速预测可能发生变化。",
     model_library_px_watch: "注意 · 高速行驶时可能偏离车道中心，请勿依赖模型为行人停车。",
     model_library_unknown: "Jetson 存储空间：等待 offroad 检测",
     report_analyzing: "正在设备上分析行车数据…",

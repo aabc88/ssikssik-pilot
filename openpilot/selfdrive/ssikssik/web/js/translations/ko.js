@@ -238,7 +238,7 @@ window.SsikssikTranslations.register("ko", {
     model_library_v8_warning: "⚠ 주의", model_library_v8_confirm: "이 항목은 서명된 JetLink V2용 실험 모델입니다. V3에서는 Jetson 모델에서 Springbok을 선택하고 씩씩 크루즈에서 V3 옵션을 켜세요. eGPU는 기본 Springbok을 사용합니다. 조향·가감속이 달라질 수 있으며 도로 주행 성능은 검증되지 않았습니다. 주차 중에만 변경하세요.",
     model_library_internal_failed: "K-model Nav 준비에 실패하여 이번 부팅에는 CD210을 사용합니다.",
     model_library_px_changes: "학습 방식 변경",
-    model_library_px_summary: "V4.2.7 데이터를 사용하고 개인화 학습 단계에서 각 묶음의 3분의 1을 운전자 개입 사례로 고정했습니다. 조향과 가감속 예측이 달라질 수 있습니다.",
+    model_library_px_summary: "수동 운전과 운전자 개입 사례를 모아 학습 데이터를 다시 구성하고 주행 보조가 작동한 구간은 제외했습니다. 조향과 가감속 예측이 달라질 수 있습니다.",
     model_library_px_watch: "주의 · 고속도로에서 차로 중앙을 벗어날 수 있습니다. 보행자를 보고 정지할 것으로 기대하지 마세요.",
     model_library_remove: "미사용 파일 삭제·목록 숨김",
     model_library_restore: "목록에 다시 표시",
