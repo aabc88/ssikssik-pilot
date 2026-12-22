@@ -116,6 +116,7 @@ pub fn manager_thread(
             // Drain the old monitor's asynchronous session-disable writes first.
             runtime.stop_monitoring()?;
             params.clear(openpilot_params::CLEAR_ON_IGNITION_ON)?;
+            crate::parameters::configure_dongle_monitoring_session(params)?;
         }
         if input.started != started_prev {
             write_onroad(params, input.started)?;
@@ -341,6 +342,50 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn ignition_on_transition_applies_dongle_monitoring_session_policy() {
+        for (dongle_id, auto_disabled) in [
+            (Some("c12f3d0cc306ec8d"), true),
+            (Some("e0c2c7a8e704c70d"), true),
+            (Some("c12f3d0cc306ec8e"), false),
+            (Some("UnregisteredDevice"), false),
+            (None, false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let params_root = root.path().join("params");
+            let memory_root = root.path().join("memory_params");
+            let params = Params::open(&params_root, "d").unwrap();
+            if let Some(id) = dongle_id {
+                params.put("DongleId", id.as_bytes()).unwrap();
+            }
+            params.put("DriverMonitoringSessionDisabled", b"1").unwrap();
+
+            let mut runtime = FakeRuntime {
+                params: params.clone(),
+                memory_root: memory_root.clone(),
+                polls: VecDeque::from([
+                    Input {
+                        ignition: false,
+                        ..Input::default()
+                    },
+                    Input {
+                        ignition: true,
+                        ..Input::default()
+                    },
+                ]),
+                observed_temp_nav: Vec::new(),
+            };
+
+            manager_thread(&params, &mut runtime, &Environment::default()).unwrap();
+
+            assert_eq!(
+                Parameters::boolean(&params, "DriverMonitoringSessionDisabled").unwrap(),
+                auto_disabled,
+                "dongle_id={dongle_id:?}"
+            );
+        }
     }
 
     #[test]

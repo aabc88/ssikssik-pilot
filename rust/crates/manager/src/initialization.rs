@@ -85,6 +85,7 @@ pub fn initialize(
     if dongle.is_empty() {
         return Err(Error::Contract("registration returned an empty identity"));
     }
+    crate::parameters::configure_dongle_monitoring_session(params)?;
     set_environment(&mut environment, "DONGLE_ID", dongle.clone())?;
     set_environment(
         &mut environment,
@@ -351,5 +352,40 @@ mod tests {
             params.get("JetlinkJoinDriving").unwrap().as_deref(),
             Some(&b"1"[..])
         );
+    }
+
+    #[test]
+    fn initialize_applies_dongle_monitoring_session_policy() {
+        let _guard = INIT_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for (dongle_id, auto_disabled) in [
+            ("c12f3d0cc306ec8d", true),
+            ("e0c2c7a8e704c70d", true),
+            ("c12f3d0cc306ec8e", false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let params_root = root.path().join("params");
+            let memory_root = root.path().join("memory_params");
+            let shm_path = root.path().join("shm");
+            let params = Params::open(&params_root, "d").unwrap();
+            params.put("DongleId", dongle_id.as_bytes()).unwrap();
+
+            let mut startup = FakeStartup;
+            initialize(
+                &params,
+                &mut startup,
+                &InitPaths {
+                    shm: &shm_path,
+                    params: params.directory(),
+                    memory_params: &memory_root,
+                },
+            )
+            .unwrap();
+
+            assert_eq!(
+                Parameters::boolean(&params, "DriverMonitoringSessionDisabled").unwrap(),
+                auto_disabled,
+                "dongle_id={dongle_id}"
+            );
+        }
     }
 }
