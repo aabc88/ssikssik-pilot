@@ -1,5 +1,7 @@
 # Driver monitoring
 
+Restoring an older backup cannot re-enable the retired ej lane-centering correction or its obstacle-avoidance adjustment. Driver monitoring settings and attention alert thresholds stay the same.
+
 When cruise resumes behind a slowing vehicle, driver monitoring settings and alert thresholds stay the same. Check the gap and brake manually if needed.
 
 Selecting Parallax steering in [ssikssik Cruise Mode](cruise-gap.md#carrot-cruise) leaves the existing driver monitoring and disengagement rules in effect. Driver monitoring continues when driver steering or an active lane change returns steering to the normal path. The green ssikssik label alone does not identify which steering path is active.
