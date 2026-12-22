@@ -841,8 +841,7 @@
 }
 
 .setting-sheet__control--stepper .setting-value-arrow {
-  display: inline-grid;
-  place-items: center;
+  position: relative;
   width: 56px;
   height: 56px;
   padding: 0;
@@ -851,11 +850,28 @@
   background: var(--set-fill);
   box-shadow: none;
   color: var(--set-ink);
-  font-size: 28px;
-  font-weight: 400;
-  line-height: 1;
+  font-size: 0;
   touch-action: manipulation;
   cursor: pointer;
+}
+
+/* Center the strokes independently of font metrics and the button's text node. */
+.setting-sheet__control--stepper .setting-value-arrow::before,
+.setting-sheet__control--stepper .setting-value-arrow--next::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  pointer-events: none;
+}
+
+.setting-sheet__control--stepper .setting-value-arrow--next::after {
+  width: 2px;
+  height: 16px;
 }
 
 .setting-sheet__control--stepper .setting-value-arrow:active,
@@ -1257,16 +1273,6 @@
 .setting-sheet :is(button, input):focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
-}
-
-/* a real minus sign in the sheet (the shared control writes a hyphen) */
-.setting-sheet__control--stepper .setting-value-arrow--prev {
-  font-size: 0;
-}
-
-.setting-sheet__control--stepper .setting-value-arrow--prev::before {
-  content: "\2212";
-  font-size: 28px;
 }
 
 @media (min-width: 720px) {
