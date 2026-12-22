@@ -383,7 +383,7 @@ SECRET_PARAMS = frozenset({
   "GithubSshKeys",
   "MapboxSecretKey",
 })
-BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled", "ModelVSignalDecel"}) | SECRET_PARAMS
+BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled", "ModelVSignalDecel", "CarrotResearchMode"}) | SECRET_PARAMS
 
 
 def _canonical_backup_values(values: dict) -> dict:

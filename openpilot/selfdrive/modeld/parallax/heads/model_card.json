@@ -1,8 +1,8 @@
 {
-  "name": "V4.2.7",
-  "id": "50a4b7ed4d2b",
+  "name": "V4.2.9",
+  "id": "c32f37ca468e",
   "date": "2026-12-21",
-  "summary": "V4.2.6 retrained on the rebuilt data: the data bug fixes, all your drives",
+  "summary": "V4.2.7's data with a fixed one-third takeover share per batch",
   "sections": [
     {
       "title": "watch for",

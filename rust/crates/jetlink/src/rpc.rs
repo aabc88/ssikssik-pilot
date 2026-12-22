@@ -20,16 +20,16 @@ pub struct Hello {
     /// The daemon offers a RAM input slot (`ram_input_v1`).
     #[serde(default)]
     pub shared_input: bool,
-    /// Negotiated Parallax V4.2.7 spec SHA (`carrot_parallax_v427_bsd`).
+    /// Negotiated Parallax V4.2.9 spec SHA (`carrot_parallax_v429_bsd`).
     #[serde(
         default,
-        rename = "carrot_parallax_v427_bsd",
+        rename = "carrot_parallax_v429_bsd",
         skip_serializing_if = "Option::is_none"
     )]
     pub parallax: Option<String>,
     #[serde(
         default,
-        rename = "carrot_springbock_noo_v8_px427_bsd",
+        rename = "carrot_springbock_noo_v8_px429_bsd",
         skip_serializing_if = "Option::is_none"
     )]
     pub noo_v8: Option<String>,

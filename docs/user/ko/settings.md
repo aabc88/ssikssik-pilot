@@ -309,11 +309,17 @@ GV80은 전용 NNFF v4 모델을 지원합니다. 이 모델은 평지 직진 �
 | [차간거리](cruise-gap.md#following-gap) | `TFollowPreset`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차로 변경, 속도와 감속에 따른 차간 보정 |
 | [추종 반응](cruise-gap.md#lead-response) | `LeadAccelResponse` | 모든 차간거리 단계의 앞차 추종 반응 |
 | 앞의 앞차 선행 대응 | `Lead2PreDecelEnable` | 앞의 앞차가 감속하면 재가속을 억제하고 차간시간을 일시적으로 늘립니다. 기본값은 꺼짐입니다. |
-| [씩씩 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 씩씩 크루즈 감속 특성 모드 2·3에서 차로 변경 중이거나 운전자가 조향하면 기본 조향으로 전환됩니다. |
+| [씩씩 크루즈](cruise-gap.md#carrot-cruise) | `CarrotResearchMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 씩씩 크루즈 감속 특성 모드 2·3에서 차로 변경 중이거나 운전자가 조향하면 기본 조향으로 전환됩니다. |
 
 [속도별 기본 가속도](cruise-gap.md#acceleration-table)는 고정되며 기존 사용자 값은 적용되지 않습니다.
 
 기본값 0을 유지하면 기존 크루즈를 사용합니다. [씩씩크루즈모드](cruise-gap.md#carrot-cruise) 3은 준비 상태에서 일반 크루즈 작동 중 신호 정지 계획이나 가까운 회전·분기 안내에 따라 Parallax가 가감속과 조향을 보조합니다. 모드 3의 자동 전환은 부팅할 때마다 꺼집니다. LFA버튼작동모드를 2로 설정하고 LFA를 짧게 눌러 ‘당크 레디’를 켜세요. 다시 누르면 꺼집니다. 일반 크루즈는 별도로 켜야 합니다.
+
+V4.2.9의 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 작동합니다. 모드 1과 감속 전용 구간에서는 적용되지 않습니다. [모델 변경 창](carrot-web.md)에서 버전과 주의 사항을 확인하세요.
+
+**[조향 연구 참여 (Jetson)](../../../openpilot/selfdrive/modeld/STEERING_RESEARCH.md)** 는 기본 꺼짐입니다. 콤마4와 USB로 연결한 Jetson Springbock NOO v8을 사용하는 좌핸들 차량에서 당근크루즈모드 1~3, 로깅 허용 상태일 때 참여할 수 있습니다. 주차 후 같은 네트워크의 당근웹 **주행 제어 → 크루즈·차간 → 당근 크루즈**에서 직접 켜고, 인터넷에 연결한 상태로 두 기기를 재시작하세요.
+
+운전자가 직접 조향하는 저속 구간(3.6~36km/h)에서 모델 예측을 비교합니다. 결과를 차량 제어에 쓰거나 자동으로 전송하지 않습니다. 주차 후 시동을 끄고 콤마가 켜져 있을 때 **도구 → Settings → 조향 연구 요약 저장**을 누르면 최근 최대 8개 요약을 합친 `carrot-steering.json`을 받을 수 있습니다. 참여를 끄면 새 기록이 중단되고 기존 요약은 남습니다. 두 기기를 재시작하면 일반 패키지로 돌아갑니다.
 
 `MyDrivingMode`는 `1` 연비, `2` 안전, `3` 일반, `4` 고속 모드입니다. 고속 모드는 신호 감지를 무시하고 가속 성향을 높이므로 모드 이름만 보고 선택하지 말고 설명을 확인하세요.
 
@@ -436,7 +442,7 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 
 C4의 기본값은 Wayon 전체 화면(1)입니다. 화면 설정의 **주행 화면**에서 Wayon(1), 시계(2), 로봇(3) 중 하나를 선택하면 곧바로 적용됩니다. **앞차 상대속도·거리 표시**를 끄면 Wayon 화면에 앞차 표시 막대만 남습니다.
 
-V4.2.7은 전방과 측면 영상을 함께 사용합니다. 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 적용됩니다. 모드 1과 감속 전용 구간에서는 작동하지 않습니다. V4.2.7은 경적 예측을 제공하지 않으며 기존 표시 설정은 유지됩니다.
+V4.2.9은 전방과 측면 영상을 함께 사용합니다. 고속 차로 중앙 보정은 Parallax 조향이 허용될 때만 적용됩니다. 모드 1과 감속 전용 구간에서는 작동하지 않습니다. V4.2.9은 경적 예측을 제공하지 않으며 기존 표시 설정은 유지됩니다.
 
 ARS 표시 스트림을 지원하는 RAV4 2022에서는 장치 기본 주행 화면의 `ShowRadarInfo=3`이
 제어용 앞차 목록과 분리한 옆 차선 객체도 표시합니다. 1/2와 다른 수신기의 동작은 유지합니다.
