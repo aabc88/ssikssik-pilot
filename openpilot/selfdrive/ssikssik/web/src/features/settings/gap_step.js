@@ -58,7 +58,7 @@ export function bindGapRuler(ruler, { spacing, read, preview, commit }) {
 
 export function createGapEditor({ preview, item, language, load, save, onError, ruler, spacing, draw, promptStep }) {
   const [heading, original, basis, seconds, loading, unavailable] = ({
-    ko: ["단계별 증가폭", "기본 간격표", "기준", "초", "불러오는 중", "설정 확인 실패"],
+    ko: ["단계별 증가폭", "기본간격", "기준", "초", "불러오는 중", "설정 확인 실패"],
     zh: ["每档增幅", "默认间隔", "基准", "秒", "加载中", "无法读取设置"],
   })[language] || ["Increase per level", "Default gaps", "Base", " s", "Loading", "Unavailable"];
   const panel = document.createElement("div");
