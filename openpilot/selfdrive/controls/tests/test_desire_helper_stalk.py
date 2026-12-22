@@ -4,8 +4,9 @@ from unittest.mock import patch
 
 import pytest
 
-from openpilot.cereal import log
+from openpilot.cereal import car, log
 from openpilot.common.realtime import DT_MDL
+from openpilot.selfdrive.car.driver_crossing import DRIVER_CROSSING, DriverCrossingLamp, split_driver_lamps
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, STALK_QUEUE_GUARD_S
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S
 from openpilot.selfdrive.controls.lib.desire_lib.constants import TurnDirection
@@ -15,8 +16,6 @@ LCD = log.LaneChangeDirection
 
 
 def test_manual_turn_signal_remains_isolated_during_acceleration_with_atc_off():
-  from openpilot.cereal import car
-
   for lateral_active in (False, True):
     harness = TestDesireHelperStalkRequest()
     harness.setup_method()
@@ -45,6 +44,93 @@ def test_manual_turn_signal_remains_isolated_during_acceleration_with_atc_off():
         assert helper.lane_change_state == LCS.off
         assert helper.desire == log.Desire.none
     assert saw_request and helper.model_indicator.active.source == 'manual_turn'
+
+
+def signal_packet(side, bus=0):
+  return (0x16A, bytes(16) + bytes([side << 5]) + bytes(15), bus)
+
+
+def test_crossing_requires_own_packet_and_preserves_other_lamps():
+  owner = DriverCrossingLamp()
+  cc = SimpleNamespace(driver_crossing_pulse=True, blinker_side=4, CAN=SimpleNamespace(ECAN=0))
+  cs = car.CarState.new_message(canValid=True, rightBlinker=True, rightBlinkerStalkCount=255)
+  owner.sent(cs, cc, [signal_packet(3), signal_packet(4, bus=1)], 0)
+  cc.driver_crossing_pulse = False
+  owner.sent(cs, cc, [signal_packet(4)], 0)
+  assert not owner.direction
+  cc.driver_crossing_pulse = True
+  owner.sent(cs, cc, [signal_packet(4)], 0)
+  owner.observe(cs, 100_000_000)
+  assert cs.rightBlinker and split_driver_lamps(cs) == (0, 2)
+  cs.leftBlinker = True
+  assert split_driver_lamps(cs) == (3, 0)  # hazards must never turn into a one-sided request
+  cs.rightBlinker = False
+  assert split_driver_lamps(cs) == (1, 0)
+  cs = car.CarState.new_message(canValid=True, rightBlinker=True, rightBlinkerStalkCount=0)
+  owner.observe(cs, 200_000_000)
+  assert not owner.direction and split_driver_lamps(cs) == (2, 0)  # same-side lever, including counter wrap
+  cs.autoTurnSignalDirection = 2
+  cs.autoTurnSignalStatus = "other_source"
+  assert split_driver_lamps(cs) == (2, 0)
+
+
+@pytest.mark.parametrize("side", [3, 4])
+def test_driver_crossing_is_lamp_only_until_the_real_lever_is_pressed(side):
+  harness = TestDesireHelperStalkRequest()
+  harness.setup_method()
+  h = harness.helper
+  h.kick_model = True
+  cc = SimpleNamespace(driver_crossing_pulse=True, blinker_side=side, CAN=SimpleNamespace(ECAN=0))
+  owner = DriverCrossingLamp()
+  for frame in range(62):
+    # Include the lamp's off phase, the last flash after TX stops and a same-side lever press.
+    lamp = 3 <= frame < 12 or 19 <= frame < 39 or frame >= 43
+    cs = car.CarState.new_message(canValid=True, gearShifter='drive', vEgo=18.5,
+                                  leftBlinker=lamp and side == 3, rightBlinker=lamp and side == 4)
+    if frame >= 48:
+      cs.leftBlinkerStalkCount = int(side == 3)
+      cs.rightBlinkerStalkCount = int(side == 4)
+      cs.blinkerLever = 1 if frame == 48 else 0
+    now = frame * 50_000_000
+    owner.observe(cs, now)
+    h.update(cs, SimpleNamespace(), True, .5, harness.ssikssik_man, SimpleNamespace())
+    if frame == 1:
+      owner.sent(cs, cc, [signal_packet(side)], now)
+      cc.driver_crossing_pulse = False
+    if frame < 48:
+      assert h.lane_change_state == LCS.off and h.desire == log.Desire.none
+      assert h.driver_blinker_state == 0
+    if frame == 48:
+      assert h.lane_change_state == LCS.preLaneChange
+  assert h.lane_change_state == LCS.laneChangeStarting
+  assert h.lane_change_direction == (LCD.left if side == 3 else LCD.right)
+
+
+@pytest.mark.parametrize("direction", [1, 2])
+def test_crossing_preserves_atc_conflict_and_never_confirms_a_lane_change(direction):
+  harness = TestDesireHelperStalkRequest()
+  harness.setup_method()
+  h = harness.helper
+  harness.ssikssik_man.atcType = "atc right"
+  cs = car.CarState.new_message(canValid=True, gearShifter='drive', vEgo=18.5, leftBlinker=direction == 1,
+                                rightBlinker=direction == 2, autoTurnSignalDirection=direction, autoTurnSignalStatus=DRIVER_CROSSING)
+  for _ in range(30):
+    h.update(cs, SimpleNamespace(), True, .5, harness.ssikssik_man, SimpleNamespace())
+    assert h.driver_blinker_state == 0
+    assert h.lane_change_state not in (LCS.laneChangeStarting, LCS.laneChangeFinishing)
+    if direction == 1:
+      assert h.atc_active == 2 and h.lane_change_state == LCS.off
+  if direction == 2:
+    assert h.atc_active == 1 and h.lane_change_state == LCS.preLaneChange
+
+
+def test_crossing_tail_expires_after_quiet():
+  owner = DriverCrossingLamp()
+  cc = SimpleNamespace(driver_crossing_pulse=True, blinker_side=3, CAN=SimpleNamespace(ECAN=0))
+  cs = car.CarState.new_message(canValid=True)
+  owner.sent(cs, cc, [signal_packet(3)], 1)
+  owner.observe(cs, 1_200_000_000)
+  assert not owner.direction
 
 
 class TestDesireHelperStalkRequest:
@@ -649,6 +735,7 @@ class TestKickModelOwnership:
     from opendbc.car.hyundai.lane_crossing import LaneCrossing
     cc = self.cc = self.cc or SimpleNamespace(
       blinker_control=True, blinker_kick_model=True, lane_crossing=LaneCrossing(), blinker_side=0, blinker_pulse_end=0,
+      driver_crossing_signal=False, driver_crossing_pulse=False,
       frame=0, yellow_until=[0, 0], lane_change_prev='off', model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, remote_blinker=0, remote_pulse=False, cgw_kick=False, params=SimpleNamespace(STEER_THRESHOLD=250))
     md, kicks, start = self.md, [], cc.frame
     for j in range(start, start + frames):
@@ -716,7 +803,7 @@ class TestKickTbtTurnStandstillHold:
   def _step(self, *, atc_type="turn left", x_turn_info=1, x_dist=25.0, v_kph=0.0, standstill=True,
             lateral_active=True, lat_enabled=True, left_blinker=False, right_blinker=False,
             blinker_lever=0, cruise_cancel=False, gear="drive",
-            steer_deg=0.0, steer_pressed=False, steer_torque=0.0):
+            steer_deg=0.0, steer_pressed=False, steer_torque=0.0, long_active=False, indicator_valid=False):
     self.ssikssik_man.atcType = atc_type
     self.ssikssik_man.xTurnInfo = x_turn_info
     self.ssikssik_man.xDistToTurn = x_dist
@@ -740,7 +827,23 @@ class TestKickTbtTurnStandstillHold:
       laneLineProbs=[0.9, 0.9, 0.9, 0.9],
       roadEdges=[SimpleNamespace(y=[-5.4] * 33), SimpleNamespace(y=[5.4] * 33)],
     )
-    self.helper.update(cs, md, lateral_active, 0.0, self.ssikssik_man, SimpleNamespace())
+    self.helper.update(cs, md, lateral_active, 0.0, self.ssikssik_man, SimpleNamespace(),
+                       indicator_valid=indicator_valid, long_active=long_active)
+
+  @pytest.mark.parametrize('cue', ['turn left', 'atc left'])
+  @pytest.mark.parametrize('long_active,fresh', [(False, True), (True, False)])
+  def test_stock_control_loss_releases_a_held_kick_without_replaying_its_lamp(self, cue, long_active, fresh):
+    self.helper.kick_model = True
+    self.ssikssik_man.vehicleNaviAtcRequiresLong = True
+    self._step(atc_type=cue, long_active=True, indicator_valid=True)
+    assert self.helper.auto_turn_signal == LCD.left and self.helper.tbt_turn_blinker_side == 1
+    for _ in range(10):
+      self._step(atc_type=cue, long_active=long_active, indicator_valid=fresh, left_blinker=True)
+      assert not self.helper.tbt_turn_blinker_side and self.helper.auto_turn_signal == LCD.none
+      assert self.helper.desire == log.Desire.none and self.helper.lane_change_state == LCS.off
+    self.ssikssik_man.vehicleNaviAtcRequiresLong = False
+    self._step(atc_type=cue, long_active=False, indicator_valid=True)
+    assert self.helper.auto_turn_signal == LCD.left
 
   def test_holds_blinker_through_red_light_standstill_and_brake_hold(self):
     self.helper.kick_model = True

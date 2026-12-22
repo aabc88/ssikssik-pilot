@@ -80,6 +80,7 @@ pub fn carrot(
     );
     carrot.set_atc_type(decision.atc_type.as_str());
     carrot.set_vehicle_navi_atc_active(decision.vehicle_navi_atc_active);
+    carrot.set_vehicle_navi_atc_requires_long(decision.vehicle_navi_atc_requires_long);
     carrot.set_atc_lane_count(decision.atc_lane_count);
     carrot.set_atc_recommended_lane_mask(decision.atc_recommended_lane_mask);
     carrot.set_v_turn_speed(integer(decision.vturn_speed)?);
@@ -389,6 +390,7 @@ mod tests {
             position_speed: 0.,
             deceleration_candidates: Vec::new(),
             vehicle_navi_atc_active: false,
+            vehicle_navi_atc_requires_long: false,
             atc_lane_count: 0,
             atc_recommended_lane_mask: 0,
         };
@@ -469,6 +471,7 @@ mod tests {
                 },
             ],
             vehicle_navi_atc_active: false,
+            vehicle_navi_atc_requires_long: false,
             atc_lane_count: 0,
             atc_recommended_lane_mask: 0,
         };
@@ -524,6 +527,7 @@ mod tests {
             position_speed: 60.,
             deceleration_candidates: Vec::new(),
             vehicle_navi_atc_active: true,
+            vehicle_navi_atc_requires_long: true,
             atc_lane_count: 4,
             atc_recommended_lane_mask: 0b1100,
         };
@@ -538,6 +542,7 @@ mod tests {
             panic!("expected carrotMan");
         };
         assert!(cm.get_vehicle_navi_atc_active());
+        assert!(cm.get_vehicle_navi_atc_requires_long());
         assert_eq!(cm.get_atc_lane_count(), 4);
         assert_eq!(cm.get_atc_recommended_lane_mask(), 0b1100);
 

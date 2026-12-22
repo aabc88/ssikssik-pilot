@@ -416,6 +416,9 @@ pub struct TickInput {
     pub now: f64,
     pub car: Option<CarState>,
     pub selfdrive_alive: bool,
+    /// Receive time of a valid, live carControl with longActive, if any.
+    #[serde(default)]
+    pub long_active_at: Option<f64>,
     pub distance_traveled: f64,
     pub vision_speed: f64,
     pub route_speed: f64,

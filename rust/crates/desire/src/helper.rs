@@ -541,10 +541,14 @@ impl DesireHelper {
                 nav: &self.atc_type,
                 distance: Some(nav.x_dist_to_turn),
                 desire: turn_desire,
-                permitted: common && (input.lateral_active || stopped_hold),
+                permitted: !input.indicator.stock_nav_blocked && common && (input.lateral_active || stopped_hold),
                 lateral_active: input.lateral_active,
             });
-        let permitted = common && input.lateral_active;
+        let permitted = common
+            && input.lateral_active
+            && (!input.indicator.stock_nav_blocked
+                || self.tesla.app_direction != 0
+                || self.carrot_lane_change_count > 0);
         if !permitted || self.lane_change_state == State::Off || self.tesla.lane_completed {
             if !permitted && self.tesla.lane_direction != 0 {
                 self.tesla.lane_completed = true;
@@ -1161,7 +1165,16 @@ impl DesireHelper {
         } else {
             self.turn_disable_count = self.turn_disable_count.saturating_sub(1);
         }
-        let raw_lamps = u8::from(car.left_blinker) + 2 * u8::from(car.right_blinker);
+        let lamps = u8::from(car.left_blinker) + 2 * u8::from(car.right_blinker);
+        // Do not split hazards. A same-side lever press releases the card's tag.
+        let (raw_lamps, crossing_lamp) = if matches!(lamps, 1 | 2)
+            && input.indicator.crossing_lamp == lamps
+        {
+            (0, lamps)
+        } else {
+            (lamps, 0)
+        };
+        let nav_allowed = !input.indicator.stock_nav_blocked;
         let physical_press = self.driver_lever_press(car);
         let press_side =
             self.driver_press
@@ -1207,7 +1220,7 @@ impl DesireHelper {
                 self.carrot_cmd_index_last = input.navigation.command_index;
             }
         }
-        let (highway_distance, city_distance) = if !blocked && self.config.ev4.pre_lane {
+        let (highway_distance, city_distance) = if nav_allowed && !blocked && self.config.ev4.pre_lane {
             (
                 f64::from(self.config.ev4.pre_lane_distance.clamp(0, 3500)),
                 f64::from(self.config.ev4.city_pre_lane_distance.clamp(0, 1000)),
@@ -1229,7 +1242,7 @@ impl DesireHelper {
             .unwrap_or(self.ev4_enabled && self.config.ev4.kick_model);
         let city_side = self.ev4.city.cue(
             input,
-            city_signal_enabled && !blocked,
+            nav_allowed && city_signal_enabled && !blocked,
             city_distance > 0.0,
             city_distance,
         );
@@ -1272,7 +1285,7 @@ impl DesireHelper {
             && self.atc_type == input.navigation.atc_type
             && !(self.next_lane_change && self.atc_repeat_crossed);
         let lane_satisfied = lane_satisfied || prep_hold.is_some();
-        let allow_tbt_lane = !(lane_satisfied
+        let allow_tbt_lane = nav_allowed && !(lane_satisfied
             || city_side != 0
             || self.ev4.city.pending()
             || self.ev4.city.blocked_direction() != 0);
@@ -1511,12 +1524,15 @@ impl DesireHelper {
                 && input.navigation.command_index != self.carrot_cmd_index_last);
         // Run disabled policies to discard accumulated pass/return/merge timers.
         let mut disabled;
-        let lane_config = if blocked {
+        let lane_config = if blocked || !nav_allowed || crossing_lamp != 0 {
             disabled = self.config.clone();
-            disabled.ev4.pass = false;
-            disabled.ev4.keep_right_time = 0;
-            disabled.ev4.junction_assist = false;
+            if blocked {
+                disabled.ev4.pass = false;
+                disabled.ev4.keep_right_time = 0;
+                disabled.ev4.junction_assist = false;
+            }
             disabled.ev4.pre_lane = false;
+            disabled.ev4.stock_pre_lane = false;
             &disabled
         } else {
             &self.config
@@ -1570,6 +1586,7 @@ impl DesireHelper {
         } else {
             0
         };
+        let lamp_busy = driver_enabled || crossing_lamp != 0;
         let mut city_direction = self.city_pre_lane_direction(
             input,
             pre_lane_enabled
@@ -1577,7 +1594,7 @@ impl DesireHelper {
                 && input.lateral_active
                 && !below_speed
                 && !trailer
-                && !driver_enabled,
+                && !lamp_busy,
             city_distance,
         );
         let mut pre_lane_direction = if city_direction != 0 {
@@ -1606,7 +1623,7 @@ impl DesireHelper {
         if pre_lane_earlier_exit
             || !input.indicator.navigation_valid
             || trailer
-            || driver_enabled
+            || lamp_busy
         {
             pre_lane_direction = 0;
             city_direction = 0;
@@ -1623,7 +1640,7 @@ impl DesireHelper {
         } else {
             self.atc_blinker(
                 &input.navigation,
-                driver,
+                if driver != 0 { driver } else { crossing_lamp },
                 remote.as_deref(),
                 ev4,
                 pre_lane_direction,
@@ -2653,7 +2670,7 @@ impl DesireHelper {
         } else {
             turning
         };
-        if !continuing || self.lane_change_direction != self.auto_turn_signal {
+        if !nav_allowed || !continuing || self.lane_change_direction != self.auto_turn_signal {
             self.auto_turn_signal = 0;
         }
         if self.auto_turn_signal == 0 && atc_enabled && !driver_enabled && self.atc_active == 1 {
@@ -2672,7 +2689,8 @@ impl DesireHelper {
             }
         }
         {
-            let allowed = self.config.ev4.kick_model
+            let allowed = nav_allowed
+                && self.config.ev4.kick_model
                 && !changing
                 && self.desire_disable_count == 0
                 && !driver_enabled
@@ -5003,6 +5021,22 @@ mod domain3_parity_tests {
     }
 
     #[test]
+    fn steering_crossing_feedback_is_not_a_lane_change_request() {
+        for side in [1, 2] {
+            let mut helper = DesireHelper::new(true, None).with_oem_bsm(true, false);
+            for frame in 0..60 {
+                let mut input = open_road_input(10. + f64::from(frame) * DT);
+                input.car.left_blinker = frame >= 20 && side == 1;
+                input.car.right_blinker = frame >= 20 && side == 2;
+                input.indicator.crossing_lamp = side;
+                helper.update(&input, Config::default, |_| None).unwrap();
+                assert_eq!(helper.lane_change_state, State::Off);
+                assert_eq!(helper.desire, 0);
+            }
+        }
+    }
+
+    #[test]
     fn non_ev4_kick_model_owns_lamp_and_drives_tbt_turn_blinker() {
         let mut helper = DesireHelper::new(true, None).with_oem_bsm(true, false).with_kick(true);
         let cfg = || Config {
@@ -5032,6 +5066,17 @@ mod domain3_parity_tests {
         assert_eq!(helper.auto_turn_signal, 2);
         assert!(!helper.auto_turn_signal_lane_change);
         assert_ne!(helper.boundary_indicator.blocked & 2, 0);
+
+        // Live longitudinal loss must release a held stock turn before a new TBT cue.
+        turn_input.indicator.stock_nav_blocked = true;
+        turn_input.navigation.atc_type = "none".into();
+        turn_input.car.right_blinker = true;
+        for _ in 0..10 {
+            turn_input.indicator.now += DT;
+            helper.update(&turn_input, cfg, |_| None).unwrap();
+            assert_eq!(helper.auto_turn_signal, 0);
+            assert_eq!(helper.lane_change_state, State::Off);
+        }
 
         // Non-EV4 lane-change start owns the kicked lamp via boundary_indicator.own.
         let mut lc_helper = DesireHelper::new(true, None).with_oem_bsm(true, false).with_kick(true);

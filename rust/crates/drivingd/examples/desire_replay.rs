@@ -198,6 +198,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ctl.get_lat_active(),
                         Indicator {
                             valid,
+                            long_active: ctl.get_long_active(),
                             assistant_valid: valid && fresh(r)?,
                             navigation_valid: valid && fresh(r)? && fresh(m)?,
                             now: now as f64 * 1e-9,

@@ -272,6 +272,62 @@ def test_stock_and_external_use_common_atc_despite_legacy_overrides(navigation, 
     assert not (result.carrotCmd == "DISPLAY" and result.carrotArg == "MAP")
 
 
+@pytest.mark.parametrize("turn,display,distance,action", [
+  (1, 0x41, 35, "turn left"), (2, 0x43, 35, "turn right"),
+  (3, 0x41, 125, "fork left"), (4, 0x93, 125, "fork right"),
+])
+def test_stock_maneuver_requires_live_long_control_without_losing_guidance(navigation, monkeypatch, turn, display, distance, action):
+  _, sm, values, update = navigation
+  monkeypatch.setattr(ssikssik_serv.time, "monotonic", lambda: 100.)
+  values.update(VehicleNaviRouteDrive=1)
+  sm.alive["navInstruction"] = sm.valid["navInstruction"] = False
+  cs = sm["carState"]
+  cs.vehicleNaviControlledAccessRoad = turn in (3, 4)
+  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDisplayType, cs.vehicleNaviTurnDistance = turn, display, distance
+  baseline, _ = update()
+  assert not baseline.vehicleNaviAtcRequiresLong and baseline.atcType == action
+
+  values["VehicleNaviAtcRequireLongActive"] = 1
+  assert update()[0].atcType == "none"  # no carControl received
+  sm["carControl"] = car.CarControl.new_message(latActive=True)
+  sm.alive["carControl"] = sm.valid["carControl"] = True
+  sm.recv_time = {"carControl": 100.}
+  blocked, guide = update()
+  assert blocked.vehicleNaviAtcRequiresLong and blocked.vehicleNaviAtcActive and blocked.atcType == "none"
+  assert (blocked.xTurnInfo, blocked.xDistToTurn) == (turn, distance) and guide.valid
+  assert (blocked.desiredSource, blocked.desiredSpeed) == ("hda_atc", baseline.desiredSpeed)
+  sm["carControl"].longActive = True
+  for age, expected in ((.34, action), (.36, "none"), (-1., "none")):
+    sm.recv_time["carControl"] = 100. - age
+    assert update()[0].atcType == expected
+  sm.recv_time["carControl"] = 100.
+  for flags in (sm.valid, sm.alive):
+    flags["carControl"] = False
+    assert update()[0].atcType == "none"
+    flags["carControl"] = True
+  sm["carControl"].longActive = False
+  sm.alive["navInstruction"] = sm.valid["navInstruction"] = True
+  external, _ = update()
+  assert not external.vehicleNaviAtcRequiresLong and external.atcType != "none"
+
+
+def test_stock_atc_long_gate_survives_lost_tbt_until_another_route_takes_over(navigation):
+  serv, sm, values, update = navigation
+  values.update(VehicleNaviRouteDrive=1, VehicleNaviAtcRequireLongActive=1)
+  sm.alive["navInstruction"] = sm.valid["navInstruction"] = False
+  cs = sm["carState"]
+  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDisplayType, cs.vehicleNaviTurnDistance = 2, 0x43, 80
+  assert update()[0].vehicleNaviAtcRequiresLong
+  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDisplayType = -1, 0
+  tail, _ = update()
+  assert not tail.vehicleNaviAtcActive and tail.vehicleNaviAtcRequiresLong
+  serv.active_kisa_count = 10
+  assert update()[0].vehicleNaviAtcRequiresLong  # Waze supplies speed only
+  sm.alive["navInstruction"] = sm.valid["navInstruction"] = True
+  sm["navInstruction"].maneuverType = "arrive"
+  assert not update()[0].vehicleNaviAtcRequiresLong
+
+
 @pytest.mark.parametrize("separate,stock_highway,stock_speed,expected", [
   (True, True, 70, 65),
   (True, True, 0, 57.6), # no fixed highway speed: adaptive, 80% of the 72 km/h approach (floor 50)

@@ -497,6 +497,8 @@ pub struct AprkBlinkers {
     aprk_no_reply_at: u64,
     spas2_sent: i64,
     lane_crossing: LaneCrossing,
+    driver_crossing_signal: bool,
+    driver_crossing_pulse: bool,
     yellow_until: [i64; 2],
     lane_change_prev: Option<LaneChangeState>,
     blinker_side: u8,
@@ -543,6 +545,8 @@ impl Default for AprkBlinkers {
             aprk_no_reply_at: 0,
             spas2_sent: -SPAS2_BURST_OFF - 1,
             lane_crossing: LaneCrossing::default(),
+            driver_crossing_signal: false,
+            driver_crossing_pulse: false,
             yellow_until: [0, 0],
             lane_change_prev: Some(LaneChangeState::Off),
             blinker_side: 0,
@@ -687,6 +691,10 @@ impl AprkBlinkers {
         self.city_request
     }
 
+    pub fn driver_crossing_pulse(&self) -> bool {
+        self.driver_crossing_pulse
+    }
+
     pub fn blinker_side(&self) -> u8 {
         self.blinker_side
     }
@@ -727,6 +735,7 @@ impl AprkBlinkers {
                 && setting_int(params, "AutoBlinkerControl")? == 2
                 && !params.get_bool("CanfdBlinkerControl")?;
             self.blinker_control = params.get_bool("CanfdBlinkerKick")?;
+            self.driver_crossing_signal = params.get_bool("CanfdDriverCrossingSignal")?;
             self.blinker_kick_mode = setting_int_or(params, "CanfdBlinkerKickMode", 1)?;
             self.spas2_only = setting_int(params, "CanfdBlinkerSpas2Only")?;
             let model_mode = setting_int(params, "CanfdBlinkerKickModelMode")?;
@@ -923,6 +932,7 @@ impl AprkBlinkers {
                 self.blinker_pulse_start = frame;
                 self.blinker_side = bit + 2;
                 self.blinker_pulse_end = frame + 2;
+                self.driver_crossing_pulse = false;
                 self.remote_pulse = false;
                 self.tbt_turn_pulse = false;
                 self.model_pulse = false;
@@ -946,6 +956,7 @@ impl AprkBlinkers {
         let kick = self.blinker_control && drive && pulse && !opposite;
         let remote = self.remote_pulse && pulse;
         if !(kick || remote) {
+            self.driver_crossing_pulse = false;
             self.blinker_pulse_end = self.blinker_pulse_end.min(frame);
             self.model_pulse = false;
             self.tbt_turn_pulse = false;
@@ -1251,10 +1262,18 @@ impl AprkBlinkers {
             lc_state,
             Some(LaneChangeState::LaneChangeStarting | LaneChangeState::LaneChangeFinishing)
         );
+        // This is the CAN-FD APRK path. Classic CGW and model/TBT/remote
+        // requests keep their original switches and pulse lengths.
+        if self.driver_crossing_pulse
+            && (!self.driver_crossing_signal || frame >= self.blinker_pulse_end)
+        {
+            self.driver_crossing_pulse = false;
+            self.blinker_pulse_end = self.blinker_pulse_end.min(frame);
+        }
         let mut side = self.lane_crossing.update(
             md,
             frame as f64 * 0.01,
-            self.blinker_control && drive && !lamp && !tunnel && !changing,
+            self.driver_crossing_signal && self.blinker_control && drive && !lamp && !tunnel && !changing,
             f64::from(cs.get_steering_torque()),
             steer_threshold,
         );
@@ -1266,7 +1285,7 @@ impl AprkBlinkers {
                 self.yellow_until[i] = frame + YELLOW_HOLD_FRAMES;
             }
         }
-        if self.city_request != 0 {
+        if self.city_request != 0 || frame < self.blinker_pulse_end {
             side = 0;
         }
         if side != 0 && frame < self.yellow_until[usize::from(side - 3)] {
@@ -1374,6 +1393,7 @@ impl AprkBlinkers {
             self.blinker_pulse_end = frame + length;
             self.model_pulse = model;
             self.tbt_turn_pulse = tbt_turn_start && remote == 0;
+            self.driver_crossing_pulse = !model && !tbt_turn_start && remote == 0;
             self.model_hold.reset();
             self.remote_pulse = remote != 0;
         }
@@ -1383,6 +1403,7 @@ impl AprkBlinkers {
             self.tbt_turn_pulse = false;
         }
         if frame >= self.blinker_pulse_end {
+            self.driver_crossing_pulse = false;
             self.remote_pulse = false;
             self.tbt_turn_pulse = false;
         }
@@ -1395,6 +1416,43 @@ mod tests {
     use super::*;
     use capnp::message::Builder;
     use std::path::Path;
+
+    #[test]
+    fn driver_crossing_is_opt_in_and_never_labels_a_remote_or_tbt_pulse() {
+        let mut msg = Builder::new_default();
+        let mut cs = msg.init_root::<car_state::Builder>();
+        cs.set_gear_shifter(GearShifter::Drive);
+        cs.set_steering_torque(300.);
+        let cs = cs.into_reader();
+        for enabled in [false, true] {
+            let mut aprk = AprkBlinkers {
+                blinker_control: true,
+                blinker_kick_model: true,
+                driver_crossing_signal: enabled,
+                ..Default::default()
+            };
+            for i in 0..=7 {
+                let d = f64::from(i) * 0.1;
+                let md = ModelSample {
+                    frame_id: i,
+                    lanes: Some([-1.55 + d, 1.55 + d]),
+                    probs: Some([0.95; 2]),
+                    ..Default::default()
+                };
+                aprk.kick_pulse(i64::from(i) * 5, cs, Some(&md), 250.).unwrap();
+            }
+            assert_eq!(aprk.driver_crossing_pulse(), enabled);
+            aprk.driver_crossing_signal = false;
+            assert!(!aprk.kick_pulse(36, cs, None, 250.).unwrap());
+            assert!(!aprk.driver_crossing_pulse());
+            let turn = ModelSample { auto_turn_bit: 2, iso_mask: 2, ..Default::default() };
+            assert!(aprk.kick_pulse(37, cs, Some(&turn), 250.).unwrap());
+            assert!(!aprk.driver_crossing_pulse());
+            aprk.set_remote_blinker(3);
+            assert!(aprk.kick_pulse(38, cs, None, 250.).unwrap());
+            assert!(!aprk.driver_crossing_pulse());
+        }
+    }
 
     fn test_bus() -> CanBus {
         CanBus {

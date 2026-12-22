@@ -45,7 +45,8 @@ class Ecu:
 def make_cc(control=True, test=0, spas=0, ecu=None, mode=1, model=True, spas2_only=0):
   # kick_output_ready as on this branch's cars (CANFD_BLINKER_KICK = 0): carrot-wip's probe cache stays cleared
   cc = SimpleNamespace(blinker_control=control, blinker_test=test, blinker_kick_mode=mode, spas2_only=spas2_only, aprk_spas2_only=0, spas2_sent=-100, aprk_state=0, aprk_frame=0, aprk_nanos=0, aprk_acked=False,
-                         lane_crossing=Crossing(), blinker_side=0, blinker_pulse_end=0, frame=0, yellow_until=[0, 0],
+                         lane_crossing=Crossing(), driver_crossing_signal=True, driver_crossing_pulse=False,
+                         blinker_side=0, blinker_pulse_end=0, frame=0, yellow_until=[0, 0],
                          blinker_kick_model=model, lane_change_prev="off", model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, cgw_kick=False, cgw_trial=0, cgw_last_tx=-carcontroller.CGW_REARM_FRAMES,
                          remote_blinker=0, remote_pulse=False, hazard_test=False, hazard_shot_sent=False, hazard_shot_frame=0,
                          CP=SimpleNamespace(carFingerprint=carcontroller.CAR.KIA_EV4),
@@ -422,6 +423,40 @@ def model_step(cc, frames, md, gear=D, lamp=False, cancel=False, tunnel=False, c
   return run(cc, frames, lambda: SimpleNamespace(modelV2=md, out=SimpleNamespace(
     gearShifter=gear, vEgo=20., leftBlinker=lamp, rightBlinker=False, steeringTorque=0, naviTunnel=tunnel,
     naviRoundabout=False, leftLaneLine=left_line, rightLaneLine=10, cruiseCancelState=cancel)))
+
+
+def test_disabled_driver_signal_only_blocks_crossing():
+  cc = make_cc()
+  cc.driver_crossing_signal = False
+  assert model_step(cc, 50, OFF, cross=3) == []
+  assert not cc.driver_crossing_pulse and cc.aprk_state == carcontroller.APRK_IDLE
+  assert set(spas2(cc, model_step(cc, 30, RIGHT))) == {4}
+  assert cc.model_pulse and not cc.driver_crossing_pulse
+
+
+def test_crossing_toggle_never_cancels_a_tbt_or_remote_request():
+  cc = make_cc()
+  assert set(spas2(cc, model_step(cc, 30, OFF, cross=3))) == {3}
+  assert cc.driver_crossing_pulse
+  cc.driver_crossing_signal = False
+  assert not spas2(cc, model_step(cc, 5, OFF))
+  assert not cc.driver_crossing_pulse
+  assert set(spas2(cc, model_step(cc, 30, tbt_md("right", mask=2)))) == {4}
+  assert cc.tbt_turn_pulse and not cc.driver_crossing_pulse
+  cc = make_cc()
+  cc.remote_blinker = 4
+  assert set(spas2(cc, model_step(cc, 30, OFF, cross=3))) == {4}
+  cc.driver_crossing_signal = False
+  assert set(spas2(cc, model_step(cc, 30, OFF))) == {4}
+  assert cc.remote_pulse and not cc.driver_crossing_pulse
+
+
+def test_classic_crossing_ignores_canfd_setting():
+  cc = make_cc()
+  cc.cgw_kick = True
+  cc.driver_crossing_signal = False
+  assert cgw_step(cc, 50, cross=3)
+  assert not cc.driver_crossing_pulse
 
 
 def test_model_lane_change_start_kicks_with_the_mask():

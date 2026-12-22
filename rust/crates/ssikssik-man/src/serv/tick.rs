@@ -33,6 +33,7 @@ pub struct Decision {
     pub position_speed: f64,
     pub deceleration_candidates: Vec<DecelerationCandidate>,
     pub vehicle_navi_atc_active: bool,
+    pub vehicle_navi_atc_requires_long: bool,
     pub atc_lane_count: u8,
     pub atc_recommended_lane_mask: u16,
 }
@@ -322,7 +323,20 @@ impl CarrotServ {
             atc.desired = 250.;
             next_atc.desired = 250.;
         }
-        if !matches!(atc_mode, 1 | 2) {
+        // A turn signal can outlive its guidance packet. Keep the last owner across
+        // short gaps and speed-only Waze alerts, until a different route takes over.
+        if self.vehicle_navi_tbt_active
+            || self.nav.turn_info >= 0
+            || crate::wire::external_route_connected(self)
+            || self.mapbox_nav_active
+        {
+            self.last_atc_from_stock = self.vehicle_navi_tbt_active;
+        }
+        let requires_long = self.settings.vehicle_navi_atc_require_long_active && self.last_atc_from_stock;
+        let long_active = input
+            .long_active_at
+            .is_some_and(|stamp| (0. ..0.35).contains(&(input.now - stamp)));
+        if !matches!(atc_mode, 1 | 2) || (requires_long && !long_active) {
             atc.kind = "none".into();
         }
         let post_exit_speed = self.update_atc_post_exit_hold(
@@ -604,6 +618,7 @@ impl CarrotServ {
             position_speed: v_ego * 3.6,
             deceleration_candidates,
             vehicle_navi_atc_active: self.vehicle_navi_tbt_active,
+            vehicle_navi_atc_requires_long: requires_long,
             atc_lane_count: 0,
             atc_recommended_lane_mask: 0,
         }
@@ -755,6 +770,7 @@ mod tick_tests {
                 now: 100. + i as f64 * 0.1,
                 car: Some(car),
                 selfdrive_alive: true,
+                long_active_at: None,
                 distance_traveled: i as f64,
                 vision_speed: 23.,
                 route_speed: 25.,
@@ -813,6 +829,7 @@ mod tick_tests {
             now: 200.,
             car: Some(car),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 0.,
             route_speed: 250.,
             vision_speed: 250.,
@@ -938,11 +955,12 @@ mod tick_tests {
             now: 100.,
             car: Some(stock_car.clone()),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 0.,
             vision_speed: 250.,
             route_speed: 250.,
             gps: Default::default(),
-            nav_instruction: Some(arrival),
+            nav_instruction: Some(arrival.clone()),
             lane_change_wait: 0,
             v2_motorway: None,
         });
@@ -950,10 +968,11 @@ mod tick_tests {
         assert!(s.mapbox_nav_active);
 
         // Once Mapbox instruction drops, stock vNAVI activates with hda_atc and hda provider.
-        let d2 = s.tick(TickInput {
+        let mut stock_input = TickInput {
             now: 100.1,
             car: Some(stock_car),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 1.,
             vision_speed: 250.,
             route_speed: 250.,
@@ -961,11 +980,31 @@ mod tick_tests {
             nav_instruction: None,
             lane_change_wait: 0,
             v2_motorway: None,
-        });
+        };
+        let d2 = s.tick(stock_input.clone());
         assert!(d2.vehicle_navi_atc_active);
+        assert!(!d2.vehicle_navi_atc_requires_long);
+        assert_ne!(d2.atc_type, "none");
         assert_eq!(d2.source, "hda_atc");
         assert_eq!(d2.decel_provider, "hda");
         assert!(d2.deceleration_candidates.iter().any(|c| c.source == "hda_atc"));
+
+        // Only stock maneuvers are gated. Guidance and speed control survive.
+        s.settings.vehicle_navi_atc_require_long_active = true;
+        for (age, allowed) in [(None, false), (Some(0.34), true), (Some(0.36), false), (Some(-1.), false)] {
+            stock_input.now += 0.05;
+            stock_input.long_active_at = age.map(|a| stock_input.now - a);
+            let gated = s.tick(stock_input.clone());
+            assert!(gated.vehicle_navi_atc_active && gated.vehicle_navi_atc_requires_long);
+            assert_eq!(gated.atc_type != "none", allowed);
+            assert_eq!(gated.desired_speed, d2.desired_speed);
+            assert_eq!(gated.source, d2.source);
+        }
+        stock_input.car = Some(CarState::default());
+        s.nav.active_kisa_count = 10;
+        assert!(s.tick(stock_input.clone()).vehicle_navi_atc_requires_long);
+        stock_input.nav_instruction = Some(arrival);
+        assert!(!s.tick(stock_input).vehicle_navi_atc_requires_long);
     }
 
     #[test]
@@ -1002,6 +1041,7 @@ mod tick_tests {
             now: 100.,
             car: Some(car.clone()),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 0.,
             vision_speed: 250.,
             route_speed: 250.,
@@ -1025,6 +1065,7 @@ mod tick_tests {
             now: 101.,
             car: Some(car.clone()),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 0.,
             vision_speed: 250.,
             route_speed: 250.,
@@ -1040,6 +1081,7 @@ mod tick_tests {
             now: 112.,
             car: Some(car.clone()),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 0.,
             vision_speed: 250.,
             route_speed: 250.,
@@ -1059,6 +1101,7 @@ mod tick_tests {
             now: 113.,
             car: Some(car.clone()),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 0.,
             vision_speed: 250.,
             route_speed: 250.,
@@ -1072,6 +1115,7 @@ mod tick_tests {
             now: 113.1,
             car: Some(car),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: 0.,
             vision_speed: 250.,
             route_speed: 250.,
