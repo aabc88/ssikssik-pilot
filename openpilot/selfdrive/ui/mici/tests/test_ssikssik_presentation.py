@@ -23,13 +23,13 @@ def test_jetson_uses_one_wordmark_in_the_bottom_corner(monkeypatch, phase, state
   ui = NS(started=True, noo_badge=None, jetlink_badge=badge, usbgpu_active=False, usbgpu_recovery_badge=None,
           sm={"carState": NS(rightBlindspot=False), "carrotMan": NS(vehicleNaviAvailable=False)})
   monkeypatch.setattr(hud_renderer, "ui_state", ui)
-  draw = Mock(return_value=rl.Rectangle(476, 210, 64, 26))
+  draw = Mock(return_value=rl.Rectangle(478.1, 212.1, 64, 26))
   monkeypatch.setattr(hud_renderer, "draw_jetlink_badge", draw)
   hud = NS(_draw_egpu_badge=Mock(return_value=None), _jetson_wordmark=object(), _status_timer_visible=False, _wayon_hud=NS(corner_badge_opacity=lambda: 1.))
   rect = rl.Rectangle(12, 4, 536, 240)
-  assert hud_renderer.HudRenderer.draw_corner_badges(hud, rect) == (36 if state else 0)
+  assert hud_renderer.HudRenderer.draw_corner_badges(hud, rect) == (34 if state else 0)
   if state:
-    draw.assert_called_once_with(hud._jetson_wordmark, hud_renderer.JETLINK_COLORS[state], 540, 236, 1.)
+    draw.assert_called_once_with(hud._jetson_wordmark, hud_renderer.JETLINK_COLORS[state], 542.1, 238.1, 1.)
   else:
     draw.assert_not_called()
   draw.reset_mock()
@@ -67,15 +67,18 @@ def test_navigation_anchors_the_corner_and_only_moves_jetson_when_visible(monkey
                       lambda bounds, roundness, segs, thick, color: (frames.append(bounds), thicks.append(thick)))
   monkeypatch.setattr(rl, "draw_texture_ex", lambda texture, pos, angle, scale, color: labels.append((texture.label, color, scale)))
   draw = hud_renderer.HudRenderer.draw_corner_badges
-  assert draw(hud, rect) == (0, 36, 70)[len(expected)]
+  assert draw(hud, rect) == (0, 34, 68)[len(expected)]
   assert [label for label, _, _ in labels] == expected
   for i, (label, color, scale) in enumerate(labels):
     assert scale == pytest.approx(0.2375)
     assert thicks[i] == 1.9
     assert frames[i].width == 64
     assert frames[i].height == 26
-    assert frames[i].x + frames[i].width == pytest.approx(540)
-    assert frames[i].y + frames[i].height == pytest.approx(236 if i == 0 else frames[0].y - 7.8)
+    outer_right = frames[i].x + frames[i].width + thicks[i]
+    outer_bottom = frames[i].y + frames[i].height + thicks[i]
+    assert rect.x + rect.width - outer_right == pytest.approx(4, abs=1e-4)
+    if i == 0:
+      assert rect.y + rect.height - outer_bottom == pytest.approx(4, abs=1e-4)
     rgba = {"vNAVI": (199, 125, 255, 230), "NAVI": (244, 172, 54, 230), "jetSON": (0, 255, 0, 230)}[label]
     assert (color.r, color.g, color.b, color.a) == rgba
   if len(frames) == 2:
@@ -112,12 +115,12 @@ def test_egpu_replaces_jetson_at_the_same_corner_and_fades(monkeypatch, navigati
   hud._navi_wordmark = NS(width=246, height=87)
   hud._status_timer_visible = False
   rect = rl.Rectangle(12, 4, 536, 240)
-  assert hud.draw_corner_badges(rect) == (70 if navigation_visible else 36)
+  assert hud.draw_corner_badges(rect) == (68 if navigation_visible else 34)
   assert border.call_count == (2 if navigation_visible else 1)
   bounds = border.call_args.args[0]
   assert (bounds.width, bounds.height, border.call_args.args[3]) == pytest.approx((64, 26, 1.9))
-  assert bounds.x + bounds.width == 540
-  assert bounds.y + bounds.height == pytest.approx(202.2 if navigation_visible else 236)
+  assert bounds.x + bounds.width == pytest.approx(542.1)
+  assert bounds.y + bounds.height == pytest.approx(204.3 if navigation_visible else 238.1)
   assert text.call_args.args[1] == "eGPU"
   assert text.call_args.args[3] == pytest.approx(20.9)
   assert [draw.call_args.args[-1].a for draw in (fill, border, text)] == [75, 115, 115]
@@ -148,10 +151,12 @@ def test_noo_follows_the_model_and_reserves_room_above_navigation(monkeypatch, e
   hud._navi_wordmark = hud._jetson_wordmark = NS(width=246, height=87)
   hud._status_timer_visible = False
   rect = rl.Rectangle(12, 4, 536, 240)
-  assert hud.draw_corner_badges(rect) == 104
+  assert hud.draw_corner_badges(rect) == 102
   nav, model, noo = (call.args[0] for call in rl.draw_rectangle_rounded.call_args_list)
-  assert all((b.x, b.width, b.height) == pytest.approx((476, 64, 26)) for b in (nav, model, noo))
+  assert all((b.x, b.width, b.height) == pytest.approx((478.1, 64, 26)) for b in (nav, model, noo))
   assert all(call.args[3] == 1.9 for call in rl.draw_rectangle_rounded_lines_ex.call_args_list)
+  for painter in (rl.draw_rectangle_rounded, rl.draw_rectangle_rounded_lines_ex):
+    assert all(call.args[1] == 0.70 for call in painter.call_args_list)
   assert noo.y + noo.height + 7.8 == pytest.approx(model.y)
   assert model.y + model.height + 7.8 == pytest.approx(nav.y)
   assert rl.draw_text_ex.call_args.args[1] == "NOO"
@@ -214,7 +219,7 @@ def test_corner_badges_follow_right_blindspot_fade(monkeypatch, fps, mode, exter
     if mode == "wayon":
       wayon._blind_spots.update()
     height = hud_renderer.HudRenderer.draw_corner_badges(hud, rect)
-    assert height == (70 if alphas else 0)
+    assert height == (68 if alphas else 0)
     if not alphas:
       return 0
     # Background, border and text fade together without changing the ready colour's lower alpha.

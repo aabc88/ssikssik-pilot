@@ -134,6 +134,7 @@ impl Draw for Recorder {
         outline: openpilot_ui_framework::draw::RoundedOutline,
     ) -> Result<(), Error> {
         assert_eq!(outline.thickness, 1.9);
+        assert_eq!(outline.roundness, 0.70);
         Ok(())
     }
     fn border(&mut self, _: Rect, _: f32, _: u32) -> Result<(), Error> {
@@ -487,13 +488,14 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             let frames = draw.rounded();
             let i = usize::from(nav.is_some());
             assert_eq!(frames.len(), i + 2);
-            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (464., 64., 26.)));
-            assert_eq!(height, if i == 0 { 70. } else { 104. });
+            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (466.1, 64., 26.)));
+            assert_eq!(height, if i == 0 { 68. } else { 102. });
             let (model, label) = (frames[i], frames[i + 1]);
-            assert_eq!(model.0 + model.2, 528.);
-            let bottom = if i == 0 { 232. } else { frames[0].1 - 7.8 };
+            assert!((VIEW.width - (model.0 + model.2 + 1.9) - 4.).abs() < 0.001);
+            let bottom = if i == 0 { 234.1 } else { frames[0].1 - 7.8 };
             assert!((model.1 + model.3 - bottom).abs() < 0.001);
-            assert_eq!(label.0 + label.2, 528.);
+            assert_eq!(label.0, model.0);
+            assert!((VIEW.height - (frames[0].1 + frames[0].3 + 1.9) - 4.).abs() < 0.001);
             assert!((label.1 + label.3 + 7.8 - model.1).abs() < 0.001);
             assert!(240. - height <= f64::from(label.1) - 1.9);
             let labels = draw.texts();
@@ -542,8 +544,8 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
     };
     let mut draw = Recorder::default();
     let height = badges::draw_stack(&mut draw, VIEW, 1., None, logo, &slow, None).unwrap();
-    assert_eq!(height, 36.);
-    assert_eq!(draw.rounded(), [(464., 206., 64., 26.)]);
+    assert_eq!(height, 34.);
+    assert_eq!(draw.rounded(), [(466.1, 208.1, 64., 26.)]);
     let text = draw.texts();
     assert_eq!(text.len(), 2);
     assert_eq!((&*text[0].0, &*text[1].0), ("eGPU", "REBOOT"));
@@ -556,12 +558,13 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
         } = op
         {
             assert_eq!(*size, 12.35);
-            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 496.);
+            assert!((position.0 + 0.375 * size * text.len() as f32 - 498.1).abs() < 0.001);
             // A 12.35 px line includes leading. The C4 atlas paints these glyphs
             // within 4.5 px of the centre of each 13 px row.
             let center = position.1 + size / 2.;
-            assert_eq!(center, if text == "eGPU" { 212.5 } else { 225.5 });
-            assert!(center - 4.5 >= 206. && center + 4.5 <= 232.);
+            let expected = if text == "eGPU" { 214.6 } else { 227.6 };
+            assert!((center - expected).abs() < 0.001);
+            assert!(center - 4.5 >= 208.1 && center + 4.5 <= 234.1);
         }
     }
 }

@@ -5,7 +5,8 @@ import pyray as rl
 from openpilot.selfdrive.ssikssik.deceleration_source import external_navigation_connected, navigation_status_presentation
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import COMPACT_TOP
 from openpilot.selfdrive.ui.mici.onroad.wayon_hud import WayonHud
-from openpilot.selfdrive.ui.onroad.jetlink_badge import BADGE_GAP, BADGE_OUTLINE, BADGE_SCALE, JETLINK_COLORS, draw_badge_box, draw_jetlink_badge
+from openpilot.selfdrive.ui.onroad.jetlink_badge import (BADGE_GAP, BADGE_INSET, BADGE_OUTLINE, BADGE_SCALE, JETLINK_COLORS,
+                                                         draw_badge_box, draw_jetlink_badge)
 from openpilot.selfdrive.ui.signal_status import draw_signal_pause, signal_detection_paused
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
@@ -365,7 +366,7 @@ class HudRenderer(Widget):
     if alert is not None or self._status_timer_visible or opacity <= 0.:
       return 0
 
-    right, bottom = rect.x + rect.width - 8, rect.y + rect.height - 8
+    right, bottom = rect.x + rect.width - BADGE_INSET, rect.y + rect.height - BADGE_INSET
     bounds = None
     status = _navigation_status(ui_state.sm)
     if status is not None:

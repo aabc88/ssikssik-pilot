@@ -5,7 +5,9 @@ BADGE_HEIGHT = 26
 # Keep the wordmarks and text independent of the box dimensions.
 BADGE_SCALE = 0.95
 BADGE_OUTLINE = 2 * BADGE_SCALE
-BADGE_GAP = 4 + 2 * BADGE_OUTLINE  # Both outlines extend outside their boxes.
+BADGE_INSET = 4 + BADGE_OUTLINE  # Leave 4 px clear beyond the outward outline.
+BADGE_GAP = 4 + 2 * BADGE_OUTLINE
+BADGE_ROUNDNESS = 0.70  # An 11 px outer radius clears the rounded C4 screen corner.
 
 JETLINK_COLORS = {
   'joining': rl.Color(255, 255, 0, 230),
@@ -18,8 +20,8 @@ JETLINK_COLORS = {
 
 def draw_badge_box(right, bottom, fill, outline):
   bounds = rl.Rectangle(right - BADGE_WIDTH, bottom - BADGE_HEIGHT, BADGE_WIDTH, BADGE_HEIGHT)
-  rl.draw_rectangle_rounded(bounds, 0.35, 8, fill)
-  rl.draw_rectangle_rounded_lines_ex(bounds, 0.35, 8, BADGE_OUTLINE, outline)
+  rl.draw_rectangle_rounded(bounds, BADGE_ROUNDNESS, 8, fill)
+  rl.draw_rectangle_rounded_lines_ex(bounds, BADGE_ROUNDNESS, 8, BADGE_OUTLINE, outline)
   return bounds
 
 

@@ -19,7 +19,10 @@ const BADGE_HEIGHT: f64 = 26.;
 // Keep the wordmarks and text independent of the box dimensions.
 const BADGE_SCALE: f64 = 0.95;
 const BADGE_OUTLINE_MARGIN: f64 = 2. * BADGE_SCALE;
-// Both outlines extend outside their boxes.
+// The outline extends outward. Measure the 4 px screen inset from its outer edge.
+const BADGE_INSET: f64 = 4. + BADGE_OUTLINE_MARGIN;
+// An 11 px outer radius clears the C4's rounded lower corner at this inset.
+const BADGE_ROUNDNESS: f32 = 0.70;
 pub(crate) const BADGE_GAP: f64 = 4. + 2. * BADGE_OUTLINE_MARGIN;
 pub(crate) const VNAVI_COLOR: u32 = color(199, 125, 255, 230);
 pub(crate) const NAVI_COLOR: u32 = color(244, 172, 54, 230);
@@ -109,11 +112,11 @@ fn draw_box(
     outline: u32,
 ) -> Result<Rect, Error> {
     let bounds = badge_bounds(right, bottom);
-    draw.rounded_segments(bounds, 0.35, 8, fill, false)?;
+    draw.rounded_segments(bounds, BADGE_ROUNDNESS, 8, fill, false)?;
     draw.rounded_outline(
         bounds,
         RoundedOutline {
-            roundness: 0.35,
+            roundness: BADGE_ROUNDNESS,
             segments: 8,
             thickness: float(BADGE_OUTLINE_MARGIN),
             color: outline,
@@ -309,8 +312,8 @@ pub(crate) fn draw_stack(
     slow: &SlowParams,
     noo: Option<(u32, u32, u32)>,
 ) -> Result<f64, Error> {
-    let right = f64::from(rect.x) + f64::from(rect.width) - 8.;
-    let mut bottom = f64::from(rect.y) + f64::from(rect.height) - 8.;
+    let right = f64::from(rect.x) + f64::from(rect.width) - BADGE_INSET;
+    let mut bottom = f64::from(rect.y) + f64::from(rect.height) - BADGE_INSET;
     let mut top = None;
     if let Some((wordmark, tint)) = navigation {
         let bounds = draw_wordmark(draw, wordmark, tint, right, bottom, opacity)?;
@@ -368,20 +371,21 @@ mod tests {
 
     #[test]
     fn badges_stack_from_the_bottom_right() {
-        let bounds = badge_bounds(528., 232.);
-        assert_eq!(
-            (bounds.x, bounds.y, bounds.width, bounds.height),
-            (464., 206., 64., 26.)
-        );
         let view = Rect {
             x: 0.,
             y: 0.,
             width: 536.,
             height: 240.,
         };
-        let mut bottom = 232.;
-        for expected in [36., 70., 104.] {
-            let top = f64::from(badge_bounds(528., bottom).y);
+        let right = f64::from(view.width) - BADGE_INSET;
+        let mut bottom = f64::from(view.height) - BADGE_INSET;
+        let bounds = badge_bounds(right, bottom);
+        assert_eq!(
+            (bounds.x, bounds.y, bounds.width, bounds.height),
+            (466.1, 208.1, 64., 26.)
+        );
+        for expected in [34., 68., 102.] {
+            let top = f64::from(badge_bounds(right, bottom).y);
             assert_eq!(reserved_height(view, Some(top)), expected);
             bottom = top - BADGE_GAP;
         }
