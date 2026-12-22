@@ -92,3 +92,54 @@ def test_catalog_serialization_is_explicit(serialization, artifact_format, valid
   else:
     with pytest.raises(ValueError, match='serialization'):
       validate_catalog(value, 'a' * 64, 'https://nas.example/precompiled.json')
+
+
+def test_n16_chunk_upload_and_output_reuse(tmp_path, monkeypatch):
+  import io
+  import pickle
+  import struct
+  from openpilot.selfdrive.modeld import n16_runtime as n16
+
+  synced = []
+  class Device:
+    DEFAULT = 'AMD'
+
+    def __class_getitem__(cls, key):
+      return SimpleNamespace(synchronize=lambda: synced.append(key))
+
+  class Buffer:
+    def __init__(self, device, size, opaque=None, preallocate=False):
+      self.data = memoryview(bytearray(size)) if opaque is None else opaque
+      self.nbytes = size
+
+    def view(self, size, offset):
+      return Buffer('AMD', size, self.data[offset:offset+size])
+
+    def ensure_allocated(self):
+      return self
+
+    def copy_from(self, src):
+      self.data[:] = src.data
+
+  monkeypatch.setitem(sys.modules, 'tinygrad', SimpleNamespace(Device=Device))
+  monkeypatch.setitem(sys.modules, 'tinygrad.device', SimpleNamespace(Buffer=Buffer))
+  monkeypatch.setattr(n16, 'CHUNK', 8)
+  meta = io.BytesIO()
+  pack = pickle.Pickler(meta)
+  pack.persistent_id = lambda v: (12, 4) if v == 'weights' else None
+  pack.dump('weights')
+  path = tmp_path / 'model.pkl'
+  path.write_bytes(struct.pack('<q', meta.tell()) + meta.getvalue() + bytes(range(21)))
+  with path.open('rb') as stream:
+    weights = n16.load_streamed(stream)
+  assert bytes(weights.data) == bytes(range(4, 16))
+  assert synced == ['AMD'] * 3
+  tensor = SimpleNamespace(_buffer=lambda: weights, numpy=lambda: np.frombuffer(weights.data, np.float32).copy())
+  reader = n16.OutputReader(tensor, 'AMD')
+  stages = []
+  for i in range(3):
+    weights.data[:] = np.full(3, i, np.float32).tobytes()
+    out, metrics = reader.read(stages.append)
+    assert out is reader.host and np.all(out == i)
+    assert metrics['gpu_wait_ms'] >= 0 and metrics['usb_download_ms'] >= 0
+  assert stages == ['gpu_wait', 'output_read'] * 3

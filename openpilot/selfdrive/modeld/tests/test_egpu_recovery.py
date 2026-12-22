@@ -329,3 +329,48 @@ def test_preparation_requires_five_outputs_and_resets_synthetic_history(tmp_path
   else:
     assert isinstance(recovery.prepare_candidate(path, 10, 10, cancel, manifest), Model)
     assert calls == ['run'] * 5 + ['reset']
+
+
+def test_low_memory_rechecks_after_backoff_without_spawning_duplicate(manager):
+  value, clock = manager
+  value.failed(USB_ERROR)
+  advance(manager, 11)
+  task = value.task
+  task.error = recovery.RecoveryMemoryLow('low')
+  task.done.set()
+  value.tick(Messages(clock.now), True)
+  assert value.state == 'waiting' and value.task is None
+  advance(manager, 29.)
+  assert value.task is None
+  advance(manager, 2.)
+  assert value.attempts == 2 and value.task is not None
+
+
+def test_n16_memory_gate_rechecks_available_before_launch(tmp_path, monkeypatch):
+  from pathlib import Path
+  import struct
+  from openpilot.selfdrive.modeld import n16_runtime as n16, precompiled_runner
+  manifest = {'format': 'comma-generic-onnx', 'serialization': 'persistent-buffer-v1',
+              'pickle': {'sha256': n16.N16_SHA}, 'runtime': {'sha256': n16.RUNTIME_SHA}}
+  path = tmp_path / 'model.pkl'
+  path.write_bytes(struct.pack('<q', 8) + bytes(128))
+  (tmp_path / 'installed.json').write_text(json.dumps(manifest))
+  original = Path.read_text
+  available = [1000]
+  monkeypatch.setattr(Path, 'read_text', lambda self: f'MemAvailable: {available[0]*1024} kB'
+                      if self.as_posix() == '/proc/meminfo' else original(self))
+
+  class Started(Exception):
+    pass
+
+  def launch(*args, **kwargs):
+    raise Started
+
+  monkeypatch.setattr(precompiled_runner, 'PrecompiledModelState', launch)
+  with pytest.raises(recovery.RecoveryMemoryLow, match='required='):
+    recovery.prepare_candidate(path, 1928, 1208, threading.Event(), manifest)
+  available[0] = 1500
+  with pytest.raises(recovery.RecoveryMemoryLow):
+    recovery.prepare_candidate(path, 1344, 760, threading.Event(), manifest)
+  with pytest.raises(Started):
+    recovery.prepare_candidate(path, 1928, 1208, threading.Event(), manifest)

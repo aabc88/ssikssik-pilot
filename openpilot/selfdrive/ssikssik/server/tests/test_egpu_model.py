@@ -527,3 +527,59 @@ def test_model_popup_returns_last_usb_version_without_a_live_probe(feature, monk
   assert result["library"]["orin_server"]["state"] == "installed"
   params.put_bool(USB_KEY, False)
   assert "orin_server" not in feature.jetson_library()
+
+
+@pytest.mark.parametrize('outcome', ['success', 'moving', 'failed'])
+def test_manual_reconnect_one_shot_after_exhaustion(feature, monkeypatch, tmp_path, outcome, request):
+  import tempfile
+  import threading
+  from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
+
+  class Messages(dict):
+    pass
+
+  now = 101.
+  sm = Messages(carState=SimpleNamespace(standstill=True, vEgo=0., steeringPressed=False),
+                selfdriveState=SimpleNamespace(enabled=False, active=False),
+                carControl=SimpleNamespace(enabled=False, latActive=False, longActive=False))
+  sm.valid = sm.alive = dict.fromkeys(sm, True)
+  sm.recv_time = dict.fromkeys(sm, now)
+  model = object()
+  task = SimpleNamespace(cancel=threading.Event(), done=threading.Event(), ready_at=None, take=lambda: model)
+  (tmp_path / 'installed.json').write_text(json.dumps({'format': 'comma-generic-onnx'}))
+  # UNIX socket names are limited to 104 bytes on macOS.
+  directory = tempfile.TemporaryDirectory(dir='/tmp')
+  request.addfinalizer(directory.cleanup)
+  status = Path(directory.name) / 'r.json'
+  budget = tmp_path / 'budget.json'
+  budget.write_text('{"attempts":3,"stopped":true}')
+  manager = EgpuRecovery(tmp_path / 'model.pkl', 1344, 760, clock=lambda: now, task_factory=lambda *_: task,
+                         status_path=status, budget_path=budget)
+  manager.stop('attempts_exhausted')
+  monkeypatch.setattr(feature, 'STATUS', status)
+  monkeypatch.setattr(feature, 'HAS_PARAMS', True)
+  monkeypatch.setattr(feature, 'Params', lambda: SimpleNamespace(get_bool=lambda key: key == 'UsbGpuHardwareSeen'))
+  monkeypatch.setattr(feature, 'read_egpu_recovery', lambda: {})
+
+  def click():
+    return asyncio.run(feature.api_reconnect(None)).status
+
+  assert click() == 409
+  manager.healthy_since, manager.last_publication = now - 4, now
+  manager.tick(sm, True)
+  assert click() == 202
+  manager.tick(sm, True)
+  assert manager.task is task and manager.manual and manager.attempts == 3
+  assert click() == 409
+  if outcome == 'failed':
+    task.error = RuntimeError('bad probe')
+    task.done.set()
+    assert manager.tick(sm, True) is None and manager.state == 'stopped'
+  elif outcome == 'moving':
+    sm['carState'].standstill = False
+    task.ready_at = now
+    assert manager.tick(sm, True) is None and task.cancel.is_set()
+  else:
+    task.ready_at = now
+    assert manager.tick(sm, True) is model
+  assert json.loads(budget.read_text()) == {'attempts': 3, 'stopped': True}

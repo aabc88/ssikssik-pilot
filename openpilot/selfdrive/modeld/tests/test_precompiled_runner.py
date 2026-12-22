@@ -373,3 +373,60 @@ def test_first_frame_timeout_requires_confirmed_warp_stall(tmp_path, monkeypatch
     assert expected <= clock[0] < expected + .3
   finally:
     model.process = None
+
+
+def test_n16_freshness_cold_and_live_deadlines(monkeypatch):
+  model = object.__new__(runner.PrecompiledModelState)
+  model.last_late, model.held_output = None, False
+  now = [20.]
+  monkeypatch.setattr(runner.time, 'monotonic', lambda: now[0])
+  model.live_frame_time = 16.
+  assert model._late_live_output(16., True)
+  now[0] += .05
+  model.live_frame_time = now[0] - .05
+  assert not model._late_live_output(now[0] - .04, False)
+  model.held_output = False
+  now[0] += 2.
+  model.live_frame_time = now[0] - .17
+  assert model._late_live_output(now[0] - .11, False)
+  with pytest.raises(TimeoutError):
+    model._late_live_output(now[0] - .11, False)
+  model.held_output = False
+  model.last_late = None
+  with pytest.raises(TimeoutError):
+    model._late_live_output(now[0] - .256, False)
+
+
+def test_n16_discards_completed_late_frame_then_parses_only_fresh_data(monkeypatch):
+  model = object.__new__(runner.PrecompiledModelState)
+  model.process = SimpleNamespace(stdin=io.BytesIO())
+  model.first_run, model.frame_size = False, 16
+  model.prev_desire = np.zeros(8, np.float32)
+  model.last_late, model.held_output = None, False
+  model.views = {name: np.zeros(shape, np.float32) for name, shape in
+                 {'img': 16, 'big_img': 16, 'desire': 8, 'traffic_convention': 2, 'action_t': 2,
+                  'tfm': (3, 3), 'big_tfm': (3, 3)}.items()}
+  model.output = np.array([1., 2.], np.float32)
+  model.output_slices = {'action': slice(0, 2)}
+  parsed = []
+  model.parser = SimpleNamespace(parse_outputs=lambda outputs: parsed.append(outputs) or outputs)
+  clock = [10.]
+  monkeypatch.setattr(runner.time, 'monotonic', lambda: clock[0])
+  def receive(timeout):
+    assert timeout == .15
+    clock[0] += .11 if model.output[0] == 1 else .03
+    return b'1\n'
+  model._receive = receive
+  frames = {name: SimpleNamespace(data=bytes(16)) for name in ('img', 'big_img')}
+  transforms = {name: np.eye(3, dtype=np.float32) for name in frames}
+  inputs = {'desire_pulse': np.zeros(8), 'traffic_convention': np.zeros(2), 'action_t': np.zeros(2)}
+  try:
+    model.live_frame_time = clock[0]
+    assert model.run(frames, transforms, inputs, False) is None
+    assert not parsed
+    model.output[:] = [3., 4.]
+    model.live_frame_time = clock[0]
+    np.testing.assert_array_equal(model.run(frames, transforms, inputs, False)['action'], [[3., 4.]])
+    assert len(parsed) == 1 and not model.held_output
+  finally:
+    model.process = None

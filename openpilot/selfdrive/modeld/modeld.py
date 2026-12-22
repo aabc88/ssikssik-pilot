@@ -314,9 +314,9 @@ def main(demo=False):
   cloudlog.warning("loading model")
   model = None
   usbgpu_model_loaded = False
+  precompiled = _compiled and usbgpu_pkl_path.name == 'model.pkl' and (usbgpu_pkl_path.parent / 'installed.json').is_file()
   if USBGPU:
     usbgpu_model = None
-    precompiled = usbgpu_pkl_path.name == 'model.pkl' and (usbgpu_pkl_path.parent / 'installed.json').is_file()
     # Repeatedly reloading the same large PKL cannot repair a persistently down
     # PCIe link. One retry allows delayed readiness, then start the internal model.
     init_attempts = USBGPU_PRECOMPILED_INIT_ATTEMPTS if precompiled else USBGPU_INIT_ATTEMPTS
@@ -394,7 +394,8 @@ def main(demo=False):
   usbgpu_startup_pending = usbgpu_model_loaded
   egpu_recovery = None
   internal_needs_reset = False
-  if usbgpu_model_loaded and precompiled:
+  # Keep a dormant manual recovery path even when the first load failed.
+  if precompiled:
     from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
     try:
       egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
@@ -617,6 +618,8 @@ def main(demo=False):
     inference_cpu_start = time.thread_time()
     try:
       if link is None:
+        if getattr(model, 'n16', False):
+          model.live_frame_time = meta_main.timestamp_eof * 1e-9
         model_output = model.run(bufs, transforms, inputs, prepare_only)
       else:
         model.frame_drop_ratio = frame_drop_ratio
