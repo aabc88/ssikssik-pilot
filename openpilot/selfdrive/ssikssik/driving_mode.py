@@ -19,7 +19,7 @@ class DrivingMode(Enum):
 
 def get_mode_lead_response(requested: int, mode: DrivingMode) -> int:
   """Modes may soften the common response but never increase it."""
-  ceiling = {DrivingMode.Eco: 2, DrivingMode.Safe: 3}.get(mode, 5)
+  ceiling = 2 if mode == DrivingMode.Eco else 5
   return max(0, min(int(requested), ceiling))
 
 

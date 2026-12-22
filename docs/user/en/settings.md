@@ -1,5 +1,7 @@
 # Understanding Settings
 
+Rust limits following response to 3 in Safe mode. The Python cruise re-entry adjustment for a slowing lead and extra gap adjustment in queues do not apply to Rust controls.
+
 
 Speed/distance display and entry follow the device metric preference. See [units and cruise long-press behavior](speed-deceleration.md).
 

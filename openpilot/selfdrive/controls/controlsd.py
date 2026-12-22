@@ -32,6 +32,7 @@ from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+from openpilot.selfdrive.ssikssik.lead_entry import CRAWL_LIMIT, LeadEntryPreview, fresh as entry_fresh, preview_vehicle
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, ev4_transition_inputs_fresh
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
 from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
@@ -132,6 +133,7 @@ class Controls:
     }
 
     self.LoC = LongControl(self.CP)
+    self.lead_entry = LeadEntryPreview(controller=True) if preview_vehicle(self.CP) else None
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -270,12 +272,23 @@ class Controls:
     now = boottime()
     parallax = carrot_cruise_candidate(self.sm, CS, long_active, now, self.params)
     parallax_lat = self.px_steering.select(now, CS, model_v2.meta, parallax, CC.latActive)
+    entry = None
+    if self.lead_entry is not None:
+      # A moving pedal override can supply measurements, never a command.
+      moving = CS.vEgo >= CRAWL_LIMIT
+      allowed = ((moving or (CC.latActive and not self.CP.pcmCruise))
+                 and (not CC.enabled or long_active or (moving and (CS.gasPressed or self.LoC.recent_gas_time > .90)))
+                 and not CS.paddlePause and parallax is None and not CS.cruiseCancelState
+                 and CS.activateCruise >= 0 and entry_fresh(self.sm, 'carState', now))
+      preview = self.lead_entry.update(self.sm, CS, now, allowed, long_active)
+      if long_active:
+        entry = preview
     accel, aTarget, jerk = self.LoC.update(
       long_active, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'],
       lane_changing=model_v2.meta.laneChangeState != log.LaneChangeState.off,
       curve_kph=curve_speed_kph(get_ssikssik_man(self.sm)),
       plan_valid=response_valid,
-      parallax=parallax,
+      parallax=parallax, entry_accel=entry,
       radar_valid=self.sm.all_checks(['radarState']),
       radar_age=(self.sm.frame - self.sm.recv_frame['radarState']) * DT_CTRL,
     )

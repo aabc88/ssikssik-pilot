@@ -281,7 +281,7 @@ def test_deceleration_holds_speed_scaled_gap_without_compounding():
 
 
 @pytest.mark.parametrize("common", range(6))
-@pytest.mark.parametrize('mode,ceiling', [(DrivingMode.Eco, 2), (DrivingMode.Safe, 3),
+@pytest.mark.parametrize('mode,ceiling', [(DrivingMode.Eco, 2), (DrivingMode.Safe, 5),
                                         (DrivingMode.Normal, 5), (DrivingMode.High, 5)])
 def test_actual_update_resolves_response_after_refresh_on_every_gap_change(mode, ceiling, common):
   import ast

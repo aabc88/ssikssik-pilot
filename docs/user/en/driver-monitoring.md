@@ -1,5 +1,7 @@
 # Driver monitoring
 
+When cruise resumes behind a slowing vehicle, driver monitoring settings and alert thresholds stay the same. Check the gap and brake manually if needed.
+
 Selecting Parallax steering in [ssikssik Cruise Mode](cruise-gap.md#carrot-cruise) leaves the existing driver monitoring and disengagement rules in effect. Driver monitoring continues when driver steering or an active lane change returns steering to the normal path. The green ssikssik label alone does not identify which steering path is active.
 
 In mode 3, toggling PX READY with the LFA button, adding deceleration for a curve or stopped vehicle, and returning to regular cruise all preserve monitoring alerts. Selecting Springbok NOO v8 leaves the driver monitoring model and settings unchanged. Keep watching the road and be ready to take control throughout each transition.

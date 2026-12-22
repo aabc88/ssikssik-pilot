@@ -33,8 +33,8 @@ def test_planner_uses_current_mpc_or_model_stop_without_early_override(mode, mpc
   start = next(i for i, n in enumerate(update.body) if isinstance(n, ast.If)
                and any(isinstance(x, ast.Assign) and any(ast.unparse(t) == 'self.output_should_stop' for t in x.targets)
                        for x in n.body))
-  state = SimpleNamespace(mpc=SimpleNamespace(mode=mode))
-  ns = {'self': state, 'output_should_stop_mpc': mpc_stop, 'output_should_stop_e2e': model_stop,
+  state = SimpleNamespace(CP=SimpleNamespace(carFingerprint="mock"), mpc=SimpleNamespace(mode=mode))
+  ns = {'self': state, 'SMOOTH_LEAD_STOP_CAR': {'KIA_EV4'}, 'output_should_stop_mpc': mpc_stop, 'output_should_stop_e2e': model_stop,
         'output_a_target_mpc': -.3, 'output_a_target_e2e': -.5, 'output_a_target_base': -.3,
         'output_v_target_mpc': .6, 'output_v_target_now_e2e': .4}
   state.j_desired_trajectory = [0.]
@@ -58,6 +58,8 @@ def test_controlsd_publishes_new_longitudinal_state_in_same_cycle():
   control = SimpleNamespace(long_control_state='pid')
   def update(*args, **kwargs):
     assert args[0] and kwargs['lane_changing'] and kwargs['curve_kph'] == 90
+    assert kwargs['entry_accel'] is None and kwargs['parallax'] is None
+    assert kwargs['radar_valid'] and kwargs['radar_age'] == .01
     control.long_control_state = 'stopping'
     return -.5, -.5, 0.
   control.update = update
@@ -73,7 +75,7 @@ def test_controlsd_publishes_new_longitudinal_state_in_same_cycle():
   model = SimpleNamespace(meta=SimpleNamespace(laneChangeState=log.LaneChangeState.laneChangeStarting))
   ns = {'self': SimpleNamespace(LoC=control, sm=Inputs(radarState=None)), 'long_active': True,
         'log': log, 'model_v2': model, 'DT_CTRL': .01, 'curve_speed_kph': curve_speed_kph, 'get_ssikssik_man': lambda sm: nav,
-        'CS': None, 'long_plan': None, 'pid_accel_limits': None, 't_since_plan': 0., 'response_valid': False, 'actuators': actuators}
+        'entry': None, 'parallax': None, 'decel_only': lambda _: False, 'CS': None, 'long_plan': None, 'pid_accel_limits': None, 't_since_plan': 0., 'response_valid': False, 'actuators': actuators}
   exec(compile(ast.Module(body=method.body[start:end+1], type_ignores=[]), str(path), 'exec'), ns)
   assert actuators.longControlState == 'stopping'
   assert actuators.accel == -.5
