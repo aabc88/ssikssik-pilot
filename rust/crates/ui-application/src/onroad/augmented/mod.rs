@@ -606,7 +606,6 @@ impl Widget for Road {
                 .as_mut()
                 .is_some_and(|navigation| navigation.lane_position(now));
             let lane_position = show_navigation && lane_setting;
-            let mut noo = false;
             if let Hud::Compact(hud) = &mut self.hud {
                 hud.set_status_timer_visible(timer_visible);
                 hud.set_can_draw_top_icons(alert.is_none());
@@ -616,7 +615,9 @@ impl Widget for Road {
                         .is_some_and(|alert| !absent && alert.visual_alert == 2),
                 );
                 hud.set_lane_position_visible(lane_position);
-                noo = alert.is_none() && !timer_visible && hud.refresh_noo();
+                if alert.is_none() && !timer_visible {
+                    hud.refresh_noo();
+                }
             }
             // The clock replaces the HUD; the corner badges and OBD column
             // below still draw over it, as in the source.
@@ -625,7 +626,7 @@ impl Widget for Road {
                     Self::render_child(self.hud.widget(), content, frame, draw)?;
                     if show_navigation {
                         if let Some(navigation) = &mut self.navigation {
-                            navigation.draw(content, new_ui, lane_setting, noo, draw)?;
+                            navigation.draw(content, new_ui, lane_setting, draw)?;
                         }
                     }
                     if !self.suppress_camera

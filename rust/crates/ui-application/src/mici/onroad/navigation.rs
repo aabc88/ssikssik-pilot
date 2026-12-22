@@ -256,8 +256,6 @@ pub(crate) struct Placement {
     pub right_blindspot: bool,
     /// The OBD dongle is enabled and the right-edge OBD column has rows to draw.
     pub obd: bool,
-    /// Space required beside a lowered panel or a third (NOO) badge.
-    pub badge_margin: u8,
 }
 
 /// Whether the right-edge OBD column actually renders rows that the navigation
@@ -278,7 +276,6 @@ pub(crate) fn origin(rect: Rect, placement: Placement, instruction: bool) -> Opt
         lowered,
         right_blindspot,
         obd,
-        badge_margin,
     } = placement;
     if !instruction && !debug {
         return None;
@@ -287,13 +284,15 @@ pub(crate) fn origin(rect: Rect, placement: Placement, instruction: bool) -> Opt
     if lowered && !debug && right_blindspot {
         return None;
     }
-    let mut right_margin = 8. + f64::from(badge_margin);
-    if lowered && debug {
-        // Below B1, keep the guidance and lane label beside the blind-spot warning.
-        right_margin = right_margin.max(SIDE_MARGIN + COMPACT_WIDTH + 4.);
+    // The lane row ends above the three corner badges. Toggling it must not move the panel.
+    let right_margin = if lowered {
+        // Below B1, reserve the compact blind-spot warning area with or without the lane row.
+        SIDE_MARGIN + COMPACT_WIDTH + 4.
     } else if obd {
-        right_margin = right_margin.max(92.);
-    }
+        92.
+    } else {
+        4.
+    };
     Some((
         f64::from(rect.x) + f64::from(rect.width) - PANEL_WIDTH - right_margin,
         y,
@@ -465,13 +464,7 @@ impl Navigation {
             .refresh(now, || params.boolean("ShowLanePosition"))
     }
 
-    fn panel(
-        &self,
-        rect: Rect,
-        now: f64,
-        debug: bool,
-        noo: bool,
-    ) -> Result<Option<Panel>, crate::Error> {
+    fn panel(&self, rect: Rect, now: f64, debug: bool) -> Result<Option<Panel>, crate::Error> {
         let context = &self.context;
         let ui = context.ui.borrow();
         let subscriber = context.messages.borrow();
@@ -483,21 +476,12 @@ impl Navigation {
         }
         let slow = &ui.slow;
         let lowered = crate::indicator_display::b1_current_status(now).is_some();
-        // A lane label under the instruction reaches the third badge even without B1.
-        let beside_model = lowered
-            && (slow.jetlink_badge.is_some() || super::hud::badges::egpu(slow).is_some() || noo);
-        let badge_margin = if beside_model || (debug && instruction.is_some() && noo) {
-            super::hud::badges::BADGE_WIDTH + 4
-        } else {
-            0
-        };
         let placement = Placement {
             debug,
             lowered,
             // Read only when it can hide the panel, as in the source.
             right_blindspot: lowered && !debug && messages::car_state(sm)?.get_right_blindspot(),
             obd: obd_column_visible(slow.obd_ble_dongle, sm, now)?,
-            badge_margin,
         };
         let Some(origin) = origin(rect, placement, instruction.is_some()) else {
             return Ok(None);
@@ -542,14 +526,13 @@ impl Navigation {
         rect: Rect,
         new_ui: i32,
         debug: bool,
-        noo: bool,
         draw: &mut dyn Draw,
     ) -> Result<(), Error> {
         if matches!(new_ui, 2 | 3) {
             return Ok(());
         }
         let now = (self.context.now_monotonic)();
-        let Some(panel) = self.panel(rect, now, debug, noo)? else {
+        let Some(panel) = self.panel(rect, now, debug)? else {
             return Ok(());
         };
         render(

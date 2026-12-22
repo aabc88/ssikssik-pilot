@@ -442,10 +442,8 @@ impl Hud {
         self.blind_spots.corner_badge_opacity()
     }
 
-    /// Share one NOO sample between the navigation panel and the corner badges.
-    pub fn refresh_noo(&mut self) -> bool {
+    pub fn refresh_noo(&mut self) {
         self.noo.refresh(&self.context);
-        self.noo.state.is_some()
     }
 
     /// Stack navigation, model and NOO badges and reserve their full height for OBD.

@@ -6,7 +6,6 @@ import time
 import pyray as rl
 
 from openpilot.selfdrive.ui.b1_badge import current_status as b1_status
-from openpilot.selfdrive.ui.onroad.jetlink_badge import BADGE_WIDTH
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import COMPACT_WIDTH, SIDE_MARGIN
 from openpilot.system.ui.lib.application import FontWeight, TextAlignment, font_fallback, gui_app
 from openpilot.system.ui.lib.multilang import multilang, tr, tr_noop
@@ -189,18 +188,14 @@ def draw_navigation(rect, ui):
   y = rect.y + (84 if lowered else 4)
   if lowered and not debug and ui.sm["carState"].rightBlindspot:
     return
-  right_margin = 8
+  # The lane row ends above the three corner badges. Toggling it must not move the panel.
   if lowered:
-    if (ui.usbgpu_active or ui.jetlink_badge or ui.usbgpu_recovery_badge or ui.usbgpu_delivery_badge
-        or ui.usbgpu_present or ui.usbgpu_loading or ui.usbgpu_startup_failed):
-      right_margin += BADGE_WIDTH + 4
-    if debug:
-      right_margin = max(right_margin, SIDE_MARGIN + COMPACT_WIDTH + 4)
-  # The lane label below the instruction reaches the third badge even without B1.
-  if debug and inst is not None and ui.noo_badge is not None:
-    right_margin = max(right_margin, 8 + BADGE_WIDTH + 4)
-  if ui.obd_ble_dongle and _obd_side_visible(ui.sm, time.monotonic_ns()):
-    right_margin = max(right_margin, 92)
+    # Below B1, reserve the compact blind-spot warning area with or without the lane row.
+    right_margin = SIDE_MARGIN + COMPACT_WIDTH + 4
+  elif ui.obd_ble_dongle and _obd_side_visible(ui.sm, time.monotonic_ns()):
+    right_margin = 92
+  else:
+    right_margin = 4
   x = rect.x + rect.width - 224 - right_margin
   if inst is not None:
     _draw_instruction(x, y, inst, ui.is_metric)

@@ -320,16 +320,18 @@ def test_lane_debug_stays_clear_of_compact_warning(monkeypatch, gpu, b1):
   rect = rl.Rectangle(0, 0, 536, 240)
   navigation.draw_navigation(rect, ui)
   instruction.assert_called_once()
-  assert instruction.call_args.args[:2] == ((236, 84) if b1 else (304, 4))
+  origin = (208, 84) if b1 else (308, 4)
+  assert instruction.call_args.args[:2] == origin
   label.assert_not_called()
   if b1 and gpu:
     ui.usbgpu_compile_pending = True
     navigation.draw_navigation(rect, ui)
-    assert instruction.call_args.args[:2] == (236, 84)
+    assert instruction.call_args.args[:2] == origin
     ui.usbgpu_compile_pending = False
   ui.show_lane_position = True
   navigation.draw_navigation(rect, ui)
   x, y = instruction.call_args.args[:2]
+  assert (x, y) == origin
   bounds = label.call_args.args[0]
   assert (bounds.x, bounds.y) == (x, y + 96)
   assert bounds.y + bounds.height <= rect.height
@@ -408,12 +410,14 @@ def test_guidance_and_lane_stay_right_when_obd_alive_without_side_rows(monkeypat
   monkeypatch.setattr(navigation, "gui_label", Mock())
   draw = Mock()
   monkeypatch.setattr(rl, "draw_rectangle_rounded", draw)
-  navigation.draw_navigation(rl.Rectangle(0, 0, 536, 240), ui)
-  assert [call.args[0].x for call in draw.call_args_list] == [304, 304]
-  draw.reset_mock()
-  ui.noo_badge = "active"
-  navigation.draw_navigation(rl.Rectangle(0, 0, 536, 240), ui)
-  assert [(c.args[0].x, c.args[0].y) for c in draw.call_args_list] == [(236, 4), (236, 100)]
+  rect = rl.Rectangle(0, 0, 536, 240)
+  for ui.noo_badge in (None, "active", "waiting", "no_map"):
+    for ui.show_lane_position in (False, True):
+      draw.reset_mock()
+      navigation.draw_navigation(rect, ui)
+      panels = [call.args[0] for call in draw.call_args_list]
+      assert [p.y for p in panels] == ([4, 100] if ui.show_lane_position else [4])
+      assert all(p.x + p.width == rect.width - 4 for p in panels)
 
 
 @pytest.mark.parametrize("meters,metric,text", [(350, True, "350 m"), (1200, True, "1.2 km"),

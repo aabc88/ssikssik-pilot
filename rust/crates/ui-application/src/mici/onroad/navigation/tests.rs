@@ -392,7 +392,6 @@ fn lane_debug_stays_clear_of_compact_warning() {
     for b1 in [false, true] {
         let mut placement = Placement {
             lowered: b1,
-            badge_margin: if b1 { 68 } else { 0 },
             ..Default::default()
         };
         let guidance = instruction("turn", "right");
@@ -403,6 +402,7 @@ fn lane_debug_stays_clear_of_compact_warning() {
 
         placement.debug = true;
         let (x, y) = origin(VIEW, placement, true).unwrap();
+        assert_eq!((x, y), at);
         let mut draw = Recorder::default();
         render(
             &mut draw,
@@ -420,7 +420,7 @@ fn lane_debug_stays_clear_of_compact_warning() {
             assert_eq!((x, y), (208., 84.));
             assert!(bounds.0 + bounds.2 <= 436. - 4.);
         } else {
-            assert_eq!((x, y), (304., 4.));
+            assert_eq!((x, y), (308., 4.));
             assert!(bounds.1 + bounds.3 <= 142. - 4.);
         }
 
@@ -506,11 +506,23 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             }
             let placement = Placement {
                 debug: true,
-                badge_margin: 68,
                 ..Default::default()
             };
-            let (x, _) = origin(VIEW, placement, true).unwrap();
-            assert!(x + PANEL_WIDTH < f64::from(label.0));
+            let at = origin(VIEW, placement, true).unwrap();
+            assert_eq!(at, (308., 4.));
+            let mut panel = Recorder::default();
+            render(
+                &mut panel,
+                at,
+                Some(&instruction("turn", "right")),
+                Some("Lane 2 / 4"),
+                true,
+                &identity,
+            )
+            .unwrap();
+            let lane = panel.rounded()[1];
+            assert_eq!(lane.0 + lane.2, VIEW.width - 4.);
+            assert!(lane.1 + lane.3 <= label.1 - 1.9);
         }
     }
 }
@@ -574,21 +586,20 @@ fn guidance_leaves_room_for_the_obd_column_above_the_badges() {
     let panel = draw.rounded()[0];
     assert!(panel.0 + panel.2 < 536. - 87.);
     assert_eq!(at, (220., 4.));
-    // Only a lowered panel moves for the Jetson badge.
+    // Below B1 the compact warning area stays reserved.
     let lowered = Placement {
         lowered: true,
-        badge_margin: 68,
         ..Default::default()
     };
-    assert_eq!(origin(VIEW, lowered, true), Some((236., 84.)));
-    let jetson_only = Placement::default();
-    assert_eq!(origin(VIEW, jetson_only, true), Some((304., 4.)));
+    assert_eq!(origin(VIEW, lowered, true), Some((208., 84.)));
+    let normal = Placement::default();
+    assert_eq!(origin(VIEW, normal, true), Some((308., 4.)));
     let offset = Rect {
         x: 12.,
         y: 4.,
         ..VIEW
     };
-    assert_eq!(origin(offset, jetson_only, true), Some((316., 8.)));
+    assert_eq!(origin(offset, normal, true), Some((320., 8.)));
 }
 
 #[test]
@@ -862,7 +873,7 @@ fn obd_margin_requires_visible_side_rows() {
             },
             true,
         ),
-        Some((304., 4.))
+        Some((308., 4.))
     );
 
     // Connected EV profile before any reading arrives: still no side rows.
