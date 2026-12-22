@@ -24,6 +24,18 @@ impl<B: Bus> Asic<B> {
         });
         Ok(())
     }
+    pub(crate) fn halt_sdma(&mut self) -> Result<(), Error> {
+        if self.hw.version(3)? >= [6, 0, 0] {
+            let name = self
+                .sdma
+                .as_ref()
+                .ok_or(Error::Contract("SDMA software not initialized"))?
+                .name;
+            self.hw
+                .update(&format!("regSDMA0_{name}_CNTL"), 0, &[("halt", 1)])?;
+        }
+        Ok(())
+    }
     pub(crate) fn init_sdma(&mut self) -> Result<(), Error> {
         let version = self.hw.version(3)?;
         let name = self

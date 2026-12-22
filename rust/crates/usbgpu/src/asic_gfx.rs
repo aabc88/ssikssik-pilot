@@ -111,6 +111,21 @@ impl<B: Bus> Asic<B> {
         }
         Ok(())
     }
+    pub(crate) fn halt_compute(&mut self) -> Result<(), Error> {
+        for instance in 0..self.gfx_instances()? {
+            if self.hw.gfx()? >= [10, 0, 0] {
+                self.hw
+                    .update("regCP_MEC_RS64_CNTL", instance, &[("mec_halt", 1)])?;
+            } else {
+                self.hw.update(
+                    "regCP_MEC_CNTL",
+                    instance,
+                    &[("mec_me1_halt", 1), ("mec_me2_halt", 1)],
+                )?;
+            }
+        }
+        Ok(())
+    }
     fn enable_mec(&mut self) -> Result<(), Error> {
         for instance in 0..self.gfx_instances()? {
             if self.hw.gfx()? >= [10, 0, 0] {

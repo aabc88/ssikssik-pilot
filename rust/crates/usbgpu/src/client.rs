@@ -538,8 +538,14 @@ impl Client {
             let _ = child.kill();
             Duration::from_millis(100)
         } else {
-            if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
-                let _ = kill_process(pid, Signal::TERM);
+            if self.python {
+                if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+                    let _ = kill_process(pid, Signal::TERM);
+                }
+            } else {
+                // EOF lets worker::serve return and Asic::drop finish the GPU
+                // before the next worker opens it. SIGTERM skips Rust destructors.
+                drop(child.stdin.take());
             }
             Duration::from_secs(2)
         };

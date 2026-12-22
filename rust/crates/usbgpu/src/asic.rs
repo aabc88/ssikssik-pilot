@@ -153,7 +153,7 @@ impl<B: Bus> Asic<B> {
                         "malformed hive state requires coordinated reset",
                     ));
                 }
-                result.smu_reset()?;
+                result.reset_live_gpu()?;
             }
             let command = result.hw.bus.read_config(4, 2)? | 4;
             result.hw.bus.write_config(4, 2, command)?;
@@ -180,6 +180,16 @@ impl<B: Bus> Asic<B> {
         result.hw.write("regSCRATCH_REG6", 0, 1, &[])?;
         result.booted = true;
         Ok(result)
+    }
+    fn reset_live_gpu(&mut self) -> Result<(), Error> {
+        // Match AMDev's mode-1 reset sequence. Resetting live engines at high
+        // clocks can leave the GPU unresponsive until power is removed.
+        self.dequeue_compute()?;
+        self.set_clocks(Some(0))?;
+        self.halt_compute()?;
+        self.halt_sdma()?;
+        self.hw.bus.sleep(std::time::Duration::from_millis(100));
+        self.smu_reset()
     }
     pub fn finish(&mut self) -> Result<(), Error> {
         if !self.booted {
