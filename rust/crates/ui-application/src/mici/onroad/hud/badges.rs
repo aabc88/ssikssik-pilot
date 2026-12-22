@@ -1,6 +1,4 @@
-//! The C4 status badges of `mici/onroad/hud_renderer.py`: the NAVI/vNAVI and
-//! jetSON wordmarks from the bottom-right corner (`draw_corner_badges` with
-//! `onroad/jetlink_badge.py`) and the top-right eGPU badge.
+//! C4 status badges, stacked from the bottom right: navigation, jetSON or eGPU, then NOO.
 use crate::{
     onroad::hud::presentation::external_connected,
     paint::{color, Image},
@@ -87,6 +85,10 @@ pub(crate) fn wordmark_bounds(size: (f64, f64), right: f64, bottom: f64) -> Rect
     let scale = 0.85 * BADGE_SCALE;
     let width = size.0 * wordmark_scale + 2. * 10. * scale;
     let height = size.1 * wordmark_scale + 2. * 5. * scale;
+    badge_bounds(width, height, right, bottom)
+}
+
+fn badge_bounds(width: f64, height: f64, right: f64, bottom: f64) -> Rect {
     Rect {
         x: float(right - width),
         y: float(bottom - height),
@@ -192,7 +194,7 @@ pub(crate) fn usbgpu_state(
 /// `_draw_egpu_badge`'s text and state, or none when nothing is drawn.
 /// With a Jetlink badge the corner wordmark replaces it unless the eGPU is
 /// active or a recovery badge is shown.
-pub(crate) fn egpu(slow: &SlowParams) -> Option<(String, String)> {
+pub(crate) fn egpu(slow: &SlowParams) -> Option<(&str, &str)> {
     let jetlink = slow.jetlink_badge.is_some();
     if jetlink && !slow.usbgpu_active && slow.recovery_badge.is_none() {
         return None;
@@ -213,45 +215,46 @@ pub(crate) fn egpu(slow: &SlowParams) -> Option<(String, String)> {
         slow.usbgpu_active,
         slow.usbgpu_startup_failed,
         slow.usbgpu_compile_pending,
-    )
-    .to_owned();
-    let mut text = match state.as_str() {
+    );
+    let mut text = match state {
         "compile_pending" => "eGPU REBOOT",
         "error" => "eGPU ERROR",
         _ => "eGPU",
-    }
-    .to_owned();
+    };
     if let Some(badge) = &slow.delivery_badge {
         if !(slow.usbgpu_active || slow.usbgpu_loading || slow.usbgpu_startup_failed) {
-            (text, state) = (badge.text.clone(), badge.style.clone());
+            (text, state) = (badge.text.as_str(), badge.style.as_str());
         }
     }
     if let Some(badge) = &slow.recovery_badge {
         if !slow.usbgpu_active {
-            (text, state) = (badge.text.clone(), badge.style.clone());
+            (text, state) = (badge.text.as_str(), badge.style.as_str());
         }
     }
     Some((text, state))
 }
 
-fn egpu_color(state: &str) -> u32 {
-    match state {
+fn egpu_colors(state: &str) -> (u32, u32, u32) {
+    let tint = match state {
         "active" => color(0, 255, 0, 230),
         "loading" => color(255, 255, 0, 230),
         "error" => color(255, 0, 0, 230),
         "compile_pending" | "not_compiled" => color(255, 165, 0, 230),
         // "ready"; the source has no other states.
         _ => color(255, 255, 255, 210),
-    }
+    };
+    (color(0, 0, 0, 150), tint, tint)
 }
 
-/// `_draw_egpu_badge`'s drawing; returns where it went.
-pub(crate) fn draw_egpu(
+fn draw_label(
     draw: &mut dyn Draw,
-    rect: Rect,
     text: &str,
-    state: &str,
+    colors: (u32, u32, u32),
+    right: f64,
+    bottom: f64,
+    opacity: f64,
 ) -> Result<Rect, Error> {
+    let (fill, outline, tint) = colors;
     let font = if text.is_ascii() {
         Font::SemiBold
     } else {
@@ -265,21 +268,16 @@ pub(crate) fn draw_egpu(
     }
     let (pad_x, pad_y) = (10., 5.);
     let width = f64::from(measured.x) + pad_x * 2.;
-    let badge = Rect {
-        x: float(f64::from(rect.x) + f64::from(rect.width) - width - 24.),
-        y: float(f64::from(rect.y) + 12.),
-        width: float(width),
-        height: float(f64::from(measured.y) + pad_y * 2.),
-    };
-    let tint = egpu_color(state);
-    draw.rounded_segments(badge, 0.35, 8, color(0, 0, 0, 150), false)?;
+    let height = f64::from(measured.y) + pad_y * 2.;
+    let badge = badge_bounds(width, height, right, bottom);
+    draw.rounded_segments(badge, 0.35, 8, faded(fill, opacity), false)?;
     draw.rounded_outline(
         badge,
         RoundedOutline {
             roundness: 0.35,
             segments: 8,
             thickness: 2.,
-            color: tint,
+            color: faded(outline, opacity),
         },
     )?;
     crate::paint::text(
@@ -292,11 +290,58 @@ pub(crate) fn draw_egpu(
             value: text,
             font,
             size,
-            color: tint,
+            color: faded(tint, opacity),
             spacing: 0.,
         },
     )?;
     Ok(badge)
+}
+
+/// Every badge shares the same right edge. Only a visible badge advances the stack.
+pub(crate) fn draw_stack(
+    draw: &mut dyn Draw,
+    rect: Rect,
+    opacity: f64,
+    navigation: Option<(Texture, u32)>,
+    jetson: Texture,
+    slow: &SlowParams,
+    noo: Option<(u32, u32, u32)>,
+) -> Result<f64, Error> {
+    let right = f64::from(rect.x) + f64::from(rect.width) - 8.;
+    let mut bottom = f64::from(rect.y) + f64::from(rect.height) - 8.;
+    let mut top = None;
+    if let Some((wordmark, tint)) = navigation {
+        let bounds = draw_wordmark(draw, wordmark, tint, right, bottom, opacity)?;
+        top = Some(f64::from(bounds.y));
+        bottom = f64::from(bounds.y) - BADGE_GAP;
+    }
+    let model = if let Some((text, state)) = egpu(slow) {
+        Some(draw_label(
+            draw,
+            text,
+            egpu_colors(state),
+            right,
+            bottom,
+            opacity,
+        )?)
+    } else if let Some(tint) = slow
+        .jetlink_badge
+        .as_ref()
+        .and_then(|b| jetlink_color(&b.text, &b.style))
+    {
+        Some(draw_wordmark(draw, jetson, tint, right, bottom, opacity)?)
+    } else {
+        None
+    };
+    if let Some(bounds) = model {
+        top = Some(f64::from(bounds.y));
+        bottom = f64::from(bounds.y) - BADGE_GAP;
+    }
+    if let Some(colors) = noo {
+        let bounds = draw_label(draw, "NOO", colors, right, bottom, opacity)?;
+        top = Some(f64::from(bounds.y));
+    }
+    Ok(reserved_height(rect, top))
 }
 
 #[cfg(test)]
@@ -397,16 +442,13 @@ mod tests {
         let mut slow = SlowParams::default();
         assert_eq!(egpu(&slow), None);
         slow.usbgpu_present = true;
-        assert_eq!(egpu(&slow), Some(("eGPU".into(), "not_compiled".into())));
+        assert_eq!(egpu(&slow), Some(("eGPU", "not_compiled")));
         slow.usbgpu_compiled = true;
         assert_eq!(egpu(&slow).unwrap().1, "ready");
         slow.usbgpu_compile_pending = true;
-        assert_eq!(
-            egpu(&slow),
-            Some(("eGPU REBOOT".into(), "compile_pending".into()))
-        );
+        assert_eq!(egpu(&slow), Some(("eGPU REBOOT", "compile_pending")));
         slow.usbgpu_startup_failed = true;
-        assert_eq!(egpu(&slow), Some(("eGPU ERROR".into(), "error".into())));
+        assert_eq!(egpu(&slow), Some(("eGPU ERROR", "error")));
         // Delivery is hidden by runtime states, recovery only by an active eGPU.
         slow.delivery_badge = badge("eGPU 다운로드", "loading");
         assert_eq!(egpu(&slow).unwrap().0, "eGPU ERROR");
@@ -415,10 +457,7 @@ mod tests {
         slow.recovery_badge = badge("eGPU 복구", "error");
         assert_eq!(egpu(&slow).unwrap().0, "eGPU 복구");
         slow.usbgpu_active = true;
-        assert_eq!(
-            egpu(&slow),
-            Some(("eGPU REBOOT".into(), "compile_pending".into()))
-        );
+        assert_eq!(egpu(&slow), Some(("eGPU REBOOT", "compile_pending")));
         // Jetlink moves to the corner unless the eGPU is active or recovering.
         let mut slow = SlowParams {
             jetlink_badge: badge("jetSON", "active"),
@@ -430,6 +469,6 @@ mod tests {
         slow.recovery_badge = None;
         slow.usbgpu_active = true;
         slow.usbgpu_compiled = true;
-        assert_eq!(egpu(&slow), Some(("eGPU".into(), "active".into())));
+        assert_eq!(egpu(&slow), Some(("eGPU", "active")));
     }
 }

@@ -285,7 +285,7 @@ impl Hud {
         self.date(draw)?;
         self.tpms(draw)?;
         let model = common::badge(&self.context, &mut self.jetson, draw, rect)?;
-        self.noo.paint(draw, rect, model, self.context.big)
+        self.noo.paint(draw, rect, model)
     }
 }
 impl Widget for Hud {

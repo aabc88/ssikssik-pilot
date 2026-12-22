@@ -23,7 +23,7 @@ def view():
       self._calc_frame_matrix(rect)
   class SM(dict):
     recv_frame = {'liveCalibration': 100}
-  ui = NS(started=True, show_lane_position=True, show_model_view=0, sm=SM(carState=NS(vEgo=20)))
+  ui = NS(started=True, show_lane_position=True, show_model_view=0, parallax_horn=False, sm=SM(carState=NS(vEgo=20)))
   namespace = dict(rl=rl, ui_state=ui, np=np, time=time, CameraView=Camera,
                    WIDE_CAM='wide', CAM_Y_OFFSET=20, DEFAULT_DEVICE_CAMERA=None,
                    car=NS(CarControl=NS(HUDControl=NS(VisualAlert=NS(steerRequired='critical')))),
@@ -95,6 +95,7 @@ def test_full_width_composition(view, mode, suppress):
   for name in ('hud', 'alert', 'draw_rectangle_rounded_lines_ex'):
     assert next(c[1] for c in v.calls if c[0] == name) == expected
   assert ('corner_badges', v.obj.rect) in v.calls
+  assert names.index('corner_badges') > names.index('hud')
   assert ('guidance' in names) == (not suppress and mode in (0, 1))
   assert v.obj._hud_renderer.lane_position_visible == ('guidance' in names)
   assert ('overlay', (suppress, mode, False)) in v.calls

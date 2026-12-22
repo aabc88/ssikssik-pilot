@@ -178,12 +178,13 @@ def test_real_hud_dispatch_reuses_one_wayon_instance_across_frames(scene):
   h = s.hud
   h._wayon_hud = s.renderer
   draws = []
-  h._draw_egpu_badge = lambda rect: draws.append('egpu')
+  h._draw_parallax_status = lambda rect: draws.append('parallax')
+  h._draw_egpu_badge = lambda *args: draws.append('egpu')
   h._draw_traffic_light_info = lambda *args: None
   for _ in range(20):
     namespace['_render'](h, s.rect)
     assert h._wayon_hud is s.renderer
-  assert draws == ['egpu'] * 20
+  assert draws == ['parallax'] * 20  # eGPU is drawn later with the corner badges.
 
 
 def test_new_ui_is_display_only_and_existing_overlay_owners_remain():

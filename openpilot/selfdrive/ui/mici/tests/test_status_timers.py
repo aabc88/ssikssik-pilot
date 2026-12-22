@@ -392,12 +392,12 @@ def test_wayon_countdown_remains_above_timer_and_yields_to_alert(clear, timer):
   obj = SimpleNamespace(_status_timer_visible=timer, _can_draw_top_icons=clear,
                         _wayon_hud=SimpleNamespace(draw=lambda *_: calls.append('wayon')),
                         _draw_traffic_light_info=lambda *args: calls.append(('signal', args)),
-                        _draw_egpu_badge=lambda *_: calls.append('egpu'))
+                        _draw_parallax_status=lambda *_: calls.append('parallax'))
   render = ui_method('hud_renderer.py', 'HudRenderer', '_render', {})
   render(obj, SimpleNamespace(x=60, y=0))
   assert calls[0] == 'wayon'
   assert (('signal', (272, 40)) in calls) == (clear or timer)
-  assert ('egpu' in calls) == (clear and not timer)
+  assert ('parallax' in calls) == (clear and not timer)
 
 
 @pytest.mark.parametrize('face', ['clock_ui', 'robot_ui'])

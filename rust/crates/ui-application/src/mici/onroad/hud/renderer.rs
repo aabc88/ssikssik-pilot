@@ -412,14 +412,6 @@ impl Hud {
         })
     }
 
-    /// `_draw_egpu_badge`; returns where it went.
-    fn egpu(&self, draw: &mut dyn Draw) -> Result<Option<Rect>, Error> {
-        let Some((text, state)) = badges::egpu(&self.context.ui.borrow().slow) else {
-            return Ok(None);
-        };
-        badges::draw_egpu(draw, self.state.rect, &text, &state).map(Some)
-    }
-
     /// `BlindSpotIndicators.update`. BSM only needs fresh carState; loss of
     /// the model/control stream must not hide it. The HUD render calls it;
     /// views that skip the HUD but keep the corner badges (NewUi 2 clock,
@@ -450,9 +442,13 @@ impl Hud {
         self.blind_spots.corner_badge_opacity()
     }
 
-    /// `draw_corner_badges`: the navigation and Jetson wordmarks from the
-    /// bottom right corner up; returns the height to reserve on the right
-    /// rail.
+    /// Share one NOO sample between the navigation panel and the corner badges.
+    pub fn refresh_noo(&mut self) -> bool {
+        self.noo.refresh(&self.context);
+        self.noo.state.is_some()
+    }
+
+    /// Stack navigation, model and NOO badges and reserve their full height for OBD.
     pub fn draw_corner_badges(
         &self,
         rect: Rect,
@@ -467,30 +463,20 @@ impl Hud {
         if alert || self.status_timer_visible || opacity <= 0.0 {
             return Ok(0.0);
         }
-        let right = f64::from(rect.x) + f64::from(rect.width) - 8.0;
-        let mut bottom = f64::from(rect.y) + f64::from(rect.height) - 8.0;
-        let mut top = None;
-        let navigation = badges::navigation_status(&self.context.messages.borrow().state)?;
-        if let Some(navigation) = navigation {
-            let (wordmark, tint) = match navigation {
+        let navigation = badges::navigation_status(&self.context.messages.borrow().state)?
+            .map(|status| match status {
                 badges::Navigation::External => (self.navi, badges::NAVI_COLOR),
                 badges::Navigation::Vehicle => (self.vnavi, badges::VNAVI_COLOR),
-            };
-            let bounds = badges::draw_wordmark(draw, wordmark, tint, right, bottom, opacity)?;
-            top = Some(f64::from(bounds.y));
-            bottom = f64::from(bounds.y) - badges::BADGE_GAP;
-        }
-        let slow = &ui.slow;
-        if let Some(badge) = &slow.jetlink_badge {
-            if !slow.usbgpu_active && slow.recovery_badge.is_none() {
-                if let Some(tint) = badges::jetlink_color(&badge.text, &badge.style) {
-                    let bounds =
-                        badges::draw_wordmark(draw, self.jetson, tint, right, bottom, opacity)?;
-                    top = Some(f64::from(bounds.y));
-                }
-            }
-        }
-        Ok(badges::reserved_height(rect, top))
+            });
+        badges::draw_stack(
+            draw,
+            rect,
+            opacity,
+            navigation,
+            self.jetson,
+            &ui.slow,
+            self.noo.colors(),
+        )
     }
 
     /// Start the `SIDE_LABEL_SEC` labels. False when they are already up,
@@ -505,7 +491,7 @@ impl Hud {
     }
 
     /// `draw_obd_tires_side`: battery and tire readings along the right
-    /// edge, above the navigation and Jetson badges.
+    /// edge, above the corner badges.
     pub fn draw_obd_side(
         &self,
         rect: Rect,
@@ -594,11 +580,7 @@ impl Widget for Hud {
             )?;
         }
         if self.top_icons && !self.status_timer_visible {
-            let model = self.egpu(draw)?;
             self.parallax_status(draw, rect)?;
-            // Rust-only: the NOO badge beside (under) the eGPU badge.
-            self.noo.refresh(&self.context);
-            self.noo.paint(draw, rect, model, false)?;
         }
         Ok(RenderResult::None)
     }

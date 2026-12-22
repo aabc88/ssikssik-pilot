@@ -1,4 +1,4 @@
-//! The NOO badge beside the driving model's badge (C3 and C4).
+//! The NOO badge for the driving model (C3 and C4).
 use crate::{context::Context, onroad::model_renderer::math, paint::color, state::messages};
 use openpilot_jetlink::status;
 use openpilot_mapsd::noo::{State, Tracker};
@@ -36,24 +36,24 @@ impl NooHud {
         );
     }
 
-    /// Left of the model's badge on C3. Under it on C4, or in the corner it
-    /// left when a long jetSON name moved it below the clock; clear of the
-    /// right blind-spot warning at the screen's edge.
-    pub fn paint(
-        &self,
-        draw: &mut dyn Draw,
-        rect: Rect,
-        model: Option<Rect>,
-        big: bool,
-    ) -> Result<(), Error> {
-        let Some(state) = self.state else {
+    /// Background, outline and lettering for both screen sizes.
+    pub fn colors(&self) -> Option<(u32, u32, u32)> {
+        let dark = color(0, 0, 0, 150);
+        let state = self.state?;
+        let (fill, tint) = match state {
+            State::Active => (color(0, 200, 70, 235), color(0, 0, 0, 255)),
+            State::Waiting => (dark, color(255, 255, 255, 210)),
+            State::NoMap => (dark, color(255, 165, 0, 230)),
+        };
+        Some((fill, if state == State::Active { fill } else { tint }, tint))
+    }
+
+    /// C3 keeps NOO to the left of the model badge.
+    pub fn paint(&self, draw: &mut dyn Draw, rect: Rect, model: Option<Rect>) -> Result<(), Error> {
+        let Some((fill, outline, tint)) = self.colors() else {
             return Ok(());
         };
-        let (font_size, pad_x, pad_y, gap) = if big {
-            (38.0, 18.0, 8.0, 14.0)
-        } else {
-            (22.0, 10.0, 5.0, 6.0)
-        };
+        let (font_size, pad_x, pad_y, gap) = (38.0, 18.0, 8.0, 14.0);
         let text = "NOO";
         let size = text_layout::measure(draw, Font::SemiBold, text, font_size, 0.0);
         let (width, height) = (
@@ -61,15 +61,9 @@ impl NooHud {
             f64::from(size.y) + pad_y * 2.0,
         );
         let edge = f64::from(rect.x) + f64::from(rect.width);
-        let corner = f64::from(rect.y) + if big { 24.0 } else { 12.0 };
-        let (right, top) = match (big, model) {
-            (true, Some(model)) => (f64::from(model.x) - gap, f64::from(model.y)),
-            (true, None) => (edge - 246.0, corner),
-            (false, Some(model)) if f64::from(model.y) < corner + height + gap => (
-                edge - 52.0,
-                f64::from(model.y) + f64::from(model.height) + gap,
-            ),
-            (false, _) => (edge - 52.0, corner),
+        let (right, top) = match model {
+            Some(model) => (f64::from(model.x) - gap, f64::from(model.y)),
+            None => (edge - 246.0, f64::from(rect.y) + 24.0),
         };
         let badge = Rect {
             x: math::float(right - width),
@@ -77,20 +71,14 @@ impl NooHud {
             width: math::float(width),
             height: math::float(height),
         };
-        let dark = color(0, 0, 0, 150);
-        let (fill, tint) = match state {
-            State::Active => (color(0, 200, 70, 235), color(0, 0, 0, 255)),
-            State::Waiting => (dark, color(255, 255, 255, 210)),
-            State::NoMap => (dark, color(255, 165, 0, 230)),
-        };
         draw.rounded_segments(badge, 0.35, 8, fill, false)?;
         draw.rounded_outline(
             badge,
             RoundedOutline {
                 roundness: 0.35,
                 segments: 8,
-                thickness: if big { 3.0 } else { 2.0 },
-                color: if state == State::Active { fill } else { tint },
+                thickness: 3.0,
+                color: outline,
             },
         )?;
         crate::paint::text(

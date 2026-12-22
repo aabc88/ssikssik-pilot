@@ -183,18 +183,23 @@ def draw_navigation(rect, ui):
   debug = ui.show_lane_position
   if inst is None and not debug:
     return
-  gpu = (ui.usbgpu_active or ui.usbgpu_recovery_badge or
-         (not ui.jetlink_badge and (ui.usbgpu_present or ui.usbgpu_loading or ui.usbgpu_startup_failed or ui.usbgpu_delivery_badge)))
-  lowered = b1_status() or gpu
+  lowered = b1_status()
   y = rect.y + (84 if lowered else 8)
   if lowered and not debug and ui.sm["carState"].rightBlindspot:
     return
   right_margin = 8
-  if lowered and debug:
-    # Below B1/eGPU, the guidance and lane label sit beside the warning instead of above it.
-    right_margin = SIDE_MARGIN + COMPACT_WIDTH + 4
-  elif (ui.obd_ble_dongle and _obd_side_visible(ui.sm, time.monotonic_ns())) or (lowered and ui.jetlink_badge):
-    right_margin += 84
+  if lowered:
+    # B1 pushes the panel down beside the model badge. Long eGPU status labels can reach 128 px.
+    if ui.usbgpu_active:
+      right_margin += 136 if ui.usbgpu_startup_failed or ui.usbgpu_compile_pending else 84
+    elif ui.jetlink_badge and not ui.usbgpu_recovery_badge:
+      right_margin += 84
+    elif ui.usbgpu_recovery_badge or ui.usbgpu_delivery_badge or ui.usbgpu_present or ui.usbgpu_loading or ui.usbgpu_startup_failed:
+      right_margin += 136
+    if debug:
+      right_margin = max(right_margin, SIDE_MARGIN + COMPACT_WIDTH + 4)
+  if ui.obd_ble_dongle and _obd_side_visible(ui.sm, time.monotonic_ns()):
+    right_margin = max(right_margin, 92)
   x = rect.x + rect.width - 224 - right_margin
   if inst is not None:
     _draw_instruction(x, y, inst, ui.is_metric)

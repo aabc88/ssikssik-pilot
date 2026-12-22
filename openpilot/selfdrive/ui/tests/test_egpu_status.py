@@ -31,8 +31,8 @@ def test_both_device_huds_render_egpu_badge_with_shared_runtime_state():
            (True, False, False, False, True, "compile_pending"),
            (True, False, True, True, False, "error"))
   for path in HUD_PATHS:
-    render = _method(path, "HudRenderer", "_render")
-    paint = render if "mici" in path.parts else _method(path, "HudRenderer", "_paint")
+    compact = "mici" in path.parts
+    paint = _method(path, "HudRenderer", "draw_corner_badges" if compact else "_paint")
     assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                and n.func.attr == "_draw_egpu_badge" for n in ast.walk(paint))
     badge = _method(path, "HudRenderer", "_draw_egpu_badge")
@@ -65,7 +65,11 @@ def test_both_device_huds_render_egpu_badge_with_shared_runtime_state():
       owner = SimpleNamespace(_draw_runtime_badge=draw, _font_semi_bold=object())
       if "UI_CONFIG" in ast.unparse(badge):
         ns['UI_CONFIG'] = SimpleNamespace(border_size=20, button_size=80)
-      ns['_draw_egpu_badge'](owner, SimpleNamespace(x=0, y=0, width=1000, height=500))
+      if compact:
+        bounds = ns['_draw_egpu_badge'](owner, 992, 492, 1.)
+        assert (bounds.x + bounds.width, bounds.y + bounds.height) == (992, 492)
+      else:
+        ns['_draw_egpu_badge'](owner, SimpleNamespace(x=0, y=0, width=1000, height=500))
       assert observed[-1] == expected
       if draw.called:
         assert draw.call_args.args[1] == expected

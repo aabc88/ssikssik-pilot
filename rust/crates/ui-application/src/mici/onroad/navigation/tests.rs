@@ -124,6 +124,16 @@ impl Draw for Recorder {
         });
         Ok(())
     }
+    fn image(&mut self, _: openpilot_ui_framework::draw::ImageDraw) -> Result<(), Error> {
+        Ok(())
+    }
+    fn rounded_outline(
+        &mut self,
+        _: Rect,
+        _: openpilot_ui_framework::draw::RoundedOutline,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
     fn border(&mut self, _: Rect, _: f32, _: u32) -> Result<(), Error> {
         unreachable!("the panel has no outline")
     }
@@ -295,7 +305,10 @@ fn only_the_compact_ui_subscribes_to_guidance() {
         "customReservedRawData0",
         "customReservedRawData1",
     ] {
-        assert!(!compact.contains(&big_only), "compact should not include {big_only}");
+        assert!(
+            !compact.contains(&big_only),
+            "compact should not include {big_only}"
+        );
         assert!(big.contains(&big_only), "big should include {big_only}");
     }
     assert!(!compact.contains(&"rawAudioData") && !big.contains(&"rawAudioData"));
@@ -374,10 +387,10 @@ fn instruction(kind: &str, modifier: &str) -> Instruction {
 
 #[test]
 fn lane_debug_stays_clear_of_compact_warning() {
-    for gpu in [false, true] {
+    for b1 in [false, true] {
         let mut placement = Placement {
-            lowered: gpu,
-            jetlink: true,
+            lowered: b1,
+            badge_margin: if b1 { 84 } else { 0 },
             ..Default::default()
         };
         let guidance = instruction("turn", "right");
@@ -401,7 +414,7 @@ fn lane_debug_stays_clear_of_compact_warning() {
         let bounds = draw.rounded()[1];
         assert_eq!(bounds, (x as f32, y as f32 + 96., 224., 34.));
         assert!(bounds.1 + bounds.3 <= VIEW.height);
-        if gpu {
+        if b1 {
             assert_eq!((x, y), (208., 84.));
             assert!(bounds.0 + bounds.2 <= 436. - 4.);
         } else {
@@ -427,8 +440,68 @@ fn lane_debug_stays_clear_of_compact_warning() {
 
         // Without it, a lowered panel yields to the warning.
         placement.debug = false;
-        assert_eq!(origin(VIEW, placement, true).is_none(), gpu);
+        assert_eq!(origin(VIEW, placement, true).is_none(), b1);
         assert_eq!(origin(VIEW, placement, false), None);
+    }
+}
+
+#[test]
+fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
+    use crate::{
+        mici::onroad::hud::badges,
+        onroad::hud::noo::NooHud,
+        state::{Badge, SlowParams},
+    };
+    use openpilot_ui_framework::assets::Texture;
+
+    let wordmark = Texture {
+        id: 1,
+        width: 246.,
+        height: 87.,
+    };
+    let mut noo = NooHud::default();
+    noo.state = Some(openpilot_mapsd::noo::State::Waiting);
+    let mut slow = SlowParams::default();
+    slow.jetlink_badge = Some(Badge {
+        text: "jetSON".into(),
+        style: "active".into(),
+    });
+    slow.usbgpu_compiled = true;
+    for nav in [None, Some((wordmark, badges::NAVI_COLOR))] {
+        for egpu in [false, true] {
+            slow.usbgpu_active = egpu;
+            let mut draw = Recorder::default();
+            let height =
+                badges::draw_stack(&mut draw, VIEW, 0.5, nav, wordmark, &slow, noo.colors())
+                    .unwrap();
+            let frames = draw.rounded();
+            let i = usize::from(nav.is_some());
+            assert_eq!(frames.len(), i + 2);
+            let (model, label) = (frames[i], frames[i + 1]);
+            assert_eq!(model.0 + model.2, 528.);
+            assert_eq!(
+                model.1 + model.3,
+                if i == 0 { 232. } else { frames[0].1 - 8. }
+            );
+            assert_eq!(label.0 + label.2, 528.);
+            assert_eq!(label.1 + label.3 + 8., model.1);
+            assert!(240. - height <= f64::from(label.1) - 2.);
+            let labels = draw.texts();
+            assert_eq!(
+                labels.last().unwrap(),
+                &("NOO".into(), 22., color(255, 255, 255, 105))
+            );
+            if egpu {
+                assert_eq!(labels[0], ("eGPU".into(), 22., color(0, 255, 0, 115)));
+            }
+            let placement = Placement {
+                debug: true,
+                badge_margin: 84,
+                ..Default::default()
+            };
+            let (x, _) = origin(VIEW, placement, true).unwrap();
+            assert!(x + PANEL_WIDTH < f64::from(label.0));
+        }
     }
 }
 
@@ -436,7 +509,6 @@ fn lane_debug_stays_clear_of_compact_warning() {
 fn guidance_leaves_room_for_the_obd_column_above_the_badges() {
     let placement = Placement {
         obd: true,
-        jetlink: true,
         ..Default::default()
     };
     let at = origin(VIEW, placement, true).unwrap();
@@ -456,14 +528,11 @@ fn guidance_leaves_room_for_the_obd_column_above_the_badges() {
     // Only a lowered panel moves for the Jetson badge.
     let lowered = Placement {
         lowered: true,
-        jetlink: true,
+        badge_margin: 84,
         ..Default::default()
     };
     assert_eq!(origin(VIEW, lowered, true), Some((220., 84.)));
-    let jetson_only = Placement {
-        jetlink: true,
-        ..Default::default()
-    };
+    let jetson_only = Placement::default();
     assert_eq!(origin(VIEW, jetson_only, true), Some((304., 8.)));
     let offset = Rect {
         x: 12.,
@@ -740,7 +809,6 @@ fn obd_margin_requires_visible_side_rows() {
             Placement {
                 debug: true,
                 obd,
-                jetlink: true,
                 ..Default::default()
             },
             true,
@@ -786,7 +854,6 @@ fn obd_margin_requires_visible_side_rows() {
             Placement {
                 debug: true,
                 obd: true,
-                jetlink: true,
                 ..Default::default()
             },
             true,

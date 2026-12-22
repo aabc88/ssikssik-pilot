@@ -25,7 +25,7 @@ def test_jetson_uses_one_wordmark_in_the_bottom_corner(monkeypatch, phase, state
   monkeypatch.setattr(hud_renderer, "ui_state", ui)
   draw = Mock(return_value=rl.Rectangle(461.5, 205.75, 78.5, 30.25))
   monkeypatch.setattr(hud_renderer, "draw_jetlink_badge", draw)
-  hud = NS(_jetson_wordmark=object(), _status_timer_visible=False, _wayon_hud=NS(corner_badge_opacity=lambda: 1.))
+  hud = NS(_draw_egpu_badge=Mock(return_value=None), _jetson_wordmark=object(), _status_timer_visible=False, _wayon_hud=NS(corner_badge_opacity=lambda: 1.))
   rect = rl.Rectangle(12, 4, 536, 240)
   assert hud_renderer.HudRenderer.draw_corner_badges(hud, rect) == (41 if state else 0)
   if state:
@@ -56,7 +56,7 @@ def test_navigation_anchors_the_corner_and_only_moves_jetson_when_visible(monkey
   ui = NS(started=True, sm=sm, jetlink_badge=("jetSON", "running") if jetson else None,
           usbgpu_active=False, usbgpu_recovery_badge=None)
   monkeypatch.setattr(hud_renderer, "ui_state", ui)
-  hud = NS(_jetson_wordmark=NS(width=246, height=87, label="jetSON"),
+  hud = NS(_draw_egpu_badge=Mock(return_value=None), _jetson_wordmark=NS(width=246, height=87, label="jetSON"),
            _wayon_hud=NS(corner_badge_opacity=Mock(return_value=1.)),
            _navi_wordmark=NS(width=246, height=87, label="NAVI"),
            _vnavi_wordmark=NS(width=246, height=87, label="vNAVI"), _status_timer_visible=False)
@@ -89,6 +89,38 @@ def test_navigation_anchors_the_corner_and_only_moves_jetson_when_visible(monkey
   hud._wayon_hud.corner_badge_opacity.return_value = 0.
   assert not draw(hud, rect)
   assert not labels
+
+
+@pytest.mark.parametrize("navigation_visible", [False, True])
+def test_egpu_replaces_jetson_at_the_same_corner_and_fades(monkeypatch, navigation_visible):
+  ui = NS(started=True, sm={}, jetlink_badge=("jetSON", "running"), usbgpu_active=True, usbgpu_present=True,
+          usbgpu_recovery_badge=None, usbgpu_compiled=True, usbgpu_loading=False, usbgpu_compile_pending=False,
+          usbgpu_startup_failed=False)
+  monkeypatch.setattr(hud_renderer, "ui_state", ui)
+  monkeypatch.setattr(hud_renderer, "_navigation_status", lambda _: ("NAVI",) if navigation_visible else None)
+  monkeypatch.setattr(hud_renderer, "measure_text_cached", lambda *_: NS(x=54, y=22))
+  monkeypatch.setattr(rl, "draw_texture_ex", Mock())
+  fill, border, text = Mock(), Mock(), Mock()
+  monkeypatch.setattr(rl, "draw_rectangle_rounded", fill)
+  monkeypatch.setattr(rl, "draw_rectangle_rounded_lines_ex", border)
+  monkeypatch.setattr(rl, "draw_text_ex", text)
+  hud = hud_renderer.HudRenderer.__new__(hud_renderer.HudRenderer)
+  hud._wayon_hud = NS(corner_badge_opacity=lambda: .5)
+  hud._font_semi_bold = object()
+  hud._navi_wordmark = NS(width=246, height=87)
+  hud._status_timer_visible = False
+  rect = rl.Rectangle(12, 4, 536, 240)
+  assert hud.draw_corner_badges(rect) == (81 if navigation_visible else 42)
+  assert border.call_count == (2 if navigation_visible else 1)
+  bounds = border.call_args.args[0]
+  assert bounds.x + bounds.width == 540
+  assert bounds.y + bounds.height == (197.75 if navigation_visible else 236)
+  assert text.call_args.args[1] == "eGPU"
+  assert [draw.call_args.args[-1].a for draw in (fill, border, text)] == [75, 115, 115]
+  assert hud.draw_corner_badges(rect, alert=object()) == 0
+  hud._status_timer_visible = True
+  assert hud.draw_corner_badges(rect) == 0
+  text.assert_called_once()
 
 
 @pytest.mark.parametrize("fps,mode,external", [(60, "wayon", True), (20, "wayon", False), (60, "clock", False), (60, "robot", True)])
@@ -210,20 +242,28 @@ def test_lane_debug_rejects_stale_or_invalid_inputs(monkeypatch, name):
 
 
 @pytest.mark.parametrize("gpu", [False, True])
-def test_lane_debug_stays_clear_of_compact_warning(monkeypatch, gpu):
+@pytest.mark.parametrize("b1", [False, True])
+def test_lane_debug_stays_clear_of_compact_warning(monkeypatch, gpu, b1):
   sm = lane_messages(log.ModelDataV2.new_message())
   ui = NS(sm=sm, started_frame=10, is_metric=True, show_lane_position=False, obd_ble_dongle=False,
-          jetlink_badge=("jetSON", "running"), usbgpu_active=gpu, usbgpu_recovery_badge=None)
+          jetlink_badge=("jetSON", "running"), usbgpu_active=gpu, usbgpu_recovery_badge=None,
+          usbgpu_startup_failed=False, usbgpu_compile_pending=False)
   instruction, draw, label = Mock(), Mock(), Mock()
   monkeypatch.setattr(navigation, "current_instruction", lambda *_: True)
   monkeypatch.setattr(navigation, "_draw_instruction", instruction)
-  monkeypatch.setattr(navigation, "b1_status", lambda: False)
+  monkeypatch.setattr(navigation, "b1_status", lambda: b1)
   monkeypatch.setattr(navigation, "gui_label", label)
   monkeypatch.setattr(rl, "draw_rectangle_rounded", draw)
   rect = rl.Rectangle(0, 0, 536, 240)
   navigation.draw_navigation(rect, ui)
   instruction.assert_called_once()
+  assert instruction.call_args.args[:2] == ((220, 84) if b1 else (304, 8))
   label.assert_not_called()
+  if b1 and gpu:
+    ui.usbgpu_compile_pending = True
+    navigation.draw_navigation(rect, ui)
+    assert instruction.call_args.args[0] + 224 < rect.width - 8 - 128
+    ui.usbgpu_compile_pending = False
   ui.show_lane_position = True
   navigation.draw_navigation(rect, ui)
   x, y = instruction.call_args.args[:2]
@@ -231,7 +271,7 @@ def test_lane_debug_stays_clear_of_compact_warning(monkeypatch, gpu):
   assert (bounds.x, bounds.y) == (x, y + 96)
   assert bounds.y + bounds.height <= rect.height
   assert (bounds.width, bounds.height) == (224, 34)
-  if gpu:
+  if b1:
     assert bounds.x + bounds.width <= 436 - 4
   else:
     assert bounds.y + bounds.height <= 142 - 4
