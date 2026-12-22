@@ -188,11 +188,11 @@ On vehicles with adjustable gains, tune delay first only if acceleration and bra
 <a id="following-gap"></a>
 ## 5. Following gap
 
-The gap button and voice commands use the vehicle’s three or four supported levels. When the car reports a stock gap selection, the physical button follows that selection. **Following time scale** (`TFollowPreset`) sets gap 1. The **Increase per level** slider (`TFollowStep`) sets a single increment from 1% to 50%. Changes apply on the next drive.
+The gap button and voice commands use the vehicle’s three or four supported levels. When the car reports a stock gap selection, the physical button follows that selection. **Following time scale** (`TFollowPreset`) sets gap 1. The **Increase per level** ruler (`TFollowStep`) sets a single increment from 1% to 50%. Drag left to increase or right to decrease, then release to save the value at the center marker. Use − and + for 1% steps or tap the number to enter a value. Changes apply on the next drive.
 
 At +10%, gaps 2–4 add 10%, 20% and 30% of gap 1. At 100% scale the times are 1.10, 1.21, 1.32 and 1.43 seconds.
 
-Select **Default gaps** or move the slider fully left to store zero and use the table below. New installations and upgrades without a saved step also use this table.
+Select **Default gaps** or align zero with the center marker to store zero and use the table below. New installations and upgrades without a saved step also use this table.
 
 | Scale | Gap 1 | Gap 2 | Gap 3 | Gap 4 |
 |---|---:|---:|---:|---:|

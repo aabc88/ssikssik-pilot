@@ -1110,7 +1110,7 @@ function syncSettingSheet(row, value) {
   const changed = row.classList.contains("is-changed");
   state.sheet.classList.toggle("is-changed", changed);
   if (state.reset) state.reset.hidden = !changed;
-  state.syncGap?.(value);
+  state.gapEditor?.sync(value);
   renderSettingSheetRuler(state, value);
 }
 
@@ -1192,7 +1192,8 @@ function openSettingSheet(options) {
   const control = sheet.querySelector(".setting-sheet__control");
   control.classList.add(`setting-sheet__control--${controlKind}`);
   const labels = [...ctrl.querySelectorAll(".setting-segment")].map((button) => button.textContent.trim());
-  let syncGap = null;
+  const ruler = sheet.querySelector(".setting-sheet__ruler");
+  let gapEditor = null;
   if (item.gap_times_cs) {
     control.classList.add("setting-sheet__control--gaps");
     const gapPreview = document.createElement("dl");
@@ -1207,7 +1208,21 @@ function openSettingSheet(options) {
       gapPreview.append(column);
     }
     control.after(gapPreview);
-    syncGap = settingViewRuntime.createGapEditor({
+    const stepItem = { name: "TFollowStep", min: 0, max: 50, default: 0, unit: 1, display_unit: "percent" };
+    const stepRuler = { item: stepItem, ruler };
+    gapEditor = settingViewRuntime.createGapEditor({
+      ruler, spacing: SETTING_RULER_PX,
+      draw: step => renderSettingSheetRuler(stepRuler, step),
+      promptStep: async (title, current) => {
+        const input = await appPrompt("0–50%", { title, defaultValue: String(current), showCancel: true });
+        if (input === null) return null;
+        const next = Number(input);
+        if (!String(input).trim() || !Number.isInteger(next) || next < 0 || next > 50) {
+          showAppToast(getUIText("setting_value_invalid", "Enter a valid number."), { tone: "error" });
+          return null;
+        }
+        return next;
+      },
       preview: gapPreview, item, language: LANG,
       load: options.loadGapStep,
       save: options.saveGapStep,
@@ -1275,7 +1290,6 @@ function openSettingSheet(options) {
   const defaultLabel = item.default !== undefined && item.default !== null
     ? `${getUIText("default_value", "Default")}: ${formatSettingRowValue(item, item.default)}`
     : "";
-  const ruler = sheet.querySelector(".setting-sheet__ruler");
   if (controlKind === "stepper") {
     const range = Number.isFinite(Number(item.min)) && Number.isFinite(Number(item.max))
       ? `${formatSettingRangeMin(item)}${item.max < 0 ? " ~ " : "–"}${formatSettingDisplayValue(item, item.max)}`
@@ -1321,11 +1335,12 @@ function openSettingSheet(options) {
     sheet,
     backdrop,
     reset,
-    syncGap,
+    gapEditor,
     onKey,
-    ruler: ruler.hidden ? null : ruler,
+    ruler: gapEditor || ruler.hidden ? null : ruler,
     getStep,
     restore() {
+      gapEditor?.destroy();
       if (home && row.isConnected) home.insertBefore(ctrl, homeNext && homeNext.parentNode === home ? homeNext : null);
       else ctrl.remove();
       void unitHome;
@@ -1333,7 +1348,7 @@ function openSettingSheet(options) {
   };
   const valueNode = ctrl.querySelector(".val");
   const current = valueNode?.dataset.rawValue ?? item.default;
-  if (!ruler.hidden && typeof commitValue === "function") bindSettingSheetRuler(settingSheetState, valueNode, commitValue);
+  if (settingSheetState.ruler && typeof commitValue === "function") bindSettingSheetRuler(settingSheetState, valueNode, commitValue);
   syncSettingSheet(row, current);
   void backdrop.offsetWidth;
   backdrop.classList.add("is-open");
