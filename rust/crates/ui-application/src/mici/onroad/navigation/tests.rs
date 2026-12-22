@@ -392,7 +392,7 @@ fn lane_debug_stays_clear_of_compact_warning() {
     for b1 in [false, true] {
         let mut placement = Placement {
             lowered: b1,
-            badge_margin: if b1 { 66 } else { 0 },
+            badge_margin: if b1 { 68 } else { 0 },
             ..Default::default()
         };
         let guidance = instruction("turn", "right");
@@ -487,8 +487,8 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             let frames = draw.rounded();
             let i = usize::from(nav.is_some());
             assert_eq!(frames.len(), i + 2);
-            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (466., 62., 24.)));
-            assert_eq!(height, if i == 0 { 66. } else { 98. });
+            assert!(frames.iter().all(|b| (b.0, b.2, b.3) == (464., 64., 26.)));
+            assert_eq!(height, if i == 0 { 70. } else { 104. });
             let (model, label) = (frames[i], frames[i + 1]);
             assert_eq!(model.0 + model.2, 528.);
             let bottom = if i == 0 { 232. } else { frames[0].1 - 7.8 };
@@ -506,7 +506,7 @@ fn noo_sits_above_the_model_and_clear_of_the_lane_label() {
             }
             let placement = Placement {
                 debug: true,
-                badge_margin: 66,
+                badge_margin: 68,
                 ..Default::default()
             };
             let (x, _) = origin(VIEW, placement, true).unwrap();
@@ -530,8 +530,8 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
     };
     let mut draw = Recorder::default();
     let height = badges::draw_stack(&mut draw, VIEW, 1., None, logo, &slow, None).unwrap();
-    assert_eq!(height, 34.);
-    assert_eq!(draw.rounded(), [(466., 208., 62., 24.)]);
+    assert_eq!(height, 36.);
+    assert_eq!(draw.rounded(), [(464., 206., 64., 26.)]);
     let text = draw.texts();
     assert_eq!(text.len(), 2);
     assert_eq!((&*text[0].0, &*text[1].0), ("eGPU", "REBOOT"));
@@ -544,12 +544,12 @@ fn long_model_status_keeps_both_words_in_the_same_box() {
         } = op
         {
             assert_eq!(*size, 12.35);
-            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 497.);
+            assert_eq!(position.0 + 0.375 * size * text.len() as f32, 496.);
             // A 12.35 px line includes leading. The C4 atlas paints these glyphs
-            // within 4.5 px of the centre of each 12 px row.
+            // within 4.5 px of the centre of each 13 px row.
             let center = position.1 + size / 2.;
-            assert_eq!(center, if text == "eGPU" { 214. } else { 226. });
-            assert!(center - 4.5 >= 208. && center + 4.5 <= 232.);
+            assert_eq!(center, if text == "eGPU" { 212.5 } else { 225.5 });
+            assert!(center - 4.5 >= 206. && center + 4.5 <= 232.);
         }
     }
 }
@@ -577,10 +577,10 @@ fn guidance_leaves_room_for_the_obd_column_above_the_badges() {
     // Only a lowered panel moves for the Jetson badge.
     let lowered = Placement {
         lowered: true,
-        badge_margin: 66,
+        badge_margin: 68,
         ..Default::default()
     };
-    assert_eq!(origin(VIEW, lowered, true), Some((238., 84.)));
+    assert_eq!(origin(VIEW, lowered, true), Some((236., 84.)));
     let jetson_only = Placement::default();
     assert_eq!(origin(VIEW, jetson_only, true), Some((304., 4.)));
     let offset = Rect {

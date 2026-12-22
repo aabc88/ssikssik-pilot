@@ -14,8 +14,8 @@ use openpilot_ui_framework::{
     Error,
 };
 
-pub(crate) const BADGE_WIDTH: u8 = 62;
-const BADGE_HEIGHT: f64 = 24.;
+pub(crate) const BADGE_WIDTH: u8 = 64;
+const BADGE_HEIGHT: f64 = 26.;
 // Keep the wordmarks and text independent of the box dimensions.
 const BADGE_SCALE: f64 = 0.95;
 const BADGE_OUTLINE_MARGIN: f64 = 2. * BADGE_SCALE;
@@ -371,7 +371,7 @@ mod tests {
         let bounds = badge_bounds(528., 232.);
         assert_eq!(
             (bounds.x, bounds.y, bounds.width, bounds.height),
-            (466., 208., 62., 24.)
+            (464., 206., 64., 26.)
         );
         let view = Rect {
             x: 0.,
@@ -380,7 +380,7 @@ mod tests {
             height: 240.,
         };
         let mut bottom = 232.;
-        for expected in [34., 66., 98.] {
+        for expected in [36., 70., 104.] {
             let top = f64::from(badge_bounds(528., bottom).y);
             assert_eq!(reserved_height(view, Some(top)), expected);
             bottom = top - BADGE_GAP;

@@ -52,7 +52,7 @@ def test_both_device_huds_render_egpu_badge_with_shared_runtime_state():
     rl.Rectangle.side_effect = lambda x, y, w, h: SimpleNamespace(x=x, y=y, width=w, height=h)
     rl.Vector2.side_effect = lambda x, y: SimpleNamespace(x=x, y=y)
     ns['BADGE_SCALE'] = 0.95
-    ns['draw_badge_box'] = lambda right, bottom, *_: SimpleNamespace(x=right - 62, y=bottom - 24, width=62, height=24)
+    ns['draw_badge_box'] = lambda right, bottom, *_: SimpleNamespace(x=right - 64, y=bottom - 26, width=64, height=26)
     ns.update(COLORS=colors, rl=rl, gui_app=Mock(), FontWeight=SimpleNamespace(DISPLAY=0),
               measure_text_cached=lambda *args: SimpleNamespace(x=100, y=20))
     badge_policy = ns['usbgpu_badge_state']
