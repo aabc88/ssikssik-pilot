@@ -43,6 +43,8 @@ from openpilot.selfdrive.ssikssik.web_upload import (
   DEFAULT_WEB_UPLOAD_URL,
   create_web_upload_session_sync,
   post_tmux_web,
+  tmux_upload_accepted,
+  tmux_upload_payload,
   tmux_web_target,
 )
 
@@ -769,22 +771,7 @@ class SsikssikMan:
                   continue
       return None
 
-    def _pstr(key):
-      v = Params().get(key) or ""
-      return v.decode("utf-8", errors="ignore") if isinstance(v, bytes) else v
-
-    return {
-      "tmux_why"           : tmux_why,
-      "car_name"          : _pstr("CarName"),
-      "git_branch"        : _pstr("GitBranch"),
-      "github_id"         : _pstr("GithubUsername"),
-      "git_remote"        : _pstr("GitRemote"),
-      "git_commit"        : _pstr("GitCommit"),
-      "git_commit_date"   : _pstr("GitCommitDate"),
-      "dongle_id"         : _pstr("DongleId"),
-      "device_serial"     : _pstr("HardwareSerial"),
-      "local_ip"          : get_private_ip_by_iface("wlan0"),
-    }
+    return {**tmux_upload_payload(Params(), tmux_why), "local_ip": get_private_ip_by_iface("wlan0")}
 
   def _post_tmux_target(self, label, url, headers, payload, send_settings=False):
     settings_path = None
@@ -973,7 +960,7 @@ class SsikssikMan:
 
             if onroad_tmux_captured and networkConnected and now >= onroad_tmux_next_attempt_at:
               web_response = self.send_tmux_web("onroad", send_settings = True)
-              web_ok = web_response is not None and 200 <= web_response.status_code < 300
+              web_ok = tmux_upload_accepted(web_response)
               if web_ok:
                 print("[ssikssik_man] onroad tmux uploaded to NAS")
                 is_tmux_sent = True
@@ -1001,7 +988,7 @@ class SsikssikMan:
 
           if pending_tmux_reason is not None and networkConnected and now >= pending_tmux_next_attempt_at:
             web_response = self.send_tmux_web(pending_tmux_reason, send_settings = False)
-            web_ok = web_response is not None and 200 <= web_response.status_code < 300
+            web_ok = tmux_upload_accepted(web_response)
             if web_ok:
               print(f"[ssikssik_man] tmux uploaded to NAS for {pending_tmux_reason}")
               if pending_tmux_reason == "exception":
@@ -1031,7 +1018,7 @@ class SsikssikMan:
         elif 'tmux_send' in json_obj:
           tmux_created = self.make_tmux_data()
           web_response = self.send_tmux_web("tmux_send") if tmux_created else None
-          web_ok = web_response is not None and 200 <= web_response.status_code < 300
+          web_ok = tmux_upload_accepted(web_response)
           result = "success" if web_ok else "failed"
           echo = json.dumps({"tmux_send": True, "result": result, "web_ok": web_ok, "carrot_logs_ok": False, "discord_ok": False})
           socket.send(echo.encode())

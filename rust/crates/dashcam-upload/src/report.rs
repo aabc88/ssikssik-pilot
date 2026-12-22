@@ -273,22 +273,6 @@ pub fn message_lines(payload: &Value, maximum: Option<usize>) -> Vec<String> {
 pub fn share_text(payload: &Value) -> String {
     message_lines(payload, None).join("\n").trim().into()
 }
-pub fn discord_content(payload: &Value) -> String {
-    for maximum in [24, 10, 3] {
-        let content = message_lines(payload, Some(maximum))
-            .join("\n")
-            .trim()
-            .to_owned();
-        if content.chars().count() <= 1900 {
-            return content;
-        }
-        if maximum == 3 {
-            return content.chars().take(1900).collect();
-        }
-    }
-    String::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

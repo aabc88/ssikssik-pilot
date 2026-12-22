@@ -18,7 +18,7 @@ JOBS = {
   'delete_all_videos': ('모든 화면 녹화 삭제', '기기의 화면 녹화 파일 전체를 삭제합니다. 되돌릴 수 없습니다.', {'action': 'delete_all_videos'}),
   'delete_all_logs': ('모든 주행 로그 삭제', '기기의 주행 로그 전체를 삭제합니다. 되돌릴 수 없습니다.', {'action': 'delete_all_logs'}),
   'send_tmux_log': ('진단 로그 저장', 'tmux 진단 로그를 기기에 저장합니다. 서버 업로드와는 다릅니다.', {'action': 'send_tmux_log'}),
-  'server_tmux_log': ('진단 로그 서버 전송', 'tmux 진단 로그를 기존 씩씩 업로드 서버로 전송 요청합니다. 차량 식별정보와 진단 내용이 포함될 수 있습니다.',
+  'server_tmux_log': ('진단 로그 서버 전송', 'tmux 진단 로그를 씩씩파일럿 NAS로 전송합니다. 차량 식별정보와 진단 내용이 포함될 수 있습니다.',
                       {'action': 'server_tmux_log'}),
   'backup_settings': ('설정 백업', '기기에 설정 백업 파일을 만듭니다. 폰 다운로드는 도구 화면에서 진행합니다.', {'action': 'backup_settings'}),
 }
@@ -28,7 +28,7 @@ PANELS = {
   'qr_restore_settings', 'copy_settings', 'view_settings', 'egpu', 'naver_map',
 }
 RECORD = {'record_start': True, 'record_stop': False}
-REQUESTED = {'reboot', 'rebuild_all', 'reset_calib', 'server_tmux_log'}
+REQUESTED = {'reboot', 'rebuild_all', 'reset_calib'}
 
 
 class AssistantTools:

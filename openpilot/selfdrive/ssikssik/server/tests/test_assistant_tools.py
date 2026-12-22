@@ -97,7 +97,7 @@ def test_recheck_movement_and_permission_at_dispatch(env):
     guard()
 
 
-@pytest.mark.parametrize('action,expected', [('git_pull', 'completed'), ('reboot', 'requested'), ('server_tmux_log', 'requested')])
+@pytest.mark.parametrize('action,expected', [('git_pull', 'completed'), ('reboot', 'requested'), ('server_tmux_log', 'completed')])
 def test_truthful_private_job_status(env, action, expected):
   service, state, execute, token, origin, _ = env
   proposal = execute('prepare', action=action)

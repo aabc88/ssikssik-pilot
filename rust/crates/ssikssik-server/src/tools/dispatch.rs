@@ -63,10 +63,11 @@ pub(super) async fn run(context: &mut Context, body: &Value) -> Result<Reply, Fa
         Action::DeleteLogs => super::files::delete(context, true),
         Action::DeleteVideos => super::files::delete(context, false),
         Action::Backup => super::files::backup(context),
-        Action::SendTmux => super::files::send_tmux(context),
-        Action::Calibration | Action::CaptureTmux | Action::Reboot | Action::Rebuild => {
-            super::system_actions::run(context, action).await
-        }
+        Action::Calibration
+        | Action::SendTmux
+        | Action::CaptureTmux
+        | Action::Reboot
+        | Action::Rebuild => super::system_actions::run(context, action).await,
         Action::Shell => super::shell_action::run(context, body).await,
     }
 }

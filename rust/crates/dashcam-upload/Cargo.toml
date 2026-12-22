@@ -21,8 +21,12 @@ regex = "1"
 percent-encoding = "2"
 chrono = "0.4"
 uuid = { version = "1", features = ["v4"] }
-base64 = "0.22"
 rustix = { version = "1", features = ["time","process"] }
 
+[features]
+test-receiver = []
+
 [dev-dependencies]
+# Only integration tests start the worker against an ephemeral loopback receiver.
+openpilot-dashcam-upload = { path = ".", features = ["test-receiver"] }
 tempfile = "3"

@@ -80,13 +80,6 @@ pub(crate) fn run(
     canceled: Arc<AtomicBool>,
     output: Output,
 ) -> Result<Finish, Error> {
-    let webdav = settings
-        .private_upload
-        .as_deref()
-        .map(openpilot_web_upload::WebDav::load)
-        .transpose()
-        .map_err(openpilot_web_upload::Error::from)?
-        .flatten();
     // Local options belong to completion, never session metadata. Only an
     // explicit JSON boolean from the upload dialog authorizes link creation.
     let metadata = settings
@@ -94,7 +87,7 @@ pub(crate) fn run(
         .as_object_mut()
         .ok_or_else(|| Error::Runtime("metadata must be an object".into()))?;
     let note = metadata.remove("_dashcamNote").unwrap_or_else(|| json!(""));
-    let share = metadata.remove("_dashcamShare") == Some(Value::Bool(true)) && webdav.is_none();
+    let share = metadata.remove("_dashcamShare") == Some(Value::Bool(true));
     let fields = metadata::fields(&settings.metadata)?;
     let device = openpilot_web_upload::device_id(&fields)?;
     let car = settings
@@ -104,22 +97,15 @@ pub(crate) fn run(
         .filter(|s| !s.is_empty())
         .unwrap_or("none");
 
-    if webdav.is_none() && settings.token.is_empty() {
-        settings.token =
-            openpilot_web_upload::create_session(&settings.base_url, &fields, SessionMode::Async)
-                .map_err(|error| Error::Runtime(nas_failure("upload session", &error)))?;
-    }
-    let remote = if webdav.is_some() {
-        format!("routes/{car} {device}/")
-    } else {
-        report::storage_path(car, &device)
-    };
+    settings.token =
+        openpilot_web_upload::create_session(&settings.base_url, &fields, SessionMode::Async)
+            .map_err(|error| Error::Runtime(nas_failure("upload session", &error)))?;
+    let remote = report::storage_path(car, &device);
     let total = segments.len();
     let context = Arc::new(Context {
         settings,
         note,
         share,
-        webdav,
         segments,
         include_all_files,
         canceled,
@@ -223,29 +209,17 @@ fn execute(context: Arc<Context>) -> Result<Value, Error> {
     context.check()?;
     let results = lock(&context.transfer)?.results();
     let uploaded = results.iter().filter(|item| item["ok"] == true).count();
-    let mut result = json!({"ok":uploaded==results.len(),"uploaded":uploaded,"total":results.len(),"uploadedAt":report::uploaded_at(),"target":context.target(),"deviceId":context.device,"remoteBasePath":context.remote,"meta":context.settings.metadata,"results":results,"message":format!("{uploaded}/{} uploaded",results.len())});
+    let mut result = json!({"ok":uploaded==results.len(),"uploaded":uploaded,"total":results.len(),"uploadedAt":report::uploaded_at(),"target":"web","deviceId":context.device,"remoteBasePath":context.remote,"meta":context.settings.metadata,"results":results,"message":format!("{uploaded}/{} uploaded",results.len())});
     result["note"] = context.note.clone();
     result["share"] = json!(context.share);
     context.notified("Sending notification", 98.0, 0)?;
     context.check()?;
-    let completion = if context.webdav.is_none() {
-        openpilot_web_upload::send_complete(
-            &context.settings.base_url,
-            &context.settings.token,
-            &metadata::fields(&result)?,
-        )
-    } else {
-        result["storageOnly"] = json!(true);
-        Value::Null
-    };
-    context.notified("Sending notification", 99.0, 1)?;
-    // Keep raw receipts and bearer links out of legacy notifications.
-    if !context.settings.webhook.is_empty() {
-        result["discord"] = metadata::send_webhook(&context.settings.webhook, &result);
-    }
-    if context.webdav.is_none() {
-        report::apply_completion(&mut result, completion);
-    }
+    let completion = openpilot_web_upload::send_complete(
+        &context.settings.base_url,
+        &context.settings.token,
+        &metadata::fields(&result)?,
+    );
+    report::apply_completion(&mut result, completion);
     result["shareText"] = json!(report::share_text(&result));
     context.notified("Finalizing upload", 99.0, 2)?;
     Ok(result)

@@ -45,7 +45,6 @@ pub(super) struct Context {
     pub(super) settings: Settings,
     pub(super) note: Value,
     pub(super) share: bool,
-    pub(super) webdav: Option<openpilot_web_upload::WebDav>,
     pub(super) segments: Vec<String>,
     pub(super) include_all_files: bool,
     pub(super) canceled: Arc<AtomicBool>,
@@ -55,13 +54,6 @@ pub(super) struct Context {
     pub(super) device: String,
 }
 impl Context {
-    pub(super) fn target(&self) -> &'static str {
-        if self.webdav.is_some() {
-            "webdav"
-        } else {
-            "web"
-        }
-    }
     pub(super) fn check(&self) -> Result<(), Error> {
         if self.canceled.load(Ordering::Acquire) {
             Err(Error::Canceled)
@@ -90,7 +82,7 @@ impl Context {
     pub(super) fn cancel_result(&self) -> Result<Finish, Error> {
         let results = lock(&self.transfer)?.results();
         let uploaded = results.iter().filter(|item| item["ok"] == true).count();
-        let mut result = json!({"ok":false,"canceled":true,"uploaded":uploaded,"total":self.segments.len(),"uploadedAt":report::uploaded_at(),"target":self.target(),"remoteBasePath":self.remote,"meta":self.settings.metadata,"results":results,"message":format!("Canceled {uploaded}/{}",self.segments.len()),"error":"upload canceled"});
+        let mut result = json!({"ok":false,"canceled":true,"uploaded":uploaded,"total":self.segments.len(),"uploadedAt":report::uploaded_at(),"target":"web","remoteBasePath":self.remote,"meta":self.settings.metadata,"results":results,"message":format!("Canceled {uploaded}/{}",self.segments.len()),"error":"upload canceled"});
         result["note"] = self.note.clone();
         result["shareText"] = json!(report::share_text(&result));
         self.append("CANCELED".into())?;

@@ -4,48 +4,59 @@ use super::{
     runner::{Command, Failure},
 };
 use crate::{Error, Value};
-use std::fs;
+use std::{fs, time::Duration};
 
 pub(super) async fn run(context: &Context, action: Action) -> Result<Reply, Failure> {
     match action {
-        Action::CaptureTmux => {
-            context.progress("capture tmux", 1, 1)?;
-            let path = &context.config.paths.tmux_log;
-            let target = path.clone();
-            let removed = tokio::task::spawn_blocking(move || fs::remove_file(target))
-                .await
-                .map_err(|error| Error::Source(error.to_string()))?;
-            match removed {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Ok(capture_failure(
-                        crate::state::io_error(error, path).to_string(),
-                    ))
+        Action::CaptureTmux | Action::SendTmux => {
+            let send = action == Action::SendTmux;
+            context.progress(if send { "send tmux" } else { "capture tmux" }, 0, 1)?;
+            // Do not overwrite the onroad or exception log while a transfer is pending.
+            let temp = if send {
+                Some(tempfile::tempdir().map_err(Error::from)?)
+            } else {
+                None
+            };
+            let path = match &temp {
+                Some(dir) => dir.path().join("tmux.log"),
+                None => {
+                    let path = context.config.paths.tmux_log.clone();
+                    let target = path.clone();
+                    let removed = tokio::task::spawn_blocking(move || fs::remove_file(target))
+                        .await
+                        .map_err(|error| Error::Source(error.to_string()))?;
+                    match removed {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Ok(capture_failure(
+                                crate::state::io_error(error, &path).to_string(),
+                            ))
+                        }
+                    }
+                    path
                 }
-            }
+            };
             let argv = [
                 "tmux".into(),
                 "capture-pane".into(),
                 "-pq".into(),
                 "-S-1000".into(),
             ];
-            let result = context
+            let output = context
                 .runner
-                .sync(Command {
+                .raw_capture(Command {
                     argv: &argv,
                     cwd: None,
-                    timeout: None,
+                    timeout: Some(Duration::from_secs(5)),
                 })
                 .await?;
-            let (stdout, stderr) = result.streams.unwrap_or_default();
-            if result.code != 0 {
-                return Ok(capture_failure(if stderr.is_empty() {
-                    stdout.trim().into()
-                } else {
-                    stderr.trim().into()
-                }));
+            if !output.status.success() || output.stdout.iter().all(u8::is_ascii_whitespace) {
+                return Ok(capture_failure(
+                    String::from_utf8_lossy(&output.stderr).trim().into(),
+                ));
             }
+            let stdout = output.stdout;
             let target = path.clone();
             let repo = context.config.paths.repository.clone();
             tokio::task::spawn_blocking(move || -> Result<(), Error> {
@@ -60,6 +71,29 @@ pub(super) async fn run(context: &Context, action: Action) -> Result<Reply, Fail
             })
             .await
             .map_err(|error| Error::Source(error.to_string()))??;
+            if let Some(directory) = temp {
+                let params = context.config.params.clone();
+                return tokio::task::spawn_blocking(move || {
+                    let params = crate::system::fresh::reopen(params.as_ref())?
+                        .ok_or_else(|| Error::Source("Params unavailable".into()))?;
+                    let payload = openpilot_web_upload::tmux_payload("tmux_send", |key| {
+                        params
+                            .get(key)
+                            .ok()
+                            .flatten()
+                            .map(|raw| String::from_utf8_lossy(&raw).into_owned())
+                            .unwrap_or_default()
+                    });
+                    let uploaded = openpilot_web_upload::post_tmux_to_nas(
+                        &payload,
+                        &directory.path().join("tmux.log"),
+                        None,
+                    );
+                    Ok(tmux_result(uploaded))
+                })
+                .await
+                .map_err(|error| Error::Source(error.to_string()))?;
+            }
             Ok(Reply::ok(Value::object([
                 ("ok", Value::Bool(true)),
                 ("out", Value::text("tmux log captured")),
@@ -115,4 +149,34 @@ fn capture_failure(output: String) -> Reply {
         ("error_code", Value::text("TMUX_CAPTURE_FAIL")),
         ("out", Value::text(&output)),
     ]))
+}
+
+fn tmux_result(result: Result<(), openpilot_web_upload::Error>) -> Reply {
+    match result {
+        Ok(()) => Reply::ok(Value::object([
+            ("ok", Value::Bool(true)),
+            ("out", Value::text("NAS에 tmux 로그를 전송했습니다.")),
+        ])),
+        Err(_) => Reply::ok(Value::object([
+            ("ok", Value::Bool(false)),
+            (
+                "error",
+                Value::text("NAS에서 tmux 로그 수신을 확인하지 못했습니다."),
+            ),
+            ("error_code", Value::text("TMUX_UPLOAD_FAILED")),
+        ])),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_tmux_requires_nas_acknowledgement() {
+        let failed = tmux_result(Err(openpilot_web_upload::Error::MissingSession));
+        assert_eq!(failed.value.get("ok"), &Value::Bool(false));
+        assert!(failed.value.get("error_code").text_eq("TMUX_UPLOAD_FAILED"));
+        assert_eq!(tmux_result(Ok(())).value.get("ok"), &Value::Bool(true));
+    }
 }

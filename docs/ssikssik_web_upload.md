@@ -11,6 +11,11 @@ Upload requests reject HTTP redirects. The automatic onroad report includes
 `tmux.log` and `toggle_values.json`. Vision diagnostics include the console
 and server snapshot in one text file.
 
+웹 설정의 **도구**에서 tmux 로그를 서버로 전송하면 그 시점의 로그를 별도로
+캡처합니다. NAS가 저장을 확인하면 완료로 표시됩니다. 연결이나 전송에 실패하면
+인터넷 연결을 확인한 뒤 다시 눌러 주세요. 수동 전송은 자동 진단의 대기 중인
+로그에 영향을 주지 않습니다. 이전 WebDAV 주소와 Discord 설정은 사용하지 않습니다.
+
 Uploads use three concurrent HTTPS streams per device by default, configurable
 from one to six with `CARROT_WEB_UPLOAD_CONCURRENCY`. There is no bandwidth
 throttle.

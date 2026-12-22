@@ -18,7 +18,6 @@ pub struct Config {
     pub geos_library: Option<PathBuf>,
     pub data_root: PathBuf,
     pub repo_root: PathBuf,
-    pub web_settings: PathBuf,
 }
 impl Config {
     pub fn for_runtime() -> Result<Self, Error> {
@@ -31,9 +30,6 @@ impl Config {
             Some(path) => Some(PathBuf::from(path)),
             None => crate::geos::installed_library(&repo_root)?,
         };
-        let carrot_data = std::env::var_os("CARROT_DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/data/carrot"));
         let command_bind = std::env::var("CARROT_COMMAND_BIND")
             .ok()
             .and_then(|value| value.trim().parse::<Ipv4Addr>().ok())
@@ -54,7 +50,6 @@ impl Config {
             geos_library,
             data_root: data,
             repo_root,
-            web_settings: carrot_data.join("state/web_settings.json"),
         })
     }
 }
