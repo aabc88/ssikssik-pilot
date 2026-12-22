@@ -164,9 +164,10 @@ impl CarrotPlanner {
         let driving_mode = DrivingMode::from_setting(parameters.integer("MyDrivingMode")?);
         // A live web edit must never shorten a gap during the drive.
         let preset = parameters.integer("TFollowPreset").unwrap_or(0);
+        let step = parameters.integer_or_default("TFollowStep", 0).unwrap_or(0);
         let config = Config {
             gaps: GapParameters {
-                gaps: crate::following::gap_seconds(preset, is_ev4),
+                gaps: crate::following::gap_seconds(preset, step),
                 decel_boost: crate::following::decel_boost(0., is_ev4),
                 ..Default::default()
             },

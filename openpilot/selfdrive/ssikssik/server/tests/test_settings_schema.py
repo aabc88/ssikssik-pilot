@@ -252,6 +252,9 @@ def test_gap_preset_catalog_shows_all_four_times():
   assert (item["min"], item["max"], item["default"], item["control"]) == (-2, 1, 0, "segmented")
   assert item["options"]["ko"] == ["50% 또라이", "70% 미친놈", "100% 정상", "120% 할배"]
   assert item["risk"] == "high"
+  step = by_name["TFollowStep"]
+  assert (step["min"], step["max"], step["unit"], step["default"]) == (0, 50, 1, 0)
+  assert '{"TFollowStep", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   for i, percent in enumerate((50, 70, 100, 120)):
     for lang in ("ko", "en", "zh"):
       assert item["options"][lang][i].startswith(f"{percent}%")
@@ -268,10 +271,12 @@ def test_ev4_limit_preview_is_scoped_to_the_vehicle():
     catalog, *_ = filter_settings_catalog_for_brand(groups, group_list, None, "hyundai", fingerprint=fingerprint)
     items = {item["name"]: item for group in catalog.values() for item in group}
     ev4 = fingerprint == "KIA_EV4"
+    assert items["TFollowPreset"] == by_name["TFollowPreset"]
+    assert items["TFollowStep"]["detail_parent"] == "TFollowPreset"
     for preset in (-2, -1, 0, 1):
-      params = SimpleNamespace(get=lambda *args, value=preset, **kwargs: value)
-      assert items["TFollowPreset"]["gap_times_cs"][preset] == read_gap_times_cs(params, is_ev4=ev4)
-    for name in ("TFollowPreset", "TFollowDecelBoost", "AutoOvertakeMaxDropPct"):
+      params = SimpleNamespace(get=lambda key, value=preset, **kwargs: value if key == "TFollowPreset" else 0)
+      assert items["TFollowPreset"]["gap_times_cs"][preset] == read_gap_times_cs(params)
+    for name in ("TFollowDecelBoost", "AutoOvertakeMaxDropPct"):
       for field in ("descr", "edescr", "cdescr"):
         assert ("EV4" in items[name][field]) == ev4
         assert "EV4" not in by_name[name][field]
@@ -300,6 +305,14 @@ async def test_gap_preset_save_rejects_invalid_choice(monkeypatch, settings):
   for value in (-3, -1.8, 70, True, None):
     assert (await api.api_param_set(Request())).status == 400
     assert service._mem_store == {key: "0"}
+
+  key = "TFollowStep"
+  for value in (0, "25", 50):
+    assert (await api.api_param_set(Request())).status == 200
+    assert service._mem_store[key] == str(value)
+  for value in (-1, 0.5, 51, True, None):
+    assert (await api.api_param_set(Request())).status == 400
+    assert service._mem_store[key] == "50"
 
 
 def test_previous_profile_keeps_shared_settings_only(settings, monkeypatch):

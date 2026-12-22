@@ -22,6 +22,39 @@ def _apply_for_seconds(current: float, target: float, seconds: float, decel_extr
   return current
 
 
+@pytest.mark.parametrize("preset, ev4, step, expected", [
+  (0, False, 10, (110, 121, 132, 143)),
+  (1, False, 15, (132, 152, 172, 191)),
+  (-2, True, 50, (55, 83, 110, 138)),
+  (-1, True, 10, (77, 85, 92, 100)),
+  (0, True, 10, (110, 121, 132, 143)),
+  (-2, True, 10, (55, 61, 66, 72)),
+  (-2, False, 10, (55, 61, 66, 72)),
+  (0, False, True, (110, 120, 140, 160)),
+  (0, False, 51, (110, 120, 140, 160)),
+  (0, False, 0, (110, 120, 140, 160)),
+])
+def test_single_gap_step(monkeypatch, preset, ev4, step, expected):
+  from openpilot.selfdrive.ssikssik import ssikssik_functions
+  values = {"TFollowPreset": preset, "TFollowStep": step, "MyDrivingMode": DrivingMode.Normal.value}
+
+  class Params:
+    def get(self, key, return_default=False):
+      return values.get(key)
+
+    def get_int(self, key):
+      return values.get(key, 0)
+
+  monkeypatch.setattr(ssikssik_functions, "Params", Params)
+  planner = SsikssikPlanner(object(), object(), object(), is_ev4=ev4)
+  values.clear()
+  assert planner.gap_times_cs == expected
+  for level, cs in enumerate(expected):
+    assert planner._get_base_t_follow(level, 20.) == pytest.approx(cs / 100)
+    planner._tf_base_last = 4.
+    assert planner.get_T_FOLLOW(level, v_ego=20.) == pytest.approx(cs / 100)
+
+
 def test_gap_one_to_four_is_felt_within_two_seconds():
   assert _apply_for_seconds(1.1, 1.6, 1.7) == pytest.approx(1.6)
 
@@ -194,12 +227,11 @@ def test_invalid_gap_preset_keeps_original_times(preset):
   from types import SimpleNamespace
   params = SimpleNamespace(get=lambda *args, **kwargs: preset)
   assert read_gap_times_cs(params) == (110, 120, 140, 160)
-  assert read_gap_times_cs(params, is_ev4=True) == (110, 120, 140, 160)
 
 
 @pytest.mark.parametrize("preset, expected", [
-  (-2, (0.70, 1.00, 1.20, 1.60)),
-  (-1, (0.77, 1.00, 1.20, 1.60)),
+  (-2, (0.55, 0.60, 0.70, 0.80)),
+  (-1, (0.77, 0.84, 0.98, 1.12)),
   (0, (1.10, 1.20, 1.40, 1.60)),
   (1, (1.32, 1.44, 1.68, 1.92)),
 ])

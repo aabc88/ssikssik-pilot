@@ -348,6 +348,7 @@
               "zh": "车距",
               "params": [
                 "TFollowPreset",
+                "TFollowStep",
                 "Lead2PreDecelEnable",
                 "LeadAccelResponse",
                 "DynamicTFollowLC",
@@ -4521,13 +4522,13 @@
       "group": "차량간격",
       "name": "TFollowPreset",
       "title": "차간거리 배율",
-      "descr": "다음 주행부터 모든 차간거리 단계에 적용함(표시 시간은 속도·주행 모드·감속 보정 전 기준).\n50%·70%는 앞차 시간 간격을 줄여 급제동 대응 여유가 감소함.",
+      "descr": "1단계 기준으로 단계마다 같은 시간을 더함. 다음 주행부터 적용함. 표시 시간은 속도·주행 모드·감속 보정 전 기준.\n간격이 짧을수록 급제동 대응 여유가 감소함.",
       "egroup": "FDIST",
       "etitle": "Following time scale",
-      "edescr": "Applies to all levels on the next drive (times shown before speed, drive mode and braking adjustments).\n50% and 70% shorten the gap and leave less time to react to sudden braking.",
+      "edescr": "The scale sets gap 1. Each step adds the same percentage of gap 1. Applies on the next drive before speed, mode and braking adjustments. Shorter gaps leave less time to react.",
       "cgroup": "跟车距离",
       "ctitle": "跟车时距倍率",
-      "cdescr": "下次行驶起对所有车距档位生效（显示时间为车速、驾驶模式和减速修正前基准）。\n50% 和 70% 会缩短跟车时距，减少应对前车急刹的时间。",
+      "cdescr": "倍率用于第 1 档。每升一档，增加第 1 档时距的相同比例。下次行驶生效。显示值不含车速、驾驶模式和减速修正。时距越短，紧急制动反应时间越少。",
       "min": -2,
       "max": 1,
       "default": 0,
@@ -4554,6 +4555,25 @@
           "120% 老爷爷"
         ]
       }
+    },
+    {
+      "group": "차량간격",
+      "name": "TFollowStep",
+      "title": "단계별 차간거리 증가폭",
+      "descr": "0은 기본 간격표 사용. 10%로 설정하면 1단계 대비 2·3·4단계에 각각 10%·20%·30%를 더함. 다음 주행부터 적용함.",
+      "egroup": "FDIST",
+      "etitle": "Following time step",
+      "edescr": "Zero keeps the original table. At 10%, gaps 2, 3 and 4 add 10%, 20% and 30% of gap 1. Applies on the next drive.",
+      "cgroup": "跟车距离",
+      "ctitle": "每档时距增幅",
+      "cdescr": "0 使用原始值。设为 10% 时，第 2、3、4 档比第 1 档分别增加 10%、20%、30%。下次行驶生效。",
+      "min": 0,
+      "max": 50,
+      "default": 0,
+      "unit": 1,
+      "display_unit": "percent",
+      "risk": "high",
+      "detail_parent": "TFollowPreset"
     },
     {
       "group": "차량간격",

@@ -155,7 +155,7 @@ class SsikssikPlanner:
     self.params = Params()
     # Take one snapshot per planner start so a web edit cannot shorten a live gap.
     self.is_ev4 = is_ev4
-    self.gap_times_cs = read_gap_times_cs(self.params, is_ev4=is_ev4)
+    self.gap_times_cs = read_gap_times_cs(self.params)
     self.params_count = 0
     self.frame = 0
 

@@ -10,16 +10,12 @@ pub(crate) use vehicle::Vehicle;
 
 // Preview values only. ssikssik_settings_check.py compares them with
 // t_follow.py. No saved preference or control value is modified here.
-pub(crate) fn gap_times(ev4: bool) -> Value {
+pub(crate) fn gap_times() -> Value {
     Value::object(
         [("-2", 50), ("-1", 70), ("0", 100), ("1", 120)].map(|(key, percent)| {
             let values = [110_i64, 120, 140, 160]
                 .into_iter()
-                .zip([70, 100, 120, 160])
-                .map(|(base, minimum)| {
-                    let gap = base * percent / 100;
-                    Value::integer(if ev4 { gap.max(minimum) } else { gap })
-                })
+                .map(|base| Value::integer(base * percent / 100))
                 .collect();
             (key, Value::Array(values))
         }),
@@ -28,14 +24,6 @@ pub(crate) fn gap_times(ev4: bool) -> Value {
 
 fn ev4_preview(item: &mut Value) -> Result<(), Error> {
     let descriptions = match item.get("name").string()?.as_str() {
-        "TFollowPreset" => {
-            set(item, "gap_times_cs", gap_times(true))?;
-            [
-                "다음 주행부터 적용합니다. EV4는 배율 적용 후 단계별 최소 간격을 지킵니다. 아래 시간은 속도·주행 모드·감속 보정 전 기준입니다.",
-                "EV4 applies minimum gaps after scaling on the next drive. Times exclude speed, mode and braking adjustments.",
-                "下次行驶生效。EV4 在应用倍率后保留各档最小时距。下方时间为车速、驾驶模式和减速修正前的值。"
-            ]
-        },
         "TFollowDecelBoost" => {
             [
                 "EV4는 최소 20%를 적용합니다. 더 큰 값은 유지합니다. 감속 강도에 따른 여유를 한 번만 더하고 감속이 약해지면 서서히 줄입니다.",
@@ -212,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn preview_is_per_vehicle_and_does_not_change_the_source_catalog() {
+    fn gap_table_is_shared_while_visibility_is_per_vehicle() {
         let source = catalog();
         let ev4 = Vehicle {
             brand: "hyundai".into(),
@@ -230,7 +218,7 @@ mod tests {
         assert!(!items.iter().any(|item| item.get("name").text_eq("Simple")));
         assert_eq!(
             items[0].get("gap_times_cs").get("-2"),
-            &Value::parse("[70,100,120,160]").unwrap()
+            &Value::parse("[55,60,70,80]").unwrap()
         );
         let plain = source.for_brand("", false).unwrap();
         let items = array(plain.groups.get("기타")).unwrap();

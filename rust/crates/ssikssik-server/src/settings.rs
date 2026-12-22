@@ -27,11 +27,7 @@ impl Catalog {
                 // Match services.settings.read_settings_file on older catalogs too.
                 let name = item.get("name");
                 if name.text_eq("TFollowPreset") {
-                    set(
-                        item,
-                        "gap_times_cs",
-                        crate::settings_brand::gap_times(false),
-                    )?;
+                    set(item, "gap_times_cs", crate::settings_brand::gap_times())?;
                 } else if (name.text_eq("SoundVolumeAdjust")
                     || name.text_eq("SoundVolumeAdjustEngage"))
                     && item.get("min").number_eq(5)

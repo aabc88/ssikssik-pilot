@@ -1,3 +1,4 @@
+import { createGapEditor } from "./gap_step.js";
 import { groupSettingRows } from "./setting_groups.js";
 import { createSettingsAuxLoaders, createSettingsSnapshotLoader } from "./api.js";
 import * as units from "./units.js";
@@ -163,6 +164,7 @@ export function installSettingsRuntimeFacade(target = globalThis, options = {}) 
     view: Object.freeze({
       appendItemSection: appendSettingsItemSection,
       groupSettingRows,
+      createGapEditor,
       createGroupPlan: createSettingsGroupRenderPlan,
       createItemLayoutPlan: createSettingsItemLayoutPlan,
       renderEmptyState: renderSettingsEmptyState,

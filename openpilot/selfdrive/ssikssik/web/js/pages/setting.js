@@ -1110,13 +1110,7 @@ function syncSettingSheet(row, value) {
   const changed = row.classList.contains("is-changed");
   state.sheet.classList.toggle("is-changed", changed);
   if (state.reset) state.reset.hidden = !changed;
-  if (state.gapPreview) {
-    const times = state.item.gap_times_cs[value] ?? state.item.gap_times_cs[state.item.default];
-    const unit = LANG === "ko" ? "초" : LANG === "zh" ? "秒" : " s";
-    state.gapPreview.querySelectorAll("dd").forEach((cell, i) => {
-      cell.textContent = (times[i] / 100).toFixed(2) + unit;
-    });
-  }
+  state.syncGap?.(value);
   renderSettingSheetRuler(state, value);
 }
 
@@ -1198,10 +1192,10 @@ function openSettingSheet(options) {
   const control = sheet.querySelector(".setting-sheet__control");
   control.classList.add(`setting-sheet__control--${controlKind}`);
   const labels = [...ctrl.querySelectorAll(".setting-segment")].map((button) => button.textContent.trim());
-  let gapPreview = null;
+  let syncGap = null;
   if (item.gap_times_cs) {
     control.classList.add("setting-sheet__control--gaps");
-    gapPreview = document.createElement("dl");
+    const gapPreview = document.createElement("dl");
     gapPreview.className = "setting-sheet__gaps";
     gapPreview.setAttribute("aria-live", "polite");
     gapPreview.setAttribute("aria-atomic", "true");
@@ -1213,6 +1207,12 @@ function openSettingSheet(options) {
       gapPreview.append(column);
     }
     control.after(gapPreview);
+    syncGap = settingViewRuntime.createGapEditor({
+      preview: gapPreview, item, language: LANG,
+      load: options.loadGapStep,
+      save: options.saveGapStep,
+      onError: error => showAppToast(error.message, { tone: "error" }),
+    });
   } else if (labels.length > 4 || labels.some((label) => label.length > 3)) {
     control.classList.add("setting-sheet__control--list");
   }
@@ -1321,7 +1321,7 @@ function openSettingSheet(options) {
     sheet,
     backdrop,
     reset,
-    gapPreview,
+    syncGap,
     onKey,
     ruler: ruler.hidden ? null : ruler,
     getStep,
@@ -4027,22 +4027,26 @@ async function renderItems(group, options = {}) {
       });
     }
 
+    // A profile update sends the whole snapshot. Serialize the base and step
+    // so two quick edits cannot overwrite each other with an older snapshot.
+    let profileWrite = Promise.resolve();
+    function persistValue(key, next, options) {
+      if (!profile) return setParam(key, next, options);
+      const write = profileWrite.then(async () => {
+        const nextValues = { ...(profile.values || {}), [key]: next };
+        const nextProfile = await saveSettingProfile(profile.id, { values: nextValues });
+        profile.values = { ...(nextProfile?.values || nextValues) };
+      });
+      profileWrite = write.catch(() => {});
+      return write;
+    }
+
     async function commitSettingValue(next, commitOptions = {}) {
       if (name === "SoundTtsPack" || name === "SoundChimePack") {
         void playSoundPackSampleSequence(name, next).catch(() => {});
       }
       try {
-        if (profile) {
-          const nextValues = { ...(profile.values || {}), [name]: next };
-          const nextProfile = await saveSettingProfile(profile.id, { values: nextValues });
-          if (nextProfile) {
-            profile.values = { ...(nextProfile.values || nextValues) };
-          } else {
-            profile.values = nextValues;
-          }
-        } else {
-          await setParam(name, next, commitOptions);
-        }
+        await persistValue(name, next, commitOptions);
         syncSettingControlState(el, next);
         val.dataset.committedValue = String(next);
         if (!profile) {
@@ -4244,6 +4248,19 @@ async function renderItems(group, options = {}) {
         ctrl,
         unitBtn,
         controlKind,
+        loadGapStep: async () => {
+          if (profile) return profile.values?.TFollowStep ?? 0;
+          const data = await bulkGet(["TFollowStep"]);
+          return data.TFollowStep;
+        },
+        saveGapStep: async step => {
+          await persistValue("TFollowStep", step);
+          if (!profile) {
+            cacheSettingValue("TFollowStep", step, originGroup);
+            scheduleSettingGroupDecor();
+          }
+          applyRestoredSettingValuesToRenderedItems({ TFollowStep: step }, { animate: false });
+        },
         getStep: () => getSettingUnits(p).step * getSettingUnitValue(name),
         commitValue: async (raw) => {
           const next = normalizeSettingValue(raw);
