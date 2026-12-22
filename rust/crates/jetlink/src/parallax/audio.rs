@@ -1,4 +1,4 @@
-//! Parallax V4.2.10 masked acoustic attention (parallax/audio.py::read).
+//! Parallax V4.2.11 masked acoustic attention (parallax/audio.py::read).
 use super::head::{silu, softmax_in_place, take_f32, take_linear, Linear};
 use super::npz::NpyArray;
 use std::collections::HashMap;
@@ -103,7 +103,7 @@ pub fn read(ask: &[f32; 32], audio: &[f32]) -> Result<[f32; 96], String> {
 mod tests {
     use super::*;
     #[test]
-    fn audio_matches_numpy_v4210_with_mask_and_null_key() {
+    fn audio_matches_numpy_v4211_with_mask_and_null_key() {
         let ask = std::array::from_fn(|i| (i as f32 - 16.) / 8.);
         let mut input = [0f32; 2064];
         for (i, v) in input[..2048].iter_mut().enumerate() {

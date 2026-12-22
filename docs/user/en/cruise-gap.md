@@ -364,15 +364,15 @@ On comma four running Rust in mode 3, a short press of LFA in button mode 2 togg
 
 Under Cruise, **Parallax highway lane centering** defaults to on. The switch is checked about once a second. Turning it off gradually removes only the correction.
 
-V4.2.10 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.10 does not predict horn use. The display preference is retained for compatible data.
+V4.2.11 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.11 does not predict horn use. The display preference is retained for compatible data.
 
 Watch for highway drift and missed stops for pedestrians.
 
 In modes 1–3, JetLink V3 processes microphone features on the comma. V2 sends them over USB to Jetson. It sends no raw audio and can run without microphone input. V2 requires matching Parallax versions on both devices.
 
-**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.10 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.11 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 
-[V4.2.10](https://github.com/commaai/openpilot/commit/edae542ece02f61dc14068594cc79f825ad7796c) retains the V4.2.9 training recipe. The rebuilt personal dataset includes manual driving and all driver takeovers, excluding assisted driving. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
+[V4.2.11](https://github.com/commaai/openpilot/commit/edae542ece02f61dc14068594cc79f825ad7796c) retains the V4.2.9 training recipe. The rebuilt personal dataset includes manual driving and all driver takeovers, excluding assisted driving. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
 
 On comma four, when Parallax is steering, a single turn signal shows **Blinker seen** with a directional icon. This acknowledges the signal. It does not authorize a lane change or indicate that the lane is clear. Existing alerts and lane change prompts take priority. At 30 km/h or above, a blind spot warning replaces the acknowledgment when a vehicle is detected on that side.
 

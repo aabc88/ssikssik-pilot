@@ -1,4 +1,4 @@
-//! Pure-Rust Parallax V4.2.10 engine and wire contract.
+//! Pure-Rust Parallax V4.2.11 engine and wire contract.
 #![forbid(unsafe_code)]
 
 mod audio;
@@ -25,7 +25,7 @@ pub use openpilot_ssikssik::catalog::{
 };
 pub const PARALLAX_SPEC_SHA: &str =
     "50f643820370cb61799f1c871b71ee3753ba517cc5e00a5813b1065a84cd2900";
-pub const CAPABILITY: &str = "carrot_parallax_v4210_bsd";
+pub const CAPABILITY: &str = "carrot_parallax_v4211_bsd";
 pub const MOTION_FLOATS: usize = 8475;
 pub const PREFIX_FLOATS: usize = 2066;
 pub const ACTION_END: usize = PREFIX_FLOATS + 4;
@@ -666,7 +666,7 @@ mod tests {
 
             // Masked slots must have exactly zero influence.
             for t in 0..4 {
-                // V4.2.10 masks all motion columns, even in the newest valid row.
+                // V4.2.11 masks all motion columns, even in the newest valid row.
                 for v in &mut fx.x[t] {
                     *v += 5.0;
                 }
@@ -749,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn passive_motion_warms_history_without_control_and_matches_python_v4210() {
+    fn passive_motion_warms_history_without_control_and_matches_python_v4211() {
         // NumPy HostPolicy.reply, RandomState(19), right blinker, 20 Hz.
         // Only frames 30..=34 and 210 request controls. The last frame uses long-term history.
         let expected = [
@@ -921,7 +921,7 @@ mod tests {
     }
 
     #[test]
-    fn host_33_frames_with_side_and_masked_audio_matches_python_v4210() {
+    fn host_33_frames_with_side_and_masked_audio_matches_python_v4211() {
         // parallax_wire.HostPolicy.reply, RandomState(19), px.add_sensors.
         let expected = [
             (-0.00992529094, 0.000289016636),
@@ -967,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn blindspot_history_match_python_v4210() {
+    fn blindspot_history_match_python_v4211() {
         // Independent parallax_wire.HostPolicy with both blind spots changing in passive and active frames.
         let expected = [
             (0.0605921224, -0.00012187344),

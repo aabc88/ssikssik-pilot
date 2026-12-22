@@ -104,7 +104,7 @@ pub struct Client<T: Transport> {
     ncm_active: bool,
     /// Injectable base directory for `server-version.json` (defaults to AGNOS model root or cache).
     server_version_dir: Option<std::path::PathBuf>,
-    /// V2 peer negotiated `carrot_parallax_v4210_bsd` and runs Parallax server-side (8487->2214).
+    /// V2 peer negotiated `carrot_parallax_v4211_bsd` and runs Parallax server-side (8487->2214).
     parallax_v2: bool,
     /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2214).
     parallax_host: Option<crate::parallax::HostPolicy>,
@@ -286,7 +286,7 @@ impl<T: Transport> Client<T> {
             {
                 value["sha256"] = json!(sha256);
                 value["model"] = if self.session.as_ref().is_some_and(|s| s.noo_v8) {
-                    json!("Springbok NOO v8 / Parallax V4.2.10")
+                    json!("Springbok NOO v8 / Parallax V4.2.11")
                 } else {
                     json!(crate::status::model_name(sha256))
                 };
@@ -1140,7 +1140,7 @@ impl<T: Transport> Client<T> {
             && self.transport.version() == wire::Version::V2
             && !parallax_v2
         {
-            return Err(Error::Contract("Jetson Parallax V4.2.10 unavailable"));
+            return Err(Error::Contract("Jetson Parallax V4.2.11 unavailable"));
         }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
@@ -1253,7 +1253,7 @@ impl<T: Transport> Client<T> {
         if session.spec.is_parallax() {
             if self.transport.version() == wire::Version::V2 {
                 if !parallax_v2 {
-                    return Err(Error::Contract("Jetson Parallax V4.2.10 unavailable"));
+                    return Err(Error::Contract("Jetson Parallax V4.2.11 unavailable"));
                 }
                 self.parallax_v2 = true;
                 self.parallax_host = None;
@@ -3944,7 +3944,7 @@ mod tests {
             2214
         );
 
-        // V3 HELLO must NOT advertise carrot_parallax_v4210_bsd.
+        // V3 HELLO must NOT advertise carrot_parallax_v4211_bsd.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V3,
@@ -4105,7 +4105,7 @@ mod tests {
         crate::jetson_pick::save(&cache, crate::parallax::PARALLAX_SHA).unwrap();
         let spec_val: Value = serde_json::from_slice(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
 
-        // Older hosts share the graph SHA but cannot serve the V4.2.10 policy.
+        // Older hosts share the graph SHA but cannot serve the V4.2.11 policy.
         let mut bad_replies = VecDeque::new();
         bad_replies.push_back(json_reply(
             2,
@@ -4141,10 +4141,10 @@ mod tests {
         }
         assert!(matches!(
             bad_client.connect(),
-            Err(Error::Contract("Jetson Parallax V4.2.10 unavailable"))
+            Err(Error::Contract("Jetson Parallax V4.2.11 unavailable"))
         ));
 
-        // V2 server WITH carrot_parallax_v4210_bsd connects, sends 8487 floats, and decodes 2214 directly.
+        // V2 server WITH carrot_parallax_v4211_bsd connects, sends 8487 floats, and decodes 2214 directly.
         let mut replies = VecDeque::new();
         replies.push_back(json_reply(
             2,
@@ -4195,7 +4195,7 @@ mod tests {
             2214
         );
 
-        // V2 HELLO advertised carrot_parallax_v4210_bsd == PARALLAX_SPEC_SHA.
+        // V2 HELLO advertised carrot_parallax_v4211_bsd == PARALLAX_SPEC_SHA.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -4205,7 +4205,7 @@ mod tests {
             serde_json::from_slice(&client.transport.sent[0][32..32 + h_hello.length as usize])
                 .unwrap();
         assert_eq!(
-            hello_json["client"]["carrot_parallax_v4210_bsd"],
+            hello_json["client"]["carrot_parallax_v4211_bsd"],
             crate::parallax::PARALLAX_SPEC_SHA
         );
 
@@ -4351,7 +4351,7 @@ mod tests {
             );
             assert_eq!(
                 client.status.lock().unwrap()["model"],
-                "Springbok NOO v8 / Parallax V4.2.10"
+                "Springbok NOO v8 / Parallax V4.2.11"
             );
             assert!(!client.orin_model_changed());
             let size = 32 + 8 + contract::WARPED_BYTES + crate::noo_v8::PIXELS * 4;
@@ -4502,7 +4502,7 @@ mod tests {
         proxy.close();
         server.stop(Duration::from_secs(2)).unwrap();
 
-        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v4210_bsd`.
+        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v4211_bsd`.
         let (mut server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
         let handle = std::thread::spawn(move || {
             let dl = Deadline::after(Duration::from_secs(2)).unwrap();

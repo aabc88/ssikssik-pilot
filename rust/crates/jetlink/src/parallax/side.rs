@@ -1,4 +1,4 @@
-//! V4.2.10 side-strip encoder and geometry, matching heads/edge.py and heads/v4.py.
+//! V4.2.11 side-strip encoder and geometry, matching heads/edge.py and heads/v4.py.
 use super::head::take_f32;
 use super::npz::NpyArray;
 use std::collections::HashMap;
@@ -206,7 +206,7 @@ pub fn cells(tokens: &[f32], slot: usize, delta: [f64; 4]) -> Result<Vec<[f32; 3
 mod tests {
     use super::*;
     #[test]
-    fn side_tokens_and_cells_match_numpy_v4210() {
+    fn side_tokens_and_cells_match_numpy_v4211() {
         let frames: Vec<u8> = (0..25600)
             .map(|i| ((i * 13 + i / 23 + 17 * (i / 6400)) % 256) as u8)
             .collect();

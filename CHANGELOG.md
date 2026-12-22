@@ -4,6 +4,10 @@
 
 ## 2026년 12월 23일
 
+### Jetson Parallax V4.2.11
+- Springbock과 Springbock NOO v8의 주행 예측을 **Parallax V4.2.11**(`131ceca47292`)로 업데이트했습니다. V4.2.10의 학습 방식을 유지하면서 최근 주행과 운전자 개입 사례를 추가로 학습했습니다.
+- 서명된 `parallax`, `noo`, `noo-study` Jetson 패키지와 콤마 측 모델 참조를 함께 갱신했습니다.
+
 ### Jetson Parallax V4.2.10
 
 일반 Springbock과 NOO v8의 주행 모델을 업데이트했습니다. 수동 운전과 운전자 개입 사례로 개인화 학습 데이터를 다시 구성해 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 선택형 조향 연구는 V4.2.7을 유지합니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
