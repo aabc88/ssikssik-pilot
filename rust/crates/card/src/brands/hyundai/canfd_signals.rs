@@ -119,6 +119,20 @@ impl SteeringRateSign {
     }
 }
 
+/// carrot `carstate.py` reads `cp.vl["STEERING_SENSORS"]["STEERING_RATE"]`
+/// before deriving the sign, and that read registers 0x125 on every CAN-FD
+/// car. Angle-control cars (EV4) take their angle from MDPS, so nothing else
+/// registers 0x125 for them; without this read the rate stayed 0.
+pub fn steering_rate(
+    inputs: &mut Inputs,
+    sign: &mut SteeringRateSign,
+    now: u64,
+    latest: u64,
+) -> Result<f64, Error> {
+    inputs.signal(Channel::Pt, "STEERING_SENSORS", "STEERING_RATE", now)?;
+    sign.update(inputs, latest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,5 +261,48 @@ mod tests {
         assert!(ev4_stop_motion(&inputs, now).is_some());
         inputs.pt.raw.get_mut(&0xA0).unwrap().pop();
         assert!(ev4_stop_motion(&inputs, now).is_none());
+    }
+
+    #[test]
+    fn steering_rate_registers_0x125_for_angle_control_cars() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let mut config = ev4_config();
+        config.flags |= f::ANGLE_CONTROL;
+        // Angle-control cars read their angle from MDPS, so nothing else
+        // registers STEERING_SENSORS: the sign update alone never sees 0x125.
+        let mut before = Inputs::new(&path, &config, 0).unwrap();
+        let mut inputs = Inputs::new(&path, &config, 0).unwrap();
+        let mut writer = CanWriter::from_dbc(std::sync::Arc::clone(&inputs.pt.dbc));
+        let (mut before_sign, mut sign) =
+            (SteeringRateSign::default(), SteeringRateSign::default());
+        let mut now = 1_000_000_000_u64;
+        let (mut before_rates, mut rates) = (Vec::new(), Vec::new());
+        // STEERING_ANGLE is reported negated: -12 -> 12 deg, -13 -> 13 deg.
+        for (angle, rate) in [(-10., 40.), (-12., 40.), (-13., 20.), (-11., 60.)] {
+            now += 10_000_000;
+            let frame = writer
+                .frame(
+                    "STEERING_SENSORS",
+                    0,
+                    &values(&[("STEERING_ANGLE", angle), ("STEERING_RATE", rate)]),
+                    None,
+                )
+                .unwrap();
+            let packet = [Packet {
+                mono_time: now,
+                frames: vec![frame],
+            }];
+            before.update(&packet).unwrap();
+            inputs.update(&packet).unwrap();
+            before_rates.push(before_sign.update(&before, now).unwrap());
+            rates.push(steering_rate(&mut inputs, &mut sign, now, now).unwrap());
+        }
+        assert_eq!(before_rates, [0., 0., 0., 0.]);
+        assert!(!before.pt.states.contains_key(&0x125));
+        // The first frame arrives before registration and the second has no
+        // previous angle; then the angle rises (+) and falls (-).
+        assert_eq!(rates, [0., 0., 20., -60.]);
+        assert!(inputs.pt.states.contains_key(&0x125));
     }
 }

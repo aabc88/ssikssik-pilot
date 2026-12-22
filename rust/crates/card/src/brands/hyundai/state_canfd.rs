@@ -87,7 +87,7 @@ pub fn update(state: &mut State, mut ret: car_state::Builder<'_>, now: u64) -> R
     // 0x125 carries an unsigned magnitude on this shared layout; its direction
     // comes from the same sensor, angle-control cars included (carrot 51058773).
     let mut rate_sign = std::mem::take(&mut state.steering_rate_sign);
-    let rate = rate_sign.update(&state.inputs, latest);
+    let rate = super::canfd_signals::steering_rate(&mut state.inputs, &mut rate_sign, now, latest);
     state.steering_rate_sign = rate_sign;
     ret.set_steering_rate_deg(float32(rate?)?);
     let previous_trailer = state.trailer_connected;
