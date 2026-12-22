@@ -38,6 +38,17 @@ for (const language of ["ko", "en"]) {
     assert.equal(elements.get("egpuModelRecovery").textContent, strings.egpu_model_retry_pending);
     SsikssikEgpuModel.render({ ...status, active: true, state: "compiled", error_code: null });
     assert.equal(elements.get("btnEgpuRetryVerification").hidden, true);
+    assert.equal(elements.get("btnEgpuReconnect").hidden, true);
+    const stopped = { available: true, compiled: true, active: false, can_reconnect: false, state: "recovery_stopped" };
+    SsikssikEgpuModel.render(stopped);
+    const reconnect = elements.get("btnEgpuReconnect");
+    assert.equal(reconnect.hidden, false);
+    assert.equal(reconnect.disabled, true);
+    assert.equal(reconnect.textContent, strings.egpu_model_reconnect);
+    SsikssikEgpuModel.render({ ...stopped, can_reconnect: true });
+    assert.equal(reconnect.disabled, false);
+    SsikssikEgpuModel.render({ ...stopped, rejection: { blocked: true } });
+    assert.equal(reconnect.hidden, true);
   });
 }
 

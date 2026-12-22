@@ -20,6 +20,8 @@ pub struct Recovery {
     preparation: Preparation,
     runtime_sha256: String,
     generic: bool,
+    reconnect: crate::reconnect::Reconnect,
+    manual: bool,
     task: Option<Task<UsbModel>>,
     task_started: f64,
     health: Arc<Health>,
@@ -55,6 +57,8 @@ impl Recovery {
             preparation,
             runtime_sha256,
             generic,
+            reconnect: crate::reconnect::Reconnect::new(status.with_extension("sock")),
+            manual: false,
             task: None,
             task_started: 0.,
             health: Arc::new(Health::default()),
@@ -134,8 +138,20 @@ impl Recovery {
         now: f64,
         present: bool,
         may_join: bool,
+        parked: bool,
     ) -> Result<Option<UsbModel>, Error> {
+        let eligible = parked
+            && present
+            && self.generic
+            && self.task.is_none()
+            && matches!(self.policy.state, State::Idle | State::Stopped)
+            && self.policy.healthy_for_preparation(now);
+        let request = self.reconnect.requested(eligible);
         if let Some(task) = &self.task {
+            if self.manual && !parked {
+                task.cancelled.store(true, Ordering::Release);
+                self.policy.stop("manual_cancelled");
+            }
             if now - self.task_started >= TASK_SECONDS
                 && !task.ready()
                 && self.policy.state != State::Stopped
@@ -153,8 +169,13 @@ impl Recovery {
                     .unwrap_or_else(|| "worker ended without handover".into());
                 self.task = None;
                 self.event("retry_failed", &detail);
-                self.policy
-                    .completed(now, retryable_preparation(&detail, &self.runtime_sha256));
+                if self.manual {
+                    self.manual = false;
+                    self.policy.stop("manual_failed");
+                } else {
+                    self.policy
+                        .completed(now, retryable_preparation(&detail, &self.runtime_sha256));
+                }
                 self.save()?;
             } else if task.cancelled.load(Ordering::Acquire) {
                 self.policy.state = if self.policy.budget.stopped {
@@ -170,8 +191,12 @@ impl Recovery {
                         "probe passed; waiting for handover permission",
                     );
                 }
-                if let Some(model) = (may_join && present).then(|| task.claim()).flatten() {
+                if let Some(model) = (may_join && present && (!self.manual || parked))
+                    .then(|| task.claim())
+                    .flatten()
+                {
                     self.task = None;
+                    self.manual = false;
                     self.policy.state = State::Idle;
                     self.event("retry_selected", "prepared worker handed to modeld");
                     self.publish(now, true)?;
@@ -179,8 +204,14 @@ impl Recovery {
                 }
             }
         }
-        let startup = self.policy.starting();
-        if self.policy.begin(now, present, self.task.is_some()) {
+        let startup = !request && self.policy.starting();
+        if request || self.policy.begin(now, present, self.task.is_some()) {
+            self.manual = request;
+            if request {
+                self.policy.state = State::Recovering;
+                self.policy.reason = "";
+                self.event("manual_reconnect", "parked, controls off");
+            }
             // Persist consumption before any preparer thread or child can start.
             self.save()?;
             let preparation = self.preparation.clone();
@@ -306,6 +337,50 @@ pub fn may_join(
 #[cfg(test)]
 mod warm_join_tests {
     use super::{may_join_warm, retryable, retryable_preparation};
+
+    #[test]
+    fn manual_request_after_exhaustion_cannot_repeat_or_bypass_probe() {
+        use super::{Preparation, Recovery, State};
+        use std::{fs, os::unix::net::UnixDatagram, time::Duration};
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let status = dir.path().join("r.json");
+        let budget = dir.path().join("budget");
+        fs::write(&budget, r#"{"attempts":3,"stopped":true}"#).unwrap();
+        let prep = Preparation {
+            model: dir.path().join("model.pkl"),
+            identity_file: dir.path().join("missing.json"),
+            identity: serde_json::json!({"format":"comma-generic-onnx"}),
+            camera: [1344, 760],
+            worker: Default::default(),
+            assets: Default::default(),
+            asset_manifest_sha256: String::new(),
+        };
+        let mut recovery = Recovery::at(prep, &status, &budget).unwrap();
+        recovery.policy.startup();
+        for frame in 0..=65 {
+            let now = f64::from(frame) * 0.05;
+            recovery.observe(now, true, 0.02, false).unwrap();
+            assert!(recovery.tick(now, true, true, false).unwrap().is_none());
+        }
+        let socket = status.with_extension("sock");
+        assert!(!socket.exists());
+        recovery.tick(3.26, true, true, true).unwrap();
+        let tx = UnixDatagram::unbound().unwrap();
+        tx.send_to(b"1", &socket).unwrap();
+        assert!(recovery.tick(3.27, true, true, true).unwrap().is_none());
+        assert_eq!(recovery.policy.state, State::Recovering);
+        assert!(!socket.exists());
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(recovery.tick(3.28, true, true, true).unwrap().is_none());
+            if recovery.task.is_none() {
+                break;
+            }
+        }
+        assert_eq!(recovery.policy.state, State::Stopped);
+        assert_eq!(recovery.policy.budget.attempts, 3);
+        assert_eq!(recovery.policy.reason, "manual_failed");
+    }
 
     #[test]
     fn joins_warm_only_driving_straight_with_the_setting() {

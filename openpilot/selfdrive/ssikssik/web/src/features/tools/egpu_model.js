@@ -6,7 +6,13 @@ let pollTimer = null;
 let lastStatus = null;
 let restartPending = false;
 
+let reconnectPending = false;
+
 const FALLBACK_STRINGS = {
+  reconnect: "Reconnect eGPU",
+  reconnect_confirm: "Park and disengage driving assistance. Retry once without rebooting? The internal model stays active during verification.",
+  reconnect_requested: "Reconnect requested. Check eGPU status for the result.",
+  reconnect_hint: "Check USB, park and disengage driving assistance. Reconnect when the internal model is stable.",
   recovering: "eGPU reconnecting",
   recovering_detail: "The internal model remains in use while eGPU recovery is attempted, up to three times.",
   recovery_ready: "eGPU READY",
@@ -233,6 +239,18 @@ function renderStatus(status) {
     action.after(retryButton);
   }
   const blocked = !!status.rejection?.blocked && !status.active;
+  let reconnect = document.getElementById("btnEgpuReconnect");
+  if (!reconnect) {
+    reconnect = document.createElement("button");
+    reconnect.id = "btnEgpuReconnect";
+    reconnect.className = action.className;
+    reconnect.type = "button";
+    reconnect.addEventListener("click", requestReconnect);
+    action.after(reconnect);
+  }
+  reconnect.hidden = typeof status.can_reconnect !== "boolean" || !status.available || !status.compiled || status.active || blocked;
+  reconnect.disabled = reconnectPending || !status.can_reconnect;
+  reconnect.textContent = t(reconnectPending ? "checking" : "reconnect");
   retryButton.hidden = !status.available || !blocked;
   retryButton.textContent = t("retry_verification");
   retryButton.disabled = !status.rejection?.can_request || !!status.rejection?.retry_pending;
@@ -304,6 +322,10 @@ function renderStatus(status) {
     : t(active ? "active_detail" : `${state}_detail`);
   recoveryEl.hidden = !runtimeFailure;
   recoveryEl.textContent = runtimeFailure ? t("recovery_restart") : "";
+  if (!reconnect.hidden && (runtimeFailure || state === "recovery_stopped")) {
+    if (runtimeFailure) recoveryEl.textContent = t("reconnect_hint");
+    else detailEl.textContent = t("reconnect_hint");
+  }
   if (blocked) {
     const rejection = status.rejection;
     detailEl.textContent = t(rejection.reason === "device_restart_required" ? "blocked_device"
@@ -335,6 +357,23 @@ async function refresh() {
   } finally {
     window.clearTimeout(pollTimer);
     pollTimer = window.setTimeout(refresh, POLL_INTERVAL_MS);
+  }
+}
+
+async function requestReconnect() {
+  if (reconnectPending || !lastStatus?.can_reconnect) return;
+  if (!await appConfirm(t("reconnect_confirm"), { title: t("reconnect") })) return;
+  if (reconnectPending || !lastStatus?.can_reconnect) return;
+  reconnectPending = true;
+  document.getElementById("btnEgpuReconnect").disabled = true;
+  try {
+    await postJson("/api/egpu/model/reconnect", {});
+    if (typeof showAppToast === "function") showAppToast(t("reconnect_requested"));
+  } catch (error) {
+    if (typeof showAppToast === "function") showAppToast(t("reconnect_hint"), { tone: "error" });
+  } finally {
+    reconnectPending = false;
+    await refresh();
   }
 }
 

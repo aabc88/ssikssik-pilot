@@ -866,6 +866,9 @@ pub fn run(
                             params.get_bool("UsbGpuPresent")?
                                 && params.get_bool("UsbGpuCompiled")?,
                             join,
+                            join && sources.car.get_standstill()
+                                && sources.car.get_v_ego().abs() < 0.01
+                                && !sources.engaged(&subscribers.state),
                         )
                     });
                 match recovered {
