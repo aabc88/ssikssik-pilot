@@ -6,7 +6,7 @@ use crate::{json_fields::set, Value};
 use std::sync::Arc;
 
 pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
-    context.progress("Preparing update", 0, 3)?;
+    context.progress("Preparing update", 0, 0)?;
     let (prepared, target) = context.prepare_pull().await?;
     if prepared.code != 0 {
         return context.result(prepared, None);
@@ -17,7 +17,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
     }
     let before_sha = before.output.trim();
     let upstream_sha = target.trim();
-    context.progress("Checking runtime build", 1, 3)?;
+    context.progress("Checking runtime build", 0, 0)?;
     let mut prebuilt_note = String::new();
     let effective_target = if before_sha != upstream_sha
         && crate::git_status::is_prebuilt_runtime_repo(&context.config.paths.repository)
@@ -74,7 +74,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
     } else {
         upstream_sha.to_owned()
     };
-    context.progress("Staging update", 2, 3)?;
+    context.progress("Staging update", 0, 0)?;
     let staged = context
         .stage_update_manual(&effective_target, None, false, true)
         .await?;
@@ -220,6 +220,50 @@ mod tests {
                 },
             },
         )
+    }
+
+    #[tokio::test]
+    async fn stages_publish_download_bytes_and_switch_to_applying() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_stop, mut context) = make_context(temp.path(), temp.path(), &launcher_path());
+        let id = context
+            .jobs
+            .create(Value::text("git_pull"), Value::object([]), None)
+            .unwrap();
+        context.id = Some(id.clone());
+        let script = r#"printf 'download 42 120\n' > "$SSIKSSIK_WEB_UPDATE_STATUS"
+            sleep 0.7
+            printf 'applying\n' > "$SSIKSSIK_WEB_UPDATE_STATUS"
+            sleep 0.7"#;
+        let argv = ["bash", "-c", script].map(str::to_owned);
+        let capture = async {
+            let sample = || {
+                super::super::jobs::Store::snapshot(context.jobs.get(&id).unwrap().unwrap())
+                    .get("runtime_transfer")
+                    .clone()
+            };
+            for (phase, expected) in [("download", Some(42)), ("applying", None)] {
+                let progress = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                    loop {
+                        let status = sample();
+                        if status.get("phase").text_eq(phase) {
+                            break status;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                if let Some(expected) = expected {
+                    assert!(progress.get("received").number_eq(expected));
+                    assert!(progress.get("total").number_eq(120));
+                } else {
+                    assert!(!progress.has("received"));
+                }
+            }
+        };
+        let (job, ()) = tokio::join!(context.download_runtime_stage(&argv, true), capture);
+        assert_eq!(job.unwrap().code, 0);
     }
 
     #[tokio::test]

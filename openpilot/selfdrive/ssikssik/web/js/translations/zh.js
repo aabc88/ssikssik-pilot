@@ -128,6 +128,8 @@ window.SsikssikTranslations.register("zh", {
     tools_update_notes_title: "本次更新内容",
     tools_update_notes_more: "另外 {count} 项",
     tools_update_notes_undescribed: "{count} 项无说明的更改",
+    tools_runtime_downloading: "正在下载运行时文件…",
+    tools_runtime_file_downloaded: "运行时文件已下载",
     tools_pull_applying: "正在应用更新…",
     tools_preview_later: "稍后",
     tools_preview_close: "关闭",

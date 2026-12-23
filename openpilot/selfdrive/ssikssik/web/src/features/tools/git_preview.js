@@ -1,3 +1,4 @@
+import { renderGitTransfer } from "./git_progress.js";
 import { publicUpdate } from "./git_public.js";
 import { translatePreview } from "./git_translation.js";
 
@@ -215,6 +216,14 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   const message = document.getElementById("gitPreviewMessage");
   const detail = document.getElementById("gitPreviewDetail");
   const progress = document.getElementById("gitPreviewProgress");
+  const transferUi = {
+    label: message, track: progress, bar: progress.firstElementChild,
+    percent: document.getElementById("gitPreviewPercent"),
+    bytes: document.getElementById("gitPreviewBytes"),
+  };
+  function hideTransfer() {
+    for (const node of [progress, transferUi.percent, transferUi.bytes]) node.hidden = true;
+  }
   let busy = false;
   let backgroundable = false;
   let dismissed = false;
@@ -258,7 +267,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     status.textContent = "";
     update.classList.remove("is-error");
     update.hidden = detail.hidden = false;
-    progress.hidden = true;
+    hideTransfer();
     message.textContent = [getActionLabel("git_download").done, count, target.slice(0, 10)].filter(Boolean).join(" · ");
     detail.textContent = getUIText("tools_park_to_apply", "Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?");
     cancel.textContent = getUIText("tools_preview_later", "Later");
@@ -303,15 +312,10 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     cancel.disabled = pull.disabled = true;
     detail.hidden = true;
     if (!applying) more.hidden = true;
-    update.hidden = progress.hidden = false;
+    update.hidden = false;
     update.classList.remove("is-error");
-    let percent = 0;
     const report = (snapshot = {}) => {
-      if (dismissed) return;
-      if (Number.isFinite(snapshot.progress)) percent = Math.max(percent, Math.min(100, snapshot.progress));
-      const phase = pulling && snapshot.step_current >= 2 ? getUIText("tools_pull_applying", "Applying update…") : labels.running;
-      message.textContent = phase;
-      progress.firstElementChild.style.width = percent + "%";
+      if (!dismissed) renderGitTransfer(transferUi, snapshot.runtime_transfer, labels.running, getUIText);
     };
     report();
     try {
@@ -371,7 +375,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       busy = false;
       backgroundable = false;
       if (!dismissed) {
-        progress.hidden = true;
+        hideTransfer();
         cancel.disabled = false;
         cancel.focus({ preventScroll: true });
       }

@@ -221,3 +221,34 @@
 
 .git-pull-progress .tools-progress { margin: 8px 0 0; }
 .git-pull-progress .tools-progress__bar { background: var(--tl-accent); }
+
+.git-transfer-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3px 10px;
+}
+
+.git-transfer-percent {
+  color: var(--tl-accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.git-transfer-bytes {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--tl-ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+#gitPreviewProgress[hidden],
+#gitPullProgressTrack[hidden] { display: none; }
+
+#gitPreviewProgress .tools-progress__bar,
+#gitPullProgressBar { transition: width 750ms ease; }
+@media (prefers-reduced-motion: reduce) {
+  #gitPreviewProgress .tools-progress__bar,
+  #gitPullProgressBar { transition: none; }
+}

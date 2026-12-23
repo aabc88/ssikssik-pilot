@@ -12,6 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::web_transfer::Transfer;
+
 const MAX_TRANSIENT_RETRIES: usize = 12;
 const MAX_RANGE_RESETS: usize = 2;
 
@@ -161,6 +163,7 @@ fn curl_download_with_limits(
     max_retries: usize,
     retry_delay: Duration,
 ) -> Result<()> {
+    let transfer = Transfer::start(max_bytes);
     let resumable = destination.extension().is_some_and(|ext| ext == "part");
     let mut retries = 0_usize;
     let mut range_resets = 0_usize;
@@ -178,8 +181,18 @@ fn curl_download_with_limits(
         } else {
             0
         };
-        let (status, http_status, content_range) =
-            curl_attempt(url, destination, max_bytes, https_only, offset, cancel)?;
+        if let Some(transfer) = &transfer {
+            transfer.bytes(offset, max_bytes, false);
+        }
+        let (status, http_status, content_range) = curl_attempt(
+            url,
+            destination,
+            max_bytes,
+            https_only,
+            offset,
+            cancel,
+            transfer.as_ref(),
+        )?;
         if offset > 0
             && (status.code() == Some(33)
                 || http_status == Some(416)
@@ -195,6 +208,11 @@ fn curl_download_with_limits(
             continue;
         }
         if status.success() {
+            if let Some(transfer) = &transfer {
+                if let Ok(metadata) = destination.metadata() {
+                    transfer.bytes(metadata.len(), max_bytes, metadata.len() == max_bytes);
+                }
+            }
             return Ok(());
         }
         match (status.code(), http_status) {
@@ -230,6 +248,7 @@ fn curl_attempt(
     https_only: bool,
     offset: u64,
     cancel: &AtomicBool,
+    transfer: Option<&Transfer>,
 ) -> Result<(ExitStatus, Option<u16>, Option<String>)> {
     if cancel.load(Ordering::Relaxed) {
         return Err(invalid("runtime download cancelled"));
@@ -293,7 +312,7 @@ fn curl_attempt(
             }
         });
         let mut output = output.take(bound);
-        let result = copy_progress(&mut output, &mut file, offset, max_bytes, cancel);
+        let result = copy_progress(&mut output, &mut file, offset, max_bytes, cancel, transfer);
         drop(output);
         done.store(true, Ordering::Relaxed);
         result
@@ -370,6 +389,7 @@ fn copy_progress(
     offset: u64,
     total: u64,
     cancel: &AtomicBool,
+    transfer: Option<&Transfer>,
 ) -> std::io::Result<u64> {
     let start = Instant::now();
     let mut last = start;
@@ -391,6 +411,9 @@ fn copy_progress(
         if (total != crate::MAX_JSON_BYTES && last.elapsed() >= Duration::from_secs(1))
             || (total > crate::MAX_JSON_BYTES && copied + offset == total)
         {
+            if let Some(transfer) = transfer {
+                transfer.bytes(copied + offset, total, false);
+            }
             report(&progress(
                 copied + offset,
                 total,

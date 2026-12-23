@@ -1,4 +1,5 @@
 import { localVoice } from "./local_voice.js";
+import { renderGitTransfer } from "./git_progress.js";
 import { openGitHistory } from "./git_history.js";
 import { publicUpdate } from "./git_public.js";
 import { openGitPreview, resumeGitPreview } from "./git_preview.js";
@@ -1432,19 +1433,17 @@ function initToolsPage() {
 
   async function trackGitGet(action, onProgress, operation) {
     const panel = document.getElementById("gitPullProgress");
-    const label = document.getElementById("gitPullProgressLabel");
-    const track = document.getElementById("gitPullProgressTrack");
-    const bar = document.getElementById("gitPullProgressBar");
+    const ui = {
+      label: document.getElementById("gitPullProgressLabel"),
+      track: document.getElementById("gitPullProgressTrack"),
+      bar: document.getElementById("gitPullProgressBar"),
+      percent: document.getElementById("gitPullProgressPercent"),
+      bytes: document.getElementById("gitPullProgressBytes"),
+    };
     const owner = Symbol();
     progressOwner = owner;
-    let percent = 0;
     const report = (snapshot = {}) => {
-      const progress = snapshot.progress;
-      if (Number.isFinite(progress)) percent = Math.max(percent, Math.min(100, progress));
-      if (label) label.textContent = action === "git_pull" && snapshot.step_current >= 2
-        ? getUIText("tools_pull_applying", "Applying update…") : getActionLabel(action).running;
-      track?.setAttribute?.("aria-valuenow", String(percent));
-      if (bar?.style) bar.style.width = percent + "%";
+      if (panel) renderGitTransfer(ui, snapshot.runtime_transfer, getActionLabel(action).running, getUIText);
       onProgress?.(snapshot);
     };
     pullAction.dataset.pulling = "1";
@@ -1455,7 +1454,10 @@ function initToolsPage() {
       report();
       const result = await operation(report);
       finished = true;
-      report({ progress: 100, step_current: 2 });
+      if (panel) {
+        const label = result === false ? getUIText("tools_update_current", "Up to date") : getActionLabel(action).done;
+        renderGitTransfer(ui, null, label, getUIText);
+      }
       return result;
     } finally {
       delete pullAction.dataset.pulling;
@@ -1475,7 +1477,8 @@ function initToolsPage() {
       progress => runTool("reboot", { after_git_pull: true }, progress),
       showError,
       downloadUpdate,
-      (target, progress) => runTool("git_apply_reboot", { target }, progress),
+      (target, progress) => trackGitGet("git_apply_reboot", progress,
+        report => runTool("git_apply_reboot", { target }, report)),
       status => {
         // Ignore a pending poll that may still return the previous failure.
         gitPullStatusPromise = null;

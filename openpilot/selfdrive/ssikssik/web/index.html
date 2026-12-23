@@ -387,11 +387,15 @@
             <button id="gitPreviewMore" type="button" hidden></button>
           </div>
           <div id="gitPreviewUpdate" role="status" aria-atomic="true" hidden>
-            <strong id="gitPreviewMessage"></strong>
+            <div class="git-transfer-heading">
+              <strong id="gitPreviewMessage"></strong>
+              <span id="gitPreviewPercent" class="git-transfer-percent" hidden></span>
+            </div>
             <div id="gitPreviewDetail" hidden></div>
-            <div id="gitPreviewProgress" class="tools-progress" aria-hidden="true" hidden>
+            <div id="gitPreviewProgress" class="tools-progress" role="progressbar" aria-label="Download progress" hidden>
               <div class="tools-progress__bar"></div>
             </div>
+            <div id="gitPreviewBytes" class="git-transfer-bytes" hidden></div>
           </div>
           <footer>
             <button id="gitPreviewCancel" type="button" autofocus></button>
@@ -410,10 +414,14 @@
               <button id="btnGitPullAction" class="tools-row__pill" type="button">Get</button>
             </div>
             <div id="gitPullProgress" class="git-pull-progress" hidden>
-              <span id="gitPullProgressLabel" role="status"></span>
-              <div id="gitPullProgressTrack" class="tools-progress" role="progressbar" aria-labelledby="gitPullProgressLabel" aria-valuemin="0" aria-valuemax="100">
+              <div class="git-transfer-heading">
+                <span id="gitPullProgressLabel" role="status"></span>
+                <span id="gitPullProgressPercent" class="git-transfer-percent" hidden></span>
+              </div>
+              <div id="gitPullProgressTrack" class="tools-progress" role="progressbar" aria-labelledby="gitPullProgressLabel" aria-valuemin="0" aria-valuemax="100" hidden>
                 <div id="gitPullProgressBar" class="tools-progress__bar"></div>
               </div>
+              <div id="gitPullProgressBytes" class="git-transfer-bytes" hidden></div>
             </div>
             <div id="gitPullNotes" class="git-pull-notes" hidden aria-live="polite"></div>
             <button id="btnGitSync" class="btn tools-row" type="button">git sync</button>

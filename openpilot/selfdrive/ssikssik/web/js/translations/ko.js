@@ -130,6 +130,8 @@ window.SsikssikTranslations.register("ko", {
     tools_update_notes_undescribed: "설명 없는 변경 {count}개",
     tools_preview_original: "자동 번역 · 원문 보기",
     tools_preview_korean: "한글 번역 보기",
+    tools_runtime_downloading: "런타임 파일 다운로드 중…",
+    tools_runtime_file_downloaded: "런타임 파일 다운로드 완료",
     tools_pull_applying: "업데이트 적용 중…",
     tools_preview_later: "나중에",
     tools_preview_close: "닫기",

@@ -128,6 +128,8 @@ window.SsikssikTranslations.register("en", {
     tools_update_notes_title: "What's in this update",
     tools_update_notes_more: "and {count} more",
     tools_update_notes_undescribed: "{count} changes without a description",
+    tools_runtime_downloading: "Downloading runtime file…",
+    tools_runtime_file_downloaded: "Runtime file downloaded",
     tools_pull_applying: "Applying update…",
     tools_preview_later: "Later",
     tools_preview_close: "Close",

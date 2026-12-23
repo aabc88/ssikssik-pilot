@@ -6,6 +6,7 @@ mod patches;
 pub mod prebuilt;
 pub mod transaction;
 mod transport;
+mod web_transfer;
 
 use identity::{
     Artifact, BundleArchive, DeltaAssetV3, Descriptor, DescriptorV1, DescriptorV2, DescriptorV3,
@@ -189,6 +190,7 @@ fn run_with_cache(options: &Options, download: &impl Download, persistent: Optio
             )?;
         }
     }
+    web_transfer::applying();
     let manifest = identity::verify_generation(staging.path(), &descriptor)?;
     activation::activate(&root, staging, &descriptor, manifest)?;
     let _ = fs::remove_dir_all(cache_parent.join(".companion-cache"));
@@ -228,6 +230,7 @@ fn install_v1(
     // Keep exactly this generation's verified compressed package for offline
     // repair. The space reservation above already includes these bytes; normal
     // generation cleanup also retires the cache with its owning generation.
+    web_transfer::applying();
     archive::extract(&archive_path, staging, descriptor)
 }
 
@@ -490,6 +493,7 @@ fn install_incremental(
                 bundle.name
             )));
         }
+        web_transfer::applying();
         archive::extract_bundle(&dl_file, staging, bundle.unpacked_bytes, true)?;
         fs::remove_file(&dl_file)?;
         *downloaded_bytes = downloaded_bytes.saturating_add(bundle.bytes);
@@ -501,6 +505,7 @@ fn install_incremental(
         transport::report(&format!("Assets {}/{}", i + 1, parts.len()));
         let before = companions::cached_bytes(&cache, part);
         let file = companions::fetch(&cache, part, download)?;
+        web_transfer::applying();
         archive::extract_bundle(&file, staging, part.unpacked_bytes, true)?;
         downloaded_bytes = downloaded_bytes.saturating_add(part.bytes.saturating_sub(before));
         downloaded_assets += usize::from(before < part.bytes);

@@ -103,6 +103,9 @@ impl Store {
                 eprintln!("Tools snapshot: {error}");
             }
         }
+        if job.has("runtime_transfer") {
+            let _ = set(&mut value, "runtime_transfer", job.get("runtime_transfer").clone());
+        }
         value
     }
     pub(super) fn finished(job: &Value) -> bool {

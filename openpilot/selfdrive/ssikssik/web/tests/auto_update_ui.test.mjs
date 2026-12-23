@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { renderGitTransfer } from "../src/features/tools/git_progress.js";
 import { renderPowerNotice } from "../src/features/tools/power_menu.js";
 
 globalThis.window = globalThis;
@@ -294,7 +295,7 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   const open = async () => {
     openGitPreview(report => {
       pulls++;
-      report({ progress: 50, step_current: 1 });
+      report({ runtime_transfer: { phase: "download", received: 40, total: 80 } });
       return new Promise(resolve => { finish = resolve; });
     }, async () => {
       if (++reboots === 1) throw new Error("offline");
@@ -371,7 +372,7 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
     action => errors.push(action),
     async report => {
       downloaded++;
-      report({ progress: 40 });
+      report({ message: "Downloading Git files" });
       return { downloaded_head: target, behind: 1 };
     },
     async sha => {
@@ -625,7 +626,7 @@ test("direct Get renders one measured card progress bar and blocks a second Get"
   const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
   const end = toolsRuntimeSource.indexOf('bindOnce("btnGitSync"', start);
   const bind = new Function("document", "window", "bindOnce", "runTool", "getUIText", "getActionLabel", "showError",
-    "refreshToolsMetaInfo", "refreshGitPullStatus", "didGitPullUpdate", toolsRuntimeSource.slice(start, end));
+    "refreshToolsMetaInfo", "refreshGitPullStatus", "didGitPullUpdate", "renderGitTransfer", toolsRuntimeSource.slice(start, end));
   let step, finish;
   bind({ getElementById: get }, { setTimeout: callback => timers.push(callback) },
     (id, fn) => buttons.set(id, fn), (name, _payload, report) => {
@@ -633,20 +634,31 @@ test("direct Get renders one measured card progress bar and blocks a second Get"
       step = report;
       return new Promise(resolve => { finish = resolve; });
     }, (_, fallback) => fallback, () => ({ running: "Getting update…" }),
-    assert.fail, () => {}, () => {}, () => false);
+    assert.fail, () => {}, () => {}, () => false, renderGitTransfer);
   const press = buttons.get("btnGitPullAction");
   const job = press();
   await press();
   assert.deepEqual(calls, ["git_pull"]);
   assert.equal(get("gitPullProgress").hidden, false);
-  step({ progress: 33, step_current: 1 });
-  step({ progress: 67, step_current: 2 });
+  step({ progress: 100, step_current: 1 });
+  assert.equal(get("gitPullProgressTrack").hidden, true);
+  step({ runtime_transfer: { phase: "download", received: 42_000_000, total: 120_000_000 } });
+  assert.equal(get("gitPullProgressLabel").textContent, "Downloading runtime file…");
+  assert.equal(get("gitPullProgressTrack").hidden, false);
+  assert.equal(get("gitPullProgressTrack")["aria-valuenow"], "35");
+  assert.equal(get("gitPullProgressBar").style.width, "35%");
+  assert.equal(get("gitPullProgressPercent").textContent, "35%");
+  assert.equal(get("gitPullProgressBytes").textContent, "42.0 MB / 120.0 MB");
+  step({ runtime_transfer: { phase: "download", received: 120_000_000, total: 120_000_000 } });
+  assert.equal(get("gitPullProgressPercent").textContent, "100%");
+  step({ progress: 100, runtime_transfer: { phase: "applying" } });
   assert.equal(get("gitPullProgressLabel").textContent, "Applying update…");
-  assert.equal(get("gitPullProgressTrack")["aria-valuenow"], "67");
-  assert.equal(get("gitPullProgressBar").style.width, "67%");
+  assert.equal(get("gitPullProgressTrack").hidden, true);
+  assert.equal(get("gitPullProgressPercent").hidden, true);
+  assert.equal(get("gitPullProgressBytes").hidden, true);
   finish({});
   await job;
-  assert.equal(get("gitPullProgressBar").style.width, "100%");
+  assert.equal(get("gitPullProgressTrack").hidden, true);
   timers[0]();
   assert.equal(get("gitPullProgress").hidden, true);
 });
