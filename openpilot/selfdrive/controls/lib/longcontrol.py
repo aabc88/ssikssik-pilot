@@ -336,6 +336,7 @@ class LongControl:
       and (not (other := radarState.leadTwo).status or other.radarTrackId == lead.radarTrackId
            or other.dRel > lead.dRel + 2.0)
     )
+    previous_state = self.long_control_state
     self.long_control_state = long_control_state_trans(self.CP, active, self.long_control_state, CS.vEgo,
                                                        should_stop, CS.brakePressed,
                                                        CS.cruiseState.standstill, CS.aEgo, self.stopping_accel, radarState)
@@ -373,6 +374,10 @@ class LongControl:
 
       if soft_hold_active:
         output_accel = self.CP.stopAccel
+      elif previous_state == LongCtrlState.off and getattr(CS, "standstill", False):
+        # Re-engaging directly while stationary (e.g. buttonEnable after softHold cleared)
+        # starts at holding deceleration instead of ramping slowly down from 0.0.
+        output_accel = min(output_accel, self.stopping_accel)
       # Restore the original one-way ramp. Do not unwind stronger braking.
       if output_accel > self.stopping_accel:
         output_accel = min(output_accel, 0.0)

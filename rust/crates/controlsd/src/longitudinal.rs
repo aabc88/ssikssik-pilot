@@ -216,6 +216,10 @@ impl Longitudinal {
             State::Stopping => {
                 let mut output = if input.car.soft_hold {
                     config.stop_accel
+                } else if previous == State::Off && input.car.standstill {
+                    // Re-engaging directly while stationary (e.g. buttonEnable after softHold
+                    // cleared) starts at holding deceleration instead of ramping down from 0.0.
+                    minimum(self.last, self.stopping_accel)
                 } else {
                     self.last
                 };
@@ -1030,5 +1034,55 @@ mod ev4_tests {
             )
             .unwrap();
         assert_eq!(control.state, State::Stopping);
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn reengaging_at_standstill_seeds_holding_deceleration() {
+        use openpilot_cereal::car_capnp::car_params;
+        let mut message = capnp::message::Builder::new_default();
+        let mut cp = message.init_root::<car_params::Builder<'_>>();
+        cp.set_brand("hyundai");
+        cp.set_car_fingerprint("KIA_EV4");
+        cp.set_openpilot_longitudinal_control(true);
+        cp.set_stop_accel(-2.0);
+        cp.set_stopping_decel_rate(0.8);
+        cp.set_v_ego_starting(0.5);
+        let config = Config::decode(&capnp::serialize::write_message_to_words(&message)).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut params = openpilot_params::Params::open(tmp.path(), "d").unwrap();
+        params.put("StoppingAccel", b"-50").unwrap();
+
+        // Standstill off -> stopping without softHold starts at stopping_accel (-0.5).
+        let mut control = Longitudinal::new(&config, &mut params).unwrap();
+        let mut s = Inputs::default();
+        s.car.standstill = true;
+        s.longitudinal.stop = true;
+        let [output, _, _] = control
+            .update(&config, &mut params, true, &s, [-3.5, 2.])
+            .unwrap();
+        assert_eq!(control.state, State::Stopping);
+        assert!((output - -0.5).abs() < 1e-9);
+
+        // Moving off -> stopping keeps the existing ramp from 0.0.
+        let mut moving = Longitudinal::new(&config, &mut params).unwrap();
+        s.car.standstill = false;
+        s.car.speed = 0.1;
+        let [output_moving, _, _] = moving
+            .update(&config, &mut params, true, &s, [-3.5, 2.])
+            .unwrap();
+        assert_eq!(moving.state, State::Stopping);
+        assert!((output_moving - -0.008).abs() < 1e-9);
+
+        // Active softHold still takes priority with stop_accel (-2.0).
+        let mut soft = Longitudinal::new(&config, &mut params).unwrap();
+        s.car.standstill = true;
+        s.car.speed = 0.;
+        s.car.soft_hold = true;
+        let [output_soft, _, _] = soft
+            .update(&config, &mut params, true, &s, [-3.5, 2.])
+            .unwrap();
+        assert_eq!(soft.state, State::Stopping);
+        assert!((output_soft - -2.0).abs() < 1e-9);
     }
 }
