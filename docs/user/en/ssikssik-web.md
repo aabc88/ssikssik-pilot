@@ -189,7 +189,7 @@ When driver camera recording has produced a file, select `dcamera` in the segmen
 
 With the ignition off, tap **New commits** to see each title, date, short commit ID and message before selecting **Get**. Expand long descriptions with **View message**.
 When the device lacks the new commits, the browser checks the public GitHub history for `main` or `ssikssik-rust`. It reuses the result for the same revisions while the page stays open. Previewing changes does not download Git files to the device.
-On Rust, commits newer than the latest available build may show **Build pending**. If GitHub is unavailable or the browser cannot verify the range, the screen shows **Remote version changed**.
+On Rust, commits newer than the latest available build may show **Build pending**. If GitHub is unavailable or the browser cannot verify the range, the screen shows **New update available**.
 
 With ignition on, **Get** saves Git files separately and shows the number of new commits. Only a passenger should use this while driving.
 After confirming the warning dialog, **Apply and reboot** can apply the update and reboot even while driving. Rebooting immediately disengages steering and longitudinal assistance. The device will not reboot if verification or merging fails.

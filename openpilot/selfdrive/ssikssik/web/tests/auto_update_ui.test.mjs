@@ -102,7 +102,7 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   render({ state: "ok", head: "old", target_head: "new", counts_known: false, behind: 0, auto_update: { status: "error" } });
   assert.equal(elements.get("gitPullBadge").dataset.state, "changed");
   assert.equal(elements.get("gitPullBadge").textContent, "↑");
-  assert.equal(elements.get("btnGitPullLabel").textContent, "Remote version changed");
+  assert.equal(elements.get("btnGitPullLabel").textContent, "New update available");
   render({ state: "onroad" });
   assert.equal(elements.get("gitPullBadge").dataset.state, "onroad");
   assert.equal(elements.get("btnGitPullAction").disabled, true);

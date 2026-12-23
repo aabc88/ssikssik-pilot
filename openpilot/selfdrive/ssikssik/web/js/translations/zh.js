@@ -95,7 +95,7 @@ window.SsikssikTranslations.register("zh", {
     tools_park_to_apply: "Git 文件已单独保存。行驶中应用并重启会立即解除转向和加减速辅助。是否立即应用并重启？",
     tools_update_onroad: "请关闭点火开关后更新",
     tools_build_pending: "等待构建",
-    tools_remote_changed: "远程版本已更改",
+    tools_remote_changed: "有新更新",
     tools_remote_preview: "选择“获取”以下载并应用此版本。",
     tools_update_checking: "正在检查更新",
     tools_update_current: "已是最新",

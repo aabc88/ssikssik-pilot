@@ -95,7 +95,7 @@ window.SsikssikTranslations.register("ko", {
     tools_park_to_apply: "Git 파일을 별도로 저장했습니다. 주행 중 적용 후 재부팅하면 조향·가감속 보조가 즉시 해제됩니다. 지금 적용하고 재부팅할까요?",
     tools_update_onroad: "시동을 끈 후 업데이트하세요",
     tools_build_pending: "빌드 대기 중",
-    tools_remote_changed: "원격 버전 변경",
+    tools_remote_changed: "새 업데이트 있음",
     tools_remote_preview: "받기를 누르면 이 버전을 내려받아 적용합니다.",
     tools_update_checking: "업데이트 확인 중",
     tools_update_current: "최신 버전이에요",
