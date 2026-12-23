@@ -23,9 +23,9 @@ const PATCH_BRIDGE_SHA256: &str =
 const LETTER_BRIDGE_SHA256: &str =
     "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
 const PREFIX_BRIDGE_SHA256: &str =
-    "2991bd216a1ebb72678f58305d99fe5bb55526ab6bbfe43734b359473c47ccbe";
+    "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
 const TARGET_SHA256: &str =
-    "c24be39a4449f4894a06f06a4efeb3f8292cda4d27a3a39bcb9ef2ae0766b33c";
+    "94f11e3c4982bb328fbc49b4a992bfb4be43a103e1c430be1719de25b9ab890b";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -544,15 +544,16 @@ mod tests {
         assert_eq!(patch.version, "0.10.4-ssikssik-0.9.2");
         assert_eq!(patch.digest, LETTER_BRIDGE_SHA256);
         let prefix = release(patch.version).unwrap();
-        assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.3");
+        assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.4");
         assert_eq!(prefix.digest, PREFIX_BRIDGE_SHA256);
         let letter = release(prefix.version).unwrap();
-        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.3a");
+        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4a");
         assert_eq!(letter.digest, TARGET_SHA256);
         assert_ne!(patch.digest, prefix.digest);
         assert_ne!(prefix.digest, letter.digest);
         assert_eq!(release("0.10.4-ssikssik-0.9.1"), Some(patch));
         assert_eq!(release("0.10.4-ssikssik-0.9.2a"), Some(prefix));
+        assert_eq!(release("0.10.4-ssikssik-0.9.3"), Some(prefix));
         assert_ne!(patch.digest, bridge.digest);
         assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
         for current in [
@@ -566,8 +567,8 @@ mod tests {
         }
         for current in [
             TARGET,
-            "0.11.2-ssikssik-0.9.3b",
-            "0.10.4-ssikssik-0.9.4",
+            "0.11.2-ssikssik-0.9.4b",
+            "0.10.4-ssikssik-0.9.5",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
             "0.10.4-ssikssik-n16.3",
@@ -672,7 +673,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.11.2-ssikssik-0.9.3a" => "tls dGxz",
+                    "start 0.11.2-ssikssik-0.9.4a" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -681,7 +682,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.11.2-ssikssik-0.9.3a" => {
+                    "apply 0.11.2-ssikssik-0.9.4a" => {
                         apply = true;
                         "queued"
                     }
@@ -908,7 +909,7 @@ mod tests {
             );
         }
         assert_eq!(c.transport.sent[4], payload["client"]);
-        c.transport.version = Some("0.11.2-ssikssik-0.9.3a");
+        c.transport.version = Some("0.11.2-ssikssik-0.9.4a");
         c.transport.helper = ["ready"].into();
         c.transport.ack = false;
         assert!(c

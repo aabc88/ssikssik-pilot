@@ -3,8 +3,8 @@
 //! (0.9.2 < 0.9.2a < 0.9.2b < 0.9.3) once the receiver understands it.
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
-pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.3";
-pub const TARGET: &str = "0.11.2-ssikssik-0.9.3a";
+pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.4";
+pub const TARGET: &str = "0.11.2-ssikssik-0.9.4a";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 
 fn number(s: &str) -> Option<u32> {
@@ -78,7 +78,7 @@ fn next_for(version: &str, target: &'static str) -> Option<&'static str> {
                 && version.starts_with("0.10.4-ssikssik-0.")
                 && current < prefixes
             {
-                // Pre-0.9.3 receivers accept only the 0.10.4-ssikssik-0.* prefix.
+                // Pre-0.9.4 receivers accept only the 0.10.4-ssikssik-0.* prefix.
                 Some(PREFIX_BRIDGE)
             } else {
                 Some(target)
@@ -115,9 +115,9 @@ mod tests {
         assert_eq!(next_for(B, TARGET), Some(PREFIX_BRIDGE));
         assert_eq!(next_for(PREFIX_BRIDGE, TARGET), Some(TARGET));
         assert_eq!(next_for(TARGET, TARGET), None);
-        assert_eq!(next_for("0.11.2-ssikssik-0.9.3b", TARGET), None);
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4b", TARGET), None);
         assert!(known(TARGET) && integrated_noo(TARGET));
-        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.3b") && next(TARGET).is_none());
+        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4b") && next(TARGET).is_none());
     }
 
     #[test]
