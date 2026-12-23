@@ -41,9 +41,13 @@ def params(settings):
   return settings["params"]
 
 
-def test_fixed_acceleration_is_not_configurable(settings):
-  assert "CruiseMaxVals" not in json.dumps(settings)
-  assert "CruiseMaxVals" not in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+def test_speed_acceleration_defaults_match_registry_and_planner(params):
+  registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  by_name = {p["name"]: p for p in params}
+  for i, default in enumerate((160, 160, 120, 100, 80, 70, 60)):
+    item = by_name[f"CruiseMaxVals{i}"]
+    assert (item["min"], item["max"], item["default"], item["unit"]) == (1, 250, default, 5)
+    assert f'{{"CruiseMaxVals{i}", {{PERSISTENT, INT, "{default}"}}}}' in registry
 
 
 def test_c4_screen_modes_keep_their_saved_values(settings, params):

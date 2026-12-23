@@ -176,6 +176,36 @@ pub fn migrate_steer_actuator_delay(params: &impl Parameters) -> Result<(), Erro
     Ok(())
 }
 
+/// Replace the untouched old `CruiseMaxVals` seeds with the current defaults
+/// once. The settings were ignored for a while, so stale seeds would silently
+/// raise acceleration when they became active again. Changed values are kept.
+pub fn migrate_cruise_accel_defaults(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "CruiseAccelDefaultsMigrated";
+    const VALUES: [(&str, i64, &[u8]); 7] = [
+        ("CruiseMaxVals0", 160, b"160"),
+        ("CruiseMaxVals1", 200, b"160"),
+        ("CruiseMaxVals2", 160, b"120"),
+        ("CruiseMaxVals3", 130, b"100"),
+        ("CruiseMaxVals4", 110, b"80"),
+        ("CruiseMaxVals5", 95, b"70"),
+        ("CruiseMaxVals6", 80, b"60"),
+    ];
+    if params.get(MARKER)?.is_some() {
+        return Ok(());
+    }
+    let mut untouched = true;
+    for (key, seed, _) in VALUES {
+        untouched &= parse_int_param(params.get(key)?.as_deref()) == Some(seed);
+    }
+    if untouched {
+        for (key, _, value) in VALUES {
+            params.put(key, value)?;
+        }
+    }
+    params.put_bool(MARKER, true)?;
+    Ok(())
+}
+
 pub const DEFAULT_MEMORY_PARAMS_ROOT: &str = "/dev/shm/params";
 
 /// Remove session-scoped `NavDestinationTemporary` from memory-backed Params
@@ -462,6 +492,55 @@ mod tests {
         assert_eq!(unset.value("SteerActuatorDelay"), None);
         assert_eq!(
             unset.value("SteerActuatorDelayAutoMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+    }
+
+    #[test]
+    fn untouched_cruise_accel_seeds_migrate_once_and_changed_values_stay() {
+        const KEYS: [&str; 7] = [
+            "CruiseMaxVals0",
+            "CruiseMaxVals1",
+            "CruiseMaxVals2",
+            "CruiseMaxVals3",
+            "CruiseMaxVals4",
+            "CruiseMaxVals5",
+            "CruiseMaxVals6",
+        ];
+        const SEED: [&[u8]; 7] = [b"160", b"200", b"160", b"130", b"110", b"95", b"80"];
+        const CURRENT: [&[u8]; 7] = [b"160", b"160", b"120", b"100", b"80", b"70", b"60"];
+        let write = |store: &Store, values: [&[u8]; 7]| {
+            for (key, value) in KEYS.into_iter().zip(values) {
+                store.put(key, value).unwrap();
+            }
+        };
+        let check = |store: &Store, values: [&[u8]; 7]| {
+            for (key, value) in KEYS.into_iter().zip(values) {
+                assert_eq!(store.value(key).as_deref(), Some(value), "{key}");
+            }
+        };
+
+        let seeded = Store::with(&[]);
+        write(&seeded, SEED);
+        migrate_cruise_accel_defaults(&seeded).unwrap();
+        check(&seeded, CURRENT);
+        // Choosing the old numbers afterwards is a driver setting.
+        write(&seeded, SEED);
+        migrate_cruise_accel_defaults(&seeded).unwrap();
+        check(&seeded, SEED);
+
+        let mut custom = SEED;
+        custom[6] = b"85";
+        let changed = Store::with(&[]);
+        write(&changed, custom);
+        migrate_cruise_accel_defaults(&changed).unwrap();
+        check(&changed, custom);
+
+        let unset = Store::with(&[]);
+        migrate_cruise_accel_defaults(&unset).unwrap();
+        assert_eq!(unset.value("CruiseMaxVals0"), None);
+        assert_eq!(
+            unset.value("CruiseAccelDefaultsMigrated").as_deref(),
             Some(&b"1"[..])
         );
     }

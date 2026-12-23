@@ -78,23 +78,29 @@ Acceleration spikes shorter than about 0.5 seconds do not release Safe. A change
 Manually changing the stored `MyDrivingMode` suspends automatic selection until the planner restarts. The displayed actual mode can differ from the stored choice during automatic operation.
 
 <a id="acceleration-table"></a>
-## 2. Fixed acceleration curve
+## 2. Speed-based acceleration table
 
-In normal ACC the planner interpolates linearly between these fixed limits. Earlier per-speed overrides no longer apply.
+`CruiseMaxVals0` through `6` are maximum acceleration values at each speed, not accelerator-pedal percentages. Multiply the stored value by `0.01 m/s²`; intermediate speeds are linearly interpolated.
 
-| Speed (km/h) | Base limit (m/s²) |
-|---:|---:|
-| 0 | 1.60 |
-| 10 | 1.60 |
-| 40 | 1.20 |
-| 60 | 1.00 |
-| 80 | 0.80 |
-| 110 | 0.70 |
-| 140 | 0.60 |
+| Setting | Reference speed | Default | Effective acceleration |
+|---|---:|---:|---:|
+| `CruiseMaxVals0` | 0 km/h | 160 | 1.60 m/s² |
+| `CruiseMaxVals1` | 10 km/h | 160 | 1.60 m/s² |
+| `CruiseMaxVals2` | 40 km/h | 120 | 1.20 m/s² |
+| `CruiseMaxVals3` | 60 km/h | 100 | 1.00 m/s² |
+| `CruiseMaxVals4` | 80 km/h | 80 | 0.80 m/s² |
+| `CruiseMaxVals5` | 110 km/h | 70 | 0.70 m/s² |
+| `CruiseMaxVals6` | 140 km/h | 60 | 0.60 m/s² |
+
+All range from 1 to 250 in steps of 5, so one step is 0.05 m/s². Changes apply within a few seconds, even while driving; no restart is needed.
+
+The defaults equal the fixed values used while these settings were unavailable. Original carrot starts from the stronger `160, 200, 160, 130, 110, 95, 80`. If those automatically stored values are still untouched, the update replaces them once with the defaults above. If you changed any of them, your values apply as they are.
 
 With the table above, 50 km/h interpolates to about 1.10 m/s². Driving-mode multipliers make that about 0.99 Eco, 0.88 Safe, 1.10 Normal, or 1.32 m/s² High.
 
 This is a ceiling, not the final command. Curve limits, the vehicle interface, safety limits, or a lower desired speed can take priority. The experimental blended planner uses a separate acceleration range; stock-SCC vehicles may see little or no direct effect.
+
+Tune the speed band containing the symptom instead of changing the whole table. Large jumps between adjacent points can produce an abrupt change in acceleration feel while crossing a speed band.
 
 <a id="stop-resume"></a>
 ## 3. Stopping and restarting
@@ -299,7 +305,7 @@ Acceleration boost at every level requires normal ACC, no accelerator override o
 
 Boost ends immediately at the TF target distance, when lead acceleration ends, or when closing-speed conditions fail. A changed lead restarts gradual entry at levels 1–4. Level 5 retains the −0.2 m/s relative-speed floor and 0.5-second prediction condition. All levels disable boost during lane-change starting/finishing, blended mode, and vision-only lead tracking.
 
-Every response level uses TF with speed and driving-mode adjustments. The former levels 4–5 speed-TF bypass is removed. Fixed speed-based acceleration limits, curve, cut-in, lead-distance and danger-distance limits, and deceleration preview remain active. No acceleration is added after MPC. This setting does not change `AChangeCostStarting` or PID gains. Lower levels do not delay braking required by an urgent approach.
+Every response level uses TF with speed and driving-mode adjustments. The former levels 4–5 speed-TF bypass is removed. `CruiseMaxVals`, curve, cut-in, lead-distance and danger-distance limits, and deceleration preview remain active. No acceleration is added after MPC. This setting does not change `AChangeCostStarting` or PID gains. Lower levels do not delay braking required by an urgent approach.
 
 Deceleration preview operates independently of the response level. During active control, remaining correction releases progressively when relative acceleration eases or the lead switches between radar and vision or disappears. Accelerator or brake intervention and longitudinal control exit clear it immediately. Crossing zero relative acceleration does not remove the correction in one step. New hard-deceleration requests retain the existing preview attack rate and braking bounds.
 

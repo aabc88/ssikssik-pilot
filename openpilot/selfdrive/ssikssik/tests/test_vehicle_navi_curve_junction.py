@@ -16,7 +16,7 @@ from opendbc.can.packer import CANPacker
 from opendbc.car.hyundai import carstate as hyundai_carstate
 from opendbc.car.hyundai.carstate import CarState
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
-from openpilot.selfdrive.ssikssik.ssikssik_functions import SsikssikPlanner
+from openpilot.selfdrive.ssikssik.ssikssik_functions import SsikssikPlanner, read_cruise_max_accel
 from openpilot.selfdrive.ssikssik.deceleration_source import (
   deceleration_source_presentation,
   format_vehicle_navi_junction,
@@ -395,7 +395,7 @@ def test_ssikssik_serv_curve_gates_scaling_and_external_nav_priority():
 @pytest.mark.parametrize(("speed", "limit"), [
   (0, 1.60), (10, 1.60), (25, 1.40), (40, 1.20), (60, 1.00), (80, 0.80), (110, 0.70), (140, 0.60), (150, 0.60),
 ])
-def test_fixed_cruise_acceleration(speed, limit):
+def test_default_cruise_acceleration(speed, limit):
   planner = object.__new__(SsikssikPlanner)
   planner.myDrivingMode = 3
   planner.myHighModeFactor = planner.mySafeFactor = 1.0
@@ -406,6 +406,24 @@ def test_fixed_cruise_acceleration(speed, limit):
   assert planner.get_ssikssik_accel(speed / 3.6) == pytest.approx(limit * 1.2)
   planner.vehicle_navi_junction_accel_limited = True
   assert planner.get_ssikssik_accel(speed / 3.6) == pytest.approx(min(limit * 1.2, 0.8))
+
+
+def test_cruise_acceleration_settings():
+  stored = dict(zip((f"CruiseMaxVals{i}" for i in range(7)), (240, 200, 160, 130, 110, 95, 80), strict=True))
+  params = SimpleNamespace(get_float=lambda key: stored.get(key, 0.))
+  planner = object.__new__(SsikssikPlanner)
+  planner.myDrivingMode = 3
+  planner.myHighModeFactor = planner.mySafeFactor = 1.0
+  planner.vehicle_navi_junction_accel_limited = False
+  planner.cruise_max_accel = read_cruise_max_accel(params)
+  for speed, limit in ((0, 2.4), (10, 2.0), (25, 1.8), (40, 1.6), (60, 1.3), (80, 1.1), (110, .95), (140, .8)):
+    assert planner.get_ssikssik_accel(speed / 3.6) == pytest.approx(limit)
+
+  # A missing, corrupt or out-of-range value falls back alone.
+  for bad in (None, 0., -5., 251., float("nan"), float("inf")):
+    stored["CruiseMaxVals3"] = bad
+    values = read_cruise_max_accel(params)
+    assert values[3] == 1.0 and values[4] == pytest.approx(1.1)
 
 
 def test_hud_and_cluster_render_ramp_and_junction_badges(monkeypatch):

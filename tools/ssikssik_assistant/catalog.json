@@ -289,6 +289,21 @@
                     "MyDrivingMode",
                     "MyDrivingModeAuto"
                   ]
+                },
+                {
+                  "id": "CRUISE_ACCEL_TABLE",
+                  "ko": "속도별 가속값",
+                  "en": "Speed Accel Table",
+                  "zh": "速度加速表",
+                  "params": [
+                    "CruiseMaxVals0",
+                    "CruiseMaxVals1",
+                    "CruiseMaxVals2",
+                    "CruiseMaxVals3",
+                    "CruiseMaxVals4",
+                    "CruiseMaxVals5",
+                    "CruiseMaxVals6"
+                  ]
                 }
               ]
             },
@@ -2796,6 +2811,139 @@
       "max": 2,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals0",
+      "title": "가속도설정 0 : 0km/h",
+      "descr": "0km/h에서 허용하는 최대 가속도.\n160 = 1.60m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 0: 0 km/h",
+      "edescr": "Maximum acceleration at 0 km/h.\n160 = 1.60 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 0: 0km/h",
+      "cdescr": "0 km/h 时允许的最大加速度。\n160 = 1.60 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 160,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals1",
+      "title": "가속도설정 1 : 10km/h",
+      "descr": "10km/h에서 허용하는 최대 가속도.\n160 = 1.60m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 1: 10 km/h",
+      "edescr": "Maximum acceleration at 10 km/h.\n160 = 1.60 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 1: 10km/h",
+      "cdescr": "10 km/h 时允许的最大加速度。\n160 = 1.60 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 160,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals2",
+      "title": "가속도설정 2 : 40km/h",
+      "descr": "40km/h에서 허용하는 최대 가속도.\n120 = 1.20m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 2: 40 km/h",
+      "edescr": "Maximum acceleration at 40 km/h.\n120 = 1.20 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 2: 40km/h",
+      "cdescr": "40 km/h 时允许的最大加速度。\n120 = 1.20 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 120,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals3",
+      "title": "가속도설정 3 : 60km/h",
+      "descr": "60km/h에서 허용하는 최대 가속도.\n100 = 1.00m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 3: 60 km/h",
+      "edescr": "Maximum acceleration at 60 km/h.\n100 = 1.00 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 3: 60km/h",
+      "cdescr": "60 km/h 时允许的最大加速度。\n100 = 1.00 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 100,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals4",
+      "title": "가속도설정 4 : 80km/h",
+      "descr": "80km/h에서 허용하는 최대 가속도.\n80 = 0.80m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 4: 80 km/h",
+      "edescr": "Maximum acceleration at 80 km/h.\n80 = 0.80 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 4: 80km/h",
+      "cdescr": "80 km/h 时允许的最大加速度。\n80 = 0.80 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 80,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals5",
+      "title": "가속도설정 5 : 110km/h",
+      "descr": "110km/h에서 허용하는 최대 가속도.\n70 = 0.70m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 5: 110 km/h",
+      "edescr": "Maximum acceleration at 110 km/h.\n70 = 0.70 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 5: 110km/h",
+      "cdescr": "110 km/h 时允许的最大加速度。\n70 = 0.70 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 70,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals6",
+      "title": "가속도설정 6 : 140km/h",
+      "descr": "140km/h에서 허용하는 최대 가속도.\n60 = 0.60m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 6: 140 km/h",
+      "edescr": "Maximum acceleration at 140 km/h.\n60 = 0.60 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 6: 140km/h",
+      "cdescr": "140 km/h 时允许的最大加速度。\n60 = 0.60 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 60,
+      "unit": 5
     },
     {
       "group": "감속제어",
