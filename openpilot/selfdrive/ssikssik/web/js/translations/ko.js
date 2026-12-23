@@ -90,7 +90,7 @@ window.SsikssikTranslations.register("ko", {
     tools_pull_action: "받기",
     tools_update_error: "업데이트 확인 실패",
     tools_download_only: "주행 중 수동 업데이트 가능",
-    tools_prebuilt_pending: "최신 커밋의 사전빌드가 아직 완료되지 않았습니다. 빌드 완료 후 다시 시도하세요.",
+    tools_prebuilt_pending: "새 커밋을 GitHub에서 빌드하는 중입니다. 빌드가 끝나면 받을 수 있습니다.",
     tools_apply_reboot: "적용 후 재부팅",
     tools_park_to_apply: "Git 파일을 별도로 저장했습니다. 주행 중 적용 후 재부팅하면 조향·가감속 보조가 즉시 해제됩니다. 지금 적용하고 재부팅할까요?",
     tools_update_onroad: "시동을 끈 후 업데이트하세요",

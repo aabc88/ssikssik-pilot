@@ -117,13 +117,19 @@ function commitRow(item, waiting) {
   };
 }
 
+// A device that already fetched the commits can count them, but still cannot
+// tell which of them have a finished runtime build.
+export function needsPublicUpdate({ state, counts_known, behind, remote_branch, branch }) {
+  return state === "ok" && (counts_known === false ||
+    (counts_known === true && behind > 0 && (remote_branch || branch) === "ssikssik-rust"));
+}
+
 // Share in-flight requests between the badge, the dialog and "Show more".
 // Successful ranges are immutable. Back off on an incomplete feed or API failure.
 export async function publicUpdate(status, offset = null, retry = false) {
   const { head, target_head: target, remote_branch, branch } = status;
   const feed = FEEDS.get(remote_branch || branch);
-  if (!feed || status.state !== "ok" || status.counts_known !== false ||
-      !SHA.test(head) || !SHA.test(target) || head === target) return status;
+  if (!feed || !needsPublicUpdate(status) || !SHA.test(head) || !SHA.test(target) || head === target) return status;
   const key = [feed, head, target].join(":");
   // A finite retry time marks a failed feed. Keep sharing in-flight and successful reads.
   if (rangeCache?.key !== key || rangeCache.retry <= Date.now() || (retry && Number.isFinite(rangeCache.retry))) {
@@ -141,6 +147,7 @@ export async function publicUpdate(status, offset = null, retry = false) {
   const range = await rangeCache.promise;
   if (!range) return status;
   const build = feed === FEEDS.get("ssikssik-rust") ? await waitingForBuild(range, target, head) : null;
+  if (status.counts_known && !build) return status;
   const waiting = build?.waiting || null;
   const readyRows = waiting ? range.rows.filter(item => !waiting.has(item.sha)) : range.rows;
   const result = {

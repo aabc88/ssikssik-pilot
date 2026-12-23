@@ -1,7 +1,7 @@
 import { localVoice } from "./local_voice.js";
 import { renderGitTransfer } from "./git_progress.js";
 import { openGitHistory } from "./git_history.js";
-import { publicUpdate } from "./git_public.js";
+import { needsPublicUpdate, publicUpdate } from "./git_public.js";
 import { openGitPreview, resumeGitPreview } from "./git_preview.js";
 import { openAssistantDialog } from "./assistant.js";
 "use strict";
@@ -448,7 +448,7 @@ async function refreshGitPullStatus(options = {}) {
   const request = getJson(url)
     .then(async status => {
       if (gitPullStatusPromise !== request) return null;
-      if (status.state === "ok" && status.counts_known === false) {
+      if (needsPublicUpdate(status)) {
         status = await publicUpdate(status);
         if (gitPullStatusPromise !== request) return null;
       }
@@ -1407,7 +1407,9 @@ function initToolsPage() {
       if (updated) renderPowerNotice(document.getElementById("btnToolsPower"), true, getUIText);
       // A metadata refresh failure must not turn a completed pull into a retry.
       await Promise.allSettled([refreshToolsMetaInfo(), refreshGitPullStatus({ force: true })]);
-      return updated;
+      // The server accepts the request but stages nothing while no newer commit
+      // has a finished build. Report that as null, not as "up to date".
+      return !updated && result?.staged === false ? null : updated;
     });
   }
 
@@ -1455,7 +1457,8 @@ function initToolsPage() {
       const result = await operation(report);
       finished = true;
       if (panel) {
-        const label = result === false ? getUIText("tools_update_current", "Up to date") : getActionLabel(action).done;
+        const label = result === null ? getUIText("tools_build_pending", "Build pending")
+          : result === false ? getUIText("tools_update_current", "Up to date") : getActionLabel(action).done;
         renderGitTransfer(ui, null, label, getUIText);
       }
       return result;
@@ -1521,8 +1524,10 @@ function initToolsPage() {
       }
       if (result.behind) return showUpdatePreview(result);
       await appAlert(result.prebuilt_pending
-        ? getUIText("tools_prebuilt_pending", "The latest commit's prebuilt runtime is still building. Please retry after the build completes.")
+        ? getUIText("tools_prebuilt_pending", "New commits are still being built on GitHub. You can get them when the build finishes.")
         : getUIText("tools_update_current", "Up to date"));
+    } else if (result === null) {
+      await appAlert(getUIText("tools_prebuilt_pending", "New commits are still being built on GitHub. You can get them when the build finishes."));
     } else if (result && await appConfirm(UI_STRINGS[LANG].confirm_reboot || "Reboot now?", {
       title: UI_STRINGS[LANG].reboot || "Reboot",
     })) {

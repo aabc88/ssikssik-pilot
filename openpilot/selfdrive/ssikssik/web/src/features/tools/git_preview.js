@@ -1,5 +1,5 @@
 import { renderGitTransfer } from "./git_progress.js";
-import { publicUpdate } from "./git_public.js";
+import { needsPublicUpdate, publicUpdate } from "./git_public.js";
 import { translatePreview } from "./git_translation.js";
 
 function commitRow(commit) {
@@ -113,7 +113,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       const offset = pageOffset();
       const url = `/api/tools/git_status?preview=1&offset=${offset}`;
       let data = await getJson(retrying ? url + "&retry=1" : url);
-      if (data.state === "ok" && data.counts_known === false && dialog.open && more.onclick === load) {
+      if (needsPublicUpdate(data) && dialog.open && more.onclick === load) {
         data = await publicUpdate(data, offset, retrying);
       }
       // Ignore responses left over from a previous opening of this dialog.
@@ -328,7 +328,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         }
         if (!result.behind) {
           message.textContent = result.prebuilt_pending
-            ? getUIText("tools_prebuilt_pending", "The latest commit's prebuilt runtime is still building. Please retry after the build completes.")
+            ? getUIText("tools_prebuilt_pending", "New commits are still being built on GitHub. You can get them when the build finishes.")
             : getUIText("tools_update_current", "Up to date");
           cancel.textContent = getUIText("tools_preview_close", "Close");
           pull.hidden = true;
@@ -354,7 +354,9 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
           pull.onclick = () => run("reboot");
           pull.disabled = Boolean(isPulling());
         } else {
-          message.textContent = pulling ? getUIText("tools_update_current", "Up to date") : labels.done;
+          message.textContent = !pulling ? labels.done : updated === null
+            ? getUIText("tools_prebuilt_pending", "New commits are still being built on GitHub. You can get them when the build finishes.")
+            : getUIText("tools_update_current", "Up to date");
           cancel.textContent = getUIText("tools_preview_close", "Close");
           pull.hidden = true;
         }

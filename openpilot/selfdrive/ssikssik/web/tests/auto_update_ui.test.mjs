@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { renderGitTransfer } from "../src/features/tools/git_progress.js";
+import { needsPublicUpdate } from "../src/features/tools/git_public.js";
 import { renderPowerNotice } from "../src/features/tools/power_menu.js";
 
 globalThis.window = globalThis;
@@ -32,7 +33,7 @@ test("persistent automatic update failures surface once in Web and override stal
 test("a delayed public preview cannot replace a newer onroad status", async () => {
   const start = toolsRuntimeSource.indexOf("async function refreshGitPullStatus(");
   const end = toolsRuntimeSource.indexOf("function startGitPullStatusPolling(", start);
-  const create = new Function("getJson", "publicUpdate", "renderGitPullStatus", `
+  const create = new Function("getJson", "needsPublicUpdate", "publicUpdate", "renderGitPullStatus", `
     let gitPullStatusPromise, gitPullStatusLoadedAt, lastGitStatus;
     ${toolsRuntimeSource.slice(start, end)}
     return refreshGitPullStatus;`);
@@ -40,7 +41,7 @@ test("a delayed public preview cannot replace a newer onroad status", async () =
   const pending = new Promise(resolve => { finish = resolve; });
   const responses = [{ state: "ok", counts_known: false }, { state: "onroad" }];
   const rendered = [];
-  const refresh = create(async () => responses.shift(), () => pending, status => rendered.push(status));
+  const refresh = create(async () => responses.shift(), needsPublicUpdate, () => pending, status => rendered.push(status));
   const first = refresh({ force: true });
   await Promise.resolve();
   await refresh({ force: true });
@@ -52,7 +53,7 @@ test("a delayed public preview cannot replace a newer onroad status", async () =
 test("a visible error polls the device cache quickly and resumes the preview on recovery", async () => {
   const start = toolsRuntimeSource.indexOf("async function refreshGitPullStatus(");
   const end = toolsRuntimeSource.indexOf("function getToolCommandPreview(", start);
-  const create = new Function("document", "window", "getJson", "resumeGitPreview", "hasFreshPageData", `
+  const create = new Function("document", "window", "getJson", "resumeGitPreview", "hasFreshPageData", "needsPublicUpdate", `
     let gitPullStatusPromise, gitPullStatusLoadedAt = 1, lastGitStatus = { state: "fetch_error" };
     let gitPullStatusTimer, gitPullStatusVisibilityBound;
     const GIT_PULL_STATUS_CLIENT_INTERVAL_MS = 10000;
@@ -64,7 +65,7 @@ test("a visible error polls the device cache quickly and resumes the preview on 
   const urls = [];
   create(document, { setInterval(callback, delay) { tick = callback; assert.equal(delay, 2000); } },
     async url => { urls.push(url); return { state: "ok", behind: 0 }; },
-    () => resumes++, (_, ttl) => ttl > 0);
+    () => resumes++, (_, ttl) => ttl > 0, needsPublicUpdate);
   tick();
   assert.deepEqual(urls, []);
   document.hidden = false;
@@ -135,6 +136,8 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   assert.equal(elements.get("gitPullBadge").textContent, "…");
   render({ state: "busy", auto_update: { status: "error", error: "previous failure" } });
   assert.equal(elements.get("gitPullBadge").dataset.state, "error");
+  render({ state: "ok", counts_known: true, behind: 0, build_pending_count: 5 });
+  assert.equal(elements.get("gitPullBadge").dataset.state, "current");
   render({ state: "ok", behind: 0, auto_update: { status: "idle" } });
   assert.equal(elements.get("gitPullBadge").dataset.state, "current");
 });
@@ -414,7 +417,7 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   await Promise.resolve();
   await pull.onclick();
   assert.ok(dialog.open && pull.hidden);
-  assert.match(get("gitPreviewMessage").textContent, /still building/);
+  assert.match(get("gitPreviewMessage").textContent, /still being built/);
   assert.equal(applied.length, 2);
 });
 
@@ -669,4 +672,33 @@ test("download progress lines up with the other rows in the update card", async 
   const row = rows.match(/#pageTools \.tools-list > \.tools-row\.btn \{[^}]*?padding: 0 (\d+px);/)?.[1];
   assert.ok(row);
   assert.match(progress, new RegExp(`\\.git-pull-progress \\{[^}]*?padding: 0 ${row} `));
+});
+
+test("Get explains a pending build instead of claiming the device is up to date", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  for (const [result, text] of [[null, /still being built/], [false, /Up to date/]]) {
+    const get = previewElements(t);
+    openGitPreview(async () => result, assert.fail, assert.fail);
+    await new Promise(resolve => setImmediate(resolve));
+    await get("gitPreviewPull").onclick();
+    assert.match(get("gitPreviewMessage").textContent, text);
+    assert.equal(get("gitPreviewPull").hidden, true);
+  }
+});
+
+test("direct Get reports a server reply without a staged build as pending", async () => {
+  const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
+  const end = toolsRuntimeSource.indexOf('bindOnce("btnGitSync"', start);
+  const bind = new Function("document", "window", "bindOnce", "runTool", "getUIText", "getActionLabel", "showError",
+    "refreshToolsMetaInfo", "refreshGitPullStatus", "didGitPullUpdate", "renderGitTransfer", "appAlert", toolsRuntimeSource.slice(start, end));
+  for (const [staged, expected] of [[false, 1], [true, 0]]) {
+    const buttons = new Map(), alerts = [];
+    const action = { dataset: {} };
+    bind({ getElementById: id => id.startsWith("gitPullProgress") ? null : action }, {}, (id, fn) => buttons.set(id, fn),
+      async () => ({ ok: true, staged, reboot_required: false }), (_, fallback) => fallback, () => ({}),
+      assert.fail, () => {}, () => {}, result => result.reboot_required, () => {}, async text => alerts.push(text));
+    await buttons.get("btnGitPullAction")();
+    assert.equal(alerts.length, expected);
+    if (expected) assert.match(alerts[0], /still being built/);
+  }
 });

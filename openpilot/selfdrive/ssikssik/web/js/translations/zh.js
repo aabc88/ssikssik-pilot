@@ -90,7 +90,7 @@ window.SsikssikTranslations.register("zh", {
     tools_pull_action: "获取",
     tools_update_error: "检查更新失败",
     tools_download_only: "行驶时可手动更新",
-    tools_prebuilt_pending: "最新提交的预编译包仍在构建中，请在构建完成后重试。",
+    tools_prebuilt_pending: "新提交正在 GitHub 上构建，构建完成后即可获取。",
     tools_apply_reboot: "应用并重启",
     tools_park_to_apply: "Git 文件已单独保存。行驶中应用并重启会立即解除转向和加减速辅助。是否立即应用并重启？",
     tools_update_onroad: "请关闭点火开关后更新",

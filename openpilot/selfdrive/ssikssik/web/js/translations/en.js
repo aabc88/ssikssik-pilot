@@ -90,7 +90,7 @@ window.SsikssikTranslations.register("en", {
     tools_pull_action: "Get",
     tools_update_error: "Update check failed",
     tools_download_only: "Manual update available while driving",
-    tools_prebuilt_pending: "The latest commit's prebuilt runtime is still building. Please retry after the build completes.",
+    tools_prebuilt_pending: "New commits are still being built on GitHub. You can get them when the build finishes.",
     tools_apply_reboot: "Apply and reboot",
     tools_park_to_apply: "Git files saved separately. Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?",
     tools_update_onroad: "Turn off the ignition to update",
