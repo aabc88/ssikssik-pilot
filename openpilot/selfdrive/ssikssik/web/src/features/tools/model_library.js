@@ -16,6 +16,7 @@ const EN = {
   px_summary: "The model was retrained on the same drives as V4.2.12. ssikssik runs Parallax without a map. NOO v8 keeps its separate route input. Steering and speed predictions may change.",
   px_watch: "Watch for · The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. It may drift on highways and does not reliably stop for pedestrians.",
   v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson choice for signed JetLink V2 hosts. For V3, choose Springbok in Jetson models and enable the V3 option under ssikssik Cruise. eGPU runs standard Springbok. Steering and speed changes are unverified on the road. Change only while parked.",
+  orin_v8_active: "NOO v8 running",
   orin_v8_requested: "NOO v8 requested",
   orin_v8_off: "NOO v8 off",
   caution: "Precautions",
@@ -138,6 +139,8 @@ export function renderLibrary(library, force = false, host = null) {
   const card = document.getElementById("egpuModelCard");
   const internalName = library.internal || "Cheddar";
   const hostReady = host?.state === "ready" && host.severity !== "error" && !String(host.reason || "").includes("[adb-handoff:");
+  // The option and the model SHA cannot tell. Only the live session says v8 is on.
+  const v8Running = sha => hostReady && host.noo_v8 === true && String(host.sha256 || "").toLowerCase() === sha;
   const runningHost = hostReady ? hostModel(library, host) : "";
   const hostText = runningHost ? `${t("host_running")}: ${runningHost}` : "";
   const state = card && !card.hidden ? document.getElementById("egpuModelState").textContent : `${t("internal")}: ${internalName}`;
@@ -151,7 +154,7 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("btnCloseModelLibrary").setAttribute("aria-label", t("close"));
   const signature = JSON.stringify([library.models, library.selected, library.effective,
     library.effective_name, library.effective_noo, library.reboot_required, internalName, library.internal_selection, library.internal_noo, library.internal_failed,
-    library.orin_models, library.orin_noo, library.orin_noo_v8, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, hostReady, host?.severity, t("title")]);
+    library.orin_models, library.orin_noo, library.orin_noo_v8, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, host?.noo_v8, hostReady, host?.severity, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
   // Polls rebuild the editor. Keep whatever the user has expanded.
@@ -189,7 +192,7 @@ export function renderLibrary(library, force = false, host = null) {
     for (const [id, name, sha] of choices) {
       const label = id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name;
       const badge = v8Choice(library, sha)
-        ? (id === displayChoice[0] && library.orin_enabled ? t(library.orin_noo_v8 ? "orin_v8_requested" : "orin_v8_off") : "")
+        ? (id === displayChoice[0] && library.orin_enabled ? t(!library.orin_noo_v8 ? "orin_v8_off" : v8Running(sha) ? "orin_v8_active" : "orin_v8_requested") : "")
         : jetsonBadge(library, sha);
       const option = text("option", badge ? `${label} · ${badge}` : label);
       option.value = id;

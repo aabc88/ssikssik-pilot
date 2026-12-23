@@ -44,12 +44,19 @@ def test_usb_health(tmp_path, monkeypatch):
 
   def snapshot():
     live = status.runtime()
-    return NS(active=live.active, ready=True, reason=None, health=live.health, running_sha256=live.sha256)
+    return NS(active=live.active, ready=True, reason=None, health=live.health, running_sha256=live.sha256, running_noo_v8=live.noo_v8)
 
   monkeypatch.setattr(jetlink_adapter, "adapter", lambda: NS(get=lambda key: True))
   monkeypatch.setattr(jetlink_adapter, "hooks", lambda: NS(status=snapshot))
   result = jetlink_adapter.diagnostics()
   assert result["fresh"] and result["reports_ip"]
+  assert result["noo_v8"] is False
+  client.orin_noo_v8 = True
+  live = state._runtime(os.getpid(), {}, {}, False)
+  gadget.write_record(gadget.MODELD, live)
+  assert jetlink_adapter.diagnostics()["noo_v8"] is True
+  gadget.write_record(gadget.MODELD, {**live, "active": False})
+  assert jetlink_adapter.diagnostics()["noo_v8"] is False
   for key in data.keys() - {"extra"}:
     assert result[key] == data[key]
 

@@ -761,6 +761,7 @@ class JoiningModelState:
             'last_output_at': self._output_at, 'held': bool(getattr(big, 'held', False)),
             'sha256': sha, 'name': self._name_of(sha, names) if sha else None,
             'checkpoint': getattr(spec, 'checkpoint', None),
+            'noo_v8': getattr(getattr(big, 'client', None), 'orin_noo_v8', False) is True,
             'transport': kinds.get(swapped_at) if big is not None else None, 'drops': self._drops,
             'lags': self._lags, 'health': host_health(getattr(big, 'client', None)) if big is not None and self._active is big and not stopping else None}
 

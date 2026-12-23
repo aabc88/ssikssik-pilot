@@ -278,6 +278,8 @@ impl<T: Transport> Client<T> {
     fn report(&self, state: &str, stage: &str, peer: Option<&Value>, telemetry: Option<&Value>) {
         if let Ok(mut value) = self.status.lock() {
             value["state"] = json!(state);
+            let noo_v8 = self.session.as_ref().is_some_and(|session| session.noo_v8);
+            value["noo_v8"] = json!(noo_v8);
             if let Some(sha256) = self
                 .session
                 .as_ref()
@@ -285,7 +287,7 @@ impl<T: Transport> Client<T> {
                 .or_else(|| self.app.is_none().then_some(contract::SHA256))
             {
                 value["sha256"] = json!(sha256);
-                value["model"] = if self.session.as_ref().is_some_and(|s| s.noo_v8) {
+                value["model"] = if noo_v8 {
                     json!("Springbok NOO v8 / Parallax V4.2.13")
                 } else {
                     json!(crate::status::model_name(sha256))
@@ -4359,6 +4361,7 @@ mod tests {
                 client.status.lock().unwrap()["model"],
                 "Springbok NOO v8 / Parallax V4.2.13"
             );
+            assert_eq!(client.status.lock().unwrap()["noo_v8"], true);
             assert!(!client.orin_model_changed());
             let size = 32 + 8 + contract::WARPED_BYTES + crate::noo_v8::PIXELS * 4;
             assert_eq!(size_of(client.transport.sent.last().unwrap()), size);

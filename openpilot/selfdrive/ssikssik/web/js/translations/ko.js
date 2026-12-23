@@ -236,6 +236,7 @@ window.SsikssikTranslations.register("ko", {
     model_library_noo: "NOO 지원",
     model_library_no_noo: "NOO 미지원",
     model_library_orin_v8_requested: "NOO v8 요청됨",
+    model_library_orin_v8_active: "NOO v8 동작 중",
     model_library_orin_v8_off: "NOO v8 꺼짐",
     model_library_caution: "주의사항",
     model_library_orin_v8_help: "실험 기능입니다.\n1. Springbok을 선택하고 크루즈·차간 → 씩씩 크루즈에서 Springbok NOO v8을 켭니다.\n2. P단에서 시동을 끄고 두 기기의 전원·인터넷·USB를 유지합니다.\n3. 진행 단계와 퍼센트를 이 카드에서 확인합니다.\n실패하면 기존 V3로 돌아갑니다.\n서버 업데이트만 할 때는 시동을 켠 P단에서도 됩니다.",

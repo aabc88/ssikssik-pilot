@@ -189,6 +189,7 @@ window.SsikssikTranslations.register("zh", {
     model_library_internal_saved: "已保存。请停车熄火后重启 comma 以应用内部模型。",
     model_library_internal_missing: "此版本未包含",
     model_library_orin_v8_requested: "已请求 NOO v8",
+    model_library_orin_v8_active: "NOO v8 运行中",
     model_library_orin_v8_off: "NOO v8 已关闭",
     model_library_caution: "注意事项",
     model_library_orin_v8_help: "实验功能。\n1. 选择 Springbok，并在巡航与车距 → ssikssik 巡航中开启 Springbok NOO v8。\n2. 挂 P 挡熄火，保持两台设备通电、联网并连接 USB。\n3. 在此卡片查看当前步骤和百分比。\n失败时恢复普通 V3。\n仅更新服务器时，挂 P 挡即可，无需熄火。",

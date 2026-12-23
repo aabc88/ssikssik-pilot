@@ -458,6 +458,18 @@ test('V3 Springbok v8 is opt-in and the saved request never labels a running hos
   assert.equal(badge(), 'NOO v8 off');
   renderLibrary({ ...library, orin_noo_v8: true }, false, host);
   assert.equal(badge(), 'NOO v8 requested');
+  for (const [live, expected] of [
+    [{ noo_v8: true }, 'running'], [{ noo_v8: false }, 'requested'],
+    [{ noo_v8: true, state: 'connecting' }, 'requested'],
+    [{ noo_v8: true, severity: 'error' }, 'requested'],
+    [{ noo_v8: true, sha256: base }, 'requested'],
+  ]) {
+    renderLibrary({ ...library, orin_noo_v8: true }, false, { ...host, ...live });
+    assert.equal(badge(), `NOO v8 ${expected}`);
+  }
+  renderLibrary({ ...library, orin_noo_v8: false }, false, { ...host, noo_v8: true });
+  assert.equal(badge(), 'NOO v8 off');
+  renderLibrary({ ...library, orin_noo_v8: true }, false, host);
   const caution = () => editor.children[0].querySelector('details');
   assert.equal(caution().open, false);
   assert.equal(caution().querySelector('summary').textContent, 'Precautions');

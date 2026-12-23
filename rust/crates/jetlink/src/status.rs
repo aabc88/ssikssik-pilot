@@ -235,6 +235,8 @@ pub struct Diagnostics {
     pub fresh: bool,
     /// The model the host serves or prepares, for the web's model library.
     pub sha256: Option<String>,
+    /// The connected session negotiated NOO v8. The SHA is the same without it.
+    pub noo_v8: bool,
     /// Download/upload/build progress while preparing it.
     pub preparation: Value,
 }
@@ -265,6 +267,7 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
             .as_str()
             .filter(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(str::to_owned),
+        noo_v8: link["state"] == "ready" && link["noo_v8"] == true,
         preparation: if link["state"] == "loading" {
             let item = &link["preparation"];
             serde_json::json!({

@@ -222,6 +222,7 @@ window.SsikssikTranslations.register("en", {
     model_library_shared: "N16 models, LS2 Nav and the internal K-model Nav accept navigation inputs. LS2 Nav requires a Jetson server with N16 support.",
     model_library_internal_failed: "K-model Nav could not start. Using CD210 for this boot.",
     model_library_orin_v8_requested: "NOO v8 requested",
+    model_library_orin_v8_active: "NOO v8 running",
     model_library_orin_v8_off: "NOO v8 off",
     model_library_caution: "Precautions",
     model_library_orin_v8_help: "Experimental.\n1. Choose Springbok and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise.\n2. Park, turn the ignition off and keep both devices powered, online and connected by USB.\n3. Check the current step and percentage on this card.\nIf it fails, ordinary V3 is restored.\nA server update alone also works in Park with the ignition on.",
