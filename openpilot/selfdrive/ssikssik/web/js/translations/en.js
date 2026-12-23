@@ -306,8 +306,6 @@ window.SsikssikTranslations.register("en", {
     egpu_model_noo_step_build: "Building engine",
     egpu_model_noo_step_check: "Checking inference",
     egpu_model_noo_keep: "Keep the ignition off and both devices powered.",
-    egpu_model_noo_elapsed: "Elapsed",
-    egpu_model_noo_limit: "limit",
     egpu_model_host_ip: "Host IP",
     egpu_model_host_last_ip: "Last confirmed IP",
     egpu_model_host_no_ip: "Waiting for IP address",

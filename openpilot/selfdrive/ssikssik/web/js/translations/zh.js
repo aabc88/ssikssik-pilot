@@ -1796,8 +1796,6 @@ window.SsikssikTranslations.register("zh", {
     egpu_model_noo_step_build: "正在生成引擎",
     egpu_model_noo_step_check: "正在检查推理",
     egpu_model_noo_keep: "完成前请保持熄火，并保持两台设备通电。",
-    egpu_model_noo_elapsed: "已用时",
-    egpu_model_noo_limit: "上限",
     egpu_model_host_ip: "主机 IP",
     egpu_model_host_last_ip: "上次确认的 IP",
     egpu_model_host_no_ip: "等待获取 IP 地址",

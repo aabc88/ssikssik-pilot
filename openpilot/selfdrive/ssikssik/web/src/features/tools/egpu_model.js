@@ -120,8 +120,6 @@ const FALLBACK_STRINGS = {
   noo_step_build: "Building engine",
   noo_step_check: "Checking inference",
   noo_keep: "Keep the ignition off and both devices powered.",
-  noo_elapsed: "Elapsed",
-  noo_limit: "limit",
   host_ip: "Host IP",
   host_last_ip: "Last confirmed IP",
   host_no_ip: "Waiting for IP address",
@@ -166,29 +164,20 @@ function elapsedText(startedAt) {
   return `${String(minutes).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
 }
 
-function clock(seconds) {
-  const pad = value => String(value).padStart(2, "0");
-  return `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
-}
-
 // Servers from 0.9.4b report the current step and its percentage. Older ones
-// report neither, so show only that preparation is running and for how long.
+// report neither, so show only that preparation is running.
 const NOO_STEPS = ["download", "build", "check"];
 
 function nooPreparation(host) {
   const item = host?.state === "loading" ? host.preparation : null;
   if (item?.stage !== "noo-v8") return null;
-  const elapsed = Number.isInteger(item.elapsed_s) && item.elapsed_s >= 0
-    ? `${t("noo_elapsed")} ${clock(item.elapsed_s)}`
-      + (Number.isInteger(item.limit_s) ? ` / ${t("noo_limit")} ${clock(item.limit_s)}` : "")
-    : "";
   const step = NOO_STEPS.indexOf(item.step);
   const fraction = step >= 0 && Number.isFinite(item.fraction) ? Math.min(1, Math.max(0, item.fraction)) : null;
   const current = fraction === null ? ""
     : `${step + 1}/${NOO_STEPS.length} ${t(`noo_step_${item.step}`)} ${Math.floor(fraction * 100)}%`;
   return {
     title: t("noo_preparing"),
-    detail: [current, elapsed, t(current ? "noo_keep" : "noo_steps")].filter(Boolean).join(" · "),
+    detail: [current, t(current ? "noo_keep" : "noo_steps")].filter(Boolean).join(" · "),
     fraction,
   };
 }

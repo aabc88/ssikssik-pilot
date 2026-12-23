@@ -328,6 +328,9 @@
                 <span id="egpuModelState" class="egpu-model-card__state">Checking</span>
               </div>
               <p id="egpuModelDetail" class="egpu-model-card__detail"></p>
+              <div id="egpuModelProgress" class="egpu-model-card__progress" hidden>
+                <div class="egpu-model-card__track"><span id="egpuModelProgressBar"></span></div>
+              </div>
               <div id="jetlinkHealth" class="egpu-model-card__detail" hidden></div>
               <div id="jetlinkVersion" hidden>
                 <div><strong id="jetlinkVersionName"></strong><span id="jetlinkVersionState"></span></div>
@@ -341,9 +344,6 @@
                 <div><dt id="jetlinkFanLabel"></dt><dd id="jetlinkFan"></dd></div>
               </dl>
               <p id="egpuModelRecovery" class="egpu-model-card__detail" hidden></p>
-              <div id="egpuModelProgress" class="egpu-model-card__progress" hidden>
-                <div class="egpu-model-card__track"><span id="egpuModelProgressBar"></span></div>
-              </div>
               <div class="egpu-model-card__footer">
                 <span id="egpuModelAmount" class="egpu-model-card__amount"></span>
                 <a id="egpuModelDiagnostics" class="btn egpu-model-card__action" href="/api/egpu/model/diagnostics" download hidden>Download diagnostics</a>

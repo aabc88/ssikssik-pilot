@@ -395,7 +395,7 @@ test("Jetson version shows the last reported release and keeps queued installs u
 });
 
 for (const language of ["ko", "en", "zh"]) {
-  test(`NOO v8 preparation shows its stage and elapsed time (${language})`, (t) => {
+  test(`NOO v8 preparation shows its stage without elapsed time (${language})`, (t) => {
     const savedDocument = globalThis.document;
     const savedTranslator = globalThis.getUIText;
     t.after(() => {
@@ -420,9 +420,7 @@ for (const language of ["ko", "en", "zh"]) {
     const text = id => elements.get(id).textContent;
     SsikssikEgpuModel.render({ available: false, jetlink });
     assert.equal(text("egpuModelState"), strings.egpu_model_noo_preparing);
-    assert.ok(text("egpuModelDetail").includes(`${strings.egpu_model_noo_elapsed} 03:12`));
-    assert.ok(text("egpuModelDetail").includes("40:00"));
-    assert.ok(text("egpuModelDetail").includes(strings.egpu_model_noo_steps));
+    assert.equal(text("egpuModelDetail"), strings.egpu_model_noo_steps);
     assert.doesNotMatch(text("egpuModelDetail"), /%/);
     assert.equal(running.at(-1), true);
     assert.equal(elements.get("egpuModelProgress").hidden, true);
@@ -432,7 +430,7 @@ for (const language of ["ko", "en", "zh"]) {
       const label = strings[`egpu_model_noo_step_${step}`];
       assert.ok(label);
       assert.ok(text("egpuModelDetail").startsWith(expected.replace("{}", label)), text("egpuModelDetail"));
-      assert.ok(text("egpuModelDetail").includes("03:12"));
+      assert.doesNotMatch(text("egpuModelDetail"), /\d\d:\d\d/);
       assert.ok(text("egpuModelDetail").endsWith(strings.egpu_model_noo_keep));
       assert.equal(elements.get("egpuModelProgress").hidden, false);
       assert.equal(elements.get("egpuModelProgressBar").style.width, `${fraction * 100}%`);
@@ -440,13 +438,12 @@ for (const language of ["ko", "en", "zh"]) {
     SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { ...preparation, step: "other", fraction: 0.5 } } });
     assert.doesNotMatch(text("egpuModelDetail"), /%/);
     assert.equal(elements.get("egpuModelProgress").hidden, true);
-    // An older USB owner has no start time. Never invent one.
     SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "noo-v8", elapsed_s: null } } });
     assert.equal(text("egpuModelDetail"), strings.egpu_model_noo_steps);
     // With an eGPU attached the model card belongs to it, so the Jetson line carries the progress.
     SsikssikEgpuModel.render({ available: true, state: "compiled", jetlink });
     assert.ok(text("jetlinkHealth").includes(strings.egpu_model_noo_preparing));
-    assert.ok(text("jetlinkHealth").includes("03:12"));
+    assert.doesNotMatch(text("jetlinkHealth"), /\d\d:\d\d/);
     // Stale or finished sessions must not keep showing progress.
     for (const state of ["disconnected", "retrying", "ready"]) {
       SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, state } });
@@ -458,3 +455,12 @@ for (const language of ["ko", "en", "zh"]) {
     assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
   });
 }
+
+test("model progress sits under the model text, above the Jetson server row", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const order = ["egpuModelDetail", "egpuModelProgress", "jetlinkVersion", "jetlinkVersionProgress"]
+    .map((id) => html.indexOf(`id="${id}"`));
+  assert.ok(order.every((at) => at >= 0));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});

@@ -320,8 +320,6 @@ window.SsikssikTranslations.register("ko", {
     egpu_model_noo_step_build: "엔진 생성",
     egpu_model_noo_step_check: "추론 검사",
     egpu_model_noo_keep: "끝날 때까지 시동을 끄고 두 기기의 전원을 유지하세요.",
-    egpu_model_noo_elapsed: "경과",
-    egpu_model_noo_limit: "최대",
     egpu_model_host_ip: "호스트 IP",
     egpu_model_host_last_ip: "마지막 확인 IP",
     egpu_model_host_no_ip: "주소 확인 대기 중",
