@@ -149,10 +149,13 @@ export async function publicUpdate(status, offset = null, retry = false) {
     behind: readyRows.length,
     ahead: 0,
     target_head: build?.readySha || target,
+    ...(waiting ? { build_pending_count: waiting.size } : {}),
     ...(waiting?.size ? { prebuilt_pending: true } : {}),
   };
   if (offset !== null) {
-    const page = range.rows.slice(offset, offset + PAGE_SIZE);
+    // Include ready rows on the first page even if the build queue spans pages.
+    const rows = waiting ? readyRows.concat(range.rows.filter(item => waiting.has(item.sha))) : range.rows;
+    const page = rows.slice(offset, offset + PAGE_SIZE);
     result.commits = page.map(item => commitRow(item, waiting));
     publicMessages.set(result, page);
   }

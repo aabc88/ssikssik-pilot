@@ -23,6 +23,42 @@
   padding: 0 16px;
 }
 
+#gitPreviewReady {
+  margin: 0;
+  padding: 13px 16px 0;
+  color: var(--tl-accent);
+  font-size: 14px;
+  font-weight: 700;
+}
+#gitPreviewReady:not([hidden]) + ol > li:first-child { padding-top: 10px; }
+
+#gitPreviewWaiting { background: var(--tl-fill); }
+#gitPreviewList:not(:empty) + #gitPreviewWaiting { border-top: 1px solid var(--tl-line); }
+#gitPreviewWaitingLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  margin: 0;
+  padding: 10px 16px;
+  color: var(--tl-ink);
+  list-style: none;
+}
+#gitPreviewWaitingLabel::-webkit-details-marker { display: none; }
+#gitPreviewWaitingLabel::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+#gitPreviewWaiting[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+#gitPreviewWaitingLabel:focus-visible { outline-offset: -4px; }
+#gitPreviewWaitingList li:first-child { border-top: 1px solid var(--tl-line); }
+
 .git-preview li { padding: 16px 0; line-height: 1.45; overflow-wrap: anywhere; }
 .git-preview li + li { border-top: 1px solid var(--tl-line); }
 .git-preview strong { font-size: 16px; font-weight: 650; }

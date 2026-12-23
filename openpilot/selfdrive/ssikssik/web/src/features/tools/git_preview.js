@@ -20,8 +20,7 @@ function commitRow(commit) {
     }
   }
   const meta = document.createElement("small");
-  meta.textContent = [commit.hash, commit.date,
-    commit.building && getUIText("tools_build_pending", "Build pending")].filter(Boolean).join(" · ");
+  meta.textContent = [commit.hash, commit.date].filter(Boolean).join(" · ");
   row.append(meta);
   const translated = {};
   const toggle = document.createElement("button");
@@ -62,6 +61,10 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   if (dialog.open && !downloaded) return;
   const status = document.getElementById("gitPreviewStatus");
   const list = document.getElementById("gitPreviewList");
+  const ready = document.getElementById("gitPreviewReady");
+  const waiting = document.getElementById("gitPreviewWaiting");
+  const waitingLabel = document.getElementById("gitPreviewWaitingLabel");
+  const waitingList = document.getElementById("gitPreviewWaitingList");
   const more = document.getElementById("gitPreviewMore");
   const cancel = document.getElementById("gitPreviewCancel");
   const pull = document.getElementById("gitPreviewPull");
@@ -69,12 +72,30 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   let isDownloadOnly = false;
   let retry = false;
 
+  const pageOffset = () => list.childElementCount + waitingList.childElementCount;
+
+  function clearCommits() {
+    list.replaceChildren();
+    waitingList.replaceChildren();
+    ready.hidden = waiting.hidden = true;
+    waiting.open = false;
+  }
+
   function appendPage(data) {
     if (!data.commits?.length) throw new Error("Missing commit list");
-    const entries = data.commits.map(commitRow);
-    list.append(...entries.map(entry => entry.row));
+    const pending = data.build_pending_count;
+    const grouped = Number.isInteger(pending);
+    const entries = data.commits.map(commit => {
+      const entry = commitRow(commit);
+      (grouped && commit.building ? waitingList : list).append(entry.row);
+      return entry;
+    });
+    ready.hidden = !grouped || !list.childElementCount;
+    ready.textContent = getUIText("tools_preview_ready", "Ready to update · {count}", { count: data.behind });
+    waiting.hidden = !waitingList.childElementCount;
+    waitingLabel.textContent = getUIText("tools_preview_waiting", "Build pending · {count}", { count: pending });
     more.textContent = getUIText("tools_preview_more", "Show more");
-    more.hidden = list.childElementCount >= data.behind;
+    more.hidden = pageOffset() >= data.behind + (pending ?? 0);
     more.disabled = false;
     return entries;
   }
@@ -88,7 +109,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     retry = false;
     status.textContent = getUIText("tools_update_checking", "Checking for updates");
     try {
-      const offset = list.childElementCount || 0;
+      const offset = pageOffset();
       const url = `/api/tools/git_status?preview=1&offset=${offset}`;
       let data = await getJson(retrying ? url + "&retry=1" : url);
       if (data.state === "ok" && data.counts_known === false && dialog.open && more.onclick === load) {
@@ -98,7 +119,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       if (!dialog.open || more.onclick !== load) return;
       if (retrying) onRetryStatus?.(data);
       if (data.state === "onroad") {
-        list.replaceChildren();
+        clearCommits();
         if (data.download_only === true && downloadOnly) {
           isDownloadOnly = true;
           status.textContent = getUIText("tools_download_only", "Manual update available while driving");
@@ -123,15 +144,15 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       }
       if (data.state !== "ok") throw new Error("Git status unavailable");
       isDownloadOnly = data.download_only === true;
-      const next = [data.branch, data.head, data.target_head].join(":");
+      const next = [data.branch, data.head, data.target_head, data.build_pending_count].join(":");
       if (offset && revision !== next) {
-        list.replaceChildren();
+        clearCommits();
         more.disabled = false;
         return load();
       }
       revision = next;
       if (data.counts_known === false && data.target_head && data.head !== data.target_head) {
-        list.replaceChildren();
+        clearCommits();
         status.textContent = [data.branch, data.target_head.slice(0, 10),
           getUIText("tools_remote_preview", "Select Get to download and apply this version.")].filter(Boolean).join(" · ");
         more.hidden = true;
@@ -142,33 +163,33 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         pull.disabled = Boolean(isPulling());
         return;
       }
-      if (!data.behind) {
+      if (!data.behind && applyReboot && /^[0-9a-f]{40}$/.test(data.downloaded_head)) {
+        return showDownloaded(data.downloaded_head);
+      }
+      const hasReady = data.behind > 0;
+      const grouped = Number.isInteger(data.build_pending_count);
+      if (hasReady || data.build_pending_count) {
+        const entries = appendPage(data);
+        translatePage(data, offset, next, entries);
+        const count = !grouped && getUIText("git_update_commit_count", "{count} commits", { count: data.behind });
+        status.textContent = [data.branch, count].filter(Boolean).join(" · ");
+      } else {
         more.hidden = true;
-        if (applyReboot && /^[0-9a-f]{40}$/.test(data.downloaded_head)) {
-          return showDownloaded(data.downloaded_head);
-        } else {
-          status.textContent = data.reboot_pending ? getUIText("tools_power_pending", "Restart needed")
-            : getUIText("tools_update_current", "Up to date");
-          pull.hidden = false;
-          pull.textContent = getUIText("tools_preview_check", "Check for updates");
-          pull.onclick = checkUpdate;
-          pull.disabled = false;
-          cancel.textContent = getUIText("tools_preview_close", "Close");
-        }
-        return;
+        status.textContent = data.reboot_pending ? getUIText("tools_power_pending", "Restart needed")
+          : getUIText("tools_update_current", "Up to date");
       }
-      const entries = appendPage(data);
-      if (typeof LANG !== "undefined" && LANG === "ko") {
-        const active = () => dialog.open && more.onclick === load && revision === next && LANG === "ko";
-        void translatePreview(data, offset, active, (i, field, value) => entries[i].translate(field, value));
-      }
-      const count = getUIText("git_update_commit_count", "{count} commits", { count: data.behind });
-      status.textContent = [data.branch, count].filter(Boolean).join(" · ");
-      cancel.textContent = getUIText("cancel", "Cancel");
+      cancel.textContent = hasReady ? getUIText("cancel", "Cancel") : getUIText("tools_preview_close", "Close");
       pull.hidden = false;
-      pull.textContent = getUIText("tools_pull_action", "Get");
-      pull.onclick = defaultPull;
-      pull.disabled = Boolean(isPulling());
+      if (hasReady) {
+        pull.textContent = grouped ? getUIText("tools_preview_get_count", "Get {count}", { count: data.behind })
+          : getUIText("tools_pull_action", "Get");
+        pull.onclick = defaultPull;
+        pull.disabled = Boolean(isPulling());
+      } else {
+        pull.textContent = getUIText("tools_preview_check", "Check for updates");
+        pull.onclick = checkUpdate;
+        pull.disabled = false;
+      }
     } catch {
       if (!dialog.open || more.onclick !== load) return;
       retry = true;
@@ -178,8 +199,15 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     }
   }
 
+  function translatePage(data, offset, next, entries) {
+    if (typeof LANG !== "undefined" && LANG === "ko") {
+      const active = () => dialog.open && more.onclick === load && revision === next && LANG === "ko";
+      void translatePreview(data, offset, active, (i, field, value) => entries[i].translate(field, value));
+    }
+  }
+
   document.getElementById("gitPreviewTitle").textContent = getUIText("tools_update_notes_title", "What's in this update");
-  list.replaceChildren();
+  clearCommits();
   more.hidden = true;
   more.disabled = false;
   more.onclick = load;
@@ -197,7 +225,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   const checkUpdate = () => {
     if (busy || pull.disabled) return;
     retry = true;
-    list.replaceChildren();
+    clearCommits();
     more.disabled = false;
     return load();
   };
@@ -211,7 +239,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
 
   function showDownloaded(target, behind) {
     const count = behind && getUIText("git_update_commit_count", "{count} commits", { count: behind });
-    list.replaceChildren();
+    clearCommits();
     status.textContent = "";
     update.classList.remove("is-error");
     update.hidden = detail.hidden = false;

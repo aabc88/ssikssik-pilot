@@ -212,7 +212,7 @@ function previewElements(t) {
   };
   const globals = {
     document: { createElement: node, getElementById: get },
-    getUIText: (_, fallback) => fallback,
+    getUIText: (_, fallback, params) => fallback.replace("{count}", params?.count ?? "{count}"),
     getActionLabel: action => ({ running: action, done: action + " done", failed: action + " failed" }),
     getJson: async () => ({ state: "ok", behind: 1, commits: [{ hash: "abcd123", subject: "Update" }] }),
   };
@@ -542,4 +542,50 @@ test("up-to-date preview shows Check for updates and reloads with retry=1", asyn
   assert.equal(get("gitPreviewPull").textContent, "Get");
   assert.equal(get("gitPreviewCancel").textContent, "Cancel");
   assert.ok(!get("gitPreviewPull").hidden && !get("gitPreviewPull").disabled);
+});
+
+test("Rust preview separates and collapses waiting builds without losing the next page", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  const urls = [];
+  const info = { state: "ok", branch: "ssikssik-rust", head: "old", target_head: "ready",
+    behind: 1, build_pending_count: 2 };
+  globalThis.getJson = async url => {
+    urls.push(url);
+    const commits = urls.length === 1
+      ? [{ hash: "a1", subject: "Ready" }, { hash: "b2", subject: "Waiting", building: true }]
+      : [{ hash: "c3", subject: "Next waiting", building: true }];
+    return { ...info, commits };
+  };
+  openGitPreview(assert.fail, assert.fail, assert.fail);
+  await Promise.resolve();
+  const ready = get("gitPreviewList"), waiting = get("gitPreviewWaitingList");
+  const disclosure = get("gitPreviewWaiting"), more = get("gitPreviewMore");
+  assert.deepEqual(ready.children.map(row => row.children[0].textContent), ["Ready"]);
+  assert.deepEqual(waiting.children.map(row => row.children[0].textContent), ["Waiting"]);
+  assert.equal(disclosure.open, false);
+  assert.equal(disclosure.hidden, false);
+  assert.equal(get("gitPreviewWaitingLabel").textContent, "Build pending · 2");
+  assert.equal(get("gitPreviewPull").textContent, "Get 1");
+  assert.equal(more.hidden, false);
+  disclosure.open = true;
+  await more.onclick();
+  assert.match(urls[1], /offset=2$/);
+  assert.equal(waiting.childElementCount, 2);
+  assert.equal(disclosure.open, true);
+  assert.equal(more.hidden, true);
+});
+
+test("Rust preview shows a check action and collapsed list when every commit is waiting", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  globalThis.getJson = async () => ({ state: "ok", branch: "ssikssik-rust", behind: 0, build_pending_count: 1,
+    commits: [{ hash: "b2", subject: "Waiting", building: true }] });
+  openGitPreview(assert.fail, assert.fail, assert.fail);
+  await Promise.resolve();
+  assert.equal(get("gitPreviewReady").hidden, true);
+  assert.equal(get("gitPreviewWaiting").open, false);
+  assert.equal(get("gitPreviewWaiting").hidden, false);
+  assert.equal(get("gitPreviewWaitingList").childElementCount, 1);
+  assert.equal(get("gitPreviewPull").textContent, "Check for updates");
 });

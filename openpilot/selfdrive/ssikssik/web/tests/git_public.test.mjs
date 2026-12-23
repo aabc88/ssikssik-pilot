@@ -61,7 +61,8 @@ test("the Rust preview distinguishes pending commits from the last complete firs
   assert.equal(badge.prebuilt_pending, true);
   assert.equal(requests.length, 2);
   const data = await publicUpdate(input, 0);
-  assert.deepEqual(data.commits.map(c => c.building), [true, true, false, false]);
+  assert.equal(data.build_pending_count, 2);
+  assert.deepEqual(data.commits.map(c => c.building), [false, false, true, true]);
   await publicUpdate(input, 0);
   assert.equal(requests.length, 2);
   assert.ok(requests[0].includes("sha=ssikssik-rust&"));
@@ -80,6 +81,7 @@ test("the Rust badge stays up to date when every newer commit is still building"
   const badge = await publicUpdate(input);
   assert.equal(badge.behind, 0);
   assert.equal(badge.target_head, sha(30));
+  assert.equal(badge.build_pending_count, 1);
   assert.equal(badge.prebuilt_pending, true);
 });
 

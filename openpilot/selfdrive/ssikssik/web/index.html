@@ -378,7 +378,12 @@
             <div id="gitPreviewStatus" role="status"></div>
           </header>
           <div class="git-preview__scroll">
+            <h3 id="gitPreviewReady" hidden></h3>
             <ol id="gitPreviewList"></ol>
+            <details id="gitPreviewWaiting" hidden>
+              <summary id="gitPreviewWaitingLabel"></summary>
+              <ol id="gitPreviewWaitingList"></ol>
+            </details>
             <button id="gitPreviewMore" type="button" hidden></button>
           </div>
           <div id="gitPreviewUpdate" role="status" aria-atomic="true" hidden>
