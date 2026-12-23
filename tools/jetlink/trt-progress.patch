@@ -1,0 +1,173 @@
+diff --git a/JetlinkKit/Sources/JetlinkTRT/TrtBackend.swift b/JetlinkKit/Sources/JetlinkTRT/TrtBackend.swift
+index 9367513..55a1772 100644
+--- a/JetlinkKit/Sources/JetlinkTRT/TrtBackend.swift
++++ b/JetlinkKit/Sources/JetlinkTRT/TrtBackend.swift
+@@ -228,12 +228,26 @@ public final class TrtBackend: EngineBackend {
+   }
+ }
+ 
+-/// TensorRT's build phases as one fraction, as trt/build.py's _Monitor made
+-/// them: the root phase's step over its step count, named by the phase, sent
+-/// again at every nested phase's start and step too. Never stops the build.
++/// TensorRT's build phases as one fraction. The root phase's steps differ
++/// widely in length, so a step under way also counts how far its nested phases
++/// are. How many of those a step runs is not known ahead: each takes half of
++/// what is left of the step, which never reaches the end before the step does.
++/// Never goes back within a root phase, and never stops the build.
+ final class BuildMonitor {
++  private struct Phase {
++    let name: String
++    let total: Int
++    var done = 0
++    /// TensorRT names the step it just finished, counting from 0.
++    var fromZero = false
++    /// The part of the current step its finished nested phases took.
++    var nested = 0.0
++  }
++
+   private let report: ProgressFn
+-  private var root: (phase: String, step: Int, total: Int)?
++  /// The root phase and the ones open inside it, outermost first.
++  private var open: [Phase] = []
++  private var shown = 0.0
+ 
+   init(_ report: @escaping ProgressFn) {
+     self.report = report
+@@ -242,16 +256,38 @@ final class BuildMonitor {
+   func event(_ kind: Int32, phase: String, parent: String?, value: Int) {
+     switch kind {
+     case Int32(JL_TRT_PHASE_START):
+-      if parent == nil { root = (phase, 0, value) }
++      if let parent {
++        guard !open.isEmpty else { return }
++        // Phases left open by a sibling end here.
++        if let at = open.lastIndex(where: { $0.name == parent }) { open.removeSubrange((at + 1)...) }
++      } else {
++        open = []
++        shown = 0
++      }
++      open.append(Phase(name: phase, total: max(value, 0)))
+     case Int32(JL_TRT_PHASE_STEP):
+-      if phase == root?.phase { root?.step = value }
++      guard let at = open.lastIndex(where: { $0.name == phase }) else { return }
++      open.removeSubrange((at + 1)...)
++      if value == 0 { open[at].fromZero = true }
++      open[at].done = open[at].fromZero ? value + 1 : value
++      open[at].nested = 0
+     default:
+-      if phase == root?.phase { root = nil }
+-      return
++      guard let at = open.lastIndex(where: { $0.name == phase }) else { return }
++      open.removeSubrange(at...)
++      guard at > 0 else { return }
++      open[at - 1].nested += (1 - open[at - 1].nested) / 2
++    }
++    guard let root = open.first else { return }
++    shown = max(shown, fraction)
++    report("build", shown, root.name)
++  }
++
++  private var fraction: Double {
++    open.reversed().reduce(0.0) { inner, phase in
++      let part = phase.nested + (1 - phase.nested) / 2 * inner
++      guard phase.total > 0 else { return part }
++      return min(max((Double(phase.done) + part) / Double(phase.total), 0), 1)
+     }
+-    guard let root else { return }
+-    let frac = root.total != 0 ? Double(root.step) / Double(root.total) : 0
+-    report("build", min(max(frac, 0), 1), root.phase)
+   }
+ }
+ 
+diff --git a/JetlinkKit/Tests/JetlinkTRTTests/TrtBackendTests.swift b/JetlinkKit/Tests/JetlinkTRTTests/TrtBackendTests.swift
+index 9c4ee2c..4865ae3 100644
+--- a/JetlinkKit/Tests/JetlinkTRTTests/TrtBackendTests.swift
++++ b/JetlinkKit/Tests/JetlinkTRTTests/TrtBackendTests.swift
+@@ -16,7 +16,7 @@ struct TrtNamingTests {
+     #expect(TrtBackend.workspaceBytes(available: 16 << 30) == 4 << 30)
+   }
+ 
+-  @Test("Build progress is the root phase's step over its steps, as _Monitor made it")
++  @Test("Build progress is the root phase's finished steps, and how far the nested phases of the one under way are")
+   func monitor() {
+     let seen = Recorded<Event>()
+     let monitor = BuildMonitor(seen.report)
+@@ -35,10 +35,43 @@ struct TrtNamingTests {
+     monitor.event(start, phase: "Empty", parent: nil, value: 0)
+     #expect(
+       seen.all == [
+-        Event("build", 0, "Building"), Event("build", 0, "Building"), Event("build", 0, "Building"),
++        Event("build", 0, "Building"), Event("build", 0, "Building"), Event("build", 0.1125, "Building"), Event("build", 0.125, "Building"),
+         Event("build", 0.5, "Building"), Event("build", 1, "Building"), Event("build", 0, "Empty"),
+       ])
+   }
++
++  @Test("A long step moves with each nested phase, never back, and never past its end")
++  func nestedProgress() {
++    let seen = Recorded<Event>()
++    let monitor = BuildMonitor(seen.report)
++    let start = Int32(JL_TRT_PHASE_START)
++    let step = Int32(JL_TRT_PHASE_STEP)
++    let finish = Int32(JL_TRT_PHASE_FINISH)
++    monitor.event(start, phase: "Building", parent: nil, value: 2)
++    for name in ["Costs", "Timing", "Tactics", "Timing", "Costs"] {
++      monitor.event(start, phase: name, parent: "Building", value: 50)
++      for i in 0..<50 {
++        monitor.event(start, phase: "Layer", parent: name, value: 2)
++        monitor.event(step, phase: "Layer", parent: nil, value: 0)
++        // Another thread's phase, or one whose parent was never announced.
++        monitor.event(start, phase: "Layer", parent: name, value: 2)
++        monitor.event(start, phase: "Other", parent: "Unknown", value: 0)
++        monitor.event(finish, phase: "Layer", parent: nil, value: 0)
++        monitor.event(step, phase: name, parent: nil, value: i)
++      }
++      monitor.event(finish, phase: name, parent: nil, value: 0)
++    }
++    let inside = seen.all.map(\.frac)
++    #expect(zip(inside, inside.dropFirst()).allSatisfy { $0 <= $1 })
++    #expect(Set(inside).count > 200 && inside.last! > 0.48 && inside.last! < 0.5)
++    monitor.event(step, phase: "Building", parent: nil, value: 0)
++    #expect(seen.all.last?.frac == 0.5)
++    monitor.event(start, phase: "Costs", parent: "Building", value: 1)
++    monitor.event(step, phase: "Costs", parent: nil, value: 0)
++    #expect(seen.all.last?.frac == 0.75)
++    monitor.event(step, phase: "Building", parent: nil, value: 1)
++    #expect(seen.all.last?.frac == 1)
++  }
+ }
+ 
+ struct Event: Equatable, CustomStringConvertible {
+@@ -122,9 +155,9 @@ extension Recorded<Event> {
+       var events = seen.all
+       let done = events.removeLast()
+       #expect(done.stage == "build" && done.frac == 1 && done.msg.hasPrefix("done in ") && done.msg.hasSuffix("s"))
+-      let third = 1.0 / 3
+-      let twoThirds = 2.0 / 3
+-      let phases = [0, 0, 0, 0, 0, 0, 0, 0, third, third, third, third, twoThirds].map { Event("build", $0, "fake build") }
++      // each of the 3 layers: its nested phase opens, does its two steps and ends, then the layer is done
++      let phases = ([0] + (0..<3).flatMap { layer in [0, 0.25, 0.5, 0.5, 1].map { (Double(layer) + $0) / 3 } })
++        .map { Event("build", $0, "fake build") }
+       #expect(
+         events == [
+           Event("patch", 0, "retyping uint8 image inputs to fp16"), Event("patch", 1, "patched"), Event("parse", 0, "parsing onnx"),
+@@ -226,7 +259,7 @@ extension Recorded<Event> {
+       return request
+     }
+ 
+-    @Test("A stateful model builds, loads, warms into a graph and serves frames; the new plan outlives the prune")
++    @Test("A stateful model builds, loads, warms into a graph and serves frames; plans stay while there is room")
+     func serves() throws {
+       let backend = try backend()
+       let cache = try ServerCache(root: tmp.url, backend: backend)
+@@ -244,9 +277,9 @@ extension Recorded<Event> {
+       #expect(host.settles(timeout: 60))
+       #expect(host.snapshot().state == .ready, "\(host.snapshot().detail)")
+       let plans = try FileManager.default.contentsOfDirectory(atPath: engines.path).filter { $0.hasSuffix(".plan") }
+-      #expect(plans.count == cache.keep)
++      // TrtSpace removes plans only when a build needs the room
++      #expect(plans.count == 9)
+       #expect(plans.contains(cache.entry(request).path.lastPathComponent))
+-      #expect(!plans.contains { $0.hasPrefix("0000000000000000") })
+ 
+       let report = try host.benchmark(seconds: 0.5, run: BenchmarkRun())
+       #expect(report.frames > 0)
