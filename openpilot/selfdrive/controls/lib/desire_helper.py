@@ -105,6 +105,7 @@ TBT_TURN_BLINKER_DONE_HOLD_S = 0.15
 TBT_TURN_BLINKER_POST_ATC_MAX_S = 5.0
 TBT_TURN_BLINKER_NEW_CUE_DIST_M = 15.0
 TBT_TURN_BLINKER_NEW_CUE_JUMP_M = 20.0
+TBT_TURN_BLINKER_ROLL_MAX_MPS = 0.5  # allow for message skew around the 0.3 m/s steering cutoff
 AUTO_OVERTAKE_RETURN_FRONT_TTC_MAX_DIST_M = 65.0
 AUTO_OVERTAKE_RETURN_REAR_BLOCK_M = 15.0
 AUTO_OVERTAKE_RETURN_REAR_CLOSING_M = 25.0
@@ -3552,8 +3553,13 @@ class DesireHelper:
     in_lc = self.lane_change_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
     raw_lamps = (BLINKER_LEFT if carstate.leftBlinker else 0) | (BLINKER_RIGHT if carstate.rightBlinker else 0)
     hazard = raw_lamps == (BLINKER_LEFT | BLINKER_RIGHT)
-    tbt_lat_ok = lateral_active or turn_hold_allowed or (
-      getattr(carstate, "standstill", False) and
+    # Bridge the low-speed steering deadband only for our existing turn.
+    # Never start a new lamp or transfer it to another side on this permission.
+    rolling_hold = (turn_hold_allowed and nav_side != BLINKER_NONE and nav_side == self.tbt_turn_blinker_side and
+                    getattr(carrotMan, "xTurnInfo", 0) == nav_side and carstate.canValid and
+                    0. <= v_ego <= TBT_TURN_BLINKER_ROLL_MAX_MPS)
+    tbt_lat_ok = lateral_active or (
+      (getattr(carstate, "standstill", False) or rolling_hold) and
       getattr(carstate, "latEnabled", False) and
       not getattr(carstate, "steerFaultTemporary", False) and
       not getattr(carstate, "steerFaultPermanent", False)

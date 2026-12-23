@@ -2,6 +2,9 @@
 //! maneuver intent: a stopped queue can need the lamp before a turn desire.
 use super::{Input, SideState, DT};
 
+// Allow one frame of speed skew around the 0.3 m/s lateral cutoff.
+const TURN_ROLL_MAX_MPS: f64 = 0.5;
+
 #[derive(Default)]
 pub(crate) struct TurnSignal {
     side: u8,
@@ -60,12 +63,20 @@ impl TurnSignal {
             }
         }
         let lamps = u8::from(c.left_blinker) | (u8::from(c.right_blinker) << 1);
-        let stopped = c.standstill
+        // A steering pause may only bridge the same lamp we already own.
+        let rolling_hold = i.indicator.turn_hold_allowed
+            && i.indicator.valid
+            && c.can_valid
+            && cue != 0
+            && cue == self.side
+            && i.navigation.x_turn_info == i32::from(cue)
+            && (0.0..=TURN_ROLL_MAX_MPS).contains(&c.v_ego);
+        let low_speed = (c.standstill || rolling_hold)
             && i.ev4.as_ref().is_some_and(|r| r.lat_enabled)
             && !c.steer_fault_temporary
             && !c.steer_fault_permanent;
         if !allowed
-            || !(i.lateral_active || i.indicator.turn_hold_allowed || stopped)
+            || !(i.lateral_active || low_speed)
             || !c.drive
             || c.cruise_cancel_state
             || c.trailer_connected
@@ -664,6 +675,56 @@ mod tests {
         i.navigation.x_dist_to_turn = 850.;
         assert!(cancel.mask_lamp(&i, 2, 0, 0));
         assert!(!cancel.mask_lamp(&i, 2, 2, 0));
+    }
+
+    #[test]
+    fn rolling_hold_only_keeps_an_existing_matching_turn() {
+        let mut i = Input::default();
+        i.ev4 = Some(super::super::Road {
+            lat_enabled: true,
+            ..Default::default()
+        });
+        i.car.v_ego = 0.2;
+        i.car.can_valid = true;
+        i.indicator.valid = true;
+        i.indicator.turn_hold_allowed = true;
+        i.navigation.x_turn_info = 1;
+        i.navigation.x_dist_to_turn = 39.;
+        let step = |s: &mut TurnSignal, i: &Input| s.update(i, "turn left", 1, false, true, 0).0;
+        let mut signal = TurnSignal::default();
+        i.lateral_active = false;
+        assert_eq!(step(&mut signal, &i), 0);
+        let check_veto = |change: fn(&mut Input)| {
+            let mut signal = TurnSignal::default();
+            let mut input = i.clone();
+            input.lateral_active = true;
+            assert_eq!(step(&mut signal, &input), 1);
+            input.lateral_active = false;
+            assert_eq!(step(&mut signal, &input), 1);
+            change(&mut input);
+            assert_eq!(step(&mut signal, &input), 0);
+        };
+        check_veto(|i| i.indicator.turn_hold_allowed = false);
+        check_veto(|i| i.indicator.valid = false);
+        check_veto(|i| i.car.can_valid = false);
+        check_veto(|i| i.ev4.as_mut().unwrap().lat_enabled = false);
+        check_veto(|i| i.car.steer_fault_temporary = true);
+        check_veto(|i| i.car.steer_fault_permanent = true);
+        check_veto(|i| i.car.v_ego = 0.501);
+        check_veto(|i| i.car.v_ego = -0.01);
+        check_veto(|i| i.car.drive = false);
+        check_veto(|i| i.car.cruise_cancel_state = true);
+        check_veto(|i| i.car.trailer_connected = true);
+        check_veto(|i| i.car.blinker_lever = 1);
+        check_veto(|i| (i.car.left_blinker, i.car.right_blinker) = (true, true));
+        check_veto(|i| i.navigation.x_turn_info = 2);
+        check_veto(|i| i.navigation.x_turn_info = 0);
+
+        i.lateral_active = true;
+        assert_eq!(step(&mut signal, &i), 1);
+        i.lateral_active = false;
+        i.navigation.x_turn_info = 2;
+        assert_eq!(signal.update(&i, "turn right", 0, false, true, 0).0, 0);
     }
 
     #[test]
