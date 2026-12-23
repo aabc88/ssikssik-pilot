@@ -57,7 +57,7 @@ On a fresh install, `Tools > Web Settings > Layout` starts with **Area 1 full sc
 
 ## Using the Settings screen
 
-Expand the options below the overtaking or external HUD switch even when the feature is off. The two volumes and the CPU and GPU clocks are grouped in pairs.
+Expand the options below the overtaking or external HUD switch even when the feature is off. The two volume settings are grouped together.
 
 Clamp, ATC lane preparation distances, stock navigation curves and speed bumps start expanded. Tap a heading to collapse or expand its rows. The accelerator tap threshold is fixed at 0 km/h. You can adjust the speed step under **Start & Auto → Auto Cruise**.
 
@@ -130,7 +130,7 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-ssikssik Web lists 266 settings. All settings are organized in the four existing categories. The visible settings depend on the vehicle and device.
+ssikssik Web lists 264 settings. All settings are organized in the four existing categories. The visible settings depend on the vehicle and device.
 
 After identification, Tesla settings and EV4 shudder damping appear only on the corresponding vehicles. Vehicles with angle control hide the entire **Advanced Torque** menu and its entries in search results and favorites. Custom torque coefficients appear on vehicles that use or can switch to torque control. These settings stay visible while identification is pending. Hiding them preserves saved values.
 
@@ -143,7 +143,7 @@ On an angle-controlled EV4, the web settings hide the minimum steering speed ove
 | Driving | 162 | Startup, buttons, steering, speed and deceleration, cruise and following gap |
 | Vehicle & Hardware | 39 | Vehicle, CAN FD, indicators, radar, driver monitoring and device hardware |
 | Display | 30 | Information, brightness, driving view and external HUD |
-| System | 35 | Recording, power, camera, navigation, sound and software, clocks and developer settings |
+| System | 33 | Recording, power, camera, navigation, sound, software and developer settings |
 
 Open **Settings → Device → Device Info** to manage Jetlink USB and the selected Jetson model. Open **Settings → Device → Network** for [Jetson Wi-Fi sharing](ssikssik-web.md#jetson-wi-fi-sharing). USB and model selection are available while parked. On C4, open **Settings → Device → Jetlink**. The Jetson picker shows whether each model supports NOO.
 
@@ -530,13 +530,12 @@ The Replay event timeline also identifies ssikssik Navi connection and route-ses
 <a id="system"></a>
 ## System
 
-System includes 35 settings covering recording, power, cameras, network, maps, sound, software, clock limits and developer settings.
+System includes 33 settings covering recording, power, cameras, network, maps, sound, software and developer settings.
 
 | Group | Parameters | Purpose |
 |---|---|---|
 | Recording and power | `RecordRoadCam`, `MaxTimeOffroadMin` | Road-camera storage and delayed shutdown |
 | Network and map | `HotspotOnBoot`, `MapboxStyle` | Boot hotspot and map background style |
-| Performance | `CpuClockMode`, `GpuClockMode` | CPU and GPU clock limits |
 | Developer settings | Cluster, steering, lamp and parking ECU connection tests | CAN diagnostics, stock navigation fork logging and external HUD debug |
 | Sound | `SoundLanguageSetting`, `SoundTtsPack`, `SoundChimePack`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language, voice, chimes and volume |
 | Developer settings → Menu visibility | `ShowUsb2canSettings` | Show USB2CAN turn signal settings |

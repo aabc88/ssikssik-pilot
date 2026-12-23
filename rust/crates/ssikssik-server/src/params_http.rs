@@ -333,6 +333,13 @@ mod tests {
     }
 
     #[test]
+    fn old_backups_cannot_restore_removed_clock_limits() {
+        for name in ["CpuClockMode", "GpuClockMode"] {
+            assert!(crate::params::backup_excluded(name), "{name}");
+        }
+    }
+
+    #[test]
     fn secret_params_are_excluded_from_bulk_and_backups() {
         for name in [
             "AccessToken",

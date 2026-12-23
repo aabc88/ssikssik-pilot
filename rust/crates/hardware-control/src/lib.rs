@@ -7,14 +7,7 @@ mod io_policy;
 mod native;
 pub mod reboot;
 
-pub use clock::{
-    next_cpu_thermal_cap, normalize_clock_mode, parse_clock_mode, CPU_BIG_MID_MAX_KHZ,
-    CPU_CLOCK_MODE_2_2GHZ, CPU_CLOCK_MODE_STOCK, CPU_CLOCK_MODE_UNLOCK, CPU_THERMAL_CAP_KHZ,
-    CPU_THERMAL_CAP_OFF_TEMP, CPU_THERMAL_CAP_ON_TEMP, GPU_CLOCK_MODE_AUTO, GPU_CLOCK_MODE_STOCK,
-    GPU_CLOCK_MODE_UNLOCK, GPU_GOVERNOR_AUTO, GPU_GOVERNOR_FIXED, GPU_THERMAL_CAP_PWRLEVEL,
-    GPU_UNLOCK_PWRLEVEL, THERMAL_STATUS_DANGER, THERMAL_STATUS_GREEN, THERMAL_STATUS_RED,
-    THERMAL_STATUS_YELLOW,
-};
+pub use clock::{CPU_STOCK_MAX_KHZ, GPU_STOCK_PWRLEVEL};
 pub use io_policy::{gpio_init, gpio_set, sudo_read, sudo_write};
 pub use native::{Commands, LinuxPlatform, ProcessCommands};
 use std::{collections::HashMap, io};
@@ -79,9 +72,6 @@ pub trait Platform {
     fn sync(&mut self) -> Result<(), Error>;
     fn c3x_lite(&mut self) -> Result<bool, Error>;
     fn amplifier(&mut self, action: AmplifierAction<'_>) -> Result<bool, Error>;
-    fn clock_modes(&mut self) -> Result<(i32, i32), Error> {
-        Ok((CPU_CLOCK_MODE_STOCK, GPU_CLOCK_MODE_STOCK))
-    }
 }
 
 pub struct HardwareControl {

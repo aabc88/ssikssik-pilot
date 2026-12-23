@@ -388,6 +388,8 @@ BACKUP_EXCLUDED_PARAMS = frozenset({
   # Older backups and native Params builds may still contain the retired ej controls.
   "LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode", "LatEntryLead",
   "SteerActuatorDelayAutoMigrated",
+  # Clock limits are fixed at stock.
+  "CpuClockMode", "GpuClockMode",
 }) | SECRET_PARAMS
 
 

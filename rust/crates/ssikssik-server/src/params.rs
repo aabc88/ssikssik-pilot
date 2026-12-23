@@ -50,6 +50,8 @@ pub fn backup_excluded(name: &str) -> bool {
                 | "LaneAvoidanceMode"
                 | "LatEntryLead"
                 | "SteerActuatorDelayAutoMigrated"
+                | "CpuClockMode"
+                | "GpuClockMode"
         )
 }
 

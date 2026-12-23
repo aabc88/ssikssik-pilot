@@ -1,5 +1,4 @@
 use crate::fan::FanController;
-use openpilot_hardware_control::{next_cpu_thermal_cap, normalize_clock_mode};
 use openpilot_runtime_core::filters::FirstOrderFilter;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -21,15 +20,6 @@ pub struct Input {
     pub booted: bool,
     pub tesla: bool,
     pub brightness: f64,
-    pub cpu_clock_mode: i32,
-    pub gpu_clock_mode: i32,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct ClockModeApply {
-    pub cpu_mode: i32,
-    pub gpu_mode: i32,
-    pub thermal_capped: bool,
-    pub log: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct Output {
@@ -41,10 +31,6 @@ pub struct Output {
     pub fan: i32,
     pub power_save: bool,
     pub power_save_changed: bool,
-    pub cpu_thermal_capped: bool,
-    pub cpu_clock_mode: i32,
-    pub gpu_clock_mode: i32,
-    pub apply_clock_modes: Option<ClockModeApply>,
     pub temperature_alert: bool,
     pub reset_engaged: bool,
     pub rising_edge: bool,
@@ -94,9 +80,6 @@ pub struct Policy {
     booted: bool,
     previous_start: bool,
     power_save: bool,
-    cpu_thermal_capped: bool,
-    cpu_clock_mode: i32,
-    gpu_clock_mode: i32,
     all_filter: FirstOrderFilter,
     offroad_filter: FirstOrderFilter,
     fan: FanController,
@@ -120,9 +103,6 @@ impl Policy {
             booted: false,
             previous_start: false,
             power_save: false,
-            cpu_thermal_capped: false,
-            cpu_clock_mode: 0,
-            gpu_clock_mode: 0,
             all_filter: FirstOrderFilter::new(0., 5., 0.5, false),
             offroad_filter: FirstOrderFilter::new(0., 5., 0.5, false),
             fan: FanController::new(2, device),
@@ -179,41 +159,6 @@ impl Policy {
         let power_save = !input.tesla && !self.ignition && input.brightness < 1e-3;
         let power_save_changed = power_save != self.power_save || self.count == 0;
         self.power_save = power_save;
-        let new_cpu_mode = normalize_clock_mode(input.cpu_clock_mode);
-        let new_gpu_mode = normalize_clock_mode(input.gpu_clock_mode);
-        let thermal_u8 = u8::try_from(self.thermal).unwrap_or(u8::MAX);
-        let mut apply_clock_modes = None;
-        if power_save_changed {
-            self.cpu_clock_mode = new_cpu_mode;
-            self.gpu_clock_mode = new_gpu_mode;
-            if !power_save {
-                self.cpu_thermal_capped = next_cpu_thermal_cap(false, all as f32, thermal_u8);
-                if self.cpu_thermal_capped {
-                    apply_clock_modes = Some(ClockModeApply {
-                        cpu_mode: self.cpu_clock_mode,
-                        gpu_mode: self.gpu_clock_mode,
-                        thermal_capped: true,
-                        log: false,
-                    });
-                }
-            }
-        } else if !power_save {
-            let new_cap = next_cpu_thermal_cap(self.cpu_thermal_capped, all as f32, thermal_u8);
-            if new_cap != self.cpu_thermal_capped
-                || new_cpu_mode != self.cpu_clock_mode
-                || new_gpu_mode != self.gpu_clock_mode
-            {
-                self.cpu_thermal_capped = new_cap;
-                self.cpu_clock_mode = new_cpu_mode;
-                self.gpu_clock_mode = new_gpu_mode;
-                apply_clock_modes = Some(ClockModeApply {
-                    cpu_mode: new_cpu_mode,
-                    gpu_mode: new_gpu_mode,
-                    thermal_capped: new_cap,
-                    log: true,
-                });
-            }
-        }
         let mut block_duration = None;
         let mut startup_changed = false;
         if start {
@@ -247,10 +192,6 @@ impl Policy {
             fan,
             power_save,
             power_save_changed,
-            cpu_thermal_capped: self.cpu_thermal_capped,
-            cpu_clock_mode: self.cpu_clock_mode,
-            gpu_clock_mode: self.gpu_clock_mode,
-            apply_clock_modes,
             temperature_alert: (!self.temperature_good || self.thermal >= 2) && self.ignition,
             reset_engaged,
             rising_edge,
@@ -264,9 +205,6 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openpilot_hardware_control::{
-        THERMAL_STATUS_DANGER, THERMAL_STATUS_GREEN, THERMAL_STATUS_RED, THERMAL_STATUS_YELLOW,
-    };
 
     #[test]
     fn pmic_overheat_stops_at_danger_and_restarts_only_below_red() {
@@ -355,37 +293,6 @@ mod tests {
         assert!(policy.poll(&input).1);
         let stopped = policy.step(&input);
         assert!(!stopped.started && stopped.reset_engaged && stopped.power_save);
-    }
-
-    #[test]
-    fn next_cpu_thermal_cap_hysteresis_boundaries() {
-        // Below or equal to 70C on green always clears cap.
-        assert!(!next_cpu_thermal_cap(false, 69.99, THERMAL_STATUS_GREEN));
-        assert!(!next_cpu_thermal_cap(true, 69.99, THERMAL_STATUS_GREEN));
-        assert!(!next_cpu_thermal_cap(false, 70.0, THERMAL_STATUS_GREEN));
-        assert!(!next_cpu_thermal_cap(true, 70.0, THERMAL_STATUS_GREEN));
-
-        // Open hysteresis band (70.0, 80.0) on green preserves prior cap state.
-        for temp in [70.01_f32, 74.0, 75.0, 79.99] {
-            assert!(!next_cpu_thermal_cap(false, temp, THERMAL_STATUS_GREEN));
-            assert!(next_cpu_thermal_cap(true, temp, THERMAL_STATUS_GREEN));
-        }
-
-        // At or above 80C on green always asserts cap.
-        assert!(next_cpu_thermal_cap(false, 80.0, THERMAL_STATUS_GREEN));
-        assert!(next_cpu_thermal_cap(true, 80.0, THERMAL_STATUS_GREEN));
-        assert!(next_cpu_thermal_cap(false, 80.01, THERMAL_STATUS_GREEN));
-
-        // Any non-green thermal status always asserts cap regardless of temperature.
-        for status in [
-            THERMAL_STATUS_YELLOW,
-            THERMAL_STATUS_RED,
-            THERMAL_STATUS_DANGER,
-        ] {
-            assert!(next_cpu_thermal_cap(false, 25.0, status));
-            assert!(next_cpu_thermal_cap(false, 70.0, status));
-            assert!(next_cpu_thermal_cap(true, 70.0, status));
-        }
     }
 
     #[test]
@@ -487,239 +394,5 @@ mod tests {
         assert_eq!(run_after_drive(300.1, 75.0, 0.0), 0); // exact 75.0C is not > 75C
         assert_eq!(run_after_drive(300.1, 75.1, 0.0), 3); // > 300s and > 75C -> danger
         assert_eq!(run_after_drive(300.1, 70.0, 85.0), 1); // PMIC alone uses normal band (0->1)
-    }
-
-    #[test]
-    fn clock_mode_policy_transitions() {
-        // 1. Awake startup when hot immediately requests a thermal-capped apply (no warning log).
-        {
-            let mut policy = Policy::new("mici");
-            let input = Input {
-                frame: 10,
-                now: 1.0,
-                panda_present: true,
-                panda_updated: true,
-                ignition: true,
-                booted: true,
-                offroad_temperature: 82.0,
-                cpu_clock_mode: 2,
-                gpu_clock_mode: 1,
-                ..Input::default()
-            };
-            policy.poll(&input);
-            let out = policy.step(&input);
-            assert!(out.power_save_changed && !out.power_save);
-            assert!(out.cpu_thermal_capped);
-            assert_eq!(
-                out.apply_clock_modes,
-                Some(ClockModeApply {
-                    cpu_mode: 2,
-                    gpu_mode: 1,
-                    thermal_capped: true,
-                    log: false,
-                })
-            );
-        }
-
-        // 2. Awake startup when cool delegates initial apply to set_power_save(false),
-        // then responds to mode changes, invalid fallback, hysteresis cap ON/OFF, and sleep/wake.
-        let mut policy = Policy::new("mici");
-        let mut input = Input {
-            frame: 10,
-            now: 1.0,
-            panda_present: true,
-            panda_updated: true,
-            ignition: true,
-            booted: true,
-            offroad_temperature: 60.0,
-            cpu_clock_mode: 2,
-            gpu_clock_mode: 1,
-            ..Input::default()
-        };
-        policy.poll(&input);
-        let startup = policy.step(&input);
-        assert!(startup.power_save_changed && !startup.power_save);
-        assert_eq!(startup.thermal, 0);
-        assert!(!startup.cpu_thermal_capped);
-        assert_eq!((startup.cpu_clock_mode, startup.gpu_clock_mode), (2, 1));
-        assert_eq!(startup.apply_clock_modes, None);
-
-        // Steady-state mode changes while awake apply with warning log.
-        input.frame += 5;
-        input.now += 0.5;
-        input.cpu_clock_mode = 1;
-        policy.poll(&input);
-        let cpu_changed = policy.step(&input);
-        assert_eq!(
-            cpu_changed.apply_clock_modes,
-            Some(ClockModeApply {
-                cpu_mode: 1,
-                gpu_mode: 1,
-                thermal_capped: false,
-                log: true,
-            })
-        );
-
-        input.frame += 5;
-        input.now += 0.5;
-        input.gpu_clock_mode = 2;
-        policy.poll(&input);
-        let gpu_changed = policy.step(&input);
-        assert_eq!(
-            gpu_changed.apply_clock_modes,
-            Some(ClockModeApply {
-                cpu_mode: 1,
-                gpu_mode: 2,
-                thermal_capped: false,
-                log: true,
-            })
-        );
-
-        // Invalid out-of-range mode normalizes to 0 and triggers apply.
-        input.frame += 5;
-        input.now += 0.5;
-        input.cpu_clock_mode = 99;
-        policy.poll(&input);
-        let invalid_mode = policy.step(&input);
-        assert_eq!(
-            invalid_mode.apply_clock_modes,
-            Some(ClockModeApply {
-                cpu_mode: 0,
-                gpu_mode: 2,
-                thermal_capped: false,
-                log: true,
-            })
-        );
-
-        // Unchanged awake tick emits no redundant apply.
-        input.frame += 5;
-        input.now += 0.5;
-        input.cpu_clock_mode = -1; // also normalizes to 0
-        policy.poll(&input);
-        assert_eq!(policy.step(&input).apply_clock_modes, None);
-
-        // Heat up across 80C -> triggers thermal cap ON.
-        input.cpu_clock_mode = 2;
-        input.offroad_temperature = 100.0;
-        let mut capped_event = None;
-        for _ in 0..30 {
-            input.frame += 5;
-            input.now += 0.5;
-            policy.poll(&input);
-            let out = policy.step(&input);
-            if let Some(apply) = out.apply_clock_modes.filter(|apply| apply.thermal_capped) {
-                capped_event = Some(apply);
-                break;
-            }
-        }
-        assert_eq!(
-            capped_event,
-            Some(ClockModeApply {
-                cpu_mode: 2,
-                gpu_mode: 2,
-                thermal_capped: true,
-                log: true,
-            })
-        );
-
-        // Cool into hysteresis band (70..80C) on green: cap stays active with no re-apply.
-        input.offroad_temperature = 73.0;
-        let mut saw_hysteresis_hold = false;
-        for _ in 0..40 {
-            input.frame += 5;
-            input.now += 0.5;
-            policy.poll(&input);
-            let out = policy.step(&input);
-            if out.thermal == 0 && out.max_temperature > 70.0 && out.max_temperature < 80.0 {
-                assert!(out.cpu_thermal_capped);
-                assert_eq!(out.apply_clock_modes, None);
-                saw_hysteresis_hold = true;
-            }
-        }
-        assert!(saw_hysteresis_hold);
-
-        // Cool below 70C on green: cap releases and restores configured modes.
-        input.offroad_temperature = 50.0;
-        let mut uncapped_event = None;
-        for _ in 0..40 {
-            input.frame += 5;
-            input.now += 0.5;
-            policy.poll(&input);
-            let out = policy.step(&input);
-            if let Some(apply) = out.apply_clock_modes {
-                uncapped_event = Some(apply);
-                break;
-            }
-        }
-        assert_eq!(
-            uncapped_event,
-            Some(ClockModeApply {
-                cpu_mode: 2,
-                gpu_mode: 2,
-                thermal_capped: false,
-                log: true,
-            })
-        );
-
-        // Entering power_save suppresses clock-mode applies even when modes/temp change asleep.
-        input.ignition = false;
-        input.brightness = 0.0;
-        input.frame += 5;
-        input.now += 0.5;
-        policy.poll(&input);
-        let sleep_edge = policy.step(&input);
-        assert!(sleep_edge.power_save && sleep_edge.power_save_changed);
-        assert_eq!(sleep_edge.apply_clock_modes, None);
-
-        input.cpu_clock_mode = 1;
-        input.gpu_clock_mode = 0;
-        input.offroad_temperature = 100.0;
-        for _ in 0..20 {
-            input.frame += 5;
-            input.now += 0.5;
-            policy.poll(&input);
-            let asleep = policy.step(&input);
-            assert!(asleep.power_save);
-            assert_eq!(asleep.apply_clock_modes, None);
-        }
-
-        // Waking up while hot immediately applies thermal_capped=true after set_power_save(false).
-        input.brightness = 50.0;
-        input.frame += 5;
-        input.now += 0.5;
-        policy.poll(&input);
-        let wake_hot = policy.step(&input);
-        assert!(!wake_hot.power_save && wake_hot.power_save_changed);
-        assert!(wake_hot.cpu_thermal_capped);
-        assert_eq!(
-            wake_hot.apply_clock_modes,
-            Some(ClockModeApply {
-                cpu_mode: 1,
-                gpu_mode: 0,
-                thermal_capped: true,
-                log: false,
-            })
-        );
-
-        // Going back to sleep while capped, cooling into the (70..80C) green band, and waking up
-        // evaluates next_cpu_thermal_cap(false, ...) so stale pre-sleep cap is cleared.
-        input.brightness = 0.0;
-        input.offroad_temperature = 73.0;
-        for _ in 0..60 {
-            input.frame += 5;
-            input.now += 0.5;
-            policy.poll(&input);
-            policy.step(&input);
-        }
-        input.brightness = 50.0;
-        input.frame += 5;
-        input.now += 0.5;
-        policy.poll(&input);
-        let wake_mid = policy.step(&input);
-        assert!(!wake_mid.power_save && wake_mid.power_save_changed);
-        assert_eq!(wake_mid.thermal, 0);
-        assert!(wake_mid.max_temperature > 70.0 && wake_mid.max_temperature < 80.0);
-        assert!(!wake_mid.cpu_thermal_capped);
-        assert_eq!(wake_mid.apply_clock_modes, None);
     }
 }

@@ -1,4 +1,4 @@
-"""Temporary CPU/GPU clock modes for comma four boot and startup builds, before hardwared runs."""
+"""Temporary CPU/GPU clock boost for comma four boot and startup builds, before hardwared runs."""
 import select
 import signal
 from contextlib import contextmanager
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from openpilot.cereal import log
 from openpilot.system.hardware.base import next_cpu_thermal_cap
-from openpilot.system.hardware.tici.hardware import CPU_CLOCK_MODE_UNLOCK, GPU_CLOCK_MODE_UNLOCK, Tici
+from openpilot.system.hardware.tici.hardware import Tici
 from openpilot.system.hardware.tici.pins import GPIO
 
 FAN_GPIO = Path(f"/sys/class/gpio/gpio{GPIO.SOM_ST_IO}")
@@ -55,16 +55,7 @@ def thermal_cap(zones, capped):
     return True
 
 
-def saved_mode(params_dir, key):
-  # Params itself can be the target of this build.
-  try:
-    mode = int((params_dir / key).read_bytes())
-  except (OSError, ValueError):
-    return 0
-  return mode if mode in (0, 1, 2) else 0
-
-
-def monitor(hardware, finished, params_dir=Path("/data/params/d")):
+def monitor(hardware, finished):
   if hardware.get_device_type() != "mici" or finished(0):
     return
   zones = hardware.get_thermal_config()
@@ -76,7 +67,7 @@ def monitor(hardware, finished, params_dir=Path("/data/params/d")):
         new_cap = not fan_requested or thermal_cap(zones, capped is not False)
         if new_cap != capped:
           try:
-            hardware.apply_clock_modes(CPU_CLOCK_MODE_UNLOCK, GPU_CLOCK_MODE_UNLOCK, thermal_capped=new_cap)
+            hardware.set_build_clocks(not new_cap)
             capped, last_error = new_cap, None
           except OSError as exc:
             # A sleeping CPU policy can temporarily reject writes. Keep cooling
@@ -88,8 +79,7 @@ def monitor(hardware, finished, params_dir=Path("/data/params/d")):
           break
     finally:
       try:
-        hardware.apply_clock_modes(saved_mode(params_dir, "CpuClockMode"), saved_mode(params_dir, "GpuClockMode"),
-                                   thermal_capped=thermal_cap(zones, capped is not False))
+        hardware.set_build_clocks(False)
       except OSError as exc:
         print(f"Could not restore all build clock settings: {exc}", file=sys.stderr, flush=True)
 

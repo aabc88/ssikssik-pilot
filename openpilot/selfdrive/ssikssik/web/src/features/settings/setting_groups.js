@@ -71,8 +71,6 @@ export function groupSettingRows(root, language) {
     if (members.length > 1) disclosure(root, members, title, true);
   }
 
-  const clocks = matching(/^(Cpu|Gpu)ClockMode$/);
-  if (clocks.length === 2) disclosure(root, clocks, label("CPU·GPU 클럭", "CPU & GPU clocks", "CPU 与 GPU 频率"), true);
   const volumes = matching(/^SoundVolumeAdjust(Engage)?$/);
   if (volumes.length === 2) disclosure(root, volumes, label("일반·인게이지 볼륨", "General & engage volume", "常规与启用音量"), true);
 }

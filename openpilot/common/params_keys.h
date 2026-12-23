@@ -508,8 +508,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     {"CommaPedalEnabled", {PERSISTENT, INT, "0"}},
     {"HardwareC3xLite", {PERSISTENT, INT, "0"}},
-    {"CpuClockMode", {PERSISTENT, INT, "0"}},
-    {"GpuClockMode", {PERSISTENT, INT, "0"}},
     {"ShareData", {PERSISTENT, INT, "0"}},
     {"OnnxBsdEnabled", {PERSISTENT, INT, "0"}},
     {"OnnxLaneThreshold", {PERSISTENT, INT, "25"}},

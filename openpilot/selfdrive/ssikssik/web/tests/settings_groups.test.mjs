@@ -50,15 +50,11 @@ test("master switches remain outside their disclosures, independent of current v
   }
 });
 
-test("clock and volume pairs start expanded with their own original settings", () => {
-  for (const [group, keys] of [
-    ["SYS_PERF", ["CpuClockMode", "GpuClockMode"]],
-    ["SYS_SOUND", ["SoundVolumeAdjust", "SoundVolumeAdjustEngage"]],
-  ]) {
-    const { button, names } = renderGroup(group, keys[0]);
-    assert.deepEqual(names, keys);
-    assert.equal(button["aria-expanded"], "true");
-  }
+test("volume pair starts expanded with its own original settings", () => {
+  const keys = ["SoundVolumeAdjust", "SoundVolumeAdjustEngage"];
+  const { button, names } = renderGroup("SYS_SOUND", keys[0]);
+  assert.deepEqual(names, keys);
+  assert.equal(button["aria-expanded"], "true");
 });
 
 test("auto cruise keeps the accelerator tap step without a start speed setting", () => {

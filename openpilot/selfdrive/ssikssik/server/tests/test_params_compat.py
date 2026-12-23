@@ -354,3 +354,9 @@ def test_old_backup_drops_retired_ej_corrections_and_keeps_other_steering_contro
     "LaneCenterGain": 15, "LaneAvoidanceMode": 2, "LatEntryLead": 25,
   }), encoding="utf-8")
   assert params_service.read_param_backup_values(str(path)) == retained
+
+
+def test_old_backup_drops_removed_clock_limit_settings(tmp_path):
+  path = tmp_path / "settings.json"
+  path.write_text(json.dumps({"CameraOffset": 5, "CpuClockMode": 2, "GpuClockMode": 1}), encoding="utf-8")
+  assert params_service.read_param_backup_values(str(path)) == {"CameraOffset": 5}
