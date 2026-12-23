@@ -2,6 +2,7 @@ use super::{controller::Platform, params::Reader, product_id, usb::label};
 use std::time::{Duration, Instant};
 
 const HUD_CHECK: Duration = Duration::from_millis(100);
+const USB_SETTLE: Duration = Duration::from_millis(300);
 const FALLBACK_SCAN: Duration = Duration::from_secs(5);
 const OFF_DIM: Duration = Duration::from_secs(30);
 
@@ -60,7 +61,8 @@ pub(super) fn supported_device(
         println!("[cluster_autorun] falling back to USB scan every 5s");
     }
     let mut next_check = Instant::now();
-    let mut next_scan = Instant::now() + FALLBACK_SCAN;
+    // Also cover plug-in between the first probe and binding the event socket.
+    let mut next_scan = Instant::now() + USB_SETTLE;
     loop {
         if platform.interrupted() {
             return None;
@@ -99,6 +101,8 @@ pub(super) fn supported_device(
             if let Some(found) = platform.find(expected) {
                 return Some(found);
             }
+            // A kernel add can arrive before the usbfs device node is ready.
+            next_scan = next_scan.min(Instant::now() + USB_SETTLE);
         }
     }
 }
