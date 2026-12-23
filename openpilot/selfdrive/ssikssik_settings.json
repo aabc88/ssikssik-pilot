@@ -204,8 +204,7 @@
               "zh": "横向加速度限制",
               "params": [
                 "LatAccelMaxLow",
-                "LatAccelMaxHigh",
-                "LatEntryLead"
+                "LatAccelMaxHigh"
               ]
             }
           ]
@@ -5996,22 +5995,6 @@
       "default": 1,
       "unit": 1,
       "control": "toggle"
-    },
-    {
-      "group": "차량 조향",
-      "name": "LatEntryLead",
-      "title": "커브 진입 선행 조향",
-      "descr": "커브 진입 시 목표 회전 증가량만큼 미리 더 조향함(0.01초 단위, 0: 끔).\n일정 커브·탈출 구간은 미영향. EV4 기준 25~35부터 시험 권장, 높으면 안쪽으로 파고들 수 있음. 저장 후 0.5초 내 적용.",
-      "egroup": "Steering",
-      "etitle": "Early steering into curves",
-      "edescr": "Steers ahead only while the target curvature is growing at a curve entry. Units of 1/100 s, 0 disables. Steady curve sections and curve exits are unchanged. Start testing at 25-35 (EV4 logs). Too high may cut into the inside on entry. Applies within 0.5 s after saving.",
-      "cgroup": "转向",
-      "ctitle": "入弯前提前转向",
-      "cdescr": "仅在进入弯道、目标曲率增大时提前多转一些。单位1/100秒，0为关闭。稳定弯道段和出弯不受影响。EV4建议从25~35开始测试。过高可能在入弯时切入内侧。保存后0.5秒内生效。",
-      "min": 0,
-      "max": 50,
-      "default": 0,
-      "unit": 1
     },
     {
       "group": "조향일반",

@@ -72,17 +72,13 @@ pub struct Narrow {
     growth: VecDeque<(f64, f64)>,
     weight: f64,
     smoothing: f64,
-    reduction: f64,
 }
 impl Narrow {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
     fn clear(&mut self) {
-        *self = Self {
-            reduction: self.reduction,
-            ..Self::default()
-        };
+        *self = Self::default();
     }
     pub fn observe(&mut self, s: &Inputs, eligible: bool, growing: bool) -> f64 {
         let m = &s.model;
@@ -127,21 +123,6 @@ impl Narrow {
             (self.smoothing.sqrt() - 0.05).max(0.).powi(2)
         };
         0.12 * self.smoothing
-    }
-    pub fn scale(&mut self, lead: f64, v: f64) -> f64 {
-        if lead == 0. || !(4.0..40. / 3.6).contains(&v) || self.reduction * lead < 0. {
-            self.reduction = 0.;
-            return lead;
-        }
-        let old = self.reduction.abs();
-        let target = if self.smoothing == self.weight {
-            self.weight
-        } else {
-            0.
-        };
-        let reduction = target.min(old + 0.05).max(old - 0.05);
-        self.reduction = reduction.copysign(lead);
-        lead * (1. - reduction)
     }
     fn reset_growth(&mut self) {
         self.start = 0.;
@@ -290,8 +271,6 @@ mod tests {
                     assert_eq!(tau, 0.12);
                 }
             }
-            let lead = n.scale(0.001 * side, 9.);
-            assert!(lead * side > 0. && lead.abs() < 0.001);
             assert_eq!(n.observe(&s, false, true), 0.);
             s.model.path_x[2] = 9.9;
             assert!(geometry(&s.model, side).is_none());
@@ -319,27 +298,5 @@ mod tests {
             s.model.road_edge_stds_len = 1;
             assert!(geometry(&s.model, side).is_none());
         }
-    }
-
-    #[test]
-    fn reset_clears_lead_reduction_immediately_while_ineligible_fades() {
-        let mut s = bend(1.);
-        let mut n = Narrow::default();
-        for i in 0..12 {
-            s.now = 2. + 0.05 * f64::from(i);
-            s.model.eof = s.now;
-            n.observe(&s, true, true);
-        }
-        for _ in 0..20 {
-            n.scale(0.001, 9.);
-        }
-        assert!(n.scale(0.001, 9.).abs() < 1e-12);
-        // Becoming ineligible preserves lead_reduction so it fades back over 200 ms.
-        assert_eq!(n.observe(&s, false, true), 0.);
-        let faded = n.scale(0.001, 9.);
-        assert!((faded - 0.00005).abs() < 1e-12);
-        // Full reset (lateral disengagement) clears lead_reduction immediately.
-        n.reset();
-        assert_eq!(n.scale(0.001, 9.), 0.001);
     }
 }

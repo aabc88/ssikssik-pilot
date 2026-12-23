@@ -48,6 +48,7 @@ pub fn backup_excluded(name: &str) -> bool {
                 | "LaneCenterThreshold"
                 | "LaneCenterGain"
                 | "LaneAvoidanceMode"
+                | "LatEntryLead"
         )
 }
 

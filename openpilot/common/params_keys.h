@@ -440,7 +440,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LatAccelMaxLow", {PERSISTENT, INT, "45"}},
     {"LatAccelMaxHigh", {PERSISTENT, INT, "30"}},
     {"LatJerkMax", {PERSISTENT, INT, "50"}},
-    {"LatEntryLead", {PERSISTENT, INT, "0"}},
 
     {"CameraOffset", {PERSISTENT, INT, "0"}},
 

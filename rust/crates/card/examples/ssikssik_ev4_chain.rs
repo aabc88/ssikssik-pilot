@@ -770,7 +770,6 @@ fn replay(
                             | "LatAccelMaxLow"
                             | "LatAccelMaxHigh"
                             | "LatJerkMax"
-                            | "LatEntryLead"
                             | "ClampEnable"
                             | "ClampMinDistLane"
                             | "ClampMinDistEdge"

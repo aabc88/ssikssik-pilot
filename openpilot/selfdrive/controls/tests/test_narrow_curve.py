@@ -108,40 +108,6 @@ def test_control_only_damps_growing_same_side(side, previous):
     assert modified == original
 
 
-@pytest.mark.parametrize('lead', [-.001, .001])
-def test_entry_lead_fades_and_recovers_without_a_step(lead):
-  entry = NarrowCurveEntry()
-  assert entry.scale_lead(lead, 0., 9., .01) == lead
-  for i in range(1, 21):
-    assert entry.scale_lead(lead, 1., 9., .01) == pytest.approx(lead * (1. - i/20))
-  for i in range(1, 21):
-    assert entry.scale_lead(lead, 0., 9., .01) == pytest.approx(lead * i/20)
-  assert entry.scale_lead(lead, 0., 9., .01) == lead
-
-
-@pytest.mark.parametrize('next_lead,speed', [(0., 9.), (-.001, 9.), (.001, 40./3.6), (.001, 3.)])
-def test_no_lead_reduction_carried_into_another_entry(next_lead, speed):
-  entry = NarrowCurveEntry()
-  for _ in range(20):
-    entry.scale_lead(.001, 1., 9., .01)
-  assert entry.scale_lead(next_lead, 0., speed, .01) == next_lead
-  assert entry.scale_lead(.001, 0., 9., .01) == .001
-
-
-def test_lead_recovery_after_geometry_loss_and_full_reset():
-  entry, data = NarrowCurveEntry(), road()
-  assert prime(entry, data) == 1.
-  for _ in range(20):
-    entry.scale_lead(.001, 1., 9., .01)
-  data[1].timestampEof += 50_000_000
-  data[1].roadEdgeStds[1] = .9
-  weight = entry.update(*data, 10.05, True)
-  assert weight == 0.
-  assert entry.scale_lead(.001, weight, 9., .01) == pytest.approx(.00005)
-  entry.reset()
-  assert entry.scale_lead(.001, 0., 9., .01) == .001
-
-
 def easing_path(data, side):
   m = data[1]
   # Bias remains on the inside but grows only 4.5 cm from 1 to 10 m.

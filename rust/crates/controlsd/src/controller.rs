@@ -169,7 +169,7 @@ fn step_lateral_path(
     lane_ready: bool,
     requested: bool,
     parallax: Option<crate::carrot_cruise::ParallaxAction>,
-) -> Result<(f64, bool, f64), Error> {
+) -> Result<(f64, bool), Error> {
     let cs = &input.car;
     let parallax_lat = parallax.filter(|action| action.uses_steering());
     let finite_target = parallax_lat
@@ -200,7 +200,6 @@ fn step_lateral_path(
         0.
     };
     // (aim, smoothing time constant applied to it)
-    let mut curve_eligible = false;
     let (aim, filter) = if !lateral || !finite_target {
         (measured_curvature, None)
     } else if let Some(action) = parallax_lat {
@@ -298,7 +297,6 @@ fn step_lateral_path(
             && boost == 0.
             && pocket == 0.
             && model_curvature == model.desired_curvature;
-        curve_eligible = clear;
         let damping = if ev4 {
             state.ev4_path.narrow.observe(input, clear, growing)
         } else {
@@ -325,24 +323,7 @@ fn step_lateral_path(
     let (desired, curvature_limited) =
         drive::clip_curvature_with_limits(cs.speed, *state.desired, new, live_roll, lat_limits)?;
     *state.desired = desired;
-    let lead_time = state.ev4_path.refresh_entry_lead(params)?;
-    let mut lead = if lateral && !meb && parallax_lat.is_none() {
-        state.ev4_path.entry_lead(input, desired, lead_time)
-    } else {
-        state.ev4_path.reset_entry();
-        0.
-    };
-    if ev4 {
-        lead = state.ev4_path.narrow.scale(lead, cs.speed);
-        lead += state.ev4_path.high.update(
-            input,
-            curve_eligible && lead_time > 0. && !curvature_limited,
-            desired,
-            lead,
-            lat_limits,
-        )?;
-    }
-    Ok((desired, curvature_limited, lead))
+    Ok((desired, curvature_limited))
 }
 
 pub struct Command {
@@ -578,7 +559,7 @@ impl Controls {
         let requested = lane.use_lane_lines
             && input.carrot.turn_speed.abs() > f64::from(params.integer("UseLaneLineCurveSpeed")?);
         self.lane_lines = requested && lane_ready;
-        let (desired, curvature_limited, lead) = step_lateral_path(
+        let (desired, curvature_limited) = step_lateral_path(
             &self.config,
             PathState {
                 early_route_turn: &mut self.early_route_turn,
@@ -631,7 +612,7 @@ impl Controls {
                 input,
                 live: &live,
                 active: lateral,
-                curvature: desired + lead,
+                curvature: desired,
                 limited: self.safety_limited,
                 curvature_limited,
             },
@@ -949,7 +930,7 @@ mod tests {
             input: &Inputs,
             params: &mut TestParams,
             lateral: bool,
-        ) -> (f64, bool, f64) {
+        ) -> (f64, bool) {
             self.step_with_parallax(input, params, lateral, None)
         }
 
@@ -959,7 +940,7 @@ mod tests {
             params: &mut TestParams,
             lateral: bool,
             parallax: Option<crate::carrot_cruise::ParallaxAction>,
-        ) -> (f64, bool, f64) {
+        ) -> (f64, bool) {
             super::step_lateral_path(
                 &self.config,
                 super::PathState {
@@ -1038,8 +1019,7 @@ mod tests {
         assert!((ev6.desired - 0.025).abs() < 1e-4);
 
         // When early_route_turn holds a clamped curvature across an unmarked narrow
-        // bend, model_curvature != desired_curvature must keep curve_eligible false
-        // so narrow_curve does not activate (whereas an unclamped EV4 activates it).
+        // bend, model_curvature != desired_curvature must keep narrow_curve inactive.
         let mut with_ert = Harness::new("KIA_EV4", "hyundai", 0);
         let mut without_ert = Harness::new("KIA_EV4", "hyundai", 0);
         with_ert.step(&s, &mut params, true);
@@ -1080,16 +1060,20 @@ mod tests {
             without_ert.step(&plain, &mut params, true);
         }
         assert!((with_ert.target - 0.0025).abs() < 1e-12);
-        assert_eq!(with_ert.ev4_path.narrow.scale(0.001, 9.), 0.001);
-        assert!(without_ert.ev4_path.narrow.scale(0.001, 9.) < 0.001);
+        // Probe the next frame with eligible=true: with_ert was never primed (0.0),
+        // while without_ert was already active across the 12 frames (> 0.0).
+        n_in.now += 0.05;
+        n_in.model.eof = n_in.now;
+        n_in.model_time = (n_in.now * 1e9).round() as u64;
+        assert_eq!(with_ert.ev4_path.narrow.observe(&n_in, true, true), 0.);
+        assert!(without_ert.ev4_path.narrow.observe(&n_in, true, true) > 0.);
     }
 
     #[test]
-    fn non_meb_vehicles_run_clamp_entry_lead_and_lat_limits_while_meb_skips_clamp_and_lead() {
+    fn non_meb_vehicles_run_clamp_and_lat_limits_while_meb_skips_clamp() {
         let mut ev6 = Harness::new("KIA_EV6", "hyundai", 0);
         let mut meb = Harness::new("VOLKSWAGEN_ID4", "volkswagen", 16);
         let mut params = TestParams::default();
-        params.0.insert("LatEntryLead", "25".into());
         params.0.insert("LatAccelMaxLow", "20".into()); // 2.0 m/s^2 cap
 
         let mut s = Inputs::default();
@@ -1104,28 +1088,26 @@ mod tests {
         s.model.left_y = vec![-1.; 2];
         s.model.left_prob = 0.6;
 
-        // Tick 0 initializes clamp slew and LatEntryLead cache.
+        // Tick 0 initializes clamp slew.
         s.now = 10.0;
         ev6.step(&s, &mut params, true);
         meb.step(&s, &mut params, true);
 
-        // Tick 1: EV6 gets non-zero clamp correction and entry lead; MEB skips both.
+        // Tick 1: EV6 gets non-zero clamp correction; MEB skips clamp.
         s.now = 10.10;
         s.model.desired_curvature = 0.002;
-        let (_, _, ev6_lead) = ev6.step(&s, &mut params, true);
-        let (_, _, meb_lead) = meb.step(&s, &mut params, true);
+        ev6.step(&s, &mut params, true);
+        meb.step(&s, &mut params, true);
         assert!(ev6.target > 0.002, "non-MEB should add clamp correction");
-        assert!(ev6_lead > 0., "non-MEB should produce entry lead");
         assert_eq!(meb.target, 0.002);
-        assert_eq!(meb_lead, 0.);
 
         // Both EV6 and MEB honor LatAccelMaxLow = 2.0 m/s^2 (2.0 / 225 = 0.008889).
         s.now = 10.11;
         s.model.desired_curvature = 0.05;
         ev6.desired = 0.02;
         meb.desired = 0.02;
-        let (ev6_d, ev6_lim, _) = ev6.step(&s, &mut params, true);
-        let (meb_d, meb_lim, _) = meb.step(&s, &mut params, true);
+        let (ev6_d, ev6_lim) = ev6.step(&s, &mut params, true);
+        let (meb_d, meb_lim) = meb.step(&s, &mut params, true);
         let cap = 2.0 / (15. * 15.);
         assert!(ev6_lim && (ev6_d - cap).abs() < 1e-12);
         assert!(meb_lim && (meb_d - cap).abs() < 1e-12);
@@ -1135,7 +1117,6 @@ mod tests {
     fn brief_inactive_gap_preserves_clamp_state_and_clears_cycle_timestamp() {
         let mut ev4 = Harness::new("KIA_EV4", "hyundai", 0);
         let mut params = TestParams::default();
-        params.0.insert("LatEntryLead", "25".into());
 
         let mut s = Inputs::default();
         s.model_checks = true;
@@ -1155,10 +1136,9 @@ mod tests {
         assert!((ev4.target - 0.001).abs() < 1e-12);
         assert_eq!(ev4.ev4_path.cycle_clamp, Some(10.10));
 
-        // Inactive tick clears cycle_clamp and resets entry lead, but keeps clamp state.
+        // Inactive tick clears cycle_clamp, but keeps clamp state.
         s.now = 10.20;
-        let (_, _, inactive_lead) = ev4.step(&s, &mut params, false);
-        assert_eq!(inactive_lead, 0.);
+        ev4.step(&s, &mut params, false);
         assert_eq!(ev4.ev4_path.cycle_clamp, None);
 
         // Resuming within 0.5 s slews smoothly from 0.001 -> 0.002.
@@ -1169,7 +1149,7 @@ mod tests {
     }
 
     #[test]
-    fn camera_offset_applies_on_non_meb_and_suppresses_curve_eligibility() {
+    fn camera_offset_applies_on_non_meb_and_suppresses_narrow_curve() {
         // A legacy centering setting must not add curvature, even with a sustained path offset.
         let mut ev6 = Harness::new("KIA_EV6", "hyundai", 0);
         let mut meb = Harness::new("VOLKSWAGEN_ID4", "volkswagen", 16);
@@ -1206,62 +1186,6 @@ mod tests {
         assert!((ev6.target - (0.001 + ev6.camera_offset.last_correction)).abs() < 1e-12);
         assert_eq!(meb.target, 0.001);
         assert_eq!(meb.camera_offset.last_correction, 0.);
-
-        let run_high_speed_curve = |offset_cm: &str| {
-            let mut ev4 = Harness::new("KIA_EV4", "hyundai", 0);
-            let mut ev6 = Harness::new("KIA_EV6", "hyundai", 0);
-            let mut p = TestParams::default();
-            p.0.insert("ClampEnable", "0".into());
-            p.0.insert("LatEntryLead", "25".into());
-            p.0.insert("CameraOffset", offset_cm.into());
-
-            let mut inp = Inputs::default();
-            inp.model_checks = true;
-            inp.curve_clear = true;
-            inp.car.speed = 27.;
-            inp.car.drive = true;
-            inp.car.can_valid = true;
-            inp.model.confident_lanes = true;
-            inp.model.lane_lines_len = 4;
-            inp.model.lane_probs_len = 4;
-            inp.model.far_left_prob = 0.0;
-            inp.model.left_prob = 0.95;
-            inp.model.right_prob = 0.95;
-            let xs: Vec<f64> = (0..17u32).map(|i| 0.1875 * f64::from(i * i)).collect();
-            inp.model.lane_x = xs.clone();
-            inp.model.right_x = xs.clone();
-            inp.model.path_x = xs.clone();
-
-            let mut ev4_lead = 0.;
-            let mut ev6_lead = 0.;
-            for i in 0..48u32 {
-                let k = 0.00025 + 0.000012 * 27. * f64::from(i) * 0.05;
-                inp.model.eof_ns = 10_000_000_000 + u64::from(i) * 50_000_000;
-                inp.model.eof = inp.model.eof_ns as f64 * 1e-9;
-                inp.model.desired_curvature = k - 0.00010;
-                let center_y = |x: f64| 0.5 * k * x * x + 0.000012 * x.powi(3) / 6.;
-                inp.model.left_y = xs.iter().map(|&x| center_y(x) - 1.75).collect();
-                inp.model.right_y = xs.iter().map(|&x| center_y(x) + 1.75).collect();
-                inp.model.path_y = xs.iter().map(|&x| center_y(x)).collect();
-                for j in 0..5u32 {
-                    inp.now = 10.06 + f64::from(i) * 0.05 + f64::from(j) * 0.01;
-                    ev4_lead = ev4.step(&inp, &mut p, true).2;
-                    ev6_lead = ev6.step(&inp, &mut p, true).2;
-                }
-            }
-            (ev4_lead, ev6_lead, ev4.camera_offset.last_correction)
-        };
-
-        let (base_ev4, base_ev6, base_o) = run_high_speed_curve("0");
-        assert_eq!(base_o, 0.);
-        assert!(base_ev4 - base_ev6 > 1e-5);
-
-        let (offset_ev4, offset_ev6, offset_o) = run_high_speed_curve("30");
-        assert!(offset_o > 0.);
-        assert!(
-            (offset_ev4 - offset_ev6).abs() < 1e-12,
-            "offset_kappa != 0 must suppress curve_eligible"
-        );
 
         // Verify narrow_curve is also suppressed when offset_kappa != 0 during gate hold.
         let mut with_offset = Harness::new("KIA_EV4", "hyundai", 0);
@@ -1308,15 +1232,19 @@ mod tests {
             without_offset.step(&n_in, &mut p_off, true);
         }
         assert!(with_offset.camera_offset.last_correction > 0.);
-        assert_eq!(with_offset.ev4_path.narrow.scale(0.001, 9.), 0.001);
-        assert!(without_offset.ev4_path.narrow.scale(0.001, 9.) < 0.001);
+        // Probe the next frame with eligible=true: with_offset was suppressed by
+        // offset_kappa != 0 (0.0), while without_offset stayed active (> 0.0).
+        n_in.now += 0.05;
+        n_in.model.eof = n_in.now;
+        n_in.model.eof_ns = (n_in.now * 1e9).round() as u64;
+        assert_eq!(with_offset.ev4_path.narrow.observe(&n_in, true, true), 0.);
+        assert!(without_offset.ev4_path.narrow.observe(&n_in, true, true) > 0.);
     }
 
     #[test]
     fn parallax_mode2_overrides_curvature_without_smoothing_and_keeps_clip_limits() {
         let mut h = Harness::new("KIA_EV4", "hyundai", 0);
         let mut params = TestParams::default();
-        params.0.insert("LatEntryLead", "25".into());
         params.0.insert("LatAccelMaxLow", "20".into()); // 2.0 m/s^2 cap
         params.0.insert("LanelessCentering", "100".into());
 
@@ -1334,7 +1262,7 @@ mod tests {
         s.now = 10.0;
         h.step(&s, &mut params, true);
 
-        // Mode 1 leaves the normal laneless path, clamp, and entry lead intact.
+        // Mode 1 leaves the normal laneless path and clamp intact.
         s.now = 10.10;
         s.model.desired_curvature = 0.002;
         let mode1 = crate::carrot_cruise::ParallaxAction {
@@ -1344,12 +1272,11 @@ mod tests {
             curvature: 0.005,
             should_stop: false,
         };
-        let (_, _, lead_m1) = h.step_with_parallax(&s, &mut params, true, Some(mode1));
+        h.step_with_parallax(&s, &mut params, true, Some(mode1));
         assert!(h.target > 0.002, "mode 1 keeps clamp correction");
-        assert!(lead_m1 > 0., "mode 1 keeps entry lead");
 
         // Mode 2 switches directly to parallax curvature without smoothing, clears
-        // cycle_clamp and entry lead, and still passes through clip_curvature_with_limits.
+        // cycle_clamp, and still passes through clip_curvature_with_limits.
         s.now = 10.11;
         let mode2 = crate::carrot_cruise::ParallaxAction {
             section: 0,
@@ -1359,11 +1286,10 @@ mod tests {
             should_stop: false,
         };
         h.desired = 0.02;
-        let (desired, limited, lead_m2) = h.step_with_parallax(&s, &mut params, true, Some(mode2));
+        let (desired, limited) = h.step_with_parallax(&s, &mut params, true, Some(mode2));
         let cap = 2.0 / (15. * 15.);
         assert_eq!(h.target, 0.05);
         assert!(limited && (desired - cap).abs() < 1e-12);
-        assert_eq!(lead_m2, 0.);
         assert_eq!(h.ev4_path.cycle_clamp, None);
 
         // Small Mode 2 curvature below limits is applied directly with no laneless smoothing.
@@ -1375,11 +1301,10 @@ mod tests {
             curvature: 0.0021,
             should_stop: false,
         };
-        let (desired_small, limited_small, lead_small) =
+        let (desired_small, limited_small) =
             h.step_with_parallax(&s, &mut params, true, Some(mode2_small));
         assert!(!limited_small);
         assert_eq!(h.target, 0.0021);
         assert!((desired_small - 0.0021).abs() < 1e-12);
-        assert_eq!(lead_small, 0.);
     }
 }

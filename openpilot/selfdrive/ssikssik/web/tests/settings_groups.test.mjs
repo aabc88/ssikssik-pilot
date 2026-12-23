@@ -69,7 +69,7 @@ test("auto cruise keeps the accelerator tap step without a start speed setting",
 });
 
 test("removed ej centering controls are absent from the entire menu and setting registry", () => {
-  const retired = new Set(["LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode"]);
+  const retired = new Set(["LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode", "LatEntryLead"]);
   const visit = group => {
     assert.notEqual(group.id, "EJ_CENTER");
     for (const key of group.params || []) assert.ok(!retired.has(key), key);
@@ -77,7 +77,7 @@ test("removed ej centering controls are absent from the entire menu and setting 
   };
   menu.forEach(visit);
   for (const { name } of settings) assert.ok(!retired.has(name), name);
-  for (const key of ["ClampEnable", "CameraOffset", "LatEntryLead"]) assert.ok(settings.some(s => s.name === key), key);
+  for (const key of ["ClampEnable", "CameraOffset"]) assert.ok(settings.some(s => s.name === key), key);
 });
 
 test("collapsible sections start open and remember an independent collapse", () => {

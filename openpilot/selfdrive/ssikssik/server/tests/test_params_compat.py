@@ -348,9 +348,9 @@ def test_jetlink_usb_legacy_file_and_canonical_precedence(tmp_path):
 
 def test_old_backup_drops_retired_ej_corrections_and_keeps_other_steering_controls(tmp_path):
   path = tmp_path / "settings.json"
-  retained = {"ClampEnable": True, "CameraOffset": 5, "LatEntryLead": 25}
+  retained = {"ClampEnable": True, "CameraOffset": 5}
   path.write_text(json.dumps({
     **retained, "LaneCenterEnable": True, "LaneCenterMinSpeed": 20, "LaneCenterThreshold": 10,
-    "LaneCenterGain": 15, "LaneAvoidanceMode": 2,
+    "LaneCenterGain": 15, "LaneAvoidanceMode": 2, "LatEntryLead": 25,
   }), encoding="utf-8")
   assert params_service.read_param_backup_values(str(path)) == retained

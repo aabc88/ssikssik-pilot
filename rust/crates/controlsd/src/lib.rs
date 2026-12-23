@@ -6,7 +6,6 @@ pub mod controller;
 mod ev4_recovery;
 mod early_route_turn;
 mod ev4_path;
-mod high_speed_curve;
 mod feedback;
 pub mod fingerprints;
 mod hud;

@@ -1,9 +1,5 @@
-//! Laneless path clamp, entry lead, and EV4 curve corrections. Keep the entry
-//! term out of the curvature history, just as in controlsd.py and the lag estimator.
+//! Laneless path clamp and EV4 narrow-road curve damping.
 use crate::{inputs::Inputs, parameters::Parameters, Error};
-
-/// Match `ENTRY_LEAD_PARAM_PERIOD` in `openpilot/selfdrive/controls/lib/drive_helpers.py`.
-const ENTRY_LEAD_PARAM_PERIOD: u64 = 50;
 
 #[derive(Default)]
 pub(crate) struct Path {
@@ -17,54 +13,7 @@ pub(crate) struct Path {
     correction: f64,
     pub alert: bool,
     cooldown: f64,
-    entry: Entry,
-    pub high: crate::high_speed_curve::HighSpeedCurve,
     pub narrow: crate::narrow_curve::Narrow,
-}
-
-#[derive(Default)]
-struct Entry {
-    previous: Option<f64>,
-    rate: f64,
-    lead_time: f64,
-    frame: u64,
-}
-impl Entry {
-    fn reset(&mut self) {
-        self.previous = None;
-        self.rate = 0.;
-    }
-    fn refresh(&mut self, p: &mut impl Parameters) -> Result<f64, Error> {
-        if self.frame % ENTRY_LEAD_PARAM_PERIOD == 0 {
-            let raw = setting(p, "LatEntryLead", 0.)? * 0.01;
-            self.lead_time = if raw.is_finite() {
-                raw.clamp(0., 0.5)
-            } else {
-                0.
-            };
-        }
-        self.frame = self.frame.wrapping_add(1);
-        Ok(self.lead_time)
-    }
-    fn update(&mut self, k: f64, speed: f64, seconds: f64, suppress: bool) -> f64 {
-        if !k.is_finite() || !speed.is_finite() {
-            self.reset();
-            return 0.;
-        }
-        let raw = (k - self.previous.replace(k).unwrap_or(k)) / 0.01;
-        self.rate += (raw - self.rate) / 16.;
-        if suppress
-            || !seconds.is_finite()
-            || seconds <= 0.
-            || raw * k <= 0.
-            || self.rate * k <= 0.
-        {
-            return 0.;
-        }
-        let bound = (0.35 * k.abs()).min(0.01);
-        (seconds.clamp(0., 0.5) * self.rate * ((speed - 8.) / 4.).clamp(0., 1.))
-            .clamp(-bound, bound)
-    }
 }
 
 // Clamp to measured endpoints. Invalid geometry never provides a boundary.
@@ -140,30 +89,6 @@ impl Path {
 
     pub fn clear_cycle_clamp(&mut self) {
         self.cycle_clamp = None;
-    }
-
-    pub fn refresh_entry_lead(&mut self, p: &mut impl Parameters) -> Result<f64, Error> {
-        self.entry.refresh(p)
-    }
-
-    pub fn reset_entry(&mut self) {
-        self.entry.reset();
-    }
-
-    pub fn entry_lead(&mut self, input: &Inputs, desired: f64, seconds: f64) -> f64 {
-        let cs = &input.car;
-        let m = &input.model;
-        // Match controlsd.py:358-362: suppress only on driver steering, blinkers,
-        // or active model desire / lane-change state. Narrow-road damping checks
-        // pedals and CAN/gear separately.
-        let suppress = cs.blinker || cs.steering_pressed || m.maneuver || m.lane_change;
-        self.entry.update(desired, cs.speed, seconds, suppress)
-    }
-
-    #[cfg(test)]
-    pub fn lead(&mut self, input: &Inputs, desired: f64, seconds: f64) -> f64 {
-        let lead = self.entry_lead(input, desired, seconds);
-        self.narrow.scale(lead, input.car.speed)
     }
 
     pub fn update(&mut self, input: &Inputs, p: &mut impl Parameters) -> Result<f64, Error> {
@@ -491,38 +416,6 @@ mod lead_tests {
         s.now = 11.00;
         assert_eq!(path.update(&s, &mut params).unwrap(), 0.);
         assert!(!path.alert);
-    }
-
-    #[test]
-    fn entry_lead_refreshes_every_50_ticks_and_preserves_cache_across_reset() {
-        let mut params = MockParams::default();
-        params.values.insert("LatEntryLead", "25".into());
-        let mut path = Path::default();
-        let mut s = Inputs::default();
-        s.car.speed = 15.;
-
-        // Tick 0 reads immediately; ticks 1..49 reuse cached value without reading params.
-        assert!((path.refresh_entry_lead(&mut params).unwrap() - 0.25).abs() < 1e-12);
-        assert_eq!(params.string_reads.get("LatEntryLead"), Some(&1));
-        params.values.insert("LatEntryLead", "40".into());
-        for _ in 1..50 {
-            assert!((path.refresh_entry_lead(&mut params).unwrap() - 0.25).abs() < 1e-12);
-        }
-        assert_eq!(params.string_reads.get("LatEntryLead"), Some(&1));
-
-        // Resetting entry state on disengagement must not reset frame counter or cache.
-        path.reset_entry();
-        assert_eq!(path.entry_lead(&s, 0.005, 0.25), 0.);
-        // Tick 50 refreshes and picks up 0.40.
-        assert!((path.refresh_entry_lead(&mut params).unwrap() - 0.40).abs() < 1e-12);
-        assert_eq!(params.string_reads.get("LatEntryLead"), Some(&2));
-
-        // Clamping out-of-range values matches EntryLeadCorrector._read_lead_time.
-        params.values.insert("LatEntryLead", "999".into());
-        for _ in 1..50 {
-            path.refresh_entry_lead(&mut params).unwrap();
-        }
-        assert_eq!(path.refresh_entry_lead(&mut params).unwrap(), 0.5);
     }
 
     #[test]

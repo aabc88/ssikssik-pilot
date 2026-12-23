@@ -323,10 +323,11 @@ mod tests {
             "LaneCenterThreshold",
             "LaneCenterGain",
             "LaneAvoidanceMode",
+            "LatEntryLead",
         ] {
             assert!(crate::params::backup_excluded(name), "{name}");
         }
-        for name in ["ClampEnable", "CameraOffset", "LatEntryLead"] {
+        for name in ["ClampEnable", "CameraOffset"] {
             assert!(!crate::params::backup_excluded(name), "{name}");
         }
     }
