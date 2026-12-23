@@ -4,7 +4,7 @@
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
 pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.4";
-pub const TARGET: &str = "0.11.2-ssikssik-0.9.4b";
+pub const TARGET: &str = "0.11.2-ssikssik-0.9.4c";
 /// The first server that answers a NOO v8 progress poll.
 const NOO_PROGRESS: &str = "0.11.2-ssikssik-0.9.4b";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
@@ -123,9 +123,10 @@ mod tests {
         assert_eq!(next_for(PREFIX_BRIDGE, TARGET), Some(TARGET));
         assert_eq!(next_for(TARGET, TARGET), None);
         assert_eq!(next_for("0.11.2-ssikssik-0.9.4a", TARGET), Some(TARGET));
-        assert_eq!(next_for("0.11.2-ssikssik-0.9.4c", TARGET), None);
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4b", TARGET), Some(TARGET));
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4d", TARGET), None);
         assert!(known(TARGET) && integrated_noo(TARGET));
-        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4c") && next(TARGET).is_none());
+        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4d") && next(TARGET).is_none());
     }
 
     #[test]
@@ -139,7 +140,7 @@ mod tests {
         ] {
             assert!(!noo_progress(old), "{old}");
         }
-        for new in [TARGET, "0.11.2-ssikssik-0.9.4c", "0.11.2-ssikssik-0.9.5"] {
+        for new in [NOO_PROGRESS, TARGET, "0.11.2-ssikssik-0.9.5"] {
             assert!(noo_progress(new), "{new}");
         }
         // Another minor release may use another preparation protocol.

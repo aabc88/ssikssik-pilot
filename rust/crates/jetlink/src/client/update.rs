@@ -27,7 +27,7 @@ const LETTER_BRIDGE_SHA256: &str =
     "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
 const PREFIX_BRIDGE_SHA256: &str =
     "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
-const TARGET_SHA256: &str = "2118c86d7ca5cb23d39f85bd1308e9da68d1112194f44dcadeaab568b00449ba";
+const TARGET_SHA256: &str = "0038d88eff654d35df5200a21c081124f95b3be9dd6cb2425a48f9b6d3c94387";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.4");
         assert_eq!(prefix.digest, PREFIX_BRIDGE_SHA256);
         let letter = release(prefix.version).unwrap();
-        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4b");
+        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4c");
         assert_eq!(letter.digest, TARGET_SHA256);
         assert_ne!(patch.digest, prefix.digest);
         assert_ne!(prefix.digest, letter.digest);
@@ -718,7 +718,7 @@ mod tests {
         }
         for current in [
             TARGET,
-            "0.11.2-ssikssik-0.9.4c",
+            "0.11.2-ssikssik-0.9.4d",
             "0.10.4-ssikssik-0.9.5",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
@@ -824,7 +824,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.11.2-ssikssik-0.9.4b" => "tls dGxz",
+                    "start 0.11.2-ssikssik-0.9.4c" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -833,7 +833,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.11.2-ssikssik-0.9.4b" => {
+                    "apply 0.11.2-ssikssik-0.9.4c" => {
                         apply = true;
                         "queued"
                     }
@@ -973,7 +973,7 @@ mod tests {
         let old = json!({"version": "0.11.2-ssikssik-0.9.4a"});
         assert!(update_due(&json!({}), &marker));
         assert!(update_due(&old, &marker));
-        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.4c"), Value::Null] {
+        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.4d"), Value::Null] {
             assert!(!update_due(&json!({ "version": version }), &marker));
         }
         for attempt in [TARGET.to_owned(), format!("check {TARGET}")] {
@@ -1118,7 +1118,7 @@ mod tests {
             );
         }
         assert_eq!(c.transport.sent[4], payload["client"]);
-        c.transport.version = Some("0.11.2-ssikssik-0.9.4b");
+        c.transport.version = Some("0.11.2-ssikssik-0.9.4c");
         c.transport.helper = ["ready"].into();
         c.transport.ack = false;
         assert!(c

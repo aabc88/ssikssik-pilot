@@ -12,7 +12,7 @@ from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
 PATCH_BRIDGE = "0.10.4-ssikssik-0.9"
-NEW = "0.11.2-ssikssik-0.9.4b"
+NEW = "0.11.2-ssikssik-0.9.4c"
 R1 = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
 INTEGRATED = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030"
 
@@ -101,7 +101,7 @@ def test_four_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "2118c86d7ca5cb23d39f85bd1308e9da68d1112194f44dcadeaab568b00449ba"
+  assert u.SHA256 == "0038d88eff654d35df5200a21c081124f95b3be9dd6cb2425a48f9b6d3c94387"
   assert u.PREFIX_BRIDGE_SHA256 == "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c"
   assert u.LETTER_BRIDGE_SHA256 == "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
   assert u.PATCH_BRIDGE_SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
@@ -232,7 +232,7 @@ def test_due_update_requests_the_link_in_park(parked):
 @pytest.mark.parametrize("case", ["current", "newer", "cooldown", "pending", "detached", "usb_off", "unsupported"])
 def test_no_link_request_without_a_due_update(parked, monkeypatch, case):
   op, _, service = parked
-  u.observe_version(op, {"current": NEW, "newer": PATCH_BRIDGE + ".4c", "unsupported": None}.get(case, "0.11.2-ssikssik-0.9.4a"))
+  u.observe_version(op, {"current": NEW, "newer": PATCH_BRIDGE + ".4d", "unsupported": None}.get(case, "0.11.2-ssikssik-0.9.4a"))
   if case == "cooldown":
     u._mark_attempt(NEW)
   elif case == "pending":
@@ -289,7 +289,7 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
 
 @pytest.mark.parametrize("version, state", [(None, "unknown"), ([], "unknown"), ("10.6", "unknown"), (NEW, "installed"),
                                            (OLD, "pending"), (u.BRIDGE, "pending"), (u.PREFIX + "10", "newer"),
-                                           (PATCH_BRIDGE + ".4c", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
+                                           (PATCH_BRIDGE + ".4d", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
                                            (NEW + ".2", "unknown"), (OLD + ".1", "unknown"),
                                            ("0.10.4-ssikssik-n16.3", "unsupported")])
 def test_version_from_usb_provisioning_only(setup, version, state):
@@ -441,7 +441,7 @@ def test_bridge_keeps_verified_graph_without_requesting_r2(helper, deferred, mon
 
 @pytest.mark.parametrize("version,poll", [
   (u.LETTER_BRIDGE, "poll noo-v8-3"), ("0.11.2-ssikssik-0.9.4a", "poll noo-v8-3"),
-  (NEW, "poll noo-v8-3 progress"), ("0.11.2-ssikssik-0.9.4c", "poll noo-v8-3 progress"),
+  (NEW, "poll noo-v8-3 progress"), ("0.11.2-ssikssik-0.9.4b", "poll noo-v8-3 progress"),
 ])
 def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version, poll, monkeypatch):
   monkeypatch.setattr(u, "next_release", lambda _: None)  # The server update was deferred.
@@ -563,6 +563,7 @@ def test_letter_release_hop():
     assert u.next_release(current) == (u.PREFIX_BRIDGE, u.PREFIX_BRIDGE_SHA256)
   assert u.next_release(u.PREFIX_BRIDGE) == (NEW, u.SHA256)
   assert u.next_release("0.11.2-ssikssik-0.9.4a") == (NEW, u.SHA256)
-  for v in ("9.4b", "9.4c", "9.5", "10", "9a", "9.2aa", "9.2A", "9.02a"):
+  assert u.next_release("0.11.2-ssikssik-0.9.4b") == (NEW, u.SHA256)
+  for v in ("9.4c", "9.4d", "9.5", "10", "9a", "9.2aa", "9.2A", "9.02a"):
     assert u.next_release(u.PREFIX + v) is None
-  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".4c")
+  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".4d")
