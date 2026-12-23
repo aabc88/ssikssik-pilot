@@ -597,7 +597,7 @@ USB parking sleep requires separate setup on a paired EV4 and a host-only Jetson
 
 Starting with 0.9.2a, the Jetson can report its Wi-Fi or Ethernet IPv4 addresses over USB when the comma requests them while parked. “Last confirmed IP” shows the last parked reading. “Waiting for IP address” means the address report has not arrived yet. Servers on 0.9 and 0.9.1 update through 0.9.2 first.
 
-Server 0.9.2a runs Springbok NOO v8 r2. It uses the system TensorRT 10.16.2.10 on Orin NX to run camera, turn and curb inference in a single model. No separate service is required. Parallax runs on the comma.
+Servers from 0.9.2a run Springbok NOO v8 r2. They use the system TensorRT 10.16.2.10 on Orin NX to run camera, turn and curb inference in a single model. No separate service is required. Parallax runs on the comma.
 
 1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.9.4b and transfers it over USB. A server update alone does not need the ignition off. It also runs while the car is fully stopped in Park with driving assistance disengaged. The Jetson model disconnects briefly and reconnects. Leaving Park during the transfer stops it until a later attempt. After a failure, the comma waits at least 10 minutes before checking again. Servers running 0.5–0.8 or n16.5 first update to 0.9. Version n16.4 goes through n16.5 first.
 2. Choose **Springbok** in Jetson models. Enable **JetLink V3 · Springbok NOO v8 (experimental)** under Cruise & Gap → ssikssik Cruise. Select navigation command mode 1 for ordinary turns.
