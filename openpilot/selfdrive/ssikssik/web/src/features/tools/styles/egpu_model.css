@@ -173,6 +173,7 @@
   margin-right: 7px;
   background: currentColor;
 }
+.model-guide p { white-space: pre-line; }
 .model-guide { padding: 0 16px; }
 .model-guide summary {
   display: flex;
@@ -188,6 +189,9 @@
 .model-guide summary::-webkit-details-marker { display: none; }
 .model-guide[open] summary::after { transform: rotate(225deg); }
 .model-guide[open] { padding-bottom: 12px; }
+.model-guide.model-caution { padding: 0; }
+.model-guide.model-caution[open] { padding-bottom: 4px; }
+.model-caution p { margin-top: 0; }
 
 #modelLibraryDialog .egpu-model-card { margin: 8px 0 0; padding: 15px 18px; }
 #modelLibraryDialog .egpu-model-card__heading,
