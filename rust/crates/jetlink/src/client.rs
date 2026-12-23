@@ -11,6 +11,7 @@ use openpilot_ssikssik::jetson_version::known as known_server_version;
 use serde_json::{json, Value};
 use std::{fs::File, io::Read, time::Duration};
 mod boot;
+pub mod jetpack;
 mod model_cache;
 mod update;
 mod upload;
@@ -517,6 +518,9 @@ impl<T: Transport> Client<T> {
             {
                 self.probe_server_version()?;
             }
+            if self.jetpack_due() {
+                return Err(Error::Contract("JetPack update requested"));
+            }
             self.release_app_request()?;
         } else if self.picked_in_park() {
             return Err(Error::Contract("model picked on the comma"));
@@ -524,6 +528,8 @@ impl<T: Transport> Client<T> {
             return Err(Error::Contract("Orin model changed while parked"));
         } else if self.update_due_in_park() {
             return Err(Error::Contract("Jetson update due in Park"));
+        } else if self.jetpack_due() {
+            return Err(Error::Contract("JetPack update requested"));
         }
         // Jetson TelemetrySampler expires samples after 1.0 s; poll under that bound.
         let idle_interval_ns = if self.orin_peer {
@@ -1794,6 +1800,10 @@ impl<T: Transport> Backend for Client<T> {
             if self.update_due_in_park() {
                 self.close();
                 return Err(Error::Contract("Jetson update due in Park"));
+            }
+            if self.jetpack_due() {
+                self.close();
+                return Err(Error::Contract("JetPack update requested"));
             }
         }
         self.pump_aux()

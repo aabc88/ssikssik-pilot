@@ -179,11 +179,62 @@ fn server_version_path() -> Option<std::path::PathBuf> {
     Some(root.join("media/0/models/jetlink/server-version.json"))
 }
 
+fn read_record(path: &Path) -> serde_json::Value {
+    use std::io::Read;
+    std::fs::File::open(path)
+        .ok()
+        .and_then(|file| serde_json::from_reader(file.take(65536)).ok())
+        .unwrap_or_default()
+}
+
+fn jetpack_view(server: &Path) -> Option<serde_json::Value> {
+    use openpilot_ssikssik::jetpack;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    jetpack::view(
+        &read_record(&server.with_file_name(jetpack::RECORD)),
+        &read_record(server),
+        jetpack::requested(
+            Path::new(jetpack::REQUEST_PATH),
+            openpilot_jetlink::now_ns(),
+        ),
+        now,
+    )
+}
+
+/// Only leaves a request for the USB owner, which repeats every check.
+fn request_jetpack(
+    p: &openpilot_params::Params,
+    parked: bool,
+    view: Option<serde_json::Value>,
+    path: &Path,
+) -> Result<(), String> {
+    let enabled = p
+        .get_bool(openpilot_ssikssik::USB)
+        .map_err(|e| e.to_string())?;
+    let offroad = p.get_bool("IsOffroad").map_err(|e| e.to_string())?
+        && !p.get_bool("IsOnroad").map_err(|e| e.to_string())?;
+    if !enabled || !(offroad || parked) {
+        return Err("park before upgrading JetPack".into());
+    }
+    if view.is_none_or(|view| view["can_start"] != true) {
+        return Err("JetPack upgrade is not available".into());
+    }
+    openpilot_ssikssik::jetpack::request(path, openpilot_jetlink::now_ns())
+        .map_err(|e| e.to_string())
+}
+
 fn add_server_version(value: &mut serde_json::Value, path: Option<&Path>) {
     if value["orin_enabled"] == true {
         value["orin_server"] = server_version::read(path);
+        if let Some(jetpack) = path.and_then(jetpack_view) {
+            value["orin_jetpack"] = jetpack;
+        }
     } else if let Some(fields) = value.as_object_mut() {
         fields.remove("orin_server");
+        fields.remove("orin_jetpack");
     }
 }
 
@@ -380,6 +431,23 @@ fn handle_action_with(
     }
     let key = body["model"].as_str().unwrap_or_default();
     let params_opt = params.ok();
+    if body["action"] == "jetpack" {
+        if key != openpilot_ssikssik::jetpack::TARGET {
+            return Err("unknown JetPack version".into());
+        }
+        let p = params.map_err(str::to_owned)?;
+        request_jetpack(
+            p,
+            parked,
+            server_version_path().as_deref().and_then(jetpack_view),
+            Path::new(openpilot_ssikssik::jetpack::REQUEST_PATH),
+        )?;
+        request_park_service(parked, park_request_path);
+        return Ok(serde_json::json!({
+            "ok": true,
+            "library": status_with_parked(library, repository, Some(p), parked),
+        }));
+    }
     if body["action"] == "orin" || body["action"] == "orin_usb" {
         let p = params.map_err(str::to_owned)?;
         if body["action"] == "orin_usb" {
@@ -690,6 +758,51 @@ mod tests {
         ] {
             assert!(handle_action(&library, &repo, Ok(&params), bad.to_string().as_bytes()).is_err());
         }
+    }
+
+    #[test]
+    fn jetpack_request_needs_usb_park_and_an_available_upgrade() {
+        let temp = tempfile::tempdir().unwrap();
+        let params = openpilot_params::Params::open(temp.path(), "d").unwrap();
+        let path = temp.path().join("request");
+        let ready = || Some(serde_json::json!({"can_start": true}));
+        params.put_bool("IsOffroad", false).unwrap();
+        params.put_bool("IsOnroad", true).unwrap();
+        params.put_bool(openpilot_ssikssik::USB, false).unwrap();
+        assert!(request_jetpack(&params, true, ready(), &path).is_err());
+        params.put_bool(openpilot_ssikssik::USB, true).unwrap();
+        assert!(request_jetpack(&params, false, ready(), &path).is_err());
+        assert!(request_jetpack(&params, true, None, &path).is_err());
+        let busy = Some(serde_json::json!({"can_start": false}));
+        assert!(request_jetpack(&params, true, busy, &path).is_err());
+        assert!(!path.exists());
+        request_jetpack(&params, true, ready(), &path).unwrap();
+        let now = openpilot_jetlink::now_ns();
+        assert!(openpilot_ssikssik::jetpack::requested(&path, now));
+        params.put_bool("IsOffroad", true).unwrap();
+        params.put_bool("IsOnroad", false).unwrap();
+        request_jetpack(&params, false, ready(), &path).unwrap();
+    }
+
+    #[test]
+    fn jetpack_row_follows_the_two_saved_reports() {
+        let temp = tempfile::tempdir().unwrap();
+        let server = temp.path().join("server-version.json");
+        let mut library = serde_json::json!({"orin_enabled": true});
+        add_server_version(&mut library, Some(&server));
+        assert!(library.get("orin_jetpack").is_none());
+        std::fs::write(&server, r#"{"version":"0.11.2-ssikssik-0.9.4e","checked":1}"#).unwrap();
+        std::fs::write(
+            temp.path().join("jetpack.json"),
+            r#"{"l4t":"39.2.1","phase":"failed","error":"space","checked":1}"#,
+        )
+        .unwrap();
+        add_server_version(&mut library, Some(&server));
+        assert_eq!(library["orin_jetpack"]["version"], "7.2.1");
+        assert_eq!(library["orin_jetpack"]["error"], "space");
+        library["orin_enabled"] = false.into();
+        add_server_version(&mut library, Some(&server));
+        assert!(library.get("orin_jetpack").is_none());
     }
 
     #[test]

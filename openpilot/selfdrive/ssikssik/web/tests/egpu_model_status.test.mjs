@@ -360,6 +360,52 @@ test("Jetson server update shows download and USB transfer progress", (t) => {
   }
 });
 
+test("JetPack row offers the upgrade once and explains every step in each language", (t) => {
+  const saved = { document: globalThis.document, translate: globalThis.getUIText };
+  t.after(() => { globalThis.document = saved.document; globalThis.getUIText = saved.translate; });
+  const elements = new Map();
+  globalThis.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} } });
+    return elements.get(id);
+  } };
+  const text = id => elements.get(id).textContent;
+  const render = (jetpack, jetlink = { label: "jetSON", severity: "ok", state: "ready" }) => {
+    SsikssikEgpuModel.render({ available: false, jetlink, library: { orin_jetpack: jetpack && { version: "7.2.1", target: "7.2.2", can_start: false, ...jetpack } } });
+    return elements.get("jetpackVersion");
+  };
+  const states = ["available", "current", "requested", "lost", "failed", "check", "download", "ready", "install", "reboot", "finish"];
+  const errors = ["board", "version", "space", "network", "plan", "packages", "server", "install", "internal"];
+  for (const language of ["ko", "en", "zh"]) {
+    let strings;
+    vm.runInNewContext(readFileSync(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8"), {
+      window: { SsikssikTranslations: { register(_language, translation) { strings = translation.strings; } } },
+    });
+    globalThis.getUIText = key => strings[key] || assert.fail(`${language}: ${key}`);
+    for (const state of states) {
+      assert.equal(render({ state, percent: 0 }).hidden, false);
+      assert.equal(text("jetpackVersionDetail") === "", ["available", "current"].includes(state), state);
+    }
+    assert.equal(new Set(errors.map(error => (render({ state: "failed", error }), text("jetpackVersionDetail")))).size, errors.length);
+    assert.match(strings.egpu_model_jetpack_confirm, /\{target\}/);
+  }
+  delete globalThis.getUIText;
+  assert.equal(render(null).hidden, true);
+  render({ state: "available", can_start: true });
+  assert.equal(text("jetpackVersionName"), "JetPack 7.2.1");
+  assert.equal(elements.get("btnJetpackUpdate").hidden, false);
+  assert.equal(text("btnJetpackUpdate"), "Update to 7.2.2");
+  // Still shown while the restarting Jetson is disconnected.
+  render({ state: "download", percent: 45 }, { label: "jetSON", severity: "error", state: "disconnected" });
+  assert.equal(elements.get("btnJetpackUpdate").hidden, true);
+  assert.equal(text("jetpackVersionName"), "JetPack 7.2.1 → 7.2.2");
+  assert.equal(text("jetpackVersionState"), "Downloading 45%");
+  assert.equal(elements.get("jetpackVersionProgressBar").style.width, "45%");
+  render({ state: "reboot", percent: 100 });
+  assert.equal(elements.get("jetpackVersionProgress").hidden, true);
+  render({ state: "failed", error: "<unknown>", can_start: true });
+  assert.match(text("jetpackVersionDetail"), /Try again/);
+});
+
 test("Jetson version shows the last reported release and keeps queued installs unconfirmed", (t) => {
   const saved = globalThis.document;
   t.after(() => { globalThis.document = saved; });

@@ -4,8 +4,8 @@
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
 pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.4";
-pub const TARGET: &str = "0.11.2-ssikssik-0.9.4c";
-const TRT11_TARGET: &str = "0.11.2-ssikssik-0.9.4d";
+pub const TARGET: &str = "0.11.2-ssikssik-0.9.4e";
+const TRT11_TARGET: &str = "0.11.2-ssikssik-0.9.4f";
 
 pub fn target(trt11: bool) -> &'static str {
     if trt11 {
@@ -26,6 +26,8 @@ pub fn next_for_runtime(version: &str, trt11: bool) -> Option<&'static str> {
 
 /// The first server that answers a NOO v8 progress poll.
 const NOO_PROGRESS: &str = "0.11.2-ssikssik-0.9.4b";
+/// The first server that can upgrade its own JetPack.
+const JETPACK: &str = "0.11.2-ssikssik-0.9.4e";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 
 fn number(s: &str) -> Option<u32> {
@@ -126,6 +128,11 @@ pub fn noo_progress(version: &str) -> bool {
     integrated_noo(version) && revision(version) >= revision(NOO_PROGRESS)
 }
 
+pub fn jetpack(version: &str) -> bool {
+    // Older servers would take the request for a server version.
+    revision(version) >= revision(JETPACK)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,18 +154,30 @@ mod tests {
         assert_eq!(next_for(TARGET, TARGET), None);
         assert_eq!(next_for("0.11.2-ssikssik-0.9.4a", TARGET), Some(TARGET));
         assert_eq!(next_for("0.11.2-ssikssik-0.9.4b", TARGET), Some(TARGET));
-        assert_eq!(next_for("0.11.2-ssikssik-0.9.4d", TARGET), None);
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4g", TARGET), None);
         assert!(known(TARGET) && integrated_noo(TARGET));
-        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4d") && next(TARGET).is_none());
+        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4g") && next(TARGET).is_none());
     }
 
     #[test]
     fn trt11_skips_legacy_bridges_and_keeps_its_own_target() {
         assert_eq!(next_for_runtime(PREFIX_BRIDGE, true), None);
-        assert_eq!(next_for_runtime(TARGET, true), Some(TRT11_TARGET));
+        for old in ["0.11.2-ssikssik-0.9.4c", "0.11.2-ssikssik-0.9.4d", TARGET] {
+            assert_eq!(next_for_runtime(old, true), Some(TRT11_TARGET));
+        }
         assert_eq!(next_for_runtime(TRT11_TARGET, true), None);
         assert_eq!(next_for_runtime(TARGET, false), None);
         assert!(noo_progress(TRT11_TARGET));
+    }
+
+    #[test]
+    fn jetpack_requests_need_a_server_that_knows_them() {
+        for old in [PREFIX_BRIDGE, "0.11.2-ssikssik-0.9.4d", "0.9.4e", ""] {
+            assert!(!jetpack(old), "{old}");
+        }
+        for new in [TARGET, TRT11_TARGET, "0.11.2-ssikssik-0.10"] {
+            assert!(jetpack(new), "{new}");
+        }
     }
 
     #[test]

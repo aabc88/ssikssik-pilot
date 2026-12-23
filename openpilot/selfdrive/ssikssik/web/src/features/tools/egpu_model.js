@@ -7,6 +7,7 @@ let lastStatus = null;
 let restartPending = false;
 
 let reconnectPending = false;
+let jetpackPending = false;
 
 const FALLBACK_STRINGS = {
   reconnect: "Reconnect eGPU",
@@ -107,6 +108,33 @@ const FALLBACK_STRINGS = {
   version_downloading: "Downloading",
   version_uploading: "Sending to Jetson",
   version_keep: "Stay in Park and keep power and USB connected.",
+  jetpack_available: "Update available",
+  jetpack_current: "Up to date",
+  jetpack_requested: "Waiting to start",
+  jetpack_lost: "No response",
+  jetpack_failed: "Update failed",
+  jetpack_check: "Checking",
+  jetpack_download: "Downloading",
+  jetpack_ready: "Waiting to install",
+  jetpack_install: "Installing",
+  jetpack_reboot: "Restarting",
+  jetpack_finish: "Installing Jetson server",
+  jetpack_wait_hint: "Stay in Park and wait for the Jetson to connect.",
+  jetpack_download_hint: "Keep the Jetson powered and online. Installation starts only in Park.",
+  jetpack_install_hint: "Do not turn off the Jetson. The update continues after it restarts.",
+  jetpack_lost_hint: "Check the Jetson's power and USB connection.",
+  jetpack_update: "Update to {target}",
+  jetpack_title: "JetPack update",
+  jetpack_confirm: "Update the Jetson to JetPack {target}?\n\n\u2022 This is experimental. If it fails, you may need a PC to reinstall the Jetson.\n\u2022 The comma cannot go back to the previous version.\n\u2022 Stay in Park. Keep the Jetson powered and online.\n\u2022 About 3 GB is downloaded and the Jetson restarts. At least 8 GB must be free.\n\u2022 Model engines are built again afterwards.",
+  jetpack_error_board: "This Jetson board is not supported.",
+  jetpack_error_version: "This JetPack version is not supported.",
+  jetpack_error_space: "The Jetson does not have enough free space.",
+  jetpack_error_network: "Check the Jetson's internet connection and try again.",
+  jetpack_error_plan: "Not started: it conflicts with other installed packages.",
+  jetpack_error_packages: "Not started: the Jetson's packages have a problem.",
+  jetpack_error_server: "The new Jetson server could not be prepared. Try again.",
+  jetpack_error_install: "The packages were not fully installed. Keep the Jetson on and try again.",
+  jetpack_error_internal: "The Jetson reported an error. Try again.",
   host_temp: "Temp",
   host_gpu: "GPU load",
   host_power: "Power",
@@ -261,6 +289,54 @@ function renderServerVersion(server, update = null) {
     : t("version_hint");
 }
 
+const JETPACK_STEPS = ["check", "download", "ready", "install", "reboot", "finish"];
+
+function renderJetpack(jetpack) {
+  const row = document.getElementById("jetpackVersion");
+  row.hidden = !jetpack;
+  if (!jetpack) return;
+  const { state, version, target } = jetpack;
+  const running = JETPACK_STEPS.includes(state);
+  const measured = state === "download" || state === "install";
+  const percent = Math.min(100, Math.max(0, Number(jetpack.percent) || 0));
+  document.getElementById("jetpackVersionName").textContent =
+    `JetPack ${version || "—"}` + (running || state === "requested" ? ` → ${target}` : "");
+  row.dataset.state = running || state === "requested" ? "pending" : state;
+  document.getElementById("jetpackVersionState").textContent = t(`jetpack_${state}`) + (measured ? ` ${percent}%` : "");
+  const progress = document.getElementById("jetpackVersionProgress");
+  progress.hidden = !measured;
+  progress.ariaValueNow = measured ? String(percent) : null;
+  document.getElementById("jetpackVersionProgressBar").style.width = measured ? `${percent}%` : "0%";
+  const reason = `jetpack_error_${jetpack.error || "internal"}`;
+  document.getElementById("jetpackVersionDetail").textContent = {
+    requested: t("jetpack_wait_hint"), check: t("jetpack_download_hint"), download: t("jetpack_download_hint"),
+    ready: t("version_keep"), install: t("jetpack_install_hint"), reboot: t("jetpack_install_hint"), finish: t("jetpack_install_hint"),
+    lost: t("jetpack_lost_hint"), failed: t(Object.hasOwn(FALLBACK_STRINGS, reason) ? reason : "jetpack_error_internal"),
+  }[state] || "";
+  const button = document.getElementById("btnJetpackUpdate");
+  button.hidden = !jetpack.can_start;
+  button.disabled = jetpackPending;
+  button.textContent = t("jetpack_update").replace("{target}", target);
+}
+
+async function requestJetpack() {
+  const target = lastStatus?.library?.orin_jetpack?.target;
+  if (jetpackPending || !target) return;
+  if (!await appConfirm(t("jetpack_confirm").replace("{target}", target), { title: t("jetpack_title") })) return;
+  if (jetpackPending || !lastStatus?.library?.orin_jetpack?.can_start) return;
+  jetpackPending = true;
+  render();
+  try {
+    await postJson("/api/egpu/model/library", { action: "jetpack", model: target });
+  } catch (error) {
+    // The server refuses while driving. It has not sent anything to the Jetson.
+    if (typeof showAppToast === "function") showAppToast(t("version_hint"), { tone: "error" });
+  } finally {
+    jetpackPending = false;
+    await refresh();
+  }
+}
+
 function renderStatus(status) {
   const card = document.getElementById("egpuModelCard");
   if (!card) return;
@@ -317,6 +393,7 @@ function renderStatus(status) {
   const stats = document.getElementById("jetlinkStats");
   const host = status.jetlink;
   renderServerVersion(host && status.library?.orin_server, serverUpdate(host));
+  renderJetpack(host && status.library?.orin_jetpack);
   const preparing = modelPreparation(host);
   const usbBlocked = String(host?.reason || "").includes("[adb-handoff:");
   const fresh = host && host.fresh !== false && !usbBlocked;
@@ -478,6 +555,11 @@ function init() {
   if (button && button.dataset.bound !== "1") {
     button.dataset.bound = "1";
     button.addEventListener("click", requestCompileRestart);
+  }
+  const jetpack = document.getElementById("btnJetpackUpdate");
+  if (jetpack && jetpack.dataset.bound !== "1") {
+    jetpack.dataset.bound = "1";
+    jetpack.addEventListener("click", requestJetpack);
   }
   if (!pollTimer) refresh();
 }

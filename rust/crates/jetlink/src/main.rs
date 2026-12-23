@@ -875,7 +875,7 @@ fn run() -> Result<(), EntryError> {
             peer.status
                 .lock()
                 .is_ok_and(|s| s["state"] == "loading" && s["preparation"]["stage"] == "noo-v8")
-        });
+        }) || openpilot_jetlink::client::jetpack::stay_awake();
         let action = dormancy.step(
             now,
             DormancyInput {

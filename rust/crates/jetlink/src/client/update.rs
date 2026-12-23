@@ -27,8 +27,8 @@ const LETTER_BRIDGE_SHA256: &str =
     "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
 const PREFIX_BRIDGE_SHA256: &str =
     "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
-const TARGET_SHA256: &str = "0038d88eff654d35df5200a21c081124f95b3be9dd6cb2425a48f9b6d3c94387";
-const TRT11_SHA256: &str = "f92f60289fb79fb18ddee1b4250f6f1234423a23c9fa3ff0d4042942bffb6e43";
+const TARGET_SHA256: &str = "9e0d97c8d5c4f80329d3656214c8765249d683e087c76c90dbf5c17cdd8d7c6d";
+const TRT11_SHA256: &str = "11bb5f54152986d07f65a3a3f349050b6203d813ea0f38596954003a32d22506";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -408,7 +408,7 @@ impl<T: Transport> Client<T> {
         self.update_gate = Some(permitted);
     }
 
-    fn check_update_window(&self) -> Result<(), Error> {
+    pub(super) fn check_update_window(&self) -> Result<(), Error> {
         self.require_setup()?;
         if !self.transport.gadget()
             || self.transport.version() != crate::wire::Version::V3
@@ -450,8 +450,15 @@ impl<T: Transport> Client<T> {
         payload: &[u8],
         noo: Option<&Params>,
     ) -> Result<Option<Value>, Error> {
-        if !self.wifi_eligible(hello) || self.check_update_window().is_err() {
+        if !self.wifi_eligible(hello) {
             return Ok(None);
+        }
+        if self.check_update_window().is_err() {
+            return if self.jetpack_in_the_way(hello) {
+                Err(Error::Contract("젯슨 JetPack 업데이트 중"))
+            } else {
+                Ok(None)
+            };
         }
         // An old server cannot acknowledge NOO v8. Before rejecting that
         // selection, let the parked owner negotiate an update without NOO.
@@ -459,6 +466,7 @@ impl<T: Transport> Client<T> {
         // Never let a peer enable this feature. Only a local V3 Springbok
         // request may prepare the integrated model on a compatible USB host.
         let version = probe["ssikssik_update_v1"].as_str().unwrap_or_default();
+        self.serve_jetpack(version, trt11_peer(hello))?;
         let integrated = noo.filter(|_| jetson_version::integrated_noo(version));
         if let Some(params) = integrated {
             self.prepare_noo(params, jetson_version::noo_progress(version))?;
@@ -540,7 +548,7 @@ impl<T: Transport> Client<T> {
         Err(Error::Closed)
     }
 
-    fn update_packet(&mut self, line: &str) -> Result<String, Error> {
+    pub(super) fn update_packet(&mut self, line: &str) -> Result<String, Error> {
         let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
         let packet = serde_json::to_vec(
             &json!({"client":{"name":"provision","nonce":nonce,"ssikssik_update":line}}),
@@ -720,7 +728,7 @@ mod tests {
         assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.4");
         assert_eq!(prefix.digest, PREFIX_BRIDGE_SHA256);
         let letter = release(prefix.version, false).unwrap();
-        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4c");
+        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4e");
         assert_eq!(letter.digest, TARGET_SHA256);
         assert_ne!(patch.digest, prefix.digest);
         assert_ne!(prefix.digest, letter.digest);
@@ -743,7 +751,7 @@ mod tests {
         }
         for current in [
             TARGET,
-            "0.11.2-ssikssik-0.9.4d",
+            "0.11.2-ssikssik-0.9.4g",
             "0.10.4-ssikssik-0.9.5",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
@@ -861,7 +869,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.11.2-ssikssik-0.9.4c" => "tls dGxz",
+                    "start 0.11.2-ssikssik-0.9.4e" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -870,7 +878,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.11.2-ssikssik-0.9.4c" => {
+                    "apply 0.11.2-ssikssik-0.9.4e" => {
                         apply = true;
                         "queued"
                     }
@@ -909,6 +917,8 @@ mod tests {
         sent: Vec<Value>,
         tcp: bool,
         helper: std::collections::VecDeque<&'static str>,
+        jetpack: std::collections::VecDeque<&'static str>,
+        jetpack_sent: Vec<String>,
         version: Option<&'static str>,
         ack: bool,
         building: bool,
@@ -926,6 +936,14 @@ mod tests {
             self.seq = header.sequence;
             let body: Value = serde_json::from_slice(&data[32..32 + header.length as usize])?;
             self.name = body["client"]["name"].as_str().unwrap().to_owned();
+            let line = body["client"]["ssikssik_update"]
+                .as_str()
+                .unwrap_or_default();
+            if line.starts_with("start jetpack-") {
+                self.name = "jetpack".into();
+                self.jetpack_sent.push(line.into());
+                return Ok(());
+            }
             self.sent.push(body["client"].clone());
             Ok(())
         }
@@ -944,7 +962,13 @@ mod tests {
                     INTEGRATED
                 });
             }
-            if self.sent.last().unwrap().get("ssikssik_update").is_some() {
+            if self.name == "jetpack" {
+                let reply = self
+                    .jetpack
+                    .pop_front()
+                    .unwrap_or("jetpack 39.2.1 idle 0 -");
+                body = json!({"ssikssik_update": reply});
+            } else if self.sent.last().unwrap().get("ssikssik_update").is_some() {
                 body = json!({"ssikssik_update":self.helper.pop_front().unwrap_or("verified")});
             }
             let payload = serde_json::to_vec(&body)?;
@@ -1010,7 +1034,7 @@ mod tests {
         let old = json!({"version": "0.11.2-ssikssik-0.9.4a"});
         assert!(update_due(&json!({}), &marker));
         assert!(update_due(&old, &marker));
-        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.4d"), Value::Null] {
+        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.4g"), Value::Null] {
             assert!(!update_due(&json!({ "version": version }), &marker));
         }
         for attempt in [TARGET.to_owned(), format!("check {TARGET}")] {
@@ -1162,6 +1186,49 @@ mod tests {
             .check_before_model(&hello, &packet, Some(&params))
             .is_err());
         assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
+    }
+
+    #[test]
+    fn a_pressed_jetpack_button_starts_once_and_its_steps_are_saved() {
+        use openpilot_ssikssik::jetpack;
+        let dir = tempfile::tempdir().unwrap();
+        let request = dir.path().join("request");
+        let record = || super::super::read_server_version(&dir.path().join(jetpack::RECORD));
+        let mut c = client(dir.path());
+        c.serve_jetpack_with(LETTER_BRIDGE, false, &request)
+            .unwrap();
+        assert!(c.transport.jetpack_sent.is_empty());
+        jetpack::request(&request, crate::now_ns()).unwrap();
+        c.transport.jetpack = [
+            "jetpack 39.2.1 idle 0 -",
+            "jetpack 39.2.1 check 0 -",
+            "jetpack 39.2.1 failed 0 space",
+        ]
+        .into();
+        c.serve_jetpack_with(TARGET, false, &request).unwrap();
+        assert_eq!(
+            c.transport.jetpack_sent,
+            [jetpack::STATUS, jetpack::START, jetpack::STATUS]
+        );
+        assert_eq!(
+            (&record()["phase"], &record()["error"]),
+            (&json!("failed"), &json!("space"))
+        );
+        assert!(!request.exists());
+        // While driving, only a Jetson in the middle of the change is refused.
+        let hello = json!({"protocol":3,"backend":"trt","device":"Orin-sm87"});
+        c.update_gate = Some(|| Err(Error::Closed));
+        assert!(c.check_before_model(&hello, b"{}", None).unwrap().is_none());
+        let report = jetpack::Report::parse("jetpack 39.2.1 install 0 -").unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let path = dir.path().join(jetpack::RECORD);
+        super::super::write_server_version(&path, &report.record(now.as_secs())).unwrap();
+        assert!(c.check_before_model(&hello, b"{}", None).is_err());
+        let hello =
+            json!({"protocol":3,"backend":"trt","device":"Orin-sm87","trt_version":"11.4.1"});
+        assert!(c.check_before_model(&hello, b"{}", None).unwrap().is_none());
     }
 
     #[test]
