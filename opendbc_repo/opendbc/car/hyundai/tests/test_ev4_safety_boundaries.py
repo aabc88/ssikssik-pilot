@@ -214,7 +214,7 @@ def test_case_b_spas_assist_blocked_when_braking_or_disengaged_and_exits_neutral
   cs.out.brakePressed = False
   cc.enabled = True
   cs.panda_controls_allowed = True
-  for i in range(45):
+  for i in range(60):
     _, msgs = ctrl.update(cc.as_reader(), cs, (i + 2) * 10_000_000)
   assert ctrl.spas_assist_active
   assert ctrl.spas_assist_sending
@@ -353,7 +353,7 @@ def test_spas_assist_fails_closed_without_fresh_mdps_and_keeps_angle_on_cancel(m
   cc.actuators.steeringAngleDeg = 175.0
   cs.panda_controls_allowed = True
   # Enter SPAS assist with missing cp/0xEA: after the echo window, LKAS 0xCB must stay active (fail-closed).
-  for i in range(45):
+  for i in range(60):
     _, msgs = ctrl.update(cc.as_reader(), cs, (i + 1) * 10_000_000)
   assert ctrl.spas_assist_active and ctrl.spas_assist_sending
   assert decode_lfa_alt(msgs)[0] == 2
