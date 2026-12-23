@@ -41,7 +41,7 @@ pub(super) fn read(path: Option<&Path>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jetson_version::{BRIDGE, LETTER_BRIDGE, PATCH_BRIDGE};
+    use jetson_version::{BRIDGE, LETTER_BRIDGE, PATCH_BRIDGE, PREFIX_BRIDGE};
     const LEGACY: &str = "0.10.4-ssikssik-n16.4";
 
     #[test]
@@ -97,9 +97,15 @@ mod tests {
             ("0.10.4-ssikssik-0.9.1", "", true, "pending"),
             ("0.10.4-ssikssik-0.9.1", LETTER_BRIDGE, false, "confirming"),
             (LETTER_BRIDGE, "", true, "pending"),
-            (LETTER_BRIDGE, TARGET, false, "confirming"),
-            ("0.10.4-ssikssik-0.9.2b", "", false, "newer"),
-            ("0.10.4-ssikssik-0.9.3", "", false, "newer"),
+            // The old receiver needs 0.9.3 before it accepts the new version prefix.
+            (LETTER_BRIDGE, TARGET, false, "pending"),
+            (LETTER_BRIDGE, PREFIX_BRIDGE, false, "confirming"),
+            ("0.10.4-ssikssik-0.9.2a", PREFIX_BRIDGE, false, "confirming"),
+            ("0.10.4-ssikssik-0.9.2b", "", false, "pending"),
+            ("0.10.4-ssikssik-0.9.2b", PREFIX_BRIDGE, false, "confirming"),
+            (PREFIX_BRIDGE, "", true, "pending"),
+            (PREFIX_BRIDGE, TARGET, false, "confirming"),
+            ("0.11.2-ssikssik-0.9.3b", "", false, "newer"),
             ("0.10.4-ssikssik-0.10", "", false, "newer"),
             ("0.10.4-ssikssik-0.4", "", false, "unsupported"),
             ("0.10.4-ssikssik-n16.9", "", false, "unsupported"),
@@ -107,7 +113,8 @@ mod tests {
             let raw = json!({"version":version,"checked":42,"queued":queued,"automatic":automatic,"private":"omit"});
             assert_eq!(
                 report(&raw),
-                Some(json!({"state":expected,"version":version,"checked":42,"target":TARGET}))
+                Some(json!({"state":expected,"version":version,"checked":42,"target":TARGET})),
+                "observed {version}, queued {queued}, automatic {automatic}"
             );
         }
     }

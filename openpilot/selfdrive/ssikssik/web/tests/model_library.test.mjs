@@ -409,7 +409,11 @@ function assertModelCard(editor) {
   assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
   assert.deepEqual(metadata.sections[0].items, ['Highway lane wander', 'Still does not stop for walkers']);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /manual driving and driver takeovers/);
+  const summary = card.children[1].textContent;
+  const trainingBase = metadata.summary.match(/same recipe as (V\d+\.\d+\.\d+)/)?.[1];
+  assert.ok(trainingBase && summary.includes(`${trainingBase} training method`), summary);
+  assert.match(summary, /recent drives and driver takeovers/);
+  assert.match(summary, /Steering and speed predictions may change/);
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
 }
 
