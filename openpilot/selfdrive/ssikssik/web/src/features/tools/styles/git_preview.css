@@ -213,7 +213,7 @@
 #gitHistory footer button { padding: 0 16px; }
 
 .git-pull-progress {
-  padding: 0 0 13px;
+  padding: 0 18px 16px;
   color: var(--tl-ink2);
   font-size: 13px;
   font-weight: 600;

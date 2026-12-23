@@ -662,3 +662,11 @@ test("direct Get renders one measured card progress bar and blocks a second Get"
   timers[0]();
   assert.equal(get("gitPullProgress").hidden, true);
 });
+
+test("download progress lines up with the other rows in the update card", async () => {
+  const styles = new URL("../src/features/tools/styles/", import.meta.url);
+  const [progress, rows] = await Promise.all(["git_preview.css", "redesign.css"].map(name => readFile(new URL(name, styles), "utf8")));
+  const row = rows.match(/#pageTools \.tools-list > \.tools-row\.btn \{[^}]*?padding: 0 (\d+px);/)?.[1];
+  assert.ok(row);
+  assert.match(progress, new RegExp(`\\.git-pull-progress \\{[^}]*?padding: 0 ${row} `));
+});
