@@ -1099,7 +1099,7 @@ def test_resume_engage_ignores_a_stale_road_limit(live, expected):
 def test_ev4_only_tags_accepted_brake_release_actions(ev4, expected, hold):
   helper, cs, cc = make_paddle_stop_helper(0. if hold else 10.)
   cc.enabled = False
-  helper.ev4_lateral_lock = object() if ev4 else None
+  helper.ev4_alt2 = ev4
   cs.canValid, cs.standstill = True, hold
   helper._brake_pressed_count = -1
   helper._soft_hold_active = int(hold)
@@ -1119,7 +1119,7 @@ def test_ev4_only_tags_accepted_brake_release_actions(ev4, expected, hold):
 
 def ev4_soft_hold_case():
   helper, cs, cc = make_paddle_stop_helper(0., x_state=3, d_rel=5.)
-  helper.ev4_lateral_lock = object()
+  helper.ev4_alt2 = True
   helper.CP = SimpleNamespace(pcmCruise=False)
   helper.params = SimpleNamespace(get_bool=lambda _: False)
   helper._soft_hold_count, helper.soft_hold_on_cancel = 0, False
@@ -1198,7 +1198,7 @@ def test_ev4_missing_wheels_do_not_confirm_standstill():
 def test_ev4_gas_tok_tags_moving_valid_resume_only(ev4, standstill, can_valid, v_ego, expected):
   helper, cs, cc = make_paddle_stop_helper(v_ego)
   cc.enabled = False
-  helper.ev4_lateral_lock = object() if ev4 else None
+  helper.ev4_alt2 = ev4
   cs.canValid, cs.canTimeout, cs.standstill, cs.brakePressed = can_valid, False, standstill, False
   helper.disengage_on_accelerator = False
   helper._gas_tok = True

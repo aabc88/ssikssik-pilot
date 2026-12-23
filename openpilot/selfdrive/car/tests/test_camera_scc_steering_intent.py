@@ -1,4 +1,5 @@
 import ast
+import random
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,14 +13,16 @@ from opendbc.car.hyundai.values import Buttons, HyundaiFlags
 
 @pytest.fixture
 def setup_driver(monkeypatch):
-  def setup(auto_engage=0, ev4_mode=0):
+  def setup(auto_engage=0, ev4_mode=0, cancel_mode=None):
+    cancel_mode = (0 if ev4_mode else 1) if cancel_mode is None else cancel_mode
+
     class Settings:
       def __init__(self, *args):
         pass
 
       def get_int(self, key):
         return {"AutoEngage": auto_engage, "CruiseButtonLongDelay": 40,
-                "CruiseSpeedUnit": 10, "CruiseSpeedUnitBasic": 1, "CancelButtonMode": 0 if ev4_mode else 1}.get(key, 0)
+                "CruiseSpeedUnit": 10, "CruiseSpeedUnitBasic": 1, "CancelButtonMode": cancel_mode}.get(key, 0)
 
       def get_float(self, key):
         return float(self.get_int(key))
@@ -61,50 +64,52 @@ def setup_driver(monkeypatch):
   return setup
 
 
-@pytest.mark.parametrize("cancel", ["mainCruise"])
-@pytest.mark.parametrize("resume", ["accelCruise", "decelCruise", "lfaButton"])
-def test_ev4_main_lock_needs_a_paired_driver_action(setup_driver, cancel, resume):
-  _, helper, tick = setup_driver(auto_engage=1, ev4_mode=189 | 8192 | 16384)
+EV4_MODE = 189 | 8192 | 16384
+BUTTON_SEQUENCES = {
+  "main_off_keeps_steering": ([("mainCruise", True), ("mainCruise", False)], [True, True]),
+  "main_on_rearms_steering": ([("mainCruise", True), ("mainCruise", False), ("lfaButton", True), ("lfaButton", False),
+                               ("mainCruise", True), ("mainCruise", False)], [True, True, True, False, False, True]),
+  "cancel_keeps_steering": ([("cancel", True), ("cancel", False)], [True, True]),
+  "lfa_toggles_after_main": ([("mainCruise", True), ("mainCruise", False), ("lfaButton", True), ("lfaButton", False),
+                              ("lfaButton", True), ("lfaButton", False)], [True, True, True, False, False, True]),
+  "set_after_main": ([("mainCruise", True), ("mainCruise", False), ("lfaButton", True), ("lfaButton", False),
+                      ("decelCruise", True), ("decelCruise", False)], [True, True, True, False, True, True]),
+}
+
+
+@pytest.mark.parametrize("ev4_mode", [0, EV4_MODE])
+@pytest.mark.parametrize("sequence", BUTTON_SEQUENCES)
+def test_ev4_buttons_match_other_hyundai_kia(setup_driver, ev4_mode, sequence):
+  state, helper, tick = setup_driver(auto_engage=2, ev4_mode=ev4_mode, cancel_mode=0)
+  assert helper.ev4_alt2 == bool(ev4_mode)
   assert tick(False).latEnabled
-  assert not tick(False, event=(cancel, True)).latEnabled
-  assert not tick(False, event=(cancel, False), main_release=cancel == "mainCruise").latEnabled
-  helper._lat_enabled = True  # An automatic or remote request cannot release the lock.
-  assert not tick(True).latEnabled
-  assert not tick(True, event=(resume, False)).latEnabled
-  assert not tick(True, event=(resume, True)).latEnabled
-  assert tick(True, event=(resume, False)).latEnabled
-  tick(True, event=("lfaButton", True))
-  assert not tick(True, event=("lfaButton", False)).latEnabled
+  events, expected = BUTTON_SEQUENCES[sequence]
+  seen = []
+  for kind, pressed in events:
+    button = Buttons.SET_DECEL if (kind, pressed) == ("decelCruise", True) else Buttons.NONE
+    seen.append(tick(False, event=(kind, pressed), button=button, main_release=(kind, pressed) == ("mainCruise", False)).latEnabled)
+  assert seen == expected
+  # MAIN off withdraws cruise availability, which ends longitudinal control.
+  assert state.main_enabled == (sequence not in ("main_off_keeps_steering", "lfa_toggles_after_main"))
 
 
-def test_ev4_cancel_ends_cruise_but_keeps_lateral(setup_driver):
-  # origin/main parity: CANCEL does not lock steering; CancelButtonMode 0 keeps it.
-  _, helper, tick = setup_driver(auto_engage=1, ev4_mode=189 | 8192 | 16384)
-  assert tick(False).latEnabled
-  assert tick(False, event=("cancel", True)).latEnabled
-  assert tick(False, event=("cancel", False)).latEnabled
-  assert tick(False).latEnabled
-  assert not helper.ev4_lateral_lock.locked
-
-
-@pytest.mark.parametrize("fault", ["brakePressed", "regenBraking", "gasPressed", "canTimeout", "reverse", "stale", "gap"])
-def test_ev4_lateral_lock_rejects_invalid_release(fault):
-  lock = cruise.EV4LateralLock(car.CarParams())
-  cs = car.CarState(canValid=True, gearShifter="drive")
-  cs.radarInput.canPacketCount = 1
-  for stamp, kind, pressed in [(10, "mainCruise", True), (50, "accelCruise", True), (90, "accelCruise", False)]:
-    cs.radarInput.lastCanMonoTime = stamp * 1_000_000
-    cs.buttonEvents = [dict(type=kind, pressed=pressed)]
-    if not pressed:
-      if fault == "reverse":
-        cs.gearShifter = "reverse"
-      elif fault == "gap":
-        cs.radarInput.lastCanMonoTime += 120_000_000
-      elif fault != "stale":
-        setattr(cs, fault, True)
-    cs.radarInput.receiveMonoTime = cs.radarInput.lastCanMonoTime + (120_000_000 if not pressed and fault == "stale" else 0)
-    lock.update(cs)
-    assert lock.locked
+def test_ev4_random_button_presses_match_other_hyundai_kia(setup_driver):
+  rng = random.Random(157)
+  presses = [rng.choice(("mainCruise", "cancel", "lfaButton", "accelCruise", "decelCruise")) for _ in range(300)]
+  holds = [rng.choice((1, 3, 90)) for _ in presses]
+  traces = []
+  for ev4_mode in (0, EV4_MODE):
+    state, helper, tick = setup_driver(auto_engage=2, ev4_mode=ev4_mode, cancel_mode=0)
+    trace = []
+    for kind, hold in zip(presses, holds, strict=True):
+      button = {"accelCruise": Buttons.RES_ACCEL, "decelCruise": Buttons.SET_DECEL}.get(kind, Buttons.NONE)
+      for i in range(hold):
+        tick(False, event=(kind, True) if i == 0 else None, button=button)
+      tick(False, event=(kind, False), main_release=kind == "mainCruise")
+      trace.append((helper._lat_enabled, state.main_enabled, helper._cruise_cancel_state))
+    traces.append(trace)
+  assert traces[0] == traces[1]
+  assert {lat for lat, _, _ in traces[0]} == {False, True}
 
 
 def test_ev4_recorded_legacy_mode_preserves_cancel_setting(setup_driver):

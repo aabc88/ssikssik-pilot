@@ -69,7 +69,7 @@ impl CruiseCarrot {
         }
     }
     fn soft_hold_stationary(&self, cs: car_state::Reader<'_>) -> Result<bool, Error> {
-        if self.ev4_lateral_lock.is_none() {
+        if !self.ev4_alt2 {
             return Ok(cs.get_v_ego() < 0.1);
         }
         // EV4 standstill can include creep. Match the CAN-FD stopping speed inputs.
@@ -175,7 +175,7 @@ impl CruiseCarrot {
             self.s._brake_pressed_count = (self.s._brake_pressed_count - 1).min(-1);
             // Only a pending handoff needs rechecking. Preserve engaged holds.
             if self.s._soft_hold_active == 1
-                && self.ev4_lateral_lock.is_some()
+                && self.ev4_alt2
                 && (!self.soft_hold_stationary(cs)? || self.s._steering_interlock_active)
             {
                 self.s.ev4_hold_rejected = true;
@@ -192,11 +192,7 @@ impl CruiseCarrot {
     ) -> Result<Number, Error> {
         let ego = Number::int(self.s.v_ego_kph_set);
         let v = f64::from(cs.get_v_ego());
-        let brake_request = if self.ev4_lateral_lock.is_some() {
-            EV4_BRAKE_RESUME
-        } else {
-            1
-        };
+        let brake_request = if self.ev4_alt2 { EV4_BRAKE_RESUME } else { 1 };
         if !enabled {
             self.s._paddle_resume_kph = 0.;
         }
@@ -221,7 +217,7 @@ impl CruiseCarrot {
         }
         if !self.s.disengage_on_accelerator && self.s._gas_tok && ego.value >= 0. {
             if !enabled {
-                let gas_request = if self.ev4_lateral_lock.is_none() {
+                let gas_request = if !self.ev4_alt2 {
                     1
                 } else if !cs.get_standstill()
                     && !cs.get_brake_pressed()
@@ -311,7 +307,7 @@ impl CruiseCarrot {
         } else if self.s._brake_pressed_count == -1 && self.s._soft_hold_active == 0 {
             if !cs.get_left_blinker() && !cs.get_right_blinker() {
                 // Preserve the set-speed update even when the EV4 release cannot engage.
-                let allow_resume = self.ev4_lateral_lock.is_none()
+                let allow_resume = !self.ev4_alt2
                     || (!self.s.ev4_hold_rejected
                         && !cs.get_gas_pressed()
                         && !cs.get_standstill()
@@ -605,7 +601,6 @@ impl CruiseCarrot {
 pub(super) mod tests {
     use super::super::{
         assistant_speed::AssistantSpeed, number::Number, state::CruiseState, CruiseCarrot,
-        Ev4LateralLock,
     };
     use openpilot_cereal::car_capnp::car_state;
     use openpilot_desire::command::CommandReader;
@@ -617,7 +612,7 @@ pub(super) mod tests {
             parallax: Default::default(),
             auto_state: 0,
             s: CruiseState::new(0, false, false),
-            ev4_lateral_lock: None,
+            ev4_alt2: false,
             lead_entry: None,
             preview_accel: None,
             params: openpilot_params::Params::open(&root, "d").unwrap(),
@@ -639,7 +634,7 @@ pub(super) mod tests {
         for ev4 in [true, false] {
             for stopped in [false, true] {
                 let mut c = cruise();
-                c.ev4_lateral_lock = ev4.then(Ev4LateralLock::default);
+                c.ev4_alt2 = ev4;
                 c.s.auto_cruise_control = 1.;
                 c.s._cruise_available = true;
                 c.s.v_ego_kph_set = if stopped { 0. } else { 41. };
@@ -678,7 +673,7 @@ pub(super) mod tests {
         for at_release in [false, true] {
             for fault in 0..14 {
                 let mut c = cruise();
-                c.ev4_lateral_lock = Some(Ev4LateralLock::default());
+                c.ev4_alt2 = true;
                 c.s.auto_cruise_control = 1.;
                 c.s._cruise_available = true;
                 c.s.x_state = 3;
@@ -750,7 +745,7 @@ pub(super) mod tests {
         let cs = message.init_root::<car_state::Builder<'_>>();
         let run = |setup: fn(&mut CruiseState)| {
             let mut c = cruise();
-            c.ev4_lateral_lock = Some(Ev4LateralLock::default());
+            c.ev4_alt2 = true;
             c.s.auto_cruise_control = 1.;
             c.s._cruise_available = true;
             c.s.v_ego_kph_set = 41.;
@@ -784,7 +779,7 @@ pub(super) mod tests {
             (true, false, false, 10., 0),
         ] {
             let mut c = cruise();
-            c.ev4_lateral_lock = ev4.then(Ev4LateralLock::default);
+            c.ev4_alt2 = ev4;
             c.s.auto_cruise_control = 1.;
             c.s._cruise_available = true;
             c.s.v_ego_kph_set = 30.;
@@ -936,7 +931,10 @@ pub(super) mod tests {
             cs.set_can_valid(true);
             c.update_cruise_state(cs.reborrow_as_reader(), false, Number::int(30.))
                 .unwrap();
-            assert_eq!(c.s._activate_cruise, expected.0, "{preview:?} {gap} {on_dist}");
+            assert_eq!(
+                c.s._activate_cruise, expected.0,
+                "{preview:?} {gap} {on_dist}"
+            );
             assert_eq!(
                 c.s.log.contains("lead preview"),
                 expected.1.contains("lead preview"),

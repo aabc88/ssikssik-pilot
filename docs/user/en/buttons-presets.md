@@ -20,6 +20,14 @@ Volkswagen’s separate SET captures current speed and RES restores the saved sp
 
 A **long cancel press always disengages lateral control**, regardless of this mode.
 
+### Cruise MAIN button
+
+This applies to Hyundai, Kia and Genesis cars when openpilot controls acceleration and braking. The EV4 works the same way.
+
+- Turning MAIN off ends acceleration and braking control only. Steering continues while `AlwaysLateral` is on.
+- Turning MAIN on again enables steering and leaves cruise on standby. Press + or − to start acceleration and braking control.
+- To turn steering off as well, hold CANCEL, or short-press LFA with LFA button mode 0.
+
 ### `LfaButtonMode`
 
 | Value | Short LFA press |

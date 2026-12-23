@@ -517,8 +517,6 @@ class CarController(CarControllerBase):
     self._ev4_safety_key = None
     self.refresh_ev4_safety()
     self.ev4_angle_last_ns = None
-    self.ev4_lateral_cancelled = False
-    self.ev4_panda_allowed_prev = False
     self.camera_scc_params = Params().get_int("HyundaiCameraSCC")
     self.is_ldws_car = Params().get_bool("IsLdwsCar")
     self.enable_corner_radar = 0
@@ -985,34 +983,18 @@ class CarController(CarControllerBase):
         (CS.out.gasPressed and not self.ev4_keep_on_gas)
       )
       inputs_fresh = bool(CS.out.canValid and not CS.out.canTimeout)
-      ev4_ready = not motion_inhibited and inputs_fresh and not CS.out.brakePressed
-      btn_type = structs.CarState.ButtonEvent.Type
-      main_pressed = False
-      for b in getattr(CS.out, "buttonEvents", ()):
-        # CANCEL ends cruise only, as on origin/main; MAIN also ends always-on steering.
-        if b.pressed and b.type == btn_type.mainCruise:
-          self.ev4_lateral_cancelled = True
-          main_pressed = True
-        elif not b.pressed and ev4_ready and b.type in (btn_type.accelCruise, btn_type.decelCruise, btn_type.lfaButton):
-          self.ev4_lateral_cancelled = False
-      # Clear the cancel latch only on a rising edge of panda_controls_allowed, not on a
-      # stale True value carried over on the same tick MAIN was pressed.
-      panda_allowed_now = panda_controls_allowed is True
-      if panda_allowed_now and not self.ev4_panda_allowed_prev and not main_pressed:
-        self.ev4_lateral_cancelled = False
-      self.ev4_panda_allowed_prev = panda_allowed_now
       angle_fresh = (self.ev4_angle_last_ns is not None and
                      0 <= now_nanos - self.ev4_angle_last_ns < EV4_ANGLE_CONT_TIMEOUT_NS)
       if not vehicle_moving or motion_inhibited or not inputs_fresh:
         self.ev4_angle_last_ns = None
       if CS.out.brakePressed:
-        brake_cont = self.ev4_always_lateral and not self.ev4_lateral_cancelled and angle_fresh
+        brake_cont = self.ev4_always_lateral and angle_fresh
         if not brake_cont:
           self.ev4_angle_last_ns = None
         permitted = brake_cont
       else:
         controls_ok = bool(CC.enabled) if panda_controls_allowed is None else bool(panda_controls_allowed)
-        permitted = controls_ok or (self.ev4_always_lateral and not self.ev4_lateral_cancelled)
+        permitted = controls_ok or self.ev4_always_lateral
       ev4_angle_ok = permitted and vehicle_moving and not motion_inhibited and inputs_fresh
       if CC.latActive and not ev4_angle_ok:
         CC = CC.as_builder()

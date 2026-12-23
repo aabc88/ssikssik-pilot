@@ -94,25 +94,10 @@ def test_separate_steering_and_cruise_grants(button, always):
     assert tx_angle() and tx_scc()
 
 
-@pytest.mark.parametrize("button", [8, 0x88])
-def test_main_clears_both_queues_until_new_intent(button):
-  stream = Inputs()
-  for b in [0, 1, 0]:
-    stream.tick(b)
-  assert tx_angle() and tx_angle() and forwarded_active() and tx_scc()
-  stream.tick(button)
-  stream.tick()
-  assert not panda.get_controls_allowed() and not tx_angle() and not tx_scc()
-  assert not forwarded_active()
-  stream.tick(0x80)
-  stream.tick()
-  assert not forwarded_active() and tx_angle() and not tx_scc()
-
-
-@pytest.mark.parametrize("button", [4, 0x84])
+@pytest.mark.parametrize("button", [4, 0x84, 8, 0x88])
 @pytest.mark.parametrize("always", [0, ALWAYS])
-def test_cancel_ends_cruise_but_keeps_always_lateral(button, always):
-  # origin/main parity: CANCEL ends longitudinal authority only.
+def test_cancel_and_main_end_cruise_but_keep_always_lateral(button, always):
+  # Like other Hyundai/Kia cars, CANCEL and MAIN end longitudinal authority only.
   stream = Inputs(EV4 | always)
   for b in [0, 1, 0]:
     stream.tick(b)
@@ -126,7 +111,8 @@ def test_cancel_ends_cruise_but_keeps_always_lateral(button, always):
   assert not panda.get_controls_allowed() and not tx_scc()
   assert tx_angle() == bool(always) and forwarded_active() == bool(always)
   assert not tx_angle(1751) and not tx_angle(-1751)
-  # Releasing CANCEL is not a new cruise request; RES/SET still is.
+  # Releasing CANCEL or MAIN is not a new cruise request; neither is LFA. RES/SET still is.
+  stream.tick(0x80)
   stream.tick()
   assert not panda.get_controls_allowed() and not tx_scc()
   stream.tick(1)
@@ -234,7 +220,7 @@ def test_brake_continues_only_existing_always_lateral(always, with_cruise):
   assert tx_angle() == bool(always)
 
 
-@pytest.mark.parametrize("stop", ["inactive", "standstill", "gear", "main", "timeout", "relay", "crc", "stale_tx"])
+@pytest.mark.parametrize("stop", ["inactive", "standstill", "gear", "timeout", "relay", "crc", "stale_tx"])
 def test_braking_cannot_start_or_restart_steering(stop):
   stream = Inputs()
   stream.tick(brake=True)
@@ -249,8 +235,6 @@ def test_braking_cannot_start_or_restart_steering(stop):
     stream.tick(brake=True, moving=False)
   elif stop == "gear":
     stream.tick(brake=True, gear=6)
-  elif stop == "main":
-    stream.tick(8, brake=True)
   elif stop == "timeout":
     for _ in range(4):
       stream.tick(brake=True, omit=0xEA)
@@ -490,7 +474,7 @@ def test_stopped_brake_soft_hold_without_prior_cruise_is_hold_only(always, alt, 
 
 @pytest.mark.usefixtures("brake_session")
 @pytest.mark.parametrize("condition", [
-  "opt_out", "short", "expired", "cancel_before", "main_before", "cancel_then_lfa",
+  "opt_out", "short", "expired", "cancel_before", "cancel_then_lfa",
   "cancel_during", "main_during", "res_during", "set_during", "gap_during", "gas_during",
   "shift_during", "moving_at_release", "roll_during", "heartbeat_during", "late_host",
   "counter", "crc", "rx_timeout", "rebrake", "regen_during", "no_heartbeat_on_engaged_brake",
@@ -501,7 +485,7 @@ def test_stopped_brake_soft_hold_rejects_cancelled_short_or_interrupted_stops(co
     # Engaged brake that lost heartbeat must NOT fall back to en0=0 stopped soft hold.
     stream = begin_brake(alt=RESUME | 1, engage=True, heartbeat=False, moving=False, duration=20)
   else:
-    cancel_before = {"cancel_before": 4, "main_before": 8, "cancel_then_lfa": 4}.get(condition)
+    cancel_before = {"cancel_before": 4, "cancel_then_lfa": 4}.get(condition)
     duration = {"short": 14, "moving_first_short": 15, "expired": 1500}.get(condition, 20)
     stream = begin_stopped_brake(alt=1 if condition == "opt_out" else RESUME | 1,
                                  duration=duration, moving_first=condition == "moving_first_short",
@@ -770,10 +754,37 @@ def test_ev4_gas_tap_resume_needs_short_tap_and_new_host_engagement(always, alt)
 
 
 @pytest.mark.usefixtures("brake_session")
+def test_main_cycle_allows_later_gas_and_brake_resume():
+  # The host owns MAIN availability. After MAIN is on again, the driver's gas
+  # tap or stopped brake works without RES/SET, as on other Hyundai/Kia cars.
+  stream = Inputs(EV4 | ALWAYS, GAS_RESUME | RESUME | 1)
+  for button in [0, 1, 0]:
+    stream.tick(button)
+  assert panda.get_controls_allowed()
+  for button in [8, 0, 8, 0]:
+    stream.tick(button)
+    assert not panda.get_controls_allowed() and not tx_scc() and tx_angle()
+  for _ in range(3):
+    stream.tick(gas=True)
+  stream.tick()
+  assert not panda.get_controls_allowed()
+  panda.heartbeat_engaged = True
+  stream.tick()
+  assert panda.get_controls_allowed() and tx_scc()
+
+  panda.heartbeat_engaged = False
+  stream = begin_stopped_brake(cancel_before=8)
+  stream.tick(moving=False)
+  panda.heartbeat_engaged = True
+  stream.tick(moving=False)
+  assert panda.get_controls_allowed() and tx_scc(0, 0, 1) and not tx_scc()
+
+
+@pytest.mark.usefixtures("brake_session")
 @pytest.mark.parametrize("condition", [
   "opt_out_flag", "opt_out_disengage_on_gas", "already_allowed", "stale_host", "long_press",
   "late_host", "stopped", "stop_at_release", "brake_during", "brake_after", "regen_during",
-  "regen_after", "shift", "cancel_before", "cancel_then_lfa", "main_before", "button_during",
+  "regen_after", "shift", "cancel_before", "cancel_then_lfa", "main_before_cancelled", "button_during",
   "counter", "crc", "rx_timeout", "host_without_tap", "soft_hold_release",
 ])
 def test_ev4_gas_tap_resume_rejects_invalid_or_interrupted_taps(condition):
@@ -802,11 +813,14 @@ def test_ev4_gas_tap_resume_rejects_invalid_or_interrupted_taps(condition):
   stream.tick(moving=condition != "stopped")
 
   try:
-    if condition in ("cancel_before", "cancel_then_lfa", "main_before"):
-      stream.tick(4 if condition != "main_before" else 8)
+    if condition in ("cancel_before", "cancel_then_lfa", "main_before_cancelled"):
+      stream.tick(4)
       stream.tick()
+      if condition == "main_before_cancelled":
+        for button in [8, 0, 8, 0]:  # MAIN off and on again does not clear a CANCEL
+          stream.tick(button)
       if condition == "cancel_then_lfa":
-        # LFA re-enables always-lateral only; cruise_cancelled stays latched until physical RES/SET.
+        # LFA never grants cruise; cruise_cancelled stays latched until physical RES/SET.
         stream.tick(0x80)
         stream.tick()
         assert tx_angle() and not panda.get_controls_allowed()

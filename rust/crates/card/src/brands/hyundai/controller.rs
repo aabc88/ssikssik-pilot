@@ -144,8 +144,6 @@ pub struct Controller {
     pub pedal: Option<super::pedal::Interceptor>,
     pub ev4_safety: Ev4Safety,
     pub ev4_angle_last_ns: Option<u64>,
-    pub ev4_lateral_cancelled: bool,
-    pub ev4_panda_allowed_prev: bool,
 }
 
 impl Controller {
@@ -194,8 +192,6 @@ impl Controller {
             ),
             ev4_safety: Ev4Safety::default(),
             ev4_angle_last_ns: None,
-            ev4_lateral_cancelled: false,
-            ev4_panda_allowed_prev: false,
         })
     }
 
@@ -279,35 +275,6 @@ impl Controller {
             || cs.get_regen_braking()
             || (cs.get_gas_pressed() && !self.ev4_safety.keep_on_gas);
         let inputs_fresh = cs.get_can_valid() && !cs.get_can_timeout();
-        let ev4_ready = !motion_inhibited && inputs_fresh && !cs.get_brake_pressed();
-        use car_state::button_event::Type as Button;
-        let mut main_pressed = false;
-        for event in cs.get_button_events()?.iter() {
-            let Ok(kind) = event.get_type() else {
-                continue;
-            };
-            // CANCEL ends cruise only, as on origin/main; MAIN also ends
-            // always-on steering.
-            if event.get_pressed() && kind == Button::MainCruise {
-                self.ev4_lateral_cancelled = true;
-                main_pressed = true;
-            } else if !event.get_pressed()
-                && ev4_ready
-                && matches!(
-                    kind,
-                    Button::AccelCruise | Button::DecelCruise | Button::LfaButton
-                )
-            {
-                self.ev4_lateral_cancelled = false;
-            }
-        }
-        // Clear the cancel latch only on a rising edge of panda_controls_allowed,
-        // not on a stale Some(true) carried over on the same tick MAIN was pressed.
-        let panda_allowed_now = panda_allowed == Some(true);
-        if panda_allowed_now && !self.ev4_panda_allowed_prev && !main_pressed {
-            self.ev4_lateral_cancelled = false;
-        }
-        self.ev4_panda_allowed_prev = panda_allowed_now;
         let angle_fresh = self.ev4_angle_last_ns.is_some_and(|last| {
             now_ns
                 .checked_sub(last)
@@ -317,15 +284,14 @@ impl Controller {
             self.ev4_angle_last_ns = None;
         }
         let permitted = if cs.get_brake_pressed() {
-            let brake_cont =
-                self.ev4_safety.always_lateral && !self.ev4_lateral_cancelled && angle_fresh;
+            let brake_cont = self.ev4_safety.always_lateral && angle_fresh;
             if !brake_cont {
                 self.ev4_angle_last_ns = None;
             }
             brake_cont
         } else {
             let controls_ok = panda_allowed.unwrap_or(cc.get_enabled());
-            controls_ok || (self.ev4_safety.always_lateral && !self.ev4_lateral_cancelled)
+            controls_ok || self.ev4_safety.always_lateral
         };
         Ok(permitted && vehicle_moving && !motion_inhibited && inputs_fresh)
     }
@@ -778,7 +744,7 @@ mod tests {
             )
             .unwrap());
 
-        // origin/main parity: CANCEL ends cruise only; MAIN also ends steering.
+        // Like other Hyundai/Kia cars, CANCEL and MAIN end cruise only.
         let with_button = |kind: car_state::button_event::Type| {
             let mut msg = make_cs(30.0, false, false, car_state::GearShifter::Drive);
             let mut event = msg
@@ -790,67 +756,19 @@ mod tests {
             event.set_pressed(true);
             msg
         };
-        let cs_cancel = with_button(car_state::button_event::Type::Cancel);
-        assert!(ctrl
-            .ev4_angle_allowed(
-                cc_always.get_root_as_reader().unwrap(),
-                cs_cancel.get_root_as_reader().unwrap(),
-                Some(false),
-                200_000_000,
-            )
-            .unwrap());
-        assert!(!ctrl.ev4_lateral_cancelled);
-        let cs_main = with_button(car_state::button_event::Type::MainCruise);
-        assert!(!ctrl
-            .ev4_angle_allowed(
-                cc_always.get_root_as_reader().unwrap(),
-                cs_main.get_root_as_reader().unwrap(),
-                Some(false),
-                210_000_000,
-            )
-            .unwrap());
-        assert!(ctrl.ev4_lateral_cancelled);
-
-        // MAIN pressed while Panda still reports Some(true) must stay cancelled
-        // across the stale tick, and clear only on a False -> True rising edge.
-        let cs_moving = make_cs(30.0, false, false, car_state::GearShifter::Drive);
-        assert!(ctrl
-            .ev4_angle_allowed(
-                cc_always.get_root_as_reader().unwrap(),
-                cs_moving.get_root_as_reader().unwrap(),
-                Some(true),
-                220_000_000,
-            )
-            .unwrap());
-        assert!(!ctrl.ev4_lateral_cancelled);
-        assert!(ctrl
-            .ev4_angle_allowed(
-                cc_always.get_root_as_reader().unwrap(),
-                cs_main.get_root_as_reader().unwrap(),
-                Some(true),
-                230_000_000,
-            )
-            .unwrap());
-        assert!(ctrl.ev4_lateral_cancelled);
-        // Even if Panda drops to Some(false) on the next tick, cancel latch holds.
-        assert!(!ctrl
-            .ev4_angle_allowed(
-                cc_always.get_root_as_reader().unwrap(),
-                cs_moving.get_root_as_reader().unwrap(),
-                Some(false),
-                240_000_000,
-            )
-            .unwrap());
-        assert!(ctrl.ev4_lateral_cancelled);
-        // Rising edge Some(false) -> Some(true) clears cancel latch.
-        assert!(ctrl
-            .ev4_angle_allowed(
-                cc_always.get_root_as_reader().unwrap(),
-                cs_moving.get_root_as_reader().unwrap(),
-                Some(true),
-                250_000_000,
-            )
-            .unwrap());
-        assert!(!ctrl.ev4_lateral_cancelled);
+        for (kind, now_ns) in [
+            (car_state::button_event::Type::Cancel, 200_000_000),
+            (car_state::button_event::Type::MainCruise, 210_000_000),
+        ] {
+            let cs_button = with_button(kind);
+            assert!(ctrl
+                .ev4_angle_allowed(
+                    cc_always.get_root_as_reader().unwrap(),
+                    cs_button.get_root_as_reader().unwrap(),
+                    Some(false),
+                    now_ns,
+                )
+                .unwrap());
+        }
     }
 }

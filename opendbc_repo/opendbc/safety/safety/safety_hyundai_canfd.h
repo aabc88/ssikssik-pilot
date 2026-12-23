@@ -758,7 +758,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
       // Brake ends SCC, but an independently permitted EV4 angle stream
       // must not lose its next camera frame while the SCC queue is cleared.
       const bool resume_edge = resumed || (was_resumed && !controls_allowed);
-      // CANCEL leaves a fresh, already permitted always-on angle stream
+      // CANCEL or MAIN leaves a fresh, already permitted always-on angle stream
       // running, like non-EV4 always-on lateral; only the SCC queue is cleared.
       const bool cruise_cancel = !brake_pressed && !controls_allowed && hyundai_ev4_brake_continuation();
       const bool keep_angle = (((brake_pressed && !controls_allowed) || resume_edge) &&
@@ -766,7 +766,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
                               (cruise_cancel && hyundai_ev4_angle_allowed());
       // Avoid re-priming an inactive camera stream on a hold transition.
       const bool keep_inactive = resume_edge && hyundai_ev4.always_lateral && !hyundai_ev4.angle_pending &&
-                                 !hyundai_ev4.lateral_cancelled && hyundai_ev4_ready();
+                                 hyundai_ev4_ready();
       hyundai_ev4.angle_pending = keep_angle;
       hyundai_canfd_reset_commands(keep_angle || keep_inactive);
     } else if (was_lateral_allowed && get_lateral_allowed()) {

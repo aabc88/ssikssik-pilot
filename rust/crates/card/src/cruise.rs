@@ -81,70 +81,11 @@ pub(crate) fn is_ev4_alt2(cp: car_params::Reader<'_>) -> Result<bool, capnp::Err
         }))
 }
 
-/// Mirror physical MAIN; CANCEL ends cruise only, as on origin/main.
-/// Removing this lock never enables steering by itself.
-#[derive(Default)]
-struct Ev4LateralLock {
-    keep_on_gas: bool,
-    locked: bool,
-    pending: Option<(Button, u64)>,
-    last_stamp: u64,
-}
-
-impl Ev4LateralLock {
-    fn update(&mut self, cs: car_state::Reader<'_>) -> Result<(), Error> {
-        let events = cs.get_button_events()?;
-        if events
-            .iter()
-            .any(|b| matches!(b.get_type(), Ok(Button::MainCruise)))
-        {
-            self.locked = true;
-            self.pending = None;
-        }
-        if !self.locked {
-            return Ok(());
-        }
-        let batch = cs.get_radar_input()?;
-        let stamp = batch.get_last_can_mono_time();
-        let previous = std::mem::replace(&mut self.last_stamp, stamp);
-        if !cs.get_can_valid()
-            || cs.get_can_timeout()
-            || cs.get_gear_shifter()? != car_state::GearShifter::Drive
-            || cs.get_brake_pressed()
-            || cs.get_regen_braking()
-            || (cs.get_gas_pressed() && !self.keep_on_gas)
-            || batch.get_can_packet_count() == 0
-            || batch.get_receive_mono_time().wrapping_sub(stamp) >= 120_000_000
-            || !(1..120_000_000).contains(&stamp.wrapping_sub(previous))
-        {
-            self.pending = None;
-        } else if !events.is_empty() {
-            let event = events.get(0);
-            let kind = event.get_type()?;
-            if events.len() != 1
-                || !matches!(
-                    kind,
-                    Button::AccelCruise | Button::DecelCruise | Button::LfaButton
-                )
-            {
-                self.pending = None;
-            } else if event.get_pressed() {
-                self.pending = Some((kind, stamp));
-            } else if self.pending.take().is_some_and(|(button, start)| {
-                button == kind && (1..3_000_000_000).contains(&stamp.wrapping_sub(start))
-            }) {
-                self.locked = false;
-            }
-        }
-        Ok(())
-    }
-}
-
 pub struct CruiseCarrot {
     s: state::CruiseState,
     parallax: parallax_auto::Selector,
     auto_state: u8,
-    ev4_lateral_lock: Option<Ev4LateralLock>,
+    ev4_alt2: bool,
     lead_entry: Option<lead_entry::Preview>,
     preview_accel: Option<f64>,
     params: Params,
@@ -171,15 +112,11 @@ impl CruiseCarrot {
             params.get_bool("DisengageOnAccelerator")?,
             params.get_bool("SoftHoldOnCancel")?,
         );
-        let ev4_alt2 = is_ev4_alt2(cp)?;
         Ok(Self {
             s,
             parallax: Default::default(),
             auto_state: 0,
-            ev4_lateral_lock: ev4_alt2.then_some(Ev4LateralLock {
-                keep_on_gas: cp.get_alternative_experience() & 1 != 0,
-                ..Ev4LateralLock::default()
-            }),
+            ev4_alt2: is_ev4_alt2(cp)?,
             lead_entry: (cp.get_openpilot_longitudinal_control() && !cp.get_pcm_cruise())
                 .then(|| lead_entry::Preview::new(false)),
             preview_accel: None,
@@ -338,9 +275,6 @@ impl CruiseCarrot {
             self.s._cruise_ready = false;
         }
         let previous_lat_enabled = self.s._lat_enabled;
-        if let Some(lock) = &mut self.ev4_lateral_lock {
-            lock.update(cs)?;
-        }
         let mut speed = self.update_buttons(cs, cc.get_enabled(), self.s.v_cruise_kph, now)?;
         if self.assistant_speed.active() {
             // A speed request must not enable lateral control.
@@ -405,13 +339,6 @@ impl CruiseCarrot {
         } else {
             self.s.v_cruise_kph = speed.clip(self.s._cruise_speed_min, self.s._cruise_speed_max);
             self.s.v_cruise_cluster_kph = self.s.v_cruise_kph;
-        }
-        if self
-            .ev4_lateral_lock
-            .as_ref()
-            .is_some_and(|lock| lock.locked)
-        {
-            self.s._lat_enabled = false;
         }
         self.s.cruise_state_available_last = cruise.get_available();
         self.s.enabled_last = cc.get_enabled();
@@ -586,69 +513,8 @@ impl StateTail for CruiseCarrot {
 }
 
 #[cfg(test)]
-mod ev4_lateral_tests {
+mod cruise_state_tests {
     use super::*;
-
-    fn lock_tick(lock: &mut Ev4LateralLock, ms: u64, kind: Button, pressed: bool) -> bool {
-        let mut msg = capnp::message::Builder::new_default();
-        let mut cs = msg.init_root::<car_state::Builder<'_>>();
-        cs.set_can_valid(true);
-        cs.set_gear_shifter(car_state::GearShifter::Drive);
-        let mut batch = cs.reborrow().init_radar_input();
-        batch.set_can_packet_count(1);
-        batch.set_last_can_mono_time(ms * 1_000_000);
-        batch.set_receive_mono_time(ms * 1_000_000 + 1);
-        let mut event = cs.reborrow().init_button_events(1).get(0);
-        event.set_type(kind);
-        event.set_pressed(pressed);
-        lock.update(cs.reborrow_as_reader()).unwrap();
-        lock.locked
-    }
-
-    #[test]
-    fn physical_cancel_ends_cruise_only_and_keeps_lateral() {
-        // origin/main parity: only MAIN locks always-on steering.
-        let mut lock = Ev4LateralLock::default();
-        assert!(!lock_tick(&mut lock, 10, Button::Cancel, true));
-        assert!(!lock_tick(&mut lock, 50, Button::Cancel, false));
-        assert!(lock_tick(&mut lock, 90, Button::MainCruise, true));
-        // A later CANCEL neither releases nor extends the MAIN lock.
-        assert!(lock_tick(&mut lock, 130, Button::Cancel, true));
-    }
-
-    #[test]
-    fn physical_main_needs_a_fresh_paired_release() {
-        for cancel in [Button::MainCruise] {
-            for resume in [Button::AccelCruise, Button::DecelCruise, Button::LfaButton] {
-                let mut lock = Ev4LateralLock::default();
-                let mut tick = |ms: u64, kind, pressed, brake| {
-                    let mut msg = capnp::message::Builder::new_default();
-                    let mut cs = msg.init_root::<car_state::Builder<'_>>();
-                    cs.set_can_valid(true);
-                    cs.set_gear_shifter(car_state::GearShifter::Drive);
-                    cs.set_brake_pressed(brake);
-                    let mut batch = cs.reborrow().init_radar_input();
-                    batch.set_can_packet_count(1);
-                    batch.set_last_can_mono_time(ms * 1_000_000);
-                    batch.set_receive_mono_time(ms * 1_000_000 + 1);
-                    let mut event = cs.reborrow().init_button_events(1).get(0);
-                    event.set_type(kind);
-                    event.set_pressed(pressed);
-                    lock.update(cs.reborrow_as_reader()).unwrap();
-                    lock.locked
-                };
-                assert!(tick(10, cancel, true, false));
-                assert!(tick(50, cancel, false, false));
-                assert!(tick(90, resume, false, false));
-                assert!(tick(130, resume, true, false));
-                assert!(tick(250, resume, false, false)); // missing CAN batches
-                assert!(tick(290, resume, true, false));
-                assert!(tick(330, resume, false, true));
-                assert!(tick(370, resume, true, false));
-                assert!(!tick(410, resume, false, false));
-            }
-        }
-    }
 
     fn make_navi_state(
         now: f64,
@@ -800,5 +666,46 @@ mod ev4_lateral_tests {
         )
         .unwrap();
         assert_eq!(c.s._last_engaged_kph, 88.);
+    }
+
+    #[test]
+    fn ev4_main_and_cancel_keep_steering_like_other_hyundai_kia() {
+        for ev4 in [false, true] {
+            let mut c = pedals::tests::cruise();
+            c.ev4_alt2 = ev4;
+            c.s._cancel_button_mode = 0;
+            c.s._lat_enabled = true;
+            c.s.cruise_state_available_last = true;
+            let sm = State::new(&crate::core::SERVICES, Default::default()).unwrap();
+            let mut now = 10.;
+            let mut tick = |event: Option<(Button, bool)>, available: bool| {
+                let mut msg = capnp::message::Builder::new_default();
+                let mut cs = msg.init_root::<car_state::Builder<'_>>();
+                cs.set_can_valid(true);
+                cs.set_gear_shifter(car_state::GearShifter::Drive);
+                cs.set_v_ego(20.);
+                cs.reborrow().init_cruise_state().set_available(available);
+                if let Some((kind, pressed)) = event {
+                    let mut button = cs.reborrow().init_button_events(1).get(0);
+                    button.set_type(kind);
+                    button.set_pressed(pressed);
+                }
+                now += 0.01;
+                c.update_at(cs.reborrow_as_reader(), &sm, true, now)
+                    .unwrap();
+                c.s._lat_enabled
+            };
+            // MAIN off withdraws availability (cruise), never steering.
+            assert!(tick(Some((Button::MainCruise, true)), true));
+            assert!(tick(Some((Button::MainCruise, false)), false));
+            assert!(tick(None, false));
+            // LFA still toggles steering, and MAIN on arms it again.
+            tick(Some((Button::LfaButton, true)), false);
+            assert!(!tick(Some((Button::LfaButton, false)), false));
+            assert!(!tick(Some((Button::MainCruise, true)), false));
+            assert!(tick(Some((Button::MainCruise, false)), true));
+            assert!(tick(Some((Button::Cancel, true)), true));
+            assert!(tick(Some((Button::Cancel, false)), true));
+        }
     }
 }
