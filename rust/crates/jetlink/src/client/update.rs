@@ -14,7 +14,10 @@ use std::{
     io::{Read, Seek, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     path::Path,
-    sync::mpsc::{self, SyncSender},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+    },
     time::{Duration, Instant},
 };
 
@@ -81,6 +84,22 @@ pub(super) fn supports_noo(hello: &Value, require_integrated: bool) -> bool {
 
 const CHECK_RETRY: Duration = Duration::from_secs(60);
 const NOO_LIMIT: Duration = Duration::from_secs(2400);
+const PARK_CHECK_NS: u64 = 5_000_000_000;
+const PARK_RETRY_NS: u64 = 600_000_000_000;
+/// Outlives a client: every check that is due ends in a new connection.
+static PARK_CHECK_AT: AtomicU64 = AtomicU64::new(0);
+
+/// `record` is server-version.json. Without one, this server has never been
+/// asked for its version.
+fn update_due(record: &Value, marker: &Path) -> bool {
+    match record.get("version") {
+        None => true,
+        Some(version) => version
+            .as_str()
+            .and_then(release)
+            .is_some_and(|release| remaining(marker, release.version).is_ok_and(|d| d.is_zero())),
+    }
+}
 
 fn remaining(path: &Path, version: &str) -> std::io::Result<Duration> {
     let file = match File::open(path) {
@@ -323,6 +342,28 @@ impl<T: Transport> Client<T> {
             return Err(Error::Closed);
         }
         self.update_gate.ok_or(Error::Closed)?()
+    }
+
+    /// The update runs during HELLO, but modeld keeps one session for the
+    /// whole drive. In P with the ignition on, a due update needs a new one.
+    /// Each costs a reconnect, so space them out, also when the update fails.
+    pub(super) fn update_due_in_park(&self) -> bool {
+        let now = crate::now_ns();
+        if !self.orin_peer
+            || self.provisioning
+            || now < PARK_CHECK_AT.load(Ordering::Acquire)
+            || !self.app.as_ref().is_some_and(|app| (app.in_park)())
+            || self.check_update_window().is_err()
+        {
+            return false;
+        }
+        let due = self.server_version_root().is_some_and(|dir| {
+            let record = super::read_server_version(&dir.join("server-version.json"));
+            update_due(&record, Path::new(ATTEMPT))
+        });
+        let wait = if due { PARK_RETRY_NS } else { PARK_CHECK_NS };
+        PARK_CHECK_AT.store(now.saturating_add(wait), Ordering::Release);
+        due
     }
 
     pub(super) fn check_before_model(
@@ -829,6 +870,25 @@ mod tests {
         c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
         c.update_gate = Some(|| Ok(()));
         c
+    }
+
+    #[test]
+    fn park_reconnects_only_for_an_update_that_can_start_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("attempt");
+        let old = json!({"version": "0.11.2-ssikssik-0.9.4a"});
+        assert!(update_due(&json!({}), &marker));
+        assert!(update_due(&old, &marker));
+        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.4c"), Value::Null] {
+            assert!(!update_due(&json!({ "version": version }), &marker));
+        }
+        for attempt in [TARGET.to_owned(), format!("check {TARGET}")] {
+            mark_attempt(&marker, &attempt).unwrap();
+            assert!(!update_due(&old, &marker));
+        }
+        // Another hop of the same upgrade may start at once.
+        mark_attempt(&marker, PREFIX_BRIDGE).unwrap();
+        assert!(update_due(&old, &marker));
     }
 
     #[test]

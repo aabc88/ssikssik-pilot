@@ -177,6 +177,81 @@ def test_restart_skips_engine_request():
   parts.models.adopt.assert_not_called()
 
 
+@pytest.mark.parametrize("in_park", [True, False])
+@pytest.mark.parametrize("noo", [True, False])
+def test_ignition_on_update_needs_park(in_park, noo):
+  class Adapter:
+    update_server = Mock(return_value=False)
+    provision_noo = Mock()
+  parts = Mock(op=Adapter())
+  parts.settings.mode.return_value = "usb"
+  parts.settings.offroad.return_value = False
+  parts.settings.keys.park_service.return_value = in_park
+  parts.models.orin_noo_v8.return_value = noo
+  parts.models.selected_model.return_value = None
+  worker = ProvisioningRun(parts)
+  worker.loan = SimpleNamespace(cable=False)
+  worker.hello = Mock(return_value={})
+  assert not worker.provision()
+  assert Adapter.update_server.called == in_park
+  Adapter.provision_noo.assert_not_called()
+  # The last hello must carry the selected NOO state again.
+  assert worker.hello.call_args.kwargs.get("update_probe", False) is (in_park and not noo)
+
+
+@pytest.fixture
+def parked(setup, tmp_path, monkeypatch):
+  _, op, _ = setup
+  clock = Mock(return_value=1000.)
+  monkeypatch.setattr(u, "_park_check", 0.)
+  monkeypatch.setattr(u.time, "monotonic", clock)
+  monkeypatch.setattr(u.gadget, "host_attached", lambda: True)
+  service = SimpleNamespace(in_park=Mock(return_value=True), pending=Mock(return_value=0), request=Mock())
+  monkeypatch.setattr(u, "park", service)
+  return op, clock, service
+
+
+def test_due_update_requests_the_link_in_park(parked):
+  op, clock, service = parked
+  u.observe_version(op, "0.11.2-ssikssik-0.9.4a")
+  service.in_park.return_value = False
+  u.request_in_park(op)
+  service.request.assert_not_called()
+  service.in_park.return_value = True
+  u.request_in_park(op)
+  service.request.assert_called_once()
+  # A failed update must not keep dropping the model while parked.
+  clock.return_value += u.PARK_RETRY - 1
+  u.request_in_park(op)
+  service.request.assert_called_once()
+  clock.return_value += 2
+  u.request_in_park(op)
+  assert service.request.call_count == 2
+
+
+@pytest.mark.parametrize("case", ["current", "newer", "cooldown", "pending", "detached", "usb_off", "unsupported"])
+def test_no_link_request_without_a_due_update(parked, monkeypatch, case):
+  op, _, service = parked
+  u.observe_version(op, {"current": NEW, "newer": PATCH_BRIDGE + ".4c", "unsupported": None}.get(case, "0.11.2-ssikssik-0.9.4a"))
+  if case == "cooldown":
+    u._mark_attempt(NEW)
+  elif case == "pending":
+    service.pending.return_value = 1
+  elif case == "detached":
+    monkeypatch.setattr(u.gadget, "host_attached", lambda: False)
+  elif case == "usb_off":
+    monkeypatch.setattr(op, "get", lambda key: False)
+  u.request_in_park(op)
+  service.request.assert_not_called()
+
+
+def test_unasked_server_is_checked_once_in_park(parked):
+  op, _, service = parked
+  u.request_in_park(op)
+  u.request_in_park(op)
+  service.request.assert_called_once()
+
+
 @pytest.mark.parametrize("previous", [u.PREFIX + "5", u.PREFIX + "6", u.PREFIX + "7", u.PREFIX + "8", u.PREFIX + "8.1", PATCH_BRIDGE])
 def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous):
   _, op, client = setup

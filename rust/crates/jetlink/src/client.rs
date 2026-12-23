@@ -504,6 +504,8 @@ impl<T: Transport> Client<T> {
             return Err(Error::Contract("model picked on the comma"));
         } else if self.orin_switch_pending() {
             return Err(Error::Contract("Orin model changed while parked"));
+        } else if self.update_due_in_park() {
+            return Err(Error::Contract("Jetson update due in Park"));
         }
         // Jetson TelemetrySampler expires samples after 1.0 s; poll under that bound.
         let idle_interval_ns = if self.orin_peer {
@@ -1752,6 +1754,10 @@ impl<T: Transport> Backend for Client<T> {
             if self.orin_switch_pending() {
                 self.close();
                 return Err(Error::Contract("Orin model changed while parked"));
+            }
+            if self.update_due_in_park() {
+                self.close();
+                return Err(Error::Contract("Jetson update due in Park"));
             }
         }
         self.pump_aux()

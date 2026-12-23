@@ -27,6 +27,8 @@ PREFIX_BRIDGE = PATCH_BRIDGE + ".4"
 TARGET = "0.11.2-ssikssik-0.9.4b"
 NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
+PARK_RETRY = 600.
+_park_check = 0.
 # The first server that answers a progress poll. Older ones cancel on an unknown request.
 NOO_PROGRESS_VERSION = "0.11.2-ssikssik-0.9.4b"
 NOO_STAGES = {"download": "모델 다운로드", "build": "엔진 생성", "check": "추론 검사"}
@@ -261,6 +263,35 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
   return None
 
 
+def _cooling_down(version):
+  try:
+    delay = {version: 1800, "check " + version: 60}.get(ATTEMPT.read_text(), 0)
+    return 0 <= time.time() - ATTEMPT.stat().st_mtime < delay
+  except FileNotFoundError:
+    return False
+
+
+def request_in_park(op):
+  """Ask modeld for the link when a server update is due in Park with the ignition on.
+
+  modeld holds the link for the whole drive, so nothing else would look again.
+  Each request costs a reconnect. Space them out, also when the update fails."""
+  global _park_check
+  now = time.monotonic()
+  if now < _park_check or not park.in_park() or park.pending():
+    return
+  _park_check = now + 5.
+  if op.get(USB_KEY) is not True or not gadget.host_attached() or gadget.pending_shutdown() is not None:
+    return
+  # No record yet: this server has never been asked for its version.
+  if record := _read_version(op):
+    release = next_release(record.get("version"))
+    if release is None or _cooling_down(release[0]):
+      return
+  _park_check = now + PARK_RETRY
+  park.request()
+
+
 def update(op, client, hello, stopped, progress):
   release = next_release(hello.get("ssikssik_update_v1"))
   if release is None or not permitted(op, stopped):
@@ -268,10 +299,8 @@ def update(op, client, hello, stopped, progress):
   version, digest = release
   if hello.get("engine_state") in ("building", "loading") or client.name != "provision":
     return False
-  if ATTEMPT.exists():
-    delay = {version: 1800, "check " + version: 60}.get(ATTEMPT.read_text(), 0)
-    if 0 <= time.time() - ATTEMPT.stat().st_mtime < delay:
-      return False
+  if _cooling_down(version):
+    return False
 
   def check():
     if not permitted(op, stopped):

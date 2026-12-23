@@ -97,6 +97,12 @@ def _adapter_class():
       # needs a positive signal, or a fresh stationary, disengaged P sample.
       return ((params.raw("IsOffroad") == b"1" and params.raw("IsOnroad") == b"0") or park.in_park())
 
+    @staticmethod
+    def park_update():
+      if park.in_park():
+        from openpilot.jetlink_update import request_in_park
+        request_in_park(adapter())
+
     park_service = staticmethod(park.servicing)
     park_request = staticmethod(park.pending)
     park_done = staticmethod(park.complete)

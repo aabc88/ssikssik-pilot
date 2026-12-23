@@ -852,6 +852,12 @@ class Owner:
 
     # A fork may briefly lend the port for an explicit job in Park.
     # Ignition is still on: keep the bus presented and never enter dormancy.
+    due = getattr(getattr(self.settings, 'keys', None), 'park_update', None)
+    if not offroad and due is not None:
+      try:
+        due()
+      except Exception:
+        gadget.log.exception("jetlink: could not check for a server update in Park")
     service = getattr(getattr(self.settings, 'keys', None), 'park_service', None)
     in_park = not offroad and service is not None and service()
     if not offroad and not in_park:
