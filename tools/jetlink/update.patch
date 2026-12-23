@@ -40,8 +40,11 @@
      wifiChallenge = nil
 --- a/scripts/build-linux.sh
 +++ b/scripts/build-linux.sh
-@@ -228,3 +228,4 @@
+@@ -228,3 +228,7 @@
    strip -o "$stage/bin/jetlink-server" "$bin/jetlink-server"
-   cp "$ROOT/ssikssik_wifi.py" "$ROOT/ssikssik_update.py" "$ROOT/usb-install.sh" "$stage/bin/"
+   cp "$ROOT/ssikssik_wifi.py" "$ROOT/ssikssik_update.py" "$ROOT/ssikssik_jetpack.py" "$ROOT/usb-install.sh" "$stage/bin/"
 +  cp -R "$ROOT/noo-v8" "$stage/bin/"
++  if [[ $FLAVOR == aarch64-trt11 ]]; then
++    touch "$stage/bin/jetpack-7.2.2"
++  fi
    # SwiftPM looks for a target's resources in a bundle beside the executable

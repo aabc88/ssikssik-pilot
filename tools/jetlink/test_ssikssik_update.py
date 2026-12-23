@@ -180,3 +180,28 @@ def test_optional_sc7_dispatch(root, reason):
         receiver.main()
       run.assert_not_called()
     release.assert_not_called()
+
+
+def test_trt11_relay_installs_only_the_authenticated_trt11_bundle(root, monkeypatch):
+  version = "0.11.2-ssikssik-0.9.4d"
+  payload = b"TRT 11 server"
+  digest = hashlib.sha256(payload).hexdigest()
+  legacy = f"readonly next_prefix_version=0.11.2-ssikssik-0.9.4c\nreadonly next_prefix_sha256={'c'*64}\n"
+  metadata = f"readonly trt11_version={version}\nreadonly trt11_sha256={digest}\n"
+  assert receiver.parse_release(legacy + metadata, True) == (version, digest)
+  assert receiver.parse_release(legacy + metadata) == ("0.11.2-ssikssik-0.9.4c", "c"*64)
+  for bad in (legacy, metadata * 2, metadata.replace(digest, "0"*64)):
+    with pytest.raises(ValueError):
+      receiver.parse_release(bad, True)
+
+  folder = root / "current/bin"
+  (folder / "jetpack-7.2.2").touch()
+  (folder / "usb-install.sh").write_text(legacy + metadata.replace(digest, "0"*64))
+  packets = ["start " + version, "data " + base64.b64encode(payload).decode(), "data ", "apply " + version]
+  with patch("builtins.input", side_effect=packets), patch.object(receiver, "queue") as queue, \
+       patch.object(receiver, "trusted_release", return_value=(version, digest)) as trust:
+    receiver.main()
+  trust.assert_called_once_with(True)
+  staged = queue.call_args.args[0]
+  assert (staged / f"jetlink-server-{version}-linux-aarch64-trt11.tar.gz").read_bytes() == payload
+  assert (staged / "install.sh").read_text() == legacy + metadata

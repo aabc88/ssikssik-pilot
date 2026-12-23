@@ -229,6 +229,79 @@ def test_temporary_initialization_failure_can_use_the_next_attempt(manager, mess
   assert value.attempts == 2
 
 
+@pytest.mark.parametrize('message', ['PCIe link not up (LTSSM=0x48), custom firmware not ready',
+                                  'RuntimeError: PCIe link not up (LTSSM=0x48), custom firmware not ready' + NO_TARGET,
+                                  'bulk OUT 0x02 failed: Input/Output Error'])
+def test_temporary_startup_failure_retries_three_times_then_stops(manager, message):
+  value, clock = manager
+  value.startup_failed(RuntimeError(message))
+  assert value.state == 'waiting' and value.task is None
+  advance(manager, 9.9)
+  assert value.task is None
+  for attempt in range(1, 4):
+    advance(manager, recovery.DELAYS[attempt - 1] + 1)
+    assert value.task is not None and value.attempts == attempt
+    value.task.error = RuntimeError(message)
+    value.task.done.set()
+    value.tick(Messages(clock.now), True)
+  assert value.state == 'stopped' and value.reason == 'attempts_exhausted'
+  # Another ignition cycle in this boot cannot obtain a new automatic budget.
+  restarted = recovery.EgpuRecovery(value.path, 1344, 760, clock=clock, task_factory=Task,
+                                    status_path=value.status_path, budget_path=value.budget_path)
+  restarted.startup_failed(RuntimeError(message))
+  advance((restarted, clock), 100)
+  assert restarted.state == 'stopped' and restarted.task is None and restarted.attempts == 3
+
+
+def test_startup_recovery_joins_only_at_the_transition_gate(manager):
+  value, clock = manager
+  value.startup_failed(RuntimeError('PCIe link not up (LTSSM=0x01), custom firmware not ready'))
+  advance(manager, 11)
+  task = value.task
+  task.ready_at = clock.now
+  assert value.tick(Messages(clock.now, moving=True), True) is None
+  assert value.tick(Messages(clock.now, moving=False), True) is task.model
+
+
+@pytest.mark.parametrize('message', ['ValueError: checkpoint mismatch', 'RuntimeError: AMD failed with -7',
+                                  'PCIe link not up (LTSSM=0x48)\nValueError: checksum mismatch'])
+def test_permanent_startup_failure_stays_manual_and_keeps_the_budget(manager, message):
+  value, _ = manager
+  value.startup_failed(RuntimeError(message))
+  advance(manager, 100)
+  assert value.state == 'idle' and value.task is None and value.attempts == 0 and not value.exhausted
+  assert not value.budget_path.exists()
+
+
+def test_rejected_or_legacy_artifact_is_not_retried_after_startup(manager):
+  value, _ = manager
+  link_down = RuntimeError('PCIe link not up (LTSSM=0x48)')
+  value.manifest = {'format': 'comma-run-model'}
+  value.startup_failed(link_down)
+  assert value.state == 'idle'
+  value.manifest = {'format': 'comma-generic-onnx'}
+  (value.path.parent / 'rejected').write_text('hash')
+  value.startup_failed(link_down)
+  assert value.state == 'idle'
+
+
+def test_modeld_hands_the_startup_error_to_recovery(monkeypatch):
+  import ast
+  from pathlib import Path
+  source = Path(__file__).parents[1] / 'modeld.py'
+  tree = ast.parse(source.read_text(encoding='utf8'))
+  block = next(node for node in ast.walk(tree) if isinstance(node, ast.If) and isinstance(node.test, ast.Name) and
+               node.test.id == 'precompiled' and 'EgpuRecovery' in ast.unparse(node))
+  received = []
+  monkeypatch.setattr(recovery, 'EgpuRecovery', lambda *args: NS(startup_failed=received.append))
+  for error in (None, USB_ERROR):
+    namespace = {'precompiled': True, 'usbgpu_pkl_path': 'model.pkl', 'usbgpu_load_error': error, 'egpu_recovery': None,
+                 'vipc_client_main': NS(width=1344, height=760), 'cloudlog': NS()}
+    exec(compile(ast.Module([block], []), str(source), 'exec'), namespace)
+    assert namespace['egpu_recovery'] is not None and namespace['usbgpu_load_error'] is None
+  assert received == [USB_ERROR]
+
+
 def test_reset_internal_history_preserves_captured_buffers():
   import ast
   from pathlib import Path
@@ -352,6 +425,22 @@ def test_low_memory_rechecks_after_backoff_without_spawning_duplicate(manager):
   assert value.attempts == 2 and value.task is not None
 
 
+def test_streamed_loaders_fit_a_comma_four_and_unknown_ones_keep_the_large_gate(tmp_path):
+  from openpilot.selfdrive.modeld import egpu_usb_wait as usb, spt_catalog
+  path = tmp_path / 'model.pkl'
+  with path.open('wb') as stream:
+    stream.truncate(1711 * 1024**2)  # sparse, sized like the largest SPT artifact
+  def required(serialization, runtime):
+    return recovery.required_memory(path, {'runtime': {'sha256': runtime}} | serialization)
+  persistent, spt = ({'serialization': value} for value in ('persistent-buffer-v1', 'SPTGPLN1'))
+  # A comma four with a live eGPU worker has about 1.7 GB available.
+  streamed = [(persistent, sha) for sha in usb.VERIFIED_USB_RUNTIMES]
+  streamed += [(spt, spt_catalog.RUNTIME['sha256']), ({}, recovery.CINQUE_V3_RUNTIME_SHA)]
+  assert {required(*case) for case in streamed} == {1280 * 1024**2}
+  for case in ((persistent, 'f' * 64), (persistent, None), ({}, usb.RUNTIME_SHA), (persistent, recovery.CINQUE_V3_RUNTIME_SHA)):
+    assert required(*case) == 2 * 1711 * 1024**2 + 512 * 1024**2
+
+
 def test_n16_memory_gate_rechecks_available_before_launch(tmp_path, monkeypatch):
   from pathlib import Path
   import struct
@@ -376,7 +465,6 @@ def test_n16_memory_gate_rechecks_available_before_launch(tmp_path, monkeypatch)
   with pytest.raises(recovery.RecoveryMemoryLow, match='required='):
     recovery.prepare_candidate(path, 1928, 1208, threading.Event(), manifest)
   available[0] = 1500
-  with pytest.raises(recovery.RecoveryMemoryLow):
-    recovery.prepare_candidate(path, 1344, 760, threading.Event(), manifest)
-  with pytest.raises(Started):
-    recovery.prepare_candidate(path, 1928, 1208, threading.Event(), manifest)
+  for size in ((1344, 760), (1928, 1208)):
+    with pytest.raises(Started):
+      recovery.prepare_candidate(path, *size, threading.Event(), manifest)

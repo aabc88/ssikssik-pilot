@@ -315,6 +315,7 @@ def main(demo=False):
   cloudlog.warning("loading model")
   model = None
   usbgpu_model_loaded = False
+  usbgpu_load_error = None
   precompiled = _compiled and usbgpu_pkl_path.name == 'model.pkl' and (usbgpu_pkl_path.parent / 'installed.json').is_file()
   if USBGPU:
     usbgpu_model = None
@@ -323,7 +324,7 @@ def main(demo=False):
     init_attempts = len(USBGPU_PCIE_LINK_RETRY_DELAYS) + 1 if precompiled else USBGPU_INIT_ATTEMPTS
 
     def load_usbgpu_model():
-      nonlocal usbgpu_model
+      nonlocal usbgpu_model, usbgpu_load_error
       for attempt in range(1, init_attempts + 1):
         try:
           if precompiled:
@@ -353,6 +354,8 @@ def main(demo=False):
                 continue
           cloudlog.exception("eGPU model load failed")
           queue_usbgpu_error_tmux(params, "model load failed")
+          # Keep the cause for background recovery without pinning loader frames.
+          usbgpu_load_error = exc.with_traceback(None)
           return
 
     loader = threading.Thread(target=load_usbgpu_model, name="usbgpu-model-loader", daemon=True)
@@ -408,11 +411,15 @@ def main(demo=False):
   usbgpu_startup_pending = usbgpu_model_loaded
   egpu_recovery = None
   internal_needs_reset = False
-  # Keep a dormant manual recovery path even when the first load failed.
+  # A temporary startup failure continues in the bounded background recovery.
+  # Other failures keep only the dormant manual reconnect path.
   if precompiled:
     from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
     try:
       egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
+      if usbgpu_load_error is not None:
+        egpu_recovery.startup_failed(usbgpu_load_error)
+        usbgpu_load_error = None
     except Exception:
       cloudlog.exception('eGPU background recovery unavailable')
   if not usbgpu_startup_pending:

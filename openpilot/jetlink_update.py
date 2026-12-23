@@ -25,6 +25,8 @@ PATCH_BRIDGE = PREFIX + "9"
 LETTER_BRIDGE = PATCH_BRIDGE + ".2"
 PREFIX_BRIDGE = PATCH_BRIDGE + ".4"
 TARGET = "0.11.2-ssikssik-0.9.4e"
+TRT11_TARGET = "0.11.2-ssikssik-0.9.4f"
+TRT11_SHA256 = "11bb5f54152986d07f65a3a3f349050b6203d813ea0f38596954003a32d22506"
 NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
 PARK_RETRY = 600.
@@ -52,7 +54,12 @@ def _revision(version):
   return None
 
 
-def next_release(current):
+def next_release(current, trt11=False):
+  if trt11:
+    revision = _revision(current)
+    if revision and (9, 4, "c") <= revision < _revision(TRT11_TARGET):
+      return TRT11_TARGET, TRT11_SHA256
+    return None
   if current == LEGACY:
     return BRIDGE, BRIDGE_SHA256
   revision = _revision(current)
@@ -90,7 +97,12 @@ def _known_version(value):
   return _revision(value) is not None or (isinstance(value, str) and re.fullmatch(r"0\.10\.4-ssikssik-n16\.[1-9][0-9]{0,5}", value) is not None)
 
 
-def observe_version(op, version):
+def trt11_peer(hello):
+  runtime = hello.get("trt_version")
+  return hello.get("device") == "Orin-sm87" and isinstance(runtime, str) and runtime.startswith("11.")
+
+
+def observe_version(op, version, trt11=False):
   """Only a real provisioning HELLO can confirm an installation, including after a reboot."""
   old = _read_version(op)
   version = version if _known_version(version) else None
@@ -98,6 +110,8 @@ def observe_version(op, version):
                                 (old.get("version") == version and old.get("automatic") is True)))
   now = int(time.time())
   report = {"version": version, "checked": now, "automatic": automatic}
+  if trt11:
+    report["trt11"] = True
   # The old process can still answer just before systemd restarts the server.
   queued_at = old.get("queued_at")
   if (version and version == old.get("version") and _known_version(old.get("queued"))
@@ -109,23 +123,26 @@ def observe_version(op, version):
 def server_status(op):
   """Read the last USB report even while modeld owns the link. Never probe the host."""
   record = _read_version(op)
+  trt11 = record.get("trt11") is True
+  target = TRT11_TARGET if trt11 else TARGET
   version = record.get("version")
   checked = record.get("checked")
   if not _known_version(version) or type(checked) is not int or not 0 < checked < 10**11:
-    return {"state": "unknown", "target": TARGET}
-  if version == TARGET:
+    return {"state": "unknown", "target": target}
+  if version == target:
     state = "updated" if record.get("automatic") is True else "installed"
-  elif release := next_release(version):
+  elif release := next_release(version, trt11):
     state = "confirming" if record.get("queued") == release[0] else "pending"
-  elif (revision := _revision(version)) and revision > _revision(TARGET):
+  elif (revision := _revision(version)) and revision > _revision(target):
     state = "newer"
   else:
     state = "unsupported"
-  return {"version": version, "checked": checked, "target": TARGET, "state": state}
+  return {"version": version, "checked": checked, "target": target, "state": state}
 
 
-def download(dest, check, version, digest):
-  url = f"https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-linux-aarch64.tar.gz"
+def download(dest, check, version, digest, trt11=False):
+  flavor = "linux-aarch64-trt11" if trt11 else "linux-aarch64"
+  url = f"https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-{flavor}.tar.gz"
   sha = hashlib.sha256()
   with urllib.request.urlopen(url, timeout=4) as response:
     if not response.geturl().startswith("https://"):
@@ -285,7 +302,7 @@ def request_in_park(op):
     return
   # No record yet: this server has never been asked for its version.
   if record := _read_version(op):
-    release = next_release(record.get("version"))
+    release = next_release(record.get("version"), record.get("trt11") is True)
     if release is None or _cooling_down(release[0]):
       return
   _park_check = now + PARK_RETRY
@@ -293,7 +310,8 @@ def request_in_park(op):
 
 
 def update(op, client, hello, stopped, progress):
-  release = next_release(hello.get("ssikssik_update_v1"))
+  trt11 = trt11_peer(hello)
+  release = next_release(hello.get("ssikssik_update_v1"), trt11)
   if release is None or not permitted(op, stopped):
     return False
   version, digest = release
@@ -316,7 +334,7 @@ def update(op, client, hello, stopped, progress):
   with tempfile.TemporaryFile(dir=root) as source:
     _mark_attempt("check " + version)
     try:
-      download(source, check, version, digest)
+      download(source, check, version, digest, trt11)
     except Exception:
       if source.tell():
         _mark_attempt(version)

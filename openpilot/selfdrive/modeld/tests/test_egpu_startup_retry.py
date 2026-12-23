@@ -67,6 +67,7 @@ def test_link_retry_stops_then_preserves_internal_fallback(
   assert sleeps == expected_waits
   assert len(refreshes) == expected_calls - 1
   if failures < expected_calls:
-    assert namespace['usbgpu_model'] is sentinel and not queued
+    assert namespace['usbgpu_model'] is sentinel and not queued and 'usbgpu_load_error' not in namespace
   else:
     assert namespace['usbgpu_model'] is None and len(queued) == 1
+    assert str(namespace['usbgpu_load_error']) == message and namespace['usbgpu_load_error'].__traceback__ is None

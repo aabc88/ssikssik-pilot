@@ -27,14 +27,6 @@ def arena_layout(stream):
   return size, remaining
 
 
-def required_memory(path):
-  with path.open('rb') as stream:
-    opcodes, _ = arena_layout(stream)
-  # Keep headroom for the live internal model, Python/JIT and temporary metadata.
-  # The weight arena lives on AMD; only a single transfer chunk is resident here.
-  return max(1280 * MIB, 1024 * MIB + 3 * opcodes + CHUNK)
-
-
 def load_streamed(stream):
   """Same persistent IDs as upstream load_pickle; caller verifies the artifact first."""
   from tinygrad import Device

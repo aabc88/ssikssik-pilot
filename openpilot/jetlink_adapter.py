@@ -118,8 +118,8 @@ def _adapter_class():
               and self.get("IsOnroad") is False and self.get("IsEngaged") is False)
 
     def observe_server(self, hello):
-      from openpilot.jetlink_update import observe_version
-      observe_version(self, hello.get("ssikssik_update_v1"))
+      from openpilot.jetlink_update import observe_version, trt11_peer
+      observe_version(self, hello.get("ssikssik_update_v1"), trt11_peer(hello))
 
     def update_server(self, client, hello, stopped, progress):
       from openpilot.jetlink_update import update

@@ -25,7 +25,7 @@ def setup(tmp_path, monkeypatch):
   client.name = "provision"
   monkeypatch.setattr(u, "ATTEMPT", tmp_path / "attempt")
   monkeypatch.setattr(u.gadget, "pending_shutdown", lambda: None)
-  monkeypatch.setattr(u, "download", lambda f, check, version, digest: f.write(b"x" * 70000))
+  monkeypatch.setattr(u, "download", lambda f, check, version, digest, trt11: f.write(b"x" * 70000))
   return state, op, client
 
 
@@ -97,7 +97,7 @@ def test_four_automatic_hops_with_separate_hashes(setup, monkeypatch):
     (u.PREFIX_BRIDGE, NEW, u.SHA256),
   ]:
     assert u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
-    assert download.call_args.args[2:] == (wanted, sha)
+    assert download.call_args.args[2:] == (wanted, sha, False)
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
@@ -444,7 +444,7 @@ def test_bridge_keeps_verified_graph_without_requesting_r2(helper, deferred, mon
   (NEW, "poll noo-v8-3 progress"), ("0.11.2-ssikssik-0.9.4b", "poll noo-v8-3 progress"),
 ])
 def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version, poll, monkeypatch):
-  monkeypatch.setattr(u, "next_release", lambda _: None)  # The server update was deferred.
+  monkeypatch.setattr(u, "next_release", lambda *_: None)  # The server update was deferred.
   helper.hello["ssikssik_update_v1"] = version
   helper.replies = ["busy", "pending", "pending", "ready"]
   assert helper.worker.provision()
@@ -567,3 +567,31 @@ def test_letter_release_hop():
   for v in ("9.4e", "9.4f", "9.5", "10", "9a", "9.2aa", "9.2A", "9.02a"):
     assert u.next_release(u.PREFIX + v) is None
   assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".4f")
+
+
+def test_jetpack_722_selects_only_the_trt11_bundle(tmp_path, monkeypatch):
+  state = {u.USB_KEY: True, "IsOffroad": True, "IsOnroad": False}
+  op = SimpleNamespace(get=state.get, model_root=lambda: tmp_path)
+  client = Mock(name="Jetson")
+  client.name = "provision"
+  monkeypatch.setattr(u, "ATTEMPT", tmp_path / "attempt")
+  monkeypatch.setattr(u.gadget, "pending_shutdown", lambda: None)
+  transfer = Mock()
+  monkeypatch.setattr(u, "transfer", transfer)
+  payload = b"TRT 11 server"
+  monkeypatch.setattr(u, "TRT11_SHA256", hashlib.sha256(payload).hexdigest())
+  response = io.BytesIO(payload)
+  response.geturl = lambda: "https://github.com/"
+  fetch = Mock(return_value=response)
+  monkeypatch.setattr(u.urllib.request, "urlopen", fetch)
+  hello = {"ssikssik_update_v1": NEW, "device": "Orin-sm87", "trt_version": "11.4.1.31"}
+  assert not u.update(op, client, {**hello, "trt_version": "10.16.2.10"}, lambda: False, Mock())
+  assert not u.update(op, client, {**hello, "device": "NVIDIA PC"}, lambda: False, Mock())
+  u.observe_version(op, NEW, u.trt11_peer(hello))
+  assert u.server_status(op)["target"] == u.TRT11_TARGET
+  assert u.update(op, client, hello, lambda: False, Mock())
+  assert fetch.call_args.args[0].endswith(f"jetlink-server-{u.TRT11_TARGET}-linux-aarch64-trt11.tar.gz")
+  assert transfer.call_args.args[-1] == u.TRT11_TARGET
+  u.observe_version(op, u.TRT11_TARGET, True)
+  assert u.server_status(op)["state"] == "updated"
+  assert not u.update(op, client, {**hello, "ssikssik_update_v1": u.TRT11_TARGET}, lambda: False, Mock())

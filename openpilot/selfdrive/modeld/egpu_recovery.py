@@ -55,6 +55,22 @@ def retryable_preparation(error, manifest):
           gpu_bootloader_timeout(detail, 'load') or gpu_mapping_timeout(detail, 'load') or gpu_pcie_link_down(detail))
 
 
+# Loaders read from their pinned source: weights reach the eGPU in bounded pieces
+# (file mapping, or separate blocks of at most 72 MiB) and never sit in RAM whole.
+CINQUE_V3_RUNTIME_SHA = 'a25b81e90d5259c27bc49b3a93ab499c1909a33e133cba974cf023cd94727eeb'
+STREAMED_MEMORY = 1280 * 1024**2  # headroom for the live internal model plus the worker
+
+
+def required_memory(path, manifest):
+  from openpilot.selfdrive.modeld.egpu_usb_wait import VERIFIED_USB_RUNTIMES
+  runtime = manifest.get('runtime', {}).get('sha256')
+  serialization = manifest.get('serialization', 'oob-v1')
+  if ((serialization in ('persistent-buffer-v1', 'SPTGPLN1') and runtime in VERIFIED_USB_RUNTIMES) or
+      (serialization == 'oob-v1' and runtime == CINQUE_V3_RUNTIME_SHA)):
+    return STREAMED_MEMORY
+  return max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2)
+
+
 def prepare_candidate(path, width, height, cancel, manifest):
   import numpy as np
   from openpilot.selfdrive.modeld.precompiled_runner import PrecompiledModelState
@@ -62,9 +78,7 @@ def prepare_candidate(path, width, height, cancel, manifest):
     raise ValueError('eGPU recovery artifact changed or rejected')
   available = next(int(line.split()[1]) * 1024 for line in Path('/proc/meminfo').read_text().splitlines()
                    if line.startswith('MemAvailable:'))
-  from openpilot.selfdrive.modeld import n16_runtime
-  required = (n16_runtime.required_memory(path) if n16_runtime.enabled(manifest, width, height)
-              else max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2))
+  required = required_memory(path, manifest)
   if available < required:
     raise RecoveryMemoryLow(f'insufficient memory for background eGPU recovery: available={available} required={required}')
   model = PrecompiledModelState(width, height, path, recovery_cancel=cancel)
@@ -211,6 +225,25 @@ class EgpuRecovery:
       self.state, self.reason = 'waiting', ''
       self.next_attempt = self.clock() + DELAYS[self.attempts]
       self._scheduled()
+
+  def startup_failed(self, error):
+    """Continue a temporary startup failure in the background.
+
+    The internal model has not published yet, so attempts still wait for the
+    ordinary health window. The budget is shared with runtime failures and is
+    not refilled by another ignition cycle.
+    """
+    automatic = (retryable_preparation(error, self.manifest) and not (self.path.parent / 'rejected').exists() and
+                 self.manifest.get('format') == 'comma-generic-onnx')
+    self._event('startup_failed', error=error_summary(error), active_model='internal', retryable=automatic)
+    if not automatic:
+      return  # Integrity and unknown errors: manual reconnect only, as before.
+    if self.exhausted or self.attempts >= len(DELAYS):
+      self.stop('attempts_exhausted')
+      return
+    self.state, self.reason = 'waiting', ''
+    self.next_attempt = self.clock() + DELAYS[self.attempts]
+    self._scheduled()
 
   def stop(self, reason):
     if self.state == 'stopped':
