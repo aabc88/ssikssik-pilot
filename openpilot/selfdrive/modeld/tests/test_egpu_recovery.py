@@ -208,7 +208,13 @@ def test_hung_cleanup_has_deadline_and_cannot_launch_another_worker(manager):
   assert value.task is task and value.attempts == 1
 
 
+NO_TARGET = ('\n\nThe above exception was the direct cause of the following exception:\n\nTraceback (most recent call last):\n' +
+             'RuntimeError: no target for AMD: set its arch in DEV, or open it')
+
+
 @pytest.mark.parametrize('message', ['PCIe link not up (LTSSM=0x00)',
+                                  'RuntimeError: PCIe link not up (LTSSM=0x48), custom firmware not ready' + NO_TARGET,
+                                  'TimeoutError: flush_tlb timeout. Timed out after 10000 ms, condition not met: 0 != 1' + NO_TARGET,
                                   'TimeoutError: BL not ready. Timed out after 10000 ms, condition not met: 0 != 2147483648',
                                   'TimeoutError: flush_tlb timeout. Timed out after 10000 ms, condition not met: 0 != 1'])
 def test_temporary_initialization_failure_can_use_the_next_attempt(manager, message):

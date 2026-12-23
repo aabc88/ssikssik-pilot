@@ -22,6 +22,8 @@ from openpilot.selfdrive.modeld.egpu_events import error_summary, log_event
 PROTOCOL = 1
 MAX_CATALOG = 64 * 1024
 SHA256 = re.compile(r'^[0-9a-f]{64}$')
+DIRECT_CAUSE_TEXT = 'The above exception was the direct cause of the following exception:'
+NEW_ERROR_TEXT = 'During handling of the above exception, another exception occurred:'
 
 
 def sha256(path: Path) -> str:
@@ -124,6 +126,26 @@ def installed(model=None, cache_dir: Path | None = None) -> Path | None:
     return root / 'model.pkl'
   except (OSError, ValueError, KeyError, TypeError):
     return None
+
+
+def device_open_failure_detail(detail: str) -> str:
+  """Return the traceback that ends with why the GPU could not be opened.
+
+  Newer tinygrad runtimes re-raise every device-open failure as "no target for
+  AMD". Drop only that final wrapper; any other terminal error stays terminal,
+  including one raised between the open failure and the wrapper.
+  """
+  detail = detail.rstrip()
+  cause, separator, wrapper = detail.rpartition(DIRECT_CAUSE_TEXT)
+  if (separator and NEW_ERROR_TEXT not in wrapper and
+      re.search(r'^RuntimeError: no target for AMD(?::[0-9]+)?: set its arch in DEV, or open it\Z', wrapper, re.MULTILINE)):
+    return cause.rstrip()
+  return detail
+
+
+def gpu_pcie_link_down(detail: str) -> bool:
+  return re.search(r'^(?:RuntimeError: )?PCIe link not up \(LTSSM=0x[0-9a-f]+\)(?:, custom firmware not ready)?\Z',
+                   detail.rstrip(), re.MULTILINE | re.IGNORECASE) is not None
 
 
 def gpu_bootloader_timeout(detail: str, phase: str) -> bool:
@@ -318,7 +340,8 @@ def record_failure(path: Path, error: BaseException | str, phase: str) -> bool:
   """Keep transient device failures retryable; persist why an artifact was rejected."""
   (path.parent / 'boot_validation.json').unlink(missing_ok=True)
   from openpilot.selfdrive.modeld.helpers import usbgpu_pcie_not_ready
-  detail = str(error)
+  original = str(error)
+  detail = device_open_failure_detail(original)
   value = json.loads((path.parent / 'installed.json').read_text())
   transient = (usbgpu_pcie_not_ready(error) or isinstance(error, (TimeoutError, BrokenPipeError)) or
                gpu_worker_busy(detail) or
@@ -329,7 +352,7 @@ def record_failure(path: Path, error: BaseException | str, phase: str) -> bool:
   from openpilot.selfdrive.modeld.egpu_worker_progress import boot_identity
   classification = 'transient_device' if transient else 'device_restart_required' if gpu_restart_failure(detail, value) else 'artifact_blocked'
   failure = {'time': time.time(), 'phase': phase, 'rejected': not transient, 'classification': classification,  # noqa: TID251
-             'pickle_sha256': value['pickle']['sha256'], 'error': detail[-16384:], 'boot_id': boot_identity()}
+             'pickle_sha256': value['pickle']['sha256'], 'error': original[-16384:], 'boot_id': boot_identity()}
   if isinstance(worker := getattr(error, 'worker_diagnostics', None), dict):
     failure['worker'] = worker
   target = path.parent / 'last_failure.json'

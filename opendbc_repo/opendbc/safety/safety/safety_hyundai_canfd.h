@@ -637,10 +637,6 @@ static void hyundai_canfd_reset_commands(bool keep_angle) {
 static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
   const bool was_allowed = controls_allowed;
   const bool was_lateral_allowed = get_lateral_allowed();
-  const bool was_braking = brake_pressed;
-  const bool was_gas = gas_pressed;
-  const bool was_resumed = hyundai_ev4.resume == EV4_RESUME_ACTIVE;
-  bool resumed = false;
   int bus = GET_BUS(to_push);
   int addr = GET_ADDR(to_push);
 
@@ -741,12 +737,6 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
   generic_rx_checks(stock_ecu_detected);
   if (hyundai_ev4.enabled && (bus == pt_bus)) {
     hyundai_ev4_check_interlocks();
-    if (addr == 0x175) {
-      resumed = hyundai_ev4_resume_rx(to_push, was_allowed, was_braking);
-    } else if (addr == 0x35) {
-      resumed = hyundai_ev4_gas_resume_rx(to_push, was_allowed, was_gas);
-    } else {
-    }
     // Either 100 Hz stream can detect loss of the other. The current
     // frame has already updated its own RxCheck timestamp.
     if (hyundai_ev4.neutral_seen && ((addr == 0xa0) || (addr == 0x35)) && !hyundai_ev4_inputs_fresh()) {
@@ -755,20 +745,11 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
   }
   if (was_allowed != controls_allowed) {
     if (hyundai_ev4.enabled) {
-      // Brake ends SCC, but an independently permitted EV4 angle stream
-      // must not lose its next camera frame while the SCC queue is cleared.
-      const bool resume_edge = resumed || (was_resumed && !controls_allowed);
-      // CANCEL or MAIN leaves a fresh, already permitted always-on angle stream
-      // running, like non-EV4 always-on lateral; only the SCC queue is cleared.
-      const bool cruise_cancel = !brake_pressed && !controls_allowed && hyundai_ev4_brake_continuation();
-      const bool keep_angle = (((brake_pressed && !controls_allowed) || resume_edge) &&
-                               hyundai_ev4_brake_continuation() && hyundai_ev4_angle_allowed()) ||
-                              (cruise_cancel && hyundai_ev4_angle_allowed());
-      // Avoid re-priming an inactive camera stream on a hold transition.
-      const bool keep_inactive = resume_edge && hyundai_ev4.always_lateral && !hyundai_ev4.angle_pending &&
-                                 hyundai_ev4_ready();
+      // Brake, CANCEL or MAIN ends SCC, but an independently permitted always-on
+      // angle stream must not lose its next camera frame; clear only the SCC queue.
+      const bool keep_angle = !controls_allowed && hyundai_ev4_brake_continuation() && hyundai_ev4_angle_allowed();
       hyundai_ev4.angle_pending = keep_angle;
-      hyundai_canfd_reset_commands(keep_angle || keep_inactive);
+      hyundai_canfd_reset_commands(keep_angle);
     } else if (was_lateral_allowed && get_lateral_allowed()) {
       // Non-EV4 always-on lateral stays continuous across cruise transitions;
       // clear only queued longitudinal commands and any pending HDA2 mirror.
@@ -783,7 +764,7 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
   }
 }
 
-// Output packets never grant authority. Also check queued commands when they
+// Checking a packet never grants authority. Also check queued commands when they
 // leave the camera-SCC FIFO: the driver may have cancelled since admission.
 static bool hyundai_canfd_scc_allowed(const CANPacket_t *pkt) {
   const int value = (int)(GET_BYTES(pkt, 16, 2) & 0x7FFU) - 1023;
@@ -795,11 +776,6 @@ static bool hyundai_canfd_scc_allowed(const CANPacket_t *pkt) {
   }
   if (!hyundai_longitudinal || !controls_allowed || (hyundai_ev4.enabled && !hyundai_ev4_ready())) {
     return false;
-  }
-  if (hyundai_ev4.enabled && (hyundai_ev4.resume == EV4_RESUME_ACTIVE) && hyundai_ev4.resume_stopped) {
-    // EV4 soft hold is StopReq=1 with zero demand. Only a new physical
-    // RES/SET cycle can turn this independent hold into ordinary SCC.
-    return (mode == 1U) && (value == 0) && (raw == 0) && ((GET_BYTE(pkt, 23) & 3U) == 1U);
   }
   // A driver override can report zero demand while the gas pedal is pressed.
   return (idle && (mode == 2U)) ||
@@ -1086,13 +1062,16 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
     }
   }
 
-  // ACCEL: safety check (EV4 keeps strict physical-input safety; non-EV4 restores origin/main AutoCruiseControl)
+  // ACCEL: safety check (a host cruise command grants authority; EV4 also checks its own input interlocks)
   if (addr == 0x1A0) {
     if (GET_BUS(to_send) != ecan) {
       return false;
     }
     if (hyundai_ev4.enabled) {
+      const bool was_allowed = controls_allowed;
+      hyundai_ev4_host_engage(to_send);
       if (!hyundai_canfd_scc_allowed(to_send)) {
+        controls_allowed = was_allowed;  // a rejected command must not leave a grant
         return false;
       }
     } else {

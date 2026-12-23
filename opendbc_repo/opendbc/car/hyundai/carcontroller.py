@@ -1504,7 +1504,6 @@ class CarController(CarControllerBase):
                 set_speed_in_units, hud_control, self.hyundai_jerk, CS, self.canfd_stopping, hud_lateral=hud_lateral,
                 smooth_lead_stop=actuators.smoothLeadStop, ev4_pedals=self.ev4_pedals,
                 ev4_alt2=self.ev4_alt2, ev4_keep_on_gas=self.ev4_keep_on_gas,
-                panda_controls_allowed=panda_controls_allowed,
               )
             if msg is not None:
               can_sends.append(msg)

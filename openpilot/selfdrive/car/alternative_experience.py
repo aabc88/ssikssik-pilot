@@ -31,14 +31,3 @@ def get_alternative_experience(disengage_on_accelerator: bool, always_lateral=Fa
   if always_on_lateral_enabled(cp, always_lateral):
     alternative_experience |= ALTERNATIVE_EXPERIENCE.ALWAYS_ON_LATERAL
   return alternative_experience
-
-
-def ev4_brake_resume_enabled(cp, mode) -> bool:
-  # Match the Rust startup parser. No opt-in from missing or malformed settings.
-  return (cp.carFingerprint == "KIA_EV4" and str(mode).strip() in ("1", "2", "3") and
-          any(cfg.safetyModel == structs.CarParams.SafetyModel.hyundaiCanfd and
-              cfg.safetyParam & HyundaiSafetyFlags.CANFD_EV4_ALT2 for cfg in cp.safetyConfigs))
-
-
-def ev4_gas_resume_enabled(cp, mode, disengage_on_accelerator: bool) -> bool:
-  return not disengage_on_accelerator and ev4_brake_resume_enabled(cp, mode)

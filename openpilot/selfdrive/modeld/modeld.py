@@ -4,7 +4,6 @@ from functools import partial
 os.environ['GMMU'] = '0' # for usbgpu fast loading, noop for qcom
 from tinygrad.tensor import Tensor
 import time
-import re
 import threading
 import numpy as np
 import openpilot.cereal.messaging as messaging
@@ -39,6 +38,7 @@ from openpilot.selfdrive.modeld.parallax import policy as parallax
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.navigation.map_client import MapInput
 from openpilot.selfdrive.modeld.signal_shadow import ShadowClient
+from openpilot.selfdrive.modeld.precompiled_model import device_open_failure_detail, gpu_pcie_link_down
 from openpilot.selfdrive.modeld.helpers import (get_tg_input_devices, load_oob, modeld_pkl_path,
                                                 refresh_usbgpu_device_cache, select_vision_streams, usbgpu_compiled_path,
                                                 usbgpu_pcie_not_ready, usbgpu_present, wait_for_usbgpu_present)
@@ -333,11 +333,11 @@ def main(demo=False):
             usbgpu_model = ModelState(vipc_client_main.width, vipc_client_main.height, True, usbgpu_pkl_path)
           return
         except Exception as exc:
-          detail = str(exc).rstrip().rsplit('\n', 1)[-1]
+          failure = device_open_failure_detail(str(exc))
+          detail = failure.rsplit('\n', 1)[-1]
           delay = None
           if precompiled:
-            link_down = re.fullmatch(r'(?:RuntimeError: )?PCIe link not up \(LTSSM=0x[0-9a-fA-F]+\)(?:, custom firmware not ready)?', detail)
-            if link_down and attempt < init_attempts:
+            if gpu_pcie_link_down(failure) and attempt < init_attempts:
               delay = USBGPU_PCIE_LINK_RETRY_DELAYS[attempt - 1]
             elif attempt == 1 and usbgpu_pcie_not_ready(detail):
               delay = USBGPU_INIT_RETRY_INTERVAL

@@ -136,25 +136,15 @@ def test_case_a_scc_gas_pressed_disengage_on_gas_emits_idle_mode0(monkeypatch):
   assert scc["StopReq"] == 0
 
 
-def test_case_a_scc_engage_transition_waits_for_panda_controls_allowed(monkeypatch):
+@pytest.mark.parametrize("panda_allowed", [None, False, True])
+def test_case_a_scc_engages_without_waiting_for_panda_like_other_cars(monkeypatch, panda_allowed):
+  # Panda grants cruise from this command, so waiting for its status would never engage.
   ctrl, cs, cc = make_ev4_controller(monkeypatch)
-  # Engage transition: CC.enabled/longActive=True, but Panda hasn't set controlsAllowed yet.
-  cs.panda_controls_allowed = False
-  _, msgs0 = ctrl.update(cc.as_reader(), cs, 10_000_000)
-  scc0 = decode_scc(msgs0)
-  assert scc0["ACCMode"] == 0
-  assert scc0["aReqRaw"] == pytest.approx(0.0)
-  assert scc0["aReqValue"] == pytest.approx(0.0)
-  assert scc0["StopReq"] == 0
-  assert ctrl.accel_value_last == 0.0
-
-  # Once Panda grants controlsAllowed=True, 0x1A0 activates cleanly.
-  cs.panda_controls_allowed = True
-  ctrl.frame = 2
-  _, msgs2 = ctrl.update(cc.as_reader(), cs, 30_000_000)
-  scc2 = decode_scc(msgs2)
-  assert scc2["ACCMode"] == 1
-  assert scc2["aReqRaw"] == pytest.approx(0.4, abs=0.01)
+  cs.panda_controls_allowed = panda_allowed
+  _, msgs = ctrl.update(cc.as_reader(), cs, 10_000_000)
+  scc = decode_scc(msgs)
+  assert scc["ACCMode"] == 1
+  assert scc["aReqRaw"] == pytest.approx(0.4, abs=0.01)
 
 
 def test_case_a_scc_preserves_ev4_soft_hold_and_clears_on_brake_or_gas(monkeypatch):

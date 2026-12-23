@@ -86,7 +86,6 @@ impl Controller {
         }
         Ok(Self {
             car_events: CarSpecificEvents::new(config.car.clone()),
-            ev4_cruise: super::ev4_cruise::Ev4CruiseGate::new(&config),
             jetlink_swaps,
             route_notice,
             route_notice_distance: None,

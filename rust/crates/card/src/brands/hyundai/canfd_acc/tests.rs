@@ -63,7 +63,6 @@ fn input(v_rel: f64) -> AccInput {
         has_lead: true,
         ev4_alt2: false,
         ev4_keep_on_gas: true,
-        panda_controls_allowed: None,
     }
 }
 fn signal(writer: &CanWriter, frame: &Frame, name: &str) -> f64 {
@@ -163,7 +162,7 @@ fn ev4_scc_boundary_hardening_matches_panda_rules() {
     let original = stock(&writer);
     let mut controller = CanfdStopping::default();
 
-    // 1) gasPressed while controlsAllowed=True & keep_on_gas=True, even with gas_override=False
+    // 1) gasPressed with keep_on_gas=True, even with gas_override=False
     //    (1-frame lag from controlsd): must emit idle ACCMode=2.
     let mut st = state(&original);
     st.v_ego = 10.;
@@ -175,7 +174,6 @@ fn ev4_scc_boundary_hardening_matches_panda_rules() {
     inp.accel = 0.4;
     inp.ev4_alt2 = true;
     inp.ev4_keep_on_gas = true;
-    inp.panda_controls_allowed = Some(true);
     let frame = send(&mut writer, &st, Some(&mut controller), &inp);
     assert_eq!(signal(&writer, &frame, "ACCMode"), 2.);
     assert_eq!(signal(&writer, &frame, "StopReq"), 0.);
@@ -190,23 +188,14 @@ fn ev4_scc_boundary_hardening_matches_panda_rules() {
     assert_eq!(signal(&writer, &frame, "aReqRaw"), 0.);
     assert_eq!(signal(&writer, &frame, "aReqValue"), 0.);
 
-    // 3) Engage transition while panda_controls_allowed=Some(false): must emit idle ACCMode=0.
+    // 3) Engaging sends the active command right away; that command is what makes Panda allow it.
     st.gas = false;
     inp.ev4_keep_on_gas = true;
-    inp.panda_controls_allowed = Some(false);
-    let frame = send(&mut writer, &st, Some(&mut controller), &inp);
-    assert_eq!(signal(&writer, &frame, "ACCMode"), 0.);
-    assert_eq!(signal(&writer, &frame, "StopReq"), 0.);
-    assert_eq!(signal(&writer, &frame, "aReqRaw"), 0.);
-    assert_eq!(signal(&writer, &frame, "aReqValue"), 0.);
-
-    // 4) Once panda_controls_allowed flips to Some(true), active ACCMode=1 resumes cleanly.
-    inp.panda_controls_allowed = Some(true);
     let frame = send(&mut writer, &st, Some(&mut controller), &inp);
     assert_eq!(signal(&writer, &frame, "ACCMode"), 1.);
     assert!((signal(&writer, &frame, "aReqRaw") - 0.4).abs() <= 0.011);
 
-    // 5) EV4 soft-hold while stopped, !brake, controlsAllowed=Some(true) preserves StopReq=1,
+    // 4) EV4 soft-hold while stopped, !brake preserves StopReq=1,
     //    and drops cleanly to idle mode 0 on gas or brake press.
     let mut stop_st = state(&original);
     stop_st.standstill = true;
@@ -216,7 +205,6 @@ fn ev4_scc_boundary_hardening_matches_panda_rules() {
     stop_inp.stopping = false;
     stop_inp.accel = 0.0;
     stop_inp.ev4_alt2 = true;
-    stop_inp.panda_controls_allowed = Some(true);
     let frame = send(&mut writer, &stop_st, Some(&mut controller), &stop_inp);
     assert_eq!(signal(&writer, &frame, "ACCMode"), 1.);
     assert_eq!(signal(&writer, &frame, "StopReq"), 1.);

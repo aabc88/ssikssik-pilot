@@ -136,7 +136,7 @@ def test_modeld_retries_transient_egpu_pcie_startup():
 
   assert "USBGPU_INIT_ATTEMPTS = 6" in source
   assert "usbgpu_pcie_not_ready(exc)" in source
-  assert "eGPU PCIe link not ready; retrying" in source
+  assert "eGPU PCIe not ready; retrying in" in source
 
 
 def test_modeld_restarts_instead_of_racing_a_timed_out_egpu_loader():

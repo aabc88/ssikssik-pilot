@@ -1094,9 +1094,9 @@ def test_resume_engage_ignores_a_stale_road_limit(live, expected):
   assert helper._update_cruise_buttons(CS, CC, 80) == expected
 
 
-@pytest.mark.parametrize("ev4,expected", [(False, 1), (True, 2)])
+@pytest.mark.parametrize("ev4", [False, True])
 @pytest.mark.parametrize("hold", [False, True])
-def test_ev4_only_tags_accepted_brake_release_actions(ev4, expected, hold):
+def test_brake_release_engages_the_same_on_ev4(ev4, hold):
   helper, cs, cc = make_paddle_stop_helper(0. if hold else 10.)
   cc.enabled = False
   helper.ev4_alt2 = ev4
@@ -1109,7 +1109,7 @@ def test_ev4_only_tags_accepted_brake_release_actions(ev4, expected, hold):
   helper.aTarget = 0.
   helper.desiredSpeed = 80.
   helper._update_cruise_state(cs, cc, 60.)
-  assert helper._activate_cruise == expected
+  assert helper._activate_cruise == 1
   assert helper._soft_hold_active == (2 if hold else 0)
   helper._activate_cruise = 0
   helper.autoCruiseControl = 0
@@ -1147,9 +1147,6 @@ def test_ev4_soft_hold_requires_continuous_stop_through_release(field, value, on
   cs.brakePressed = not on_release
   helper._prepare_brake_gas(cs, cc)
   assert (helper._soft_hold_active, helper._soft_hold_count) == (0, 0)
-  if on_release:
-    helper._update_cruise_state(cs, cc, 60.)
-    assert helper._activate_cruise == (-1 if field == "gasPressed" else 0)
 
 
 def test_ev4_soft_hold_restarts_confirmation_after_creep_and_keeps_engaged_hold():
@@ -1165,19 +1162,10 @@ def test_ev4_soft_hold_restarts_confirmation_after_creep_and_keeps_engaged_hold(
   cs.brakePressed = False
   helper._prepare_brake_gas(cs, cc)
   helper._update_cruise_state(cs, cc, 60.)
-  assert (helper._activate_cruise, helper._soft_hold_active) == (2, 2)
+  assert (helper._activate_cruise, helper._soft_hold_active) == (1, 2)
   cs.wheelSpeeds.rr = .08
   helper._prepare_brake_gas(cs, cc)
   assert helper._soft_hold_active == 2
-
-
-def test_ev4_rejected_hold_cannot_turn_into_moving_resume_on_the_same_edge():
-  helper, cs, cc = ev4_soft_hold_case()
-  cs.vEgo, cs.standstill, cs.brakePressed = .4, False, False
-  helper.v_ego_kph_set = 1
-  helper._prepare_brake_gas(cs, cc)
-  helper._update_cruise_state(cs, cc, 60.)
-  assert (helper._soft_hold_active, helper._activate_cruise) == (0, 0)
 
 
 def test_ev4_missing_wheels_do_not_confirm_standstill():
@@ -1187,28 +1175,35 @@ def test_ev4_missing_wheels_do_not_confirm_standstill():
   assert (helper._soft_hold_active, helper._soft_hold_count) == (0, 0)
 
 
-@pytest.mark.parametrize("ev4,standstill,can_valid,v_ego,expected", [
-  (False, False, True, 10., 1),
-  (False, True, False, 0., 1),
-  (True, False, True, 10., 3),
-  (True, False, True, 0.2, 0),
-  (True, True, True, 10., 0),
-  (True, False, False, 10., 0),
+@pytest.mark.parametrize("ticks,v_ego,expected", [
+  (10, 0., 1), (39, 0., 1), (10, 5., 1), (10, 15., 1),  # a short tap engages, also from a stop
+  (60, 15., 1), (60, 5., -1), (60, 0., -1),              # a longer press engages from AutoGasCancelSpeed only
 ])
-def test_ev4_gas_tok_tags_moving_valid_resume_only(ev4, standstill, can_valid, v_ego, expected):
-  helper, cs, cc = make_paddle_stop_helper(v_ego)
-  cc.enabled = False
-  helper.ev4_alt2 = ev4
-  cs.canValid, cs.canTimeout, cs.standstill, cs.brakePressed = can_valid, False, standstill, False
-  helper.disengage_on_accelerator = False
-  helper._gas_tok = True
-  helper._gas_pressed_count = -1
-  helper.params = SimpleNamespace(get_bool=lambda _: False)
-  helper.v_cruise_kph = 50.
-  helper.aTarget = 0.
-  helper.desiredSpeed = 80.
-  helper._update_cruise_state(cs, cc, 50.)
-  assert helper._activate_cruise == expected
+def test_gas_pedal_engages_the_same_on_ev4(ticks, v_ego, expected):
+  results = []
+  for ev4 in (False, True):
+    helper, cs, cc = make_paddle_stop_helper(v_ego)
+    cc.enabled = False
+    helper.ev4_alt2 = ev4
+    helper.CP = SimpleNamespace(pcmCruise=False)
+    helper.params = SimpleNamespace(get_bool=lambda _: False)
+    helper.v_ego_kph_set = round(v_ego * 3.6)
+    helper.v_cruise_kph, helper.aTarget, helper.desiredSpeed = 50., 0., 250.
+    helper.disengage_on_accelerator, helper.autoGasCancelSpeed, helper.autoGasSyncSpeed = False, 30, False
+    helper.speedcam_gas_tok_consumed, helper._gas_tok_timer = False, 40
+    helper._gas_pressed_count, helper._gas_pressed_count_last, helper._gas_pressed_value = -2, 0, 0.
+    helper._soft_hold_count, helper.soft_hold_on_cancel, helper.enabled_last = 0, False, False
+    cs.gearShifter, cs.standstill, cs.canValid, cs.gasPressed = car.CarState.GearShifter.drive, v_ego == 0., True, True
+    for _ in range(ticks):
+      helper._activate_cruise = 0
+      helper._prepare_brake_gas(cs, cc)
+      helper._update_cruise_state(cs, cc, 50.)
+    cs.gasPressed = False
+    helper._activate_cruise = 0
+    helper._prepare_brake_gas(cs, cc)
+    helper._update_cruise_state(cs, cc, 50.)
+    results.append(helper._activate_cruise)
+  assert results == [expected, expected]
 
 
 @pytest.mark.parametrize("mode", [1, 2])

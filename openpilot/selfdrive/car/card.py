@@ -23,12 +23,7 @@ from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.hyundai.ev4_lead_restart import restart_plan
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
-from opendbc.safety import ALTERNATIVE_EXPERIENCE
-from openpilot.selfdrive.car.alternative_experience import (
-  ev4_brake_resume_enabled,
-  ev4_gas_resume_enabled,
-  get_alternative_experience,
-)
+from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
 from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, should_log_card_diagnostics
 from openpilot.selfdrive.car.cruise import VCruiseSsikssik
 from openpilot.selfdrive.car.car_specific import MockCarState
@@ -181,12 +176,6 @@ class Car:
       safety_config = structs.CarParams.SafetyConfig()
       safety_config.safetyModel = structs.CarParams.SafetyModel.noOutput
       self.CP.safetyConfigs = [safety_config]
-    elif self.CP.carFingerprint == "KIA_EV4":
-      auto_cruise_mode = self.params.get("AutoCruiseControl")
-      if ev4_brake_resume_enabled(self.CP, auto_cruise_mode):
-        self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.EV4_BRAKE_RESUME
-      if ev4_gas_resume_enabled(self.CP, auto_cruise_mode, disengage_on_accelerator):
-        self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.EV4_GAS_RESUME
     self._panda_safety_index = panda_safety_index(self.CP)
     if getattr(self.CI, "CC", None) is not None and hasattr(self.CI.CC, "refresh_ev4_safety"):
       self.CI.CC.refresh_ev4_safety()
