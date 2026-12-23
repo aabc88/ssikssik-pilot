@@ -49,6 +49,14 @@ function commitRow(commit) {
   };
 }
 
+let failedPreview = null;
+
+export function resumeGitPreview() {
+  const resume = failedPreview;
+  failedPreview = null;
+  return resume?.();
+}
+
 export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus) {
   const dialog = document.getElementById("gitPreview");
   if (dialog.open) return;
@@ -63,6 +71,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
 
   async function load() {
     if (more.disabled) return;
+    failedPreview = null;
     more.disabled = true;
     pull.disabled = true;
     const retrying = retry;
@@ -89,6 +98,15 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         }
         more.hidden = true;
         return;
+      }
+      if (data.state === "fetch_error") {
+        failedPreview = () => {
+          if (!dialog.open || more.onclick !== load || busy || more.disabled) return;
+          // The server already recovered. Read its cached preview, without
+          // issuing another manual retry or starting a download.
+          retry = false;
+          return load();
+        };
       }
       if (data.state !== "ok") throw new Error("Git status unavailable");
       isDownloadOnly = data.download_only === true;

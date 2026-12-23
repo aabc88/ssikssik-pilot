@@ -1,6 +1,7 @@
 mod commands;
 mod pending;
 mod read;
+mod reconnect;
 mod staged;
 mod status;
 
@@ -114,7 +115,7 @@ impl Cache {
 
     fn fresh(&self, wall: f64, now: Instant, check: Check) -> Option<Status> {
         let (completed, status) = self.status.as_ref()?;
-        // Manual Retry bypasses backoff but shares a result produced while it waited.
+        // Retry and reconnect bypass backoff but share a result produced while waiting.
         if let Check::Retry(started) = check {
             return (*completed >= started).then(|| status.clone());
         }
@@ -398,21 +399,47 @@ impl Service {
         interval: Duration,
         initial: Duration,
     ) -> Result<(), Failure> {
-        if initial > Duration::ZERO {
-            tokio::select! { _ = tokio::time::sleep(initial) => {}, _ = stopped.changed() => return Ok(()) }
-        }
+        let mut schedule =
+            reconnect::Schedule::new(Instant::now(), initial, reconnect::outbound_address());
         loop {
-            let (completion, mut completed) = watch::channel(false);
-            tokio::select! {
-                result = self.get_with_completion(Check::Refresh, Some(Completion(completion))) => {
-                    if let Err(error) = result { eprintln!("[git_status] periodic check failed: {error}"); }
-                }
-                _ = stopped.changed() => {
-                    completed.wait_for(|done| *done).await.map_err(std::io::Error::other)?;
-                    return Ok(());
-                }
+            let now = Instant::now();
+            let github_down = self
+                .cache
+                .lock()
+                .map_err(|_| Failure::Cache)?
+                .status
+                .as_ref()
+                .is_some_and(|(_, status)| reconnect::github_unreachable(status));
+            let mut check = schedule.check(now, reconnect::outbound_address(), github_down);
+            if check.is_none() && github_down && schedule.should_probe(now) {
+                let reachable = tokio::select! {
+                    ready = reconnect::github_reachable() => ready,
+                    _ = stopped.changed() => return Ok(()),
+                };
+                check = schedule.probed(now, Instant::now(), reachable);
             }
-            tokio::select! { _ = tokio::time::sleep(interval) => {}, _ = stopped.changed() => return Ok(()) }
+            if let Some(check) = check {
+                let (completion, mut completed) = watch::channel(false);
+                let result = tokio::select! {
+                    result = self.get_with_completion(check, Some(Completion(completion))) => result,
+                    _ = stopped.changed() => {
+                        completed.wait_for(|done| *done).await.map_err(std::io::Error::other)?;
+                        return Ok(());
+                    }
+                };
+                if let Err(error) = &result {
+                    eprintln!("[git_status] periodic check failed: {error}");
+                }
+                schedule.complete(
+                    Instant::now(),
+                    interval,
+                    result.as_ref().ok().map(|s| &s.state),
+                );
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(schedule.wait(Instant::now())) => {},
+                _ = stopped.changed() => return Ok(()),
+            }
         }
     }
 }

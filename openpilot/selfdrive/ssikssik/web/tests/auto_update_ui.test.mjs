@@ -48,6 +48,32 @@ test("a delayed public preview cannot replace a newer onroad status", async () =
   assert.deepEqual(rendered, [{ state: "onroad" }]);
 });
 
+test("a visible error polls the device cache quickly and resumes the preview on recovery", async () => {
+  const start = toolsRuntimeSource.indexOf("async function refreshGitPullStatus(");
+  const end = toolsRuntimeSource.indexOf("function getToolCommandPreview(", start);
+  const create = new Function("document", "window", "getJson", "resumeGitPreview", "hasFreshPageData", `
+    let gitPullStatusPromise, gitPullStatusLoadedAt = 1, lastGitStatus = { state: "fetch_error" };
+    let gitPullStatusTimer, gitPullStatusVisibilityBound;
+    const GIT_PULL_STATUS_CLIENT_INTERVAL_MS = 10000;
+    const renderGitPullStatus = () => {};
+    ${toolsRuntimeSource.slice(start, end)}
+    startGitPullStatusPolling();`);
+  const document = { hidden: true, addEventListener() {} };
+  let tick, resumes = 0;
+  const urls = [];
+  create(document, { setInterval(callback, delay) { tick = callback; assert.equal(delay, 2000); } },
+    async url => { urls.push(url); return { state: "ok", behind: 0 }; },
+    () => resumes++, (_, ttl) => ttl > 0);
+  tick();
+  assert.deepEqual(urls, []);
+  document.hidden = false;
+  tick();
+  await new Promise(resolve => setImmediate(resolve));
+  tick();
+  assert.deepEqual(urls, ["/api/tools/git_status"]);
+  assert.equal(resumes, 1);
+});
+
 test("Git contention shows waiting without a false error or up-to-date badge", () => {
   const elements = new Map();
   const document = {
@@ -154,6 +180,31 @@ function previewElements(t) {
   }
   return get;
 }
+
+test("a recovered status refreshes an open failed preview once without forcing Git or downloading", async t => {
+  const { openGitPreview, resumeGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  const urls = [];
+  globalThis.getJson = async url => {
+    urls.push(url);
+    return urls.length === 2 ? { state: "ok", behind: 0 } : { state: "fetch_error" };
+  };
+  openGitPreview(assert.fail, assert.fail, assert.fail, assert.fail, assert.fail);
+  await Promise.resolve();
+  assert.equal(get("gitPreviewMore").textContent, "Retry");
+  await resumeGitPreview();
+  await resumeGitPreview();
+  assert.equal(get("gitPreviewStatus").textContent, "Up to date");
+  assert.ok(get("gitPreviewPull").disabled);
+  assert.deepEqual(urls, Array(2).fill("/api/tools/git_status?preview=1&offset=0"));
+
+  get("gitPreview").close();
+  openGitPreview(assert.fail, assert.fail, assert.fail, assert.fail, assert.fail);
+  await Promise.resolve();
+  get("gitPreview").close();
+  await resumeGitPreview();
+  assert.equal(urls.length, 3);
+});
 
 test("only Retry bypasses the preview cache and one response updates both the dialog and badge", async t => {
   const { openGitPreview } = await import("../src/features/tools/git_preview.js");

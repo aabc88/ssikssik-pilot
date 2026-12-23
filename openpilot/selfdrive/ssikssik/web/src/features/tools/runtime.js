@@ -1,7 +1,7 @@
 import { localVoice } from "./local_voice.js";
 import { openGitHistory } from "./git_history.js";
 import { publicUpdate } from "./git_public.js";
-import { openGitPreview } from "./git_preview.js";
+import { openGitPreview, resumeGitPreview } from "./git_preview.js";
 import { openAssistantDialog } from "./assistant.js";
 "use strict";
 
@@ -444,6 +444,7 @@ async function refreshGitPullStatus(options = {}) {
       lastGitStatus = status;
       gitPullStatusLoadedAt = Date.now();
       renderGitPullStatus(status);
+      if (status.state === "ok") void resumeGitPreview();
       if (status.counts_known === undefined && typeof handleWebAutoUpdateStatus === "function") handleWebAutoUpdateStatus(status);
       return status;
     })
@@ -470,8 +471,11 @@ function startGitPullStatusPolling() {
 
   if (gitPullStatusTimer) return;
   gitPullStatusTimer = window.setInterval(() => {
-    if (!document.hidden) refreshGitPullStatus({ ttlMs: 0 }).catch(() => {});
-  }, GIT_PULL_STATUS_CLIENT_INTERVAL_MS);
+    if (document.hidden) return;
+    // While offline, check the device cache more often. Never force Git here.
+    const ttlMs = lastGitStatus?.state === "fetch_error" ? 0 : GIT_PULL_STATUS_CLIENT_INTERVAL_MS;
+    refreshGitPullStatus({ ttlMs }).catch(() => {});
+  }, 2000);
 }
 
 function getToolCommandPreview(action, payload = {}) {

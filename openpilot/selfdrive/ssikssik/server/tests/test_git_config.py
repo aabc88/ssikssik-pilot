@@ -970,6 +970,7 @@ def test_periodic_status_never_materializes_a_promisor_commit(web_dispatcher, mo
   before = git(device, "count-objects", "-v")
   monkeypatch.setattr(web_settings, "read_web_settings", lambda: {"auto_update_git_pull": True})
   monkeypatch.setattr(git_status, "REPO_DIR", str(device))
+  monkeypatch.setattr(git_status, "_outbound_address", lambda: "192.0.2.2")
 
   async def sample():
     loop = asyncio.create_task(git_status.git_status_loop(initial_delay=0))
@@ -1093,3 +1094,108 @@ def test_parked_update_requires_fresh_valid_disengaged_and_stationary_signals():
       setattr(sm[name], field, "drive" if field == "gearShifter" else not original)
       assert not parked_sample(sm, 1)
       setattr(sm[name], field, original)
+
+
+def run_network_changes(monkeypatch, addresses):
+  # First entry is the startup route. Each following entry is one poll.
+  routes = iter(addresses)
+  clock = 0
+
+  def route():
+    nonlocal clock
+    clock += 1
+    try:
+      return next(routes)
+    except StopIteration:
+      raise asyncio.CancelledError from None
+
+  monkeypatch.setattr(git_status, "_outbound_address", route)
+  monkeypatch.setattr(git_status, "ROUTE_INTERVAL", 0)
+  monkeypatch.setattr(git_status, "time", types.SimpleNamespace(monotonic=lambda: clock, time=lambda: clock))
+  with pytest.raises(asyncio.CancelledError):
+    asyncio.run(git_status.git_status_loop(initial_delay=8))
+
+
+def test_reconnect_rechecks_cached_failure_without_fetching(tmp_path, monkeypatch):
+  from openpilot.common import repo_update
+  monkeypatch.setattr(repo_update, "LOCK_PATH", str(tmp_path / "repo.lock"))
+  _, remote, device = checkout(tmp_path)
+  monkeypatch.setattr(git_status, "REPO_DIR", str(device))
+  git(device, "remote", "set-url", "origin", str(tmp_path / "missing"))
+  assert asyncio.run(git_status.get_git_status())["state"] == "fetch_error"
+  git(device, "remote", "set-url", "origin", remote.as_uri())
+  assert asyncio.run(git_status.get_git_status(force=True))["state"] == "fetch_error"
+  before = git(device, "count-objects", "-v")
+  run_network_changes(monkeypatch, [None, None, "192.0.2.2", "192.0.2.2"])
+  assert git_status._cache["state"] == "ok" and git_status._retry_at == 0
+  assert git(device, "count-objects", "-v") == before
+  assert not (device / ".git/FETCH_HEAD").exists()
+
+
+def test_reconnect_waits_for_idle_then_retries_once_and_ignores_stable_route(monkeypatch):
+  calls = []
+  states = iter(["busy", "onroad", "fetch_error", "ok"])
+
+  async def check(*, force, retry):
+    calls.append((git_status.time.monotonic(), retry))
+    result = {"state": next(states)}
+    monkeypatch.setattr(git_status, "_cache", result)
+    return result
+
+  monkeypatch.setattr(git_status, "get_git_status", check)
+  run_network_changes(monkeypatch, [None] * 12 + ["192.0.2.2"] * 15 + ["2001:db8::2"] * 8)
+  assert calls == [(13, True), (14, True), (15, True), (28, True)]
+
+
+@pytest.mark.parametrize("url, probe", [("https://github.com/example/test", True), ("https://private.invalid/test", False)])
+def test_git_timeout_only_probes_a_github_remote(monkeypatch, url, probe):
+  async def git_command(args, **kwargs):
+    if args[0] == "ls-remote":
+      return 124, "Git transfer timeout"
+    if args[:2] == ["remote", "get-url"]:
+      return 0, url
+    if args[:2] == ["config", "--get-all"]:
+      return 0, "refs/heads/main"
+    return 0, "true" if args[0] == "rev-parse" else "origin"
+
+  monkeypatch.setattr(git_status, "_git", git_command)
+  result = asyncio.run(git_status._read_status())
+  assert result["state"] == "fetch_error" and url not in result["error"]
+  assert git_status._github_unreachable(result) is probe
+
+
+def test_mobile_data_recovery_on_same_hotspot_only_retries_once(tmp_path, monkeypatch):
+  from openpilot.common import repo_update
+  monkeypatch.setattr(repo_update, "LOCK_PATH", str(tmp_path / "repo.lock"))
+  calls, probes = [], []
+
+  async def read():
+    calls.append(git_status.time.monotonic())
+    return git_status._error_state("Could not resolve host: github.com", state="fetch_error")
+
+  async def probe():
+    probes.append(git_status.time.monotonic())
+    return len(probes) > 1
+
+  monkeypatch.setattr(git_status, "_read_status", read)
+  monkeypatch.setattr(git_status, "_github_reachable", probe)
+  run_network_changes(monkeypatch, ["192.0.2.2"] * 45)
+  assert probes == [10, 15]
+  assert calls == [9, 15]
+  assert not git_status._github_unreachable({"state": "fetch_error", "error": "github.com: repository not found"})
+  assert not git_status._github_unreachable({"state": "fetch_error", "error": "Could not resolve host: private"})
+
+
+def test_github_probe_closes_without_writing_and_handles_timeout(monkeypatch):
+  closed = []
+
+  async def connect(host, port, **kwargs):
+    assert (host, port) == ("github.com", 443)
+    if closed:
+      raise TimeoutError
+    return None, types.SimpleNamespace(close=lambda: closed.append(True))
+
+  monkeypatch.setattr(asyncio, "open_connection", connect)
+  assert asyncio.run(git_status._github_reachable())
+  assert closed == [True]
+  assert not asyncio.run(git_status._github_reachable())
