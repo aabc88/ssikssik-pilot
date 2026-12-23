@@ -661,7 +661,11 @@ class WifiManager:
           'method': ('s', 'auto'),
           'dns-priority': ('i', 600),
         },
-        'ipv6': {'method': ('s', 'ignore')},
+        # Phone hotspots can lose IPv4 upstream and only route IPv6 (NAT64)
+        'ipv6': {
+          'method': ('s', 'auto'),
+          'dns-priority': ('i', 600),
+        },
       }
 
       if password:
