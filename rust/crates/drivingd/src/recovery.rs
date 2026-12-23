@@ -278,6 +278,8 @@ pub fn retryable(detail: &str, runtime: &str) -> bool {
 pub fn retryable_preparation(detail: &str, runtime: &str) -> bool {
     retryable(detail, runtime)
         || detail == "eGPU ready wait expired"
+        || detail.strip_prefix("driving model contract: ")
+            == Some(crate::recovery_prepare::LOW_MEMORY)
         || failure::gpu_worker_busy(detail)
         || failure::gpu_bootloader_timeout(detail, "load")
         || failure::gpu_mapping_timeout(detail, "load")
