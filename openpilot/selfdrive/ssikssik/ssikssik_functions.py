@@ -88,6 +88,18 @@ COMFORT_BRAKE_MIN = 1.0
 COMFORT_BRAKE_MAX = 5.0
 
 
+def read_cruise_max_accel(params):
+  """속도별 최대 가속도(0.01 단위 정수)를 m/s²로 읽는다. 없거나 범위 밖인 값은 기본값을 쓴다."""
+  values = []
+  for i, default in enumerate(A_CRUISE_MAX_V_SSIKSSIK):
+    try:
+      raw = float(params.get_float(f"CruiseMaxVals{i}"))
+    except Exception:
+      raw = 0.
+    values.append(raw / 100. if 1. <= raw <= 250. else default)
+  return tuple(values)
+
+
 def read_comfort_brake(params):
   """ej 탭 ComfortBrake 파라미터(0.1 단위 정수)를 m/s²로 읽는다.
 
@@ -117,9 +129,10 @@ class TrafficState(Enum):
     return self.name
 
 A_CRUISE_MAX_BP_SSIKSSIK = [0., 10 * CV.KPH_TO_MS, 40 * CV.KPH_TO_MS, 60 * CV.KPH_TO_MS, 80 * CV.KPH_TO_MS, 110 * CV.KPH_TO_MS, 140 * CV.KPH_TO_MS]
-A_CRUISE_MAX_V_SSIKSSIK = (1.60, 1.60, 1.20, 1.00, 0.80, 0.70, 0.60)  # m/s² before driving-mode adjustments
+A_CRUISE_MAX_V_SSIKSSIK = (1.60, 1.60, 1.20, 1.00, 0.80, 0.70, 0.60)  # m/s² defaults (CruiseMaxVals0-6), before driving-mode adjustments
 
 class SsikssikPlanner:
+  cruise_max_accel = None  # defaults until CruiseMaxVals0-6 are read
   gap_times_cs = BASE_GAPS_CS
   PADDLE_HINT_DECEL = 0.6  # m/s^2, the model-planned light stops after a paddle ran -0.4..-0.6 (§47)
   PADDLE_HINT_MIN_SPEED = 30. * CV.KPH_TO_MS  # the light is picked up within ~105-120 m at this speed
@@ -295,6 +308,8 @@ class SsikssikPlanner:
         self.lane_change_ignore_lead = True
       self.speedTFFactor = int(np.clip(self.params.get_int("SpeedTFFactor"), 10, 30))
       self.tFollowDecelBoost = decel_boost_factor(self.params.get_float("TFollowDecelBoost"), is_ev4=self.is_ev4)
+    elif self.params_count == 30:
+      self.cruise_max_accel = read_cruise_max_accel(self.params)
     elif self.params_count == 40:
       self.comfortBrake = read_comfort_brake(self.params)
       self.stop_distance = self.params.get_float("StopDistanceCarrot") / 100.
@@ -314,7 +329,7 @@ class SsikssikPlanner:
 
   def get_ssikssik_accel(self, v_ego):
     factor = self.myHighModeFactor if self.myDrivingMode == DrivingMode.High else self.mySafeFactor
-    accel = np.interp(v_ego, A_CRUISE_MAX_BP_SSIKSSIK, A_CRUISE_MAX_V_SSIKSSIK) * factor
+    accel = np.interp(v_ego, A_CRUISE_MAX_BP_SSIKSSIK, self.cruise_max_accel or A_CRUISE_MAX_V_SSIKSSIK) * factor
     accel = lane_change_accel_limit(accel, getattr(self, '_lane_change_accel_scale', 1.0))
     if self.vehicle_navi_junction_accel_limited:
       accel = min(accel, 0.8)

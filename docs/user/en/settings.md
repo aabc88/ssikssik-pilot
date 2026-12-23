@@ -130,7 +130,7 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-ssikssik Web lists 264 settings. All settings are organized in the four existing categories. The visible settings depend on the vehicle and device.
+ssikssik Web lists 271 settings. All settings are organized in the four existing categories. The visible settings depend on the vehicle and device.
 
 After identification, Tesla settings and EV4 shudder damping appear only on the corresponding vehicles. Vehicles with angle control hide the entire **Advanced Torque** menu and its entries in search results and favorites. Custom torque coefficients appear on vehicles that use or can switch to torque control. These settings stay visible while identification is pending. Hiding them preserves saved values.
 
@@ -140,7 +140,7 @@ On an angle-controlled EV4, the web settings hide the minimum steering speed ove
 
 | Category | Settings | Contents |
 |---|---:|---|
-| Driving | 162 | Startup, buttons, steering, speed and deceleration, cruise and following gap |
+| Driving | 169 | Startup, buttons, steering, speed and deceleration, cruise and following gap |
 | Vehicle & Hardware | 39 | Vehicle, CAN FD, indicators, radar, driver monitoring and device hardware |
 | Display | 30 | Information, brightness, driving view and external HUD |
 | System | 33 | Recording, power, camera, navigation, sound, software and developer settings |
@@ -302,14 +302,13 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 | Section | Parameters | Purpose |
 |---|---|---|
 | [Driving mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | Eco, safe, normal, high-speed modes and automatic selection |
+| [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration by speed band |
 | [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting`, `StopGoLongAssist` | Stop position, stop entry, and restart behavior |
 | [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains |
 | [Following gap](cruise-gap.md#following-gap) | `TFollowPreset`, `TFollowStep`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Lane-change, speed and deceleration adjustments |
 | [Following response](cruise-gap.md#lead-response) | `LeadAccelResponse` | One response for all gap levels |
 | Lead-2 predictive assist | `Lead2PreDecelEnable` | Limits reacceleration and temporarily increases the time gap when the second vehicle ahead slows down. Off by default. |
 | [ssikssik cruise](cruise-gap.md#carrot-cruise) | `CarrotResearchMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits Modes 2 and 3 use standard steering during lane changes or driver steering. |
-
-The [base acceleration curve](cruise-gap.md#acceleration-table) is fixed. Earlier per-speed overrides no longer apply.
 
 The default [ssikssik Cruise Mode](cruise-gap.md#carrot-cruise) is 0 for standard cruise. When ready, mode 3 uses Parallax for speed and steering during a planned traffic light stop or near a guided turn or fork while cruise is already active. Mode 3 starts off at every boot. Set LFA button mode to 2 and tap LFA to toggle PX READY. Engage regular cruise separately.
 

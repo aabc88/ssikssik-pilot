@@ -130,7 +130,7 @@ ssikssik Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 ## 전체 설정 지도
 
-ssikssik Web에는 264개 설정이 있습니다. 모든 항목은 기존 네 분류에 기능별로 나뉩니다. 차종과 장치 상태에 따라 보이는 항목은 달라집니다.
+ssikssik Web에는 271개 설정이 있습니다. 모든 항목은 기존 네 분류에 기능별로 나뉩니다. 차종과 장치 상태에 따라 보이는 항목은 달라집니다.
 
 차량 인식 후 테슬라 전용 설정과 EV4 떨림 완화는 해당 차종에서만 보입니다. 조향각 제어 차량에서는 **고급 토크** 메뉴 전체를 숨기고 검색 결과와 즐겨찾기에서도 해당 항목을 제외합니다. 커스텀 토크 계수는 토크 제어를 사용하거나 전환할 수 있는 차에 표시합니다. 차량을 아직 확인하지 못했다면 이 항목들을 모두 표시하며 숨겨도 저장값은 유지합니다.
 
@@ -140,7 +140,7 @@ ssikssik Web에는 264개 설정이 있습니다. 모든 항목은 기존 네 �
 
 | 대분류 | 항목 수 | 주요 내용 |
 |---|---:|---|
-| 주행 제어 | 162 | 시작·오토, 버튼 설정, 차량 조향, 속도·감속, 크루즈·차간 |
+| 주행 제어 | 169 | 시작·오토, 버튼 설정, 차량 조향, 속도·감속, 크루즈·차간 |
 | 차량·하드웨어 | 39 | 차종, CAN FD, 방향지시등, 레이더, 운전자 감시, 기기 하드웨어 |
 | 화면 표시 | 30 | 정보 표시, 밝기·주행화면, 외부 HUD |
 | 시스템 | 33 | 녹화·전원, 카메라, 네트워크·지도, 사운드, 소프트웨어, 개발자 설정 |
@@ -163,7 +163,7 @@ ssikssik Web에는 264개 설정이 있습니다. 모든 항목은 기존 네 �
 
 ## 주행 제어
 
-주행 제어 분류에는 157개 항목이 있습니다. 한 번에 여러 값을 변경하지 마세요.
+주행 제어 분류에는 169개 항목이 있습니다. 한 번에 여러 값을 변경하지 마세요.
 
 <a id="start-auto"></a>
 ### 시작·오토 10개와 Tesla 6개
@@ -304,14 +304,13 @@ GV80은 전용 NNFF v4 모델을 지원합니다. 이 모델은 평지 직진 �
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
 | [가속 성향·드라이브 모드](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | 연비, 안전, 일반, 고속 모드와 자동 전환 |
+| [가속 성향·속도별 가속값](cruise-gap.md#acceleration-table) | `CruiseMaxVals0`, `CruiseMaxVals1`, `CruiseMaxVals2`, `CruiseMaxVals3`, `CruiseMaxVals4`, `CruiseMaxVals5`, `CruiseMaxVals6` | 속도 구간별 최대 가속 성향 |
 | [정차·재출발](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting`, `StopGoLongAssist` | 정지 위치, 정지 진입과 재출발 특성 |
 | [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | 레이 EV 콤마페달은 저장 게인 적용; 그 외 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용 |
 | [차간거리](cruise-gap.md#following-gap) | `TFollowPreset`, `TFollowStep`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | 차로 변경, 속도와 감속에 따른 차간 보정 |
 | [추종 반응](cruise-gap.md#lead-response) | `LeadAccelResponse` | 모든 차간거리 단계의 앞차 추종 반응 |
 | 앞의 앞차 선행 대응 | `Lead2PreDecelEnable` | 앞의 앞차가 감속하면 재가속을 억제하고 차간시간을 일시적으로 늘립니다. 기본값은 꺼짐입니다. |
 | [씩씩 크루즈](cruise-gap.md#carrot-cruise) | `CarrotResearchMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 씩씩 크루즈 감속 특성 모드 2·3에서 차로 변경 중이거나 운전자가 조향하면 기본 조향으로 전환됩니다. |
-
-[속도별 기본 가속도](cruise-gap.md#acceleration-table)는 고정되며 기존 사용자 값은 적용되지 않습니다.
 
 기본값 0을 유지하면 기존 크루즈를 사용합니다. [씩씩크루즈모드](cruise-gap.md#carrot-cruise) 3은 준비 상태에서 일반 크루즈 작동 중 신호 정지 계획이나 가까운 회전·분기 안내에 따라 Parallax가 가감속과 조향을 보조합니다. 모드 3의 자동 전환은 부팅할 때마다 꺼집니다. LFA버튼작동모드를 2로 설정하고 LFA를 짧게 눌러 ‘당크 레디’를 켜세요. 다시 누르면 꺼집니다. 일반 크루즈는 별도로 켜야 합니다.
 

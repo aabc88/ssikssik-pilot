@@ -351,6 +351,15 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CruiseOnDist", {PERSISTENT, INT, "0"}},
 
 
+    {"CruiseMaxVals0", {PERSISTENT, INT, "160"}},
+    {"CruiseMaxVals1", {PERSISTENT, INT, "160"}},
+    {"CruiseMaxVals2", {PERSISTENT, INT, "120"}},
+    {"CruiseMaxVals3", {PERSISTENT, INT, "100"}},
+    {"CruiseMaxVals4", {PERSISTENT, INT, "80"}},
+    {"CruiseMaxVals5", {PERSISTENT, INT, "70"}},
+    {"CruiseMaxVals6", {PERSISTENT, INT, "60"}},
+    {"CruiseAccelDefaultsMigrated", {PERSISTENT, BOOL}},  // Migration only
+
     {"LongTuningKpV", {PERSISTENT, INT, "100"}},
     {"LongTuningKiV", {PERSISTENT, INT, "0"}},
     {"LongTuningKf", {PERSISTENT, INT, "100"}},
