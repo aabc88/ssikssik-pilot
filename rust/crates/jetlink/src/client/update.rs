@@ -285,7 +285,7 @@ fn start(
 }
 
 fn permitted() -> Result<(), Error> {
-    if super::parked()
+    if (super::parked() || crate::park::in_park())
         && fs::read("/data/params/d/SsikssikJetlinkUSB").is_ok_and(|v| v == b"1")
         && matches!(
             Path::new(crate::lifecycle::SHUTDOWN_REQUEST_PATH).try_exists(),
@@ -307,7 +307,10 @@ impl<T: Transport> Client<T> {
         self.require_setup()?;
         if !self.transport.gadget()
             || self.transport.version() != crate::wire::Version::V3
-            || !self.app.as_ref().is_some_and(|app| (app.parked)())
+            || !self
+                .app
+                .as_ref()
+                .is_some_and(|app| (app.parked)() || crate::park::in_park())
         {
             return Err(Error::Closed);
         }

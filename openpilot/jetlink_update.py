@@ -11,6 +11,7 @@ from pathlib import Path
 
 from jetlink import protocol as P
 from jetlink.comma import gadget
+from openpilot import jetlink_park as park
 from openpilot.jetlink_adapter import USB_KEY
 
 # n16.4 authenticates only n16.* releases. Keep its bridge immutable.
@@ -36,8 +37,8 @@ BLOCK = 64 << 10
 
 
 def permitted(op, stopped):
-  return (not stopped() and op.get(USB_KEY) is True and op.get("IsOffroad") is True
-          and op.get("IsOnroad") is False and gadget.pending_shutdown() is None)
+  parked = (op.get("IsOffroad") is True and op.get("IsOnroad") is False) or park.in_park()
+  return not stopped() and op.get(USB_KEY) is True and parked and gadget.pending_shutdown() is None
 
 
 def _revision(version):
