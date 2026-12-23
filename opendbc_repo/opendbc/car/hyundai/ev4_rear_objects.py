@@ -1,8 +1,8 @@
 """Read-only EV4 object-list cross-check for automatic passes with HDA off.
 
 Coordinates inferred from EV4 captures, not a general Hyundai object protocol.
-Both sides require a rear track corroborated by factory BSD since reset,
-ongoing front tracking, and consecutive complete unoccupied observations.
+Treats the radar as alive while 0x1DB..0x1DE, 0x1BA, and 0x36A stay fresh,
+CRC/counter-valid, and free of status faults, requiring consecutive unoccupied scans.
 """
 from binascii import crc_hqx
 
@@ -16,13 +16,7 @@ class Ev4RearObjects:
     self.corner_stamp = 0
     self.corner_counter = None
     self.corner = 3
-    self.witness = [0, 0]
-    self.hits = [0, 0]
     self.clear = [0, 0]
-    self.front = None
-    self.front_changed = 0
-    self.vehicles = []
-    self.moved_stamp = 0
 
   def update(self, packets):
     for now, frames in packets:
@@ -79,8 +73,7 @@ class Ev4RearObjects:
     if not 0 < self.bsd_stamp <= now <= self.bsd_stamp + 100_000_000:
       self.__init__()
       return
-    occupied = rear = used = 0
-    cur_vehicles = []
+    occupied = used = 0
     for z in self.pending.values():
       for bit in (31, 92, 145, 199):
         kind = (z >> (bit - 7)) & 127
@@ -100,35 +93,16 @@ class Ev4RearObjects:
               occupied |= 3
           elif abs(y) <= 55:
             occupied |= 1 if y > 0 else 2
-        if kind == 42:
-          cur_vehicles.append((x, y))
-          if -300 <= x <= -40 and 20 <= abs(y) <= 55:
-            rear |= 1 if y > 0 else 2
     if used == 16:
-      # Saturated 16-slot scan can hide a 17th vehicle: block clearance without wiping alignment.
+      # Saturated 16-slot scan can hide a 17th vehicle: block clearance.
       self.clear = [0, 0]
       self.stamp = now
       self.pending.clear()
       return
-    cur_vehicles.sort()
-    moved = False
-    if cur_vehicles and self.vehicles and cur_vehicles != self.vehicles:
-      prev_set = set(self.vehicles)
-      cur_set = set(cur_vehicles)
-      new_only = cur_set - prev_set
-      old_only = prev_set - cur_set
-      moved = any(abs(x - px) <= 25 and abs(y - py) <= 10 for x, y in new_only for px, py in old_only)
-    if moved:
-      self.moved_stamp = now
-    live = bool(cur_vehicles) and self.moved_stamp > 0 and now - self.moved_stamp <= 1_000_000_000
-    live = live and 0 < self.corner_stamp <= now <= self.corner_stamp + 100_000_000
+    corner_fresh = 0 < self.corner_stamp <= now <= self.corner_stamp + 100_000_000
     for s in (0, 1):
       bit = 1 << s
-      self.hits[s] = min(5, self.hits[s] + 1) if rear & self.bsd & bit else 0
-      if self.hits[s] == 5:
-        self.witness[s] = now
-      self.clear[s] = min(21, self.clear[s] + 1) if live and not (occupied | self.bsd | self.corner) & bit else 0
-    self.vehicles = cur_vehicles
+      self.clear[s] = min(21, self.clear[s] + 1) if corner_fresh and not (occupied | self.bsd | self.corner) & bit else 0
     self.stamp = now
     self.pending.clear()
 
@@ -151,8 +125,5 @@ class Ev4RearObjects:
 
   def mask(self, now):
     if not self._inputs_fresh(now):
-      return 0
-    aligned = self.witness[0] > 0 or self.witness[1] > 0
-    if not aligned:
       return 0
     return sum(1 << s for s in (0, 1) if self.clear[s] == 21)

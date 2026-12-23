@@ -1,4 +1,5 @@
-//! EV4 ECAN object list. Require OEM corroboration since reset, live front tracking and consecutive clear scans.
+//! EV4 ECAN object list. Treat the radar as alive while 0x1DB..0x1DE, 0x1BA, and 0x36A stay fresh,
+//! CRC/counter-valid, and free of status faults; require consecutive unoccupied scans.
 use openpilot_can::Packet;
 
 #[derive(Default)]
@@ -14,11 +15,6 @@ pub(super) struct RearObjects {
     corner_stamp: u64,
     corner_counter: Option<u8>,
     corner: u8,
-    witness: [u64; 2],
-    hits: [u8; 2],
-    vehicles: [(i32, i32); 16],
-    vehicle_len: usize,
-    moved_stamp: u64,
     count: [u8; 2],
 }
 
@@ -159,9 +155,7 @@ impl RearObjects {
             *self = Self::default();
             return;
         }
-        let (mut occupied, mut rear, mut used) = (0u8, 0u8, 0);
-        let mut cur_vehicles = [(0i32, 0i32); 16];
-        let mut cur_len = 0usize;
+        let (mut occupied, mut used) = (0u8, 0);
         for d in &self.data {
             for bit in [31, 92, 145, 199] {
                 let kind = bits(d, bit - 7, 7);
@@ -187,59 +181,24 @@ impl RearObjects {
                         occupied |= side;
                     }
                 }
-                if kind == 42 {
-                    cur_vehicles[cur_len] = (x, y);
-                    cur_len += 1;
-                    if (-300..=-40).contains(&x) && (20..=55).contains(&y.abs()) {
-                        rear |= side;
-                    }
-                }
             }
         }
         if used == 16 {
-            // Saturated 16-slot scan can hide a 17th vehicle: block clearance without wiping alignment.
+            // Saturated 16-slot scan can hide a 17th vehicle: block clearance.
             self.count = [0; 2];
             self.pending = 0;
             self.stamp = now;
             return;
         }
-        cur_vehicles[..cur_len].sort_unstable();
-        let prev = &self.vehicles[..self.vehicle_len];
-        let cur = &cur_vehicles[..cur_len];
-        let moved = !cur.is_empty()
-            && !prev.is_empty()
-            && cur != prev
-            && cur.iter().filter(|v| !prev.contains(v)).any(|&(x, y)| {
-                prev.iter()
-                    .filter(|v| !cur.contains(v))
-                    .any(|&(px, py)| (x - px).abs() <= 25 && (y - py).abs() <= 10)
-            });
-        if moved {
-            self.moved_stamp = now;
-        }
-        let live = !cur.is_empty()
-            && self.moved_stamp != 0
-            && now.saturating_sub(self.moved_stamp) <= 1_000_000_000;
+        let corner_fresh = self.corner_fresh(now);
         for s in 0..2 {
             let bit = 1 << s;
-            self.hits[s] = if rear & self.bsd & bit != 0 {
-                (self.hits[s] + 1).min(5)
+            self.count[s] = if corner_fresh && (occupied | self.bsd | self.corner) & bit == 0 {
+                (self.count[s] + 1).min(21)
             } else {
                 0
             };
-            if self.hits[s] == 5 {
-                self.witness[s] = now;
-            }
-            self.count[s] =
-                if live && self.corner_fresh(now) && (occupied | self.bsd | self.corner) & bit == 0
-                {
-                    (self.count[s] + 1).min(21)
-                } else {
-                    0
-                };
         }
-        self.vehicles = cur_vehicles;
-        self.vehicle_len = cur_len;
         self.pending = 0;
         self.stamp = now;
     }
@@ -271,7 +230,7 @@ impl RearObjects {
         }
     }
     pub(super) fn mask(&self, now: u64) -> u8 {
-        if !self.inputs_fresh(now) || (self.witness[0] == 0 && self.witness[1] == 0) {
+        if !self.inputs_fresh(now) {
             return 0;
         }
         let mut mask = 0;
@@ -310,7 +269,6 @@ mod tests {
                 stamp: t - 100_000_000,
                 bsd_stamp: t,
                 corner_stamp: t,
-                witness: [t - 10_000_000_000, 0],
                 count: [21, 21],
                 ..Default::default()
             };
@@ -330,7 +288,7 @@ mod tests {
             state.update(std::slice::from_ref(&packet));
             assert_eq!(state.mask(t), 0);
             state.update(&[packet]);
-            assert_eq!(state.witness, [0; 2]);
+            assert_eq!(state.count, [0; 2]);
         }
     }
 
@@ -343,7 +301,6 @@ mod tests {
                 bsd_stamp: t,
                 corner_stamp: t,
                 corner_counter: Some(255),
-                witness: [t; 2],
                 count: [21; 2],
                 ..Default::default()
             };
@@ -368,14 +325,13 @@ mod tests {
     }
 
     #[test]
-    fn stage2_bsd_and_full_scan_keep_alignment_without_clearing() {
+    fn stage2_bsd_and_full_scan_veto() {
         let t = 120_000_000_000;
         let mut state = RearObjects {
             stamp: t - 50_000_000,
             bsd_stamp: t - 50_000_000,
             corner_stamp: t,
             bsd_counter: Some(10),
-            witness: [0, t - 90_000_000_000],
             count: [21, 21],
             ..Default::default()
         };
@@ -398,8 +354,7 @@ mod tests {
             }],
         }]);
         assert_eq!(state.mask(t), 1);
-        assert_ne!(state.witness[1], 0);
-        // Full 16-slot scan clears both sides while keeping alignment.
+        // Full 16-slot scan clears both sides.
         let mut frames = Vec::with_capacity(4);
         let mut idx = 0u128;
         for addr in 0x1db..=0x1de {
@@ -442,11 +397,10 @@ mod tests {
         assert_eq!(state.count, [0, 0]);
         assert_eq!(state.stamp, t2);
         assert_eq!(state.mask(t2), 0);
-        assert_ne!(state.witness[1], 0);
     }
 
     #[test]
-    fn diagnostics_report_an_unaligned_gap_without_authorizing_a_pass() {
+    fn diagnostics_report_freshness_corner_and_bsd_states() {
         let t = 5_000_000_000;
         let mut state = RearObjects {
             stamp: t,
@@ -455,19 +409,22 @@ mod tests {
             count: [21, 21],
             ..Default::default()
         };
-        assert_eq!(state.left_diagnostic(t), 5);
-        assert_eq!(state.mask(t), 0);
+        assert_eq!(state.left_diagnostic(t), 6);
+        assert_eq!(state.mask(t), 3);
         assert_eq!(state.left_diagnostic(t + 100_000_001), 1);
         state.corner = 1;
         assert_eq!(state.left_diagnostic(t), 2);
         state.corner = 0;
         state.bsd = 1;
         assert_eq!(state.left_diagnostic(t), 3);
-        assert_eq!(state.mask(t), 0);
+        state.bsd = 0;
+        state.count[0] = 0;
+        assert_eq!(state.left_diagnostic(t), 4);
+        assert_eq!(state.mask(t), 2);
     }
 
     #[test]
-    fn occupancy_window_and_full_list_liveness_reject_frozen_pairs() {
+    fn healthy_radar_clears_on_empty_road_and_keeps_adjacent_vetoes() {
         let make_scan = |objs: &[(i32, i32)], ctr: u8, t: u64| {
             let mut frames = Vec::with_capacity(4);
             let mut idx = 0;
@@ -513,52 +470,37 @@ mod tests {
                 frames,
             }
         };
-        // Same-lane trailing car (-35 m, +0.2 m) + distant moving car (+95 m) keep both sides clear.
+        // Completely empty road clears both sides after 21 fresh scans (no witness or moving lead required).
         let mut t = 10_000_000_000u64;
         let mut state = RearObjects {
-            witness: [t - 5_000_000_000, 0],
             bsd_stamp: t,
             corner_stamp: t,
             corner: 0,
             ..Default::default()
         };
-        for i in 0..22i32 {
+        for i in 0..21u8 {
             t += 100_000_000;
             state.bsd_stamp = t;
             state.corner_stamp = t;
-            let p = make_scan(&[(950 + i % 10, 0), (-350, 2)], i as u8, t);
-            state.update(&[p]);
+            state.update(&[make_scan(&[], i, t)]);
         }
         assert_eq!(state.mask(t), 3);
-        // -90 m stays clear, -45 m blocks right only, -3 m centerline blocks both.
+        // Same-lane trailing car (-35 m, +0.2 m) and -90 m stay clear.
         t += 100_000_000;
         state.bsd_stamp = t;
         state.corner_stamp = t;
-        state.update(&[make_scan(&[(955, 0), (-900, -34)], 22, t)]);
+        state.update(&[make_scan(&[(-350, 2), (-900, -34)], 21, t)]);
         assert_eq!(state.mask(t), 3);
+        // -45 m blocks right only, -3 m centerline blocks both.
         t += 100_000_000;
         state.bsd_stamp = t;
         state.corner_stamp = t;
-        state.update(&[make_scan(&[(956, 0), (-450, -34)], 23, t)]);
+        state.update(&[make_scan(&[(-450, -34)], 22, t)]);
         assert_eq!(state.mask(t), 1);
         t += 100_000_000;
         state.bsd_stamp = t;
         state.corner_stamp = t;
-        state.update(&[make_scan(&[(957, 0), (-30, 2)], 24, t)]);
+        state.update(&[make_scan(&[(-30, 2)], 23, t)]);
         assert_eq!(state.mask(t), 0);
-        // Two frozen vehicles 1.0 m apart do not prove liveness.
-        let mut frozen = RearObjects {
-            witness: [1_000_000_000, 0],
-            corner: 0,
-            ..Default::default()
-        };
-        let mut tf = 10_000_000_000u64;
-        for i in 0..24u8 {
-            tf += 100_000_000;
-            frozen.bsd_stamp = tf;
-            frozen.corner_stamp = tf;
-            frozen.update(&[make_scan(&[(300, 0), (310, 0)], i, tf)]);
-        }
-        assert_eq!(frozen.mask(tf), 0);
     }
 }
