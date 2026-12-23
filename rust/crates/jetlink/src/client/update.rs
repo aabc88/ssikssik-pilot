@@ -28,7 +28,7 @@ const LETTER_BRIDGE_SHA256: &str =
 const PREFIX_BRIDGE_SHA256: &str =
     "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
 const TARGET_SHA256: &str = "0038d88eff654d35df5200a21c081124f95b3be9dd6cb2425a48f9b6d3c94387";
-const TRT11_SHA256: &str = "pending";
+const TRT11_SHA256: &str = "f92f60289fb79fb18ddee1b4250f6f1234423a23c9fa3ff0d4042942bffb6e43";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
