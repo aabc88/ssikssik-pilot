@@ -50,9 +50,12 @@ def test_side_specific_history_and_approach(side):
     expected = 0 if i < 21 else (other_bit if i < 25 else 3)
     assert o.mask(p[-1][0]) == expected
   assert not o.mask(p[-1][0]+150_000_001)
+  # -45 m adjacent-lane vehicle blocks only that side; -90 m stays clear.
   p = scan(26, side, other=(-900, 34*side))
   o.update(p)
-  # Only the approached side is blocked; the opposite unoccupied side stays clear.
+  assert o.mask(p[-1][0]) == 3
+  p = scan(27, side, other=(-450, 34*side))
+  o.update(p)
   assert o.mask(p[-1][0]) == other_bit
 
 
@@ -188,3 +191,56 @@ def test_diagnostic_never_authorizes_an_unaligned_window():
   o.update([(o.stamp + 50_000_000, [corner(46, 18)])])
   assert o.left_diagnostic(o.stamp + 50_000_000) == 2
   assert o.mask(o.stamp + 50_000_000) == 0
+
+
+def test_same_lane_rear_and_far_lateral_do_not_veto_and_any_moving_vehicle_proves_live():
+  def scan_objs(i, objs, witness_side=None):
+    t = (100 + i) * 100_000_000
+    bsd = bytearray.fromhex("aaef3903800000880300000000000000000100000000000f")
+    packets = []
+    for k in (0, 1):
+      bsd[2] = (250 + 2*i + k) % 256
+      if witness_side is not None:
+        bsd[3 if witness_side == 1 else 4] |= 64 if witness_side == 1 else 1
+      c = bytes([0, 0, bsd[2], 2]) + bytes(12)
+      packets.append((t - (1-k)*50_000_000, [frame(442, bytes(bsd), 2), frame(0x36A, c, 0)]))
+    rem = list(objs)
+    frames = []
+    for addr in range(475, 479):
+      z = ((250+i) % 256) << 16
+      for bit in (31, 92, 145, 199):
+        if rem:
+          x, y = rem.pop(0)
+          z |= (42 << (bit-7)) | ((x & 4095) << bit) | ((y & 2047) << (bit+12))
+        else:
+          z |= 2047 << bit
+      frames.append(frame(addr, z.to_bytes(32, "little"), 0))
+    packets.append((t, frames))
+    return packets
+
+  # Empty front (12..80m): distant moving vehicle at +95 m + same-lane trailing car at -35 m clear both sides.
+  o = Ev4RearObjects()
+  for i in range(26):
+    objs = [(950 + i % 10, 0), (-350, 2)]
+    if i < 5:
+      objs.append((-150 + i*3, 35))
+    o.update(scan_objs(i, objs, witness_side=1 if i < 5 else None))
+  assert o.mask(o.stamp) == 3
+  # Far-lateral vehicle (-10 m, -7.0 m) does not block right side.
+  o.update(scan_objs(26, [(956, 0), (-100, -70)]))
+  assert o.mask(o.stamp) == 3
+  # Adjacent-lane vehicle (-10 m, -3.5 m) blocks right side only.
+  o.update(scan_objs(27, [(957, 0), (-100, -35)]))
+  assert o.mask(o.stamp) == 1
+  # Near-centerline rear vehicle (-3.0 m, +0.2 m) blocks both sides.
+  o.update(scan_objs(28, [(958, 0), (-30, 2)]))
+  assert o.mask(o.stamp) == 0
+
+  # Two frozen vehicles 1.0 m apart must NOT look like motion (mask drops after 1.0 s).
+  o2 = Ev4RearObjects()
+  for i in range(26):
+    objs = [(300, 0), (310, 0)]
+    if i < 5:
+      objs.append((-150 + i*3, 35))
+    o2.update(scan_objs(i, objs, witness_side=1 if i < 5 else None))
+  assert o2.mask(o2.stamp) == 0

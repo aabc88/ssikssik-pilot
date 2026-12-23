@@ -16,8 +16,9 @@ pub(super) struct RearObjects {
     corner: u8,
     witness: [u64; 2],
     hits: [u8; 2],
-    front: Option<i32>,
-    front_changed: u64,
+    vehicles: [(i32, i32); 16],
+    vehicle_len: usize,
+    moved_stamp: u64,
     count: [u8; 2],
 }
 
@@ -159,7 +160,8 @@ impl RearObjects {
             return;
         }
         let (mut occupied, mut rear, mut used) = (0u8, 0u8, 0);
-        let mut front: Option<i32> = None;
+        let mut cur_vehicles = [(0i32, 0i32); 16];
+        let mut cur_len = 0usize;
         for d in &self.data {
             for bit in [31, 92, 145, 199] {
                 let kind = bits(d, bit - 7, 7);
@@ -173,16 +175,24 @@ impl RearObjects {
                     return;
                 }
                 used += 1;
-                // Signed decimetres, positive forward/left. Veto the entire approach, not just the blind spot.
+                // Decimetres, positive forward/left. Block adjacent lane within -50..+12 m, ±5.5 m;
+                // keep near centerline (x >= -4 m, |y| < 0.5 m) blocking both sides, skip same-lane trailing cars.
                 let side = if y > 0 { 1 } else { 2 };
-                if x <= 120 && y.abs() <= 100 {
-                    occupied |= if y.abs() < 5 { 3 } else { side };
+                if (-500..=120).contains(&x) {
+                    if y.abs() < 5 {
+                        if x >= -40 {
+                            occupied |= 3;
+                        }
+                    } else if y.abs() <= 55 {
+                        occupied |= side;
+                    }
                 }
-                if kind == 42 && (-300..=-40).contains(&x) && (20..=55).contains(&y.abs()) {
-                    rear |= side;
-                }
-                if kind == 42 && (121..=800).contains(&x) && y.abs() <= 12 {
-                    front = Some(front.map_or(x, |old| old.min(x)));
+                if kind == 42 {
+                    cur_vehicles[cur_len] = (x, y);
+                    cur_len += 1;
+                    if (-300..=-40).contains(&x) && (20..=55).contains(&y.abs()) {
+                        rear |= side;
+                    }
                 }
             }
         }
@@ -193,15 +203,23 @@ impl RearObjects {
             self.stamp = now;
             return;
         }
-        let live = front
-            .zip(self.front)
-            .is_some_and(|(a, b)| (a - b).abs() <= 25);
-        if live && front != self.front {
-            self.front_changed = now;
+        cur_vehicles[..cur_len].sort_unstable();
+        let prev = &self.vehicles[..self.vehicle_len];
+        let cur = &cur_vehicles[..cur_len];
+        let moved = !cur.is_empty()
+            && !prev.is_empty()
+            && cur != prev
+            && cur.iter().filter(|v| !prev.contains(v)).any(|&(x, y)| {
+                prev.iter()
+                    .filter(|v| !cur.contains(v))
+                    .any(|&(px, py)| (x - px).abs() <= 25 && (y - py).abs() <= 10)
+            });
+        if moved {
+            self.moved_stamp = now;
         }
-        let live = live
-            && self.front_changed != 0
-            && now.saturating_sub(self.front_changed) <= 1_000_000_000;
+        let live = !cur.is_empty()
+            && self.moved_stamp != 0
+            && now.saturating_sub(self.moved_stamp) <= 1_000_000_000;
         for s in 0..2 {
             let bit = 1 << s;
             self.hits[s] = if rear & self.bsd & bit != 0 {
@@ -220,7 +238,8 @@ impl RearObjects {
                     0
                 };
         }
-        self.front = front;
+        self.vehicles = cur_vehicles;
+        self.vehicle_len = cur_len;
         self.pending = 0;
         self.stamp = now;
     }
@@ -445,5 +464,101 @@ mod tests {
         state.bsd = 1;
         assert_eq!(state.left_diagnostic(t), 3);
         assert_eq!(state.mask(t), 0);
+    }
+
+    #[test]
+    fn occupancy_window_and_full_list_liveness_reject_frozen_pairs() {
+        let make_scan = |objs: &[(i32, i32)], ctr: u8, t: u64| {
+            let mut frames = Vec::with_capacity(4);
+            let mut idx = 0;
+            for addr in 0x1db..=0x1de {
+                let mut z: u128 = u128::from(ctr) << 16;
+                let mut z_hi: u128 = 0;
+                for bit in [31u32, 92, 145, 199] {
+                    let mut set_bits = |shift: u32, width: u32, val: u128| {
+                        let mask = (1u128 << width) - 1;
+                        let v = val & mask;
+                        if shift < 128 {
+                            z |= v << shift;
+                            if shift + width > 128 {
+                                z_hi |= v >> (128 - shift);
+                            }
+                        } else {
+                            z_hi |= v << (shift - 128);
+                        }
+                    };
+                    if idx < objs.len() {
+                        let (x, y) = objs[idx];
+                        set_bits(bit - 7, 7, 42);
+                        set_bits(bit, 12, (x & 4095) as u128);
+                        set_bits(bit + 12, 11, (y & 2047) as u128);
+                    } else {
+                        set_bits(bit, 12, 2047);
+                    }
+                    idx += 1;
+                }
+                let mut data = [0u8; 32];
+                data[..16].copy_from_slice(&z.to_le_bytes());
+                data[16..32].copy_from_slice(&z_hi.to_le_bytes());
+                let crc = checksum(addr, &data);
+                data[..2].copy_from_slice(&crc.to_le_bytes());
+                frames.push(Frame {
+                    address: addr,
+                    bus: 0,
+                    data: data.to_vec(),
+                });
+            }
+            Packet {
+                mono_time: t,
+                frames,
+            }
+        };
+        // Same-lane trailing car (-35 m, +0.2 m) + distant moving car (+95 m) keep both sides clear.
+        let mut t = 10_000_000_000u64;
+        let mut state = RearObjects {
+            witness: [t - 5_000_000_000, 0],
+            bsd_stamp: t,
+            corner_stamp: t,
+            corner: 0,
+            ..Default::default()
+        };
+        for i in 0..22i32 {
+            t += 100_000_000;
+            state.bsd_stamp = t;
+            state.corner_stamp = t;
+            let p = make_scan(&[(950 + i % 10, 0), (-350, 2)], i as u8, t);
+            state.update(&[p]);
+        }
+        assert_eq!(state.mask(t), 3);
+        // -90 m stays clear, -45 m blocks right only, -3 m centerline blocks both.
+        t += 100_000_000;
+        state.bsd_stamp = t;
+        state.corner_stamp = t;
+        state.update(&[make_scan(&[(955, 0), (-900, -34)], 22, t)]);
+        assert_eq!(state.mask(t), 3);
+        t += 100_000_000;
+        state.bsd_stamp = t;
+        state.corner_stamp = t;
+        state.update(&[make_scan(&[(956, 0), (-450, -34)], 23, t)]);
+        assert_eq!(state.mask(t), 1);
+        t += 100_000_000;
+        state.bsd_stamp = t;
+        state.corner_stamp = t;
+        state.update(&[make_scan(&[(957, 0), (-30, 2)], 24, t)]);
+        assert_eq!(state.mask(t), 0);
+        // Two frozen vehicles 1.0 m apart do not prove liveness.
+        let mut frozen = RearObjects {
+            witness: [1_000_000_000, 0],
+            corner: 0,
+            ..Default::default()
+        };
+        let mut tf = 10_000_000_000u64;
+        for i in 0..24u8 {
+            tf += 100_000_000;
+            frozen.bsd_stamp = tf;
+            frozen.corner_stamp = tf;
+            frozen.update(&[make_scan(&[(300, 0), (310, 0)], i, tf)]);
+        }
+        assert_eq!(frozen.mask(tf), 0);
     }
 }

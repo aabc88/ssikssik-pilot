@@ -21,6 +21,8 @@ class Ev4RearObjects:
     self.clear = [0, 0]
     self.front = None
     self.front_changed = 0
+    self.vehicles = []
+    self.moved_stamp = 0
 
   def update(self, packets):
     for now, frames in packets:
@@ -78,7 +80,7 @@ class Ev4RearObjects:
       self.__init__()
       return
     occupied = rear = used = 0
-    front = None
+    cur_vehicles = []
     for z in self.pending.values():
       for bit in (31, 92, 145, 199):
         kind = (z >> (bit - 7)) & 127
@@ -90,24 +92,35 @@ class Ev4RearObjects:
           self.__init__()
           return
         used += 1
-        # Decimetres, positive forward/left. Any object behind or alongside
-        # in a broad lateral band vetoes, including unclassified approaches.
-        if x <= 120 and abs(y) <= 100:
-          occupied |= 3 if abs(y) < 5 else (1 if y > 0 else 2)
-        if kind == 42 and -300 <= x <= -40 and 20 <= abs(y) <= 55:
-          rear |= 1 if y > 0 else 2
-        if kind == 42 and 120 < x <= 800 and abs(y) <= 12:
-          front = x if front is None else min(front, x)
+        # Decimetres, positive forward/left. Block adjacent lane within -50..+12 m, ±5.5 m;
+        # keep near centerline (x >= -4 m, |y| < 0.5 m) blocking both sides, but skip same-lane trailing cars.
+        if -500 <= x <= 120:
+          if abs(y) < 5:
+            if x >= -40:
+              occupied |= 3
+          elif abs(y) <= 55:
+            occupied |= 1 if y > 0 else 2
+        if kind == 42:
+          cur_vehicles.append((x, y))
+          if -300 <= x <= -40 and 20 <= abs(y) <= 55:
+            rear |= 1 if y > 0 else 2
     if used == 16:
       # Saturated 16-slot scan can hide a 17th vehicle: block clearance without wiping alignment.
       self.clear = [0, 0]
       self.stamp = now
       self.pending.clear()
       return
-    live = front is not None and self.front is not None and abs(front - self.front) <= 25
-    if live and front != self.front:
-      self.front_changed = now
-    live = live and self.front_changed > 0 and now - self.front_changed <= 1_000_000_000
+    cur_vehicles.sort()
+    moved = False
+    if cur_vehicles and self.vehicles and cur_vehicles != self.vehicles:
+      prev_set = set(self.vehicles)
+      cur_set = set(cur_vehicles)
+      new_only = cur_set - prev_set
+      old_only = prev_set - cur_set
+      moved = any(abs(x - px) <= 25 and abs(y - py) <= 10 for x, y in new_only for px, py in old_only)
+    if moved:
+      self.moved_stamp = now
+    live = bool(cur_vehicles) and self.moved_stamp > 0 and now - self.moved_stamp <= 1_000_000_000
     live = live and 0 < self.corner_stamp <= now <= self.corner_stamp + 100_000_000
     for s in (0, 1):
       bit = 1 << s
@@ -115,7 +128,7 @@ class Ev4RearObjects:
       if self.hits[s] == 5:
         self.witness[s] = now
       self.clear[s] = min(21, self.clear[s] + 1) if live and not (occupied | self.bsd | self.corner) & bit else 0
-    self.front = front
+    self.vehicles = cur_vehicles
     self.stamp = now
     self.pending.clear()
 
