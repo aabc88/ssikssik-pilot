@@ -52,7 +52,7 @@ def test_host_input_error_preserves_display_capability_and_empty_payload(capabil
   tree = ast.parse(path.read_text(encoding="utf-8"))
   main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
   publish = next(node for node in main.body if isinstance(node, ast.FunctionDef) and node.name == "publish_error")
-  wrapper = ast.parse("def setup():\n  needs_reset = False\n  last_error_publish_ns = 0\n").body[0]
+  wrapper = ast.parse("def setup():\n  needs_reset = False\n  error_logged = False\n  primed = True\n  started_ns = 0\n  last_error_publish_ns = 0\n").body[0]
   wrapper.body += [publish, ast.Return(value=ast.Name(id="publish_error", ctx=ast.Load()))]
   sent = []
 
@@ -62,6 +62,7 @@ def test_host_input_error_preserves_display_capability_and_empty_payload(capabil
     return message
 
   namespace = {"radar": SimpleNamespace(DISPLAY_POINTS_SUPPORTED=capability), "radar_track_flip": True,
+               "should_suppress_startup_stale": lambda *_: False,
                "messaging": SimpleNamespace(new_message=new_message), "cloudlog": SimpleNamespace(error=lambda _: None),
                "pm": SimpleNamespace(send=lambda service, message: sent.append((service, message.to_dict())))}
   exec(compile(ast.fix_missing_locations(ast.Module(body=[wrapper], type_ignores=[])), str(path), "exec"), namespace)

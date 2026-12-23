@@ -1,4 +1,4 @@
-//! Parallax V4.2.11 masked acoustic attention (parallax/audio.py::read).
+//! Parallax V4.2.13 masked acoustic attention (parallax/audio.py::read).
 use super::head::{silu, softmax_in_place, take_f32, take_linear, Linear};
 use super::npz::NpyArray;
 use std::collections::HashMap;
@@ -103,7 +103,7 @@ pub fn read(ask: &[f32; 32], audio: &[f32]) -> Result<[f32; 96], String> {
 mod tests {
     use super::*;
     #[test]
-    fn audio_matches_numpy_v4211_with_mask_and_null_key() {
+    fn audio_matches_numpy_v4213_with_mask_and_null_key() {
         let ask = std::array::from_fn(|i| (i as f32 - 16.) / 8.);
         let mut input = [0f32; 2064];
         for (i, v) in input[..2048].iter_mut().enumerate() {
@@ -114,33 +114,33 @@ mod tests {
             (
                 false,
                 [
-                    1.55584776,
-                    0.803825796,
-                    -1.26956701,
-                    1.50140357,
-                    -2.92909718,
-                    -4.44931793,
-                    -3.33537173,
-                    7.15167284,
-                    -1.35621738,
-                    -2.00512648,
-                    3.92292404,
+                    1.40604961,
+                    1.40925336,
+                    1.62059343,
+                    0.686060786,
+                    -1.83476043,
+                    -1.76123524,
+                    3.07869792,
+                    1.24232149,
+                    0.275481105,
+                    -1.64713669,
+                    1.58532774,
                 ],
             ),
             (
                 true,
                 [
-                    1.81878769,
-                    1.08202946,
-                    -1.52899551,
-                    1.80975771,
-                    -3.53900528,
-                    -5.10246754,
-                    -3.97474813,
-                    8.64811325,
-                    -1.50526333,
-                    -2.46794987,
-                    4.74637175,
+                    1.03706646,
+                    1.03714788,
+                    1.22776151,
+                    0.502319872,
+                    -1.37778914,
+                    -1.29426813,
+                    2.29425812,
+                    0.933761299,
+                    0.24822475,
+                    -1.23883402,
+                    1.1517787,
                 ],
             ),
         ] {

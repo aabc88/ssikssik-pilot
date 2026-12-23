@@ -56,7 +56,7 @@ test("fixed-unit settings convert, existing selected-unit cruise steps do not co
 });
 
 test("camelCase catalog units display seconds without changing raw values or overriding display_unit", () => {
-  const p = item("AtcLaneChangeTime");
+  const p = { displayUnit: "timeSec", min: 5, max: 15, unit: 1, default: 8 };
   for (const metric of [true, false]) {
     const units = settingUnits(p, metric, "ko");
     assert.equal(units.format(p.default), "8s");

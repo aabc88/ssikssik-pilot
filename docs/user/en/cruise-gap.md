@@ -48,11 +48,11 @@ Modes set maximum acceleration, braking allowance and base time gap, and cap the
 | Value | Mode | Max acceleration | `comfort_brake` | Time gap | Lead response cap |
 |---:|---|---:|---:|---:|---:|
 | 1 | Eco | ×0.9 | ×1.0 | ×1.1 | 2 |
-| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | 3 |
+| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | 5 |
 | 3 | Normal | ×1.0 | ×1.0 | ×1.0 | Selected value |
 | 4 | High | ×1.2 | ×1.0 | ×1.0 | Selected value |
 
-Eco caps the common response at 2 and Safe caps it at 3. Lower selections and zero are never increased.
+Eco caps the common response at 2. Safe retains the selected value. Lower selections and zero are never increased.
 
 A smaller `comfort_brake` increases the calculated stopping-distance term. Every response level retains user TF, `SpeedTFFactor` and the mode gap multiplier; temporary gap-recovery headroom and deceleration allowance remain separate.
 
@@ -98,6 +98,16 @@ This is a ceiling, not the final command. Curve limits, the vehicle interface, s
 
 <a id="stop-resume"></a>
 ## 3. Stopping and restarting
+
+### Returning to cruise behind a slowing vehicle
+
+With openpilot longitudinal control and a consistent radar track, the controller projects the gap 0.45 seconds ahead using closing speed and lead deceleration. This calculation sends no acceleration or brake command while longitudinal control is off.
+
+- At about 3–11 km/h, early engagement can occur with lateral assistance already active, both pedals released, Auto Cruise set to 1 and CruiseOnDist above zero. This requires openpilot to handle cruise engagement.
+- At 10.8–144 km/h, the engagement timing stays unchanged. The controller can observe the lead during accelerator override. When the pedal is released and longitudinal control resumes, it reduces initial acceleration if the projected gap falls below the speed-dependent following target.
+- The correction lasts up to 0.3 seconds and preserves stronger braking requests. Braking, a track change, cut-in risk, a signal stop or stale inputs end the correction.
+
+Vehicle response can vary. This experimental feature cannot guarantee braking for sudden stops or cut-ins. Stay ready to brake.
 
 | Setting | Stored-value interpretation | Direction when increased or moved toward zero |
 |---|---|---|
@@ -316,7 +326,7 @@ Within 1.2D, lead speed at or below 0.3m/s holds extra TF. From 0.3 to 5m/s, rec
 
 Capture uses actual distance minus the base target distance, with a 1m/s minimum divisor at low ego speed. Without excess over the base target including braking-distance terms, there is no new extra TF. Only the MPC comfort reference changes; physical lead positions, base TF, danger constraints and braking limits stay unchanged. Temporary TF does not guarantee a particular braking onset or ride quality. Ego-deceleration `TFollowDecelBoost` remains separate existing TF processing.
 
-Lead response uses the final level after the mode cap. A selected 5 uses level 3 in Safe or level 2 in Eco, including that level’s gap-recovery headroom. No separate mode-specific jerk adjustment or former Safe-only acceleration taper is stacked on top. Level 5 in Normal and High retains maximum response.
+Lead response uses the final level after the mode cap. Level 5 in Safe bypasses additional gap-recovery headroom. Eco caps the level at 2. No separate mode-specific jerk adjustment or former Safe-only acceleration taper is stacked on top. Level 5 in Normal and High retains maximum response.
 
 ### Adjustment sequence
 
@@ -362,15 +372,15 @@ On comma four running Rust in mode 3, a short press of LFA in button mode 2 togg
 
 Under Cruise, **Parallax highway lane centering** defaults to on. The switch is checked about once a second. Turning it off gradually removes only the correction.
 
-V4.2.11 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.11 does not predict horn use. The display preference is retained for compatible data.
+V4.2.13 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.13 does not predict horn use. The display preference is retained for compatible data.
 
 Watch for highway drift and missed stops for pedestrians.
 
 In modes 1–3, JetLink V3 processes microphone features on the comma. V2 sends them over USB to Jetson. It sends no raw audio and can run without microphone input. V2 requires matching Parallax versions on both devices.
 
-**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.11 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.13 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 
-[V4.2.11](https://github.com/commaai/openpilot/commit/edae542ece02f61dc14068594cc79f825ad7796c) retains the V4.2.9 training recipe. The rebuilt personal dataset includes manual driving and all driver takeovers, excluding assisted driving. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
+[V4.2.13](https://github.com/commaai/openpilot/commit/00b8f4c9cde3f708a8fe002dbc7932f98809e361) was retrained on the V4.2.12 drives. ssikssik runs Parallax without a map. NOO v8 keeps its separate route input. The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. ssikssik does not issue blinker or reverse requests. Assisted driving is excluded from the personal dataset. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
 
 On comma four, when Parallax is steering, a single turn signal shows **Blinker seen** with a directional icon. This acknowledges the signal. It does not authorize a lane change or indicate that the lane is clear. Existing alerts and lane change prompts take priority. At 30 km/h or above, a blind spot warning replaces the acknowledgment when a vehicle is detected on that side.
 
@@ -380,7 +390,7 @@ Enabled by default under Cruise → Carrot Cruise. The setting is read about onc
 
 [Highway lane centering](https://github.com/commaai/openpilot/commit/a599a5bb21ae4132b524f4ac7d62031ce8c66c70) applies only when Parallax steering is eligible. Above 72 km/h, lane geometry and confidence gradually increase the correction up to 0.3 m/s² of additional lateral acceleration. It fades with a blinker and cannot build again for three seconds after cancellation. Lane changes and driver steering clear the correction. Mode 1 and deceleration-only sections never use it.
 
-The [upstream model card](https://github.com/commaai/openpilot/blob/edae542ece02f61dc14068594cc79f825ad7796c/openpilot/selfdrive/modeld/parallax/heads/model_card.json) warns of highway lane drift and failure to stop for pedestrians. Modes 1–3 send available microphone features over USB to Jetson. Audio is optional. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late.
+The [upstream model card](https://github.com/commaai/openpilot/blob/00b8f4c9cde3f708a8fe002dbc7932f98809e361/openpilot/selfdrive/modeld/parallax/heads/model_card.json) warns of highway lane drift and failure to stop for pedestrians. Modes 1–3 send available microphone features over USB to Jetson. Audio is optional. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late.
 
 Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
 

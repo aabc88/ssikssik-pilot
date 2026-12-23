@@ -4,6 +4,7 @@ from functools import partial
 os.environ['GMMU'] = '0' # for usbgpu fast loading, noop for qcom
 from tinygrad.tensor import Tensor
 import time
+import re
 import threading
 import numpy as np
 import openpilot.cereal.messaging as messaging
@@ -53,7 +54,7 @@ USBGPU_MODEL_LOAD_TIMEOUT = 120
 USBGPU_DISCOVERY_GRACE_SECONDS = 5.0
 USBGPU_DISCOVERY_POLL_INTERVAL = 0.1
 USBGPU_INIT_ATTEMPTS = 6
-USBGPU_PRECOMPILED_INIT_ATTEMPTS = 2
+USBGPU_PCIE_LINK_RETRY_DELAYS = (2., 3., 5., 5.)
 USBGPU_INIT_RETRY_INTERVAL = 2.0
 USBGPU_TMUX_ERROR_REASON = "egpu_error"
 
@@ -317,9 +318,9 @@ def main(demo=False):
   precompiled = _compiled and usbgpu_pkl_path.name == 'model.pkl' and (usbgpu_pkl_path.parent / 'installed.json').is_file()
   if USBGPU:
     usbgpu_model = None
-    # Repeatedly reloading the same large PKL cannot repair a persistently down
-    # PCIe link. One retry allows delayed readiness, then start the internal model.
-    init_attempts = USBGPU_PRECOMPILED_INIT_ATTEMPTS if precompiled else USBGPU_INIT_ATTEMPTS
+    # Give PCIe link training more time without extending the model load deadline.
+    load_deadline = time.monotonic() + USBGPU_MODEL_LOAD_TIMEOUT
+    init_attempts = len(USBGPU_PCIE_LINK_RETRY_DELAYS) + 1 if precompiled else USBGPU_INIT_ATTEMPTS
 
     def load_usbgpu_model():
       nonlocal usbgpu_model
@@ -332,18 +333,31 @@ def main(demo=False):
             usbgpu_model = ModelState(vipc_client_main.width, vipc_client_main.height, True, usbgpu_pkl_path)
           return
         except Exception as exc:
-          if usbgpu_pcie_not_ready(exc) and attempt < init_attempts:
-            cloudlog.warning(f"eGPU PCIe link not ready; retrying ({attempt}/{init_attempts}): {exc!r}")
-            time.sleep(USBGPU_INIT_RETRY_INTERVAL)
-            refresh_usbgpu_device_cache()
-            continue
+          detail = str(exc).rstrip().rsplit('\n', 1)[-1]
+          delay = None
+          if precompiled:
+            link_down = re.fullmatch(r'(?:RuntimeError: )?PCIe link not up \(LTSSM=0x[0-9a-fA-F]+\)(?:, custom firmware not ready)?', detail)
+            if link_down and attempt < init_attempts:
+              delay = USBGPU_PCIE_LINK_RETRY_DELAYS[attempt - 1]
+            elif attempt == 1 and usbgpu_pcie_not_ready(detail):
+              delay = USBGPU_INIT_RETRY_INTERVAL
+          elif attempt < init_attempts and usbgpu_pcie_not_ready(exc):
+            delay = USBGPU_INIT_RETRY_INTERVAL
+
+          if delay is not None and time.monotonic() + delay < load_deadline:
+            cloudlog.warning(f"eGPU PCIe not ready; retrying in {delay:g}s after attempt {attempt}: {detail}")
+            time.sleep(delay)
+            if time.monotonic() < load_deadline:
+              refresh_usbgpu_device_cache()
+              if time.monotonic() < load_deadline:
+                continue
           cloudlog.exception("eGPU model load failed")
           queue_usbgpu_error_tmux(params, "model load failed")
           return
 
     loader = threading.Thread(target=load_usbgpu_model, name="usbgpu-model-loader", daemon=True)
     loader.start()
-    loader.join(USBGPU_MODEL_LOAD_TIMEOUT)
+    loader.join(max(0., load_deadline - time.monotonic()))
     if loader.is_alive():
       cloudlog.error(f"eGPU model load timed out after {USBGPU_MODEL_LOAD_TIMEOUT}s")
       queue_usbgpu_error_tmux(params, "model load timed out")
@@ -696,7 +710,7 @@ def main(demo=False):
           if horn is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_horn
             publish_horn(modelv2_send.modelV2, horn)
-          modelv2_send.modelV2.parallaxHead = 'V4.2.11'
+          modelv2_send.modelV2.parallaxHead = 'V4.2.13'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)

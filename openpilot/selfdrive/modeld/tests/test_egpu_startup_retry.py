@@ -1,5 +1,6 @@
 """Exercise the production loader with failed and recovering device constructors."""
 import ast
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,9 +10,17 @@ from openpilot.selfdrive.modeld import precompiled_runner
 from openpilot.selfdrive.modeld.helpers import usbgpu_pcie_not_ready
 
 
-@pytest.mark.parametrize('precompiled,failures,expected_calls', [(True, 10, 2), (True, 1, 2), (False, 10, 6)])
-@pytest.mark.parametrize('message', ['PCIe link not up (LTSSM=0x00)', 'bulk OUT 0x02 failed: Input/Output Error'])
-def test_link_retry_stops_then_preserves_internal_fallback(monkeypatch, tmp_path, precompiled, failures, expected_calls, message):
+@pytest.mark.parametrize('precompiled,failures,message,start,expected_calls,expected_waits', [
+  (True, 10, 'PCIe link not up (LTSSM=0x48), custom firmware not ready', 0., 5, [2., 3., 5., 5.]),
+  (True, 3, 'RuntimeError: PCIe link not up (LTSSM=0x01), custom firmware not ready', 0., 4, [2., 3., 5.]),
+  (True, 10, 'PCIe link not up (LTSSM=0x52)', 117., 2, [2.]),
+  (True, 10, 'PCIe link not up (LTSSM=0x00)', 118., 1, []),
+  (True, 10, 'bulk OUT 0x02 failed: Input/Output Error', 0., 2, [2.]),
+  (True, 1, 'PCIe link not up (LTSSM=0x48)\nValueError: checksum mismatch', 0., 1, []),
+  (False, 10, 'bulk OUT 0x02 failed: Input/Output Error', 0., 6, [2.] * 5),
+])
+def test_link_retry_stops_then_preserves_internal_fallback(
+    monkeypatch, tmp_path, precompiled, failures, message, start, expected_calls, expected_waits):
   source = Path(__file__).parents[1] / 'modeld.py'
   tree = ast.parse(source.read_text(encoding='utf8'))
   constants = [node for node in tree.body if isinstance(node, ast.Assign)
@@ -33,7 +42,8 @@ def test_link_retry_stops_then_preserves_internal_fallback(monkeypatch, tmp_path
   namespace = {
     'precompiled': precompiled, 'usbgpu_model': None, 'usbgpu_pkl_path': tmp_path / 'model.pkl',
     'vipc_client_main': SimpleNamespace(width=1928, height=1208), 'ModelState': construct,
-    'usbgpu_pcie_not_ready': usbgpu_pcie_not_ready, 'time': SimpleNamespace(sleep=sleeps.append),
+    'usbgpu_pcie_not_ready': usbgpu_pcie_not_ready, 're': re, 'load_deadline': 120.,
+    'time': SimpleNamespace(sleep=sleeps.append, monotonic=lambda: start + sum(sleeps)),
     'refresh_usbgpu_device_cache': lambda: refreshes.append(True),
     'cloudlog': SimpleNamespace(warning=lambda *a: None, exception=lambda *a: None),
     'queue_usbgpu_error_tmux': lambda *a: queued.append(a), 'params': object(),
@@ -41,7 +51,8 @@ def test_link_retry_stops_then_preserves_internal_fallback(monkeypatch, tmp_path
   exec(compile(ast.fix_missing_locations(ast.Module(body=[*constants, selection, loader], type_ignores=[])), str(source), 'exec'), namespace)
   namespace['load_usbgpu_model']()
   assert len(calls) == expected_calls
-  assert len(sleeps) == len(refreshes) == expected_calls - 1
+  assert sleeps == expected_waits
+  assert len(refreshes) == expected_calls - 1
   if failures < expected_calls:
     assert namespace['usbgpu_model'] is sentinel and not queued
   else:

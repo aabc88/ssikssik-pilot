@@ -113,7 +113,7 @@ def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=F
     raise StopBeforeSolver
 
   sm = {'modelV2': model(curvature), 'selfdriveState': NS(experimentalMode=False, enabled=not inactive),
-        'carState': NS(vEgo=15., aEgo=0., vCruise=80., vCluRatio=1., standstill=False, gasPressed=gas,
+        'carState': NS(vEgo=15., aEgo=0., vCruise=80., vCluRatio=1., standstill=False, gasPressed=gas, brakePressed=False,
                        leftBlinker=False, rightBlinker=False),
         'carControl': NS(orientationNED=[]), 'radarState': NS(leadOne=NS(status=False), leadCutInRisk=NS(**risk) if risk else None),
         'controlsState': NS(longControlState=LongCtrlState.off if inactive else LongCtrlState.pid,
@@ -125,7 +125,8 @@ def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=F
                a_desired=0., reset_decel_timer=0, output_should_stop=False, output_a_target=0.,
                lead2_predecel=Lead2PreDecelTracker(), lead2_predecel_enabled=False,
                v_desired_filter=NS(update=lambda value: value), parse_model=lambda _: (0., 0., 0., 0., 1.),
-               update_lead_tracks=lambda _: (0, 0), vCluRatio=1.)
+               update_lead_tracks=lambda _: (0, 0), vCluRatio=1.,
+               update_gas_tok_hold=lambda *, base_reset, **_: base_reset)
   with pytest.raises(StopBeforeSolver):
     functions()[2](planner, sm, ssikssik)
   captured['v_cruise_kph'] = planner.v_cruise_kph
