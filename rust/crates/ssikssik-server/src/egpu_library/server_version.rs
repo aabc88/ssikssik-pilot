@@ -11,24 +11,26 @@ fn report(record: &Value) -> Option<Value> {
     let checked = record["checked"]
         .as_u64()
         .filter(|v| (1..100_000_000_000).contains(v))?;
-    let state = if version == TARGET {
+    let trt11 = record["trt11"] == true;
+    let target = jetson_version::target(trt11);
+    let state = if version == target {
         if record["automatic"] == true {
             "updated"
         } else {
             "installed"
         }
-    } else if let Some(next) = jetson_version::next(version) {
+    } else if let Some(next) = jetson_version::next_for_runtime(version, trt11) {
         if record["queued"] == next {
             "confirming"
         } else {
             "pending"
         }
-    } else if jetson_version::newer(version) {
+    } else if jetson_version::newer_for_runtime(version, trt11) {
         "newer"
     } else {
         "unsupported"
     };
-    Some(json!({"state": state, "target": TARGET, "version": version, "checked": checked}))
+    Some(json!({"state": state, "target": target, "version": version, "checked": checked}))
 }
 
 pub(super) fn read(path: Option<&Path>) -> Value {
@@ -43,6 +45,15 @@ mod tests {
     use super::*;
     use jetson_version::{BRIDGE, LETTER_BRIDGE, PATCH_BRIDGE, PREFIX_BRIDGE};
     const LEGACY: &str = "0.10.4-ssikssik-n16.4";
+
+    #[test]
+    fn trt11_uses_its_own_status_target() {
+        let target = jetson_version::target(true);
+        let record = json!({"version": target, "trt11": true, "checked": 1, "automatic": true});
+        let result = report(&record).unwrap();
+        assert_eq!(result["target"], target);
+        assert_eq!(result["state"], "updated");
+    }
 
     #[test]
     fn popup_uses_only_the_last_report_while_usb_is_enabled() {

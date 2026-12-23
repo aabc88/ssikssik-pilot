@@ -28,6 +28,7 @@ const LETTER_BRIDGE_SHA256: &str =
 const PREFIX_BRIDGE_SHA256: &str =
     "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
 const TARGET_SHA256: &str = "0038d88eff654d35df5200a21c081124f95b3be9dd6cb2425a48f9b6d3c94387";
+const TRT11_SHA256: &str = "pending";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -37,19 +38,32 @@ const COOLDOWN: Duration = Duration::from_secs(1800);
 struct Release {
     version: &'static str,
     digest: &'static str,
+    trt11: bool,
 }
 
-fn release(current: &str) -> Option<Release> {
-    let version = jetson_version::next(current)?;
+pub(super) fn trt11_peer(hello: &Value) -> bool {
+    hello["device"] == "Orin-sm87"
+        && hello["trt_version"]
+            .as_str()
+            .is_some_and(|version| version.starts_with("11."))
+}
+
+fn release(current: &str, trt11: bool) -> Option<Release> {
+    let version = jetson_version::next_for_runtime(current, trt11)?;
     let digest = match version {
         BRIDGE => "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220",
         PATCH_BRIDGE => PATCH_BRIDGE_SHA256,
         LETTER_BRIDGE => LETTER_BRIDGE_SHA256,
         PREFIX_BRIDGE => PREFIX_BRIDGE_SHA256,
+        _ if trt11 => TRT11_SHA256,
         v if v == TARGET => TARGET_SHA256,
         _ => return None,
     };
-    Some(Release { version, digest })
+    Some(Release {
+        version,
+        digest,
+        trt11,
+    })
 }
 
 /// "pending <step> <permille>".
@@ -96,7 +110,7 @@ fn update_due(record: &Value, marker: &Path) -> bool {
         None => true,
         Some(version) => version
             .as_str()
-            .and_then(release)
+            .and_then(|version| release(version, record["trt11"] == true))
             .is_some_and(|release| remaining(marker, release.version).is_ok_and(|d| d.is_zero())),
     }
 }
@@ -165,7 +179,12 @@ fn download(
 ) -> Result<File, Error> {
     check()?;
     let version = release.version;
-    let url = format!("https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-linux-aarch64.tar.gz");
+    let flavor = if release.trt11 {
+        "linux-aarch64-trt11"
+    } else {
+        "linux-aarch64"
+    };
+    let url = format!("https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-{flavor}.tar.gz");
     let mut response =
         model_cache::get_following_redirects(&model_cache::agent(), &url, None, true)
             .map_err(|_| Error::Contract("Jetson release download failed"))?;
@@ -470,7 +489,10 @@ impl<T: Transport> Client<T> {
         if self.update_gate.is_none() || !self.wifi_eligible(hello) {
             return Ok(());
         }
-        let Some(release) = hello["ssikssik_update_v1"].as_str().and_then(release) else {
+        let Some(release) = hello["ssikssik_update_v1"]
+            .as_str()
+            .and_then(|version| release(version, trt11_peer(hello)))
+        else {
             return Ok(());
         };
         if self.check_update_window().is_err()
@@ -685,28 +707,31 @@ mod tests {
 
     #[test]
     fn bridge_and_downgrade_policy() {
-        let bridge = release(OLD).unwrap();
+        let bridge = release(OLD, false).unwrap();
         assert_eq!(bridge.version, "0.10.4-ssikssik-0.9");
         assert_eq!(
             bridge.digest,
             "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
         );
-        let patch = release(bridge.version).unwrap();
+        let patch = release(bridge.version, false).unwrap();
         assert_eq!(patch.version, "0.10.4-ssikssik-0.9.2");
         assert_eq!(patch.digest, LETTER_BRIDGE_SHA256);
-        let prefix = release(patch.version).unwrap();
+        let prefix = release(patch.version, false).unwrap();
         assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.4");
         assert_eq!(prefix.digest, PREFIX_BRIDGE_SHA256);
-        let letter = release(prefix.version).unwrap();
+        let letter = release(prefix.version, false).unwrap();
         assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4c");
         assert_eq!(letter.digest, TARGET_SHA256);
         assert_ne!(patch.digest, prefix.digest);
         assert_ne!(prefix.digest, letter.digest);
-        assert_eq!(release("0.10.4-ssikssik-0.9.1"), Some(patch));
-        assert_eq!(release("0.10.4-ssikssik-0.9.2a"), Some(prefix));
-        assert_eq!(release("0.10.4-ssikssik-0.9.3"), Some(prefix));
+        assert_eq!(release("0.10.4-ssikssik-0.9.1", false), Some(patch));
+        assert_eq!(release("0.10.4-ssikssik-0.9.2a", false), Some(prefix));
+        assert_eq!(release("0.10.4-ssikssik-0.9.3", false), Some(prefix));
         assert_ne!(patch.digest, bridge.digest);
-        assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
+        assert_eq!(
+            release("0.10.4-ssikssik-n16.4", false).unwrap().version,
+            BRIDGE
+        );
         for current in [
             BRIDGE,
             "0.10.4-ssikssik-0.5",
@@ -714,7 +739,7 @@ mod tests {
             "0.10.4-ssikssik-0.8",
             "0.10.4-ssikssik-0.8.1",
         ] {
-            assert_eq!(release(current), Some(bridge));
+            assert_eq!(release(current, false), Some(bridge));
         }
         for current in [
             TARGET,
@@ -726,8 +751,20 @@ mod tests {
             "",
             "0.10.4-ssikssik-0.6\n",
         ] {
-            assert_eq!(release(current), None);
+            assert_eq!(release(current, false), None);
         }
+    }
+
+    #[test]
+    fn orin_trt11_selects_its_own_artifact() {
+        let hello = json!({"device": "Orin-sm87", "trt_version": "11.4.1.31"});
+        let update = release(TARGET, trt11_peer(&hello)).unwrap();
+        assert!(update.trt11);
+        assert_eq!(update.version, jetson_version::target(true));
+        assert_eq!(release(TARGET, false), None);
+        assert!(!trt11_peer(
+            &json!({"device": "PC", "trt_version": "11.4.1.31"})
+        ));
     }
 
     #[test]

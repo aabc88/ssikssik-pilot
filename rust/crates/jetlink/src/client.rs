@@ -285,7 +285,11 @@ impl<T: Transport> Client<T> {
         let Some(dir) = self.server_version_root() else {
             return;
         };
-        observe_server_version_in(&dir, hello.get("ssikssik_update_v1"));
+        observe_server_version_in(
+            &dir,
+            hello.get("ssikssik_update_v1"),
+            update::trt11_peer(hello),
+        );
     }
     fn report(&self, state: &str, stage: &str, peer: Option<&Value>, telemetry: Option<&Value>) {
         if let Ok(mut value) = self.status.lock() {
@@ -1887,15 +1891,20 @@ fn write_server_version(path: &std::path::Path, record: &Value) -> std::io::Resu
     Ok(())
 }
 
-pub(crate) fn observe_server_version_in(base_dir: &std::path::Path, value: Option<&Value>) {
+fn observe_server_version_in(base_dir: &std::path::Path, value: Option<&Value>, trt11: bool) {
     let checked = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
-    observe_server_version_at(base_dir, value, checked);
+    observe_server_version_at(base_dir, value, checked, trt11);
 }
 
-fn observe_server_version_at(base_dir: &std::path::Path, value: Option<&Value>, checked: u64) {
+fn observe_server_version_at(
+    base_dir: &std::path::Path,
+    value: Option<&Value>,
+    checked: u64,
+    trt11: bool,
+) {
     let path = base_dir.join("server-version.json");
     let old = read_server_version(&path);
     let version = value
@@ -1911,6 +1920,9 @@ fn observe_server_version_at(base_dir: &std::path::Path, value: Option<&Value>, 
         "checked": checked,
         "automatic": automatic,
     });
+    if trt11 {
+        record["trt11"] = json!(true);
+    }
     // The original service may still answer during systemd's installation window.
     if version.is_some()
         && old["version"] == record["version"]
@@ -3329,7 +3341,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("server-version.json");
 
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 100);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 100, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3348,15 +3360,15 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 110);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 110, false);
         assert_eq!(read_server_version(&path)["queued"], "0.10.4-ssikssik-0.6");
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 200);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 200, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
             json!({"version": "0.10.4-ssikssik-0.6", "checked": 200, "automatic": true})
         );
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 250);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 250, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3364,7 +3376,12 @@ mod tests {
         );
 
         // Switching to a different valid version resets `automatic: false`.
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-n16.5")), 300);
+        observe_server_version_at(
+            dir.path(),
+            Some(&json!("0.10.4-ssikssik-n16.5")),
+            300,
+            false,
+        );
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3383,7 +3400,7 @@ mod tests {
             Some(json!("0.10.4-ssikssik-0.6\n")),
         ];
         for case in &invalid_cases {
-            observe_server_version_at(dir.path(), case.as_ref(), 400);
+            observe_server_version_at(dir.path(), case.as_ref(), 400, false);
             let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!(
                 saved,
@@ -3394,7 +3411,7 @@ mod tests {
 
         // Corrupt existing file recovers cleanly.
         std::fs::write(&path, b"\xff{").unwrap();
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 450);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 450, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3404,7 +3421,7 @@ mod tests {
         // Unwritable path (blocked by a regular file) is non-fatal.
         let blocked = dir.path().join("blocked");
         std::fs::write(&blocked, b"not-a-dir").unwrap();
-        observe_server_version_at(&blocked, Some(&json!("0.10.4-ssikssik-0.6")), 500);
+        observe_server_version_at(&blocked, Some(&json!("0.10.4-ssikssik-0.6")), 500, false);
     }
 
     fn connect_orin_v3(

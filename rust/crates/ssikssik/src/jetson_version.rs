@@ -5,6 +5,25 @@ pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
 pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.4";
 pub const TARGET: &str = "0.11.2-ssikssik-0.9.4c";
+const TRT11_TARGET: &str = "0.11.2-ssikssik-0.9.4d";
+
+pub fn target(trt11: bool) -> &'static str {
+    if trt11 {
+        TRT11_TARGET
+    } else {
+        TARGET
+    }
+}
+
+pub fn next_for_runtime(version: &str, trt11: bool) -> Option<&'static str> {
+    if trt11 {
+        let current = revision(version)?;
+        ((9, 4, b'c') <= current && current < revision(TRT11_TARGET)?).then_some(TRT11_TARGET)
+    } else {
+        next(version)
+    }
+}
+
 /// The first server that answers a NOO v8 progress poll.
 const NOO_PROGRESS: &str = "0.11.2-ssikssik-0.9.4b";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
@@ -90,7 +109,11 @@ fn next_for(version: &str, target: &'static str) -> Option<&'static str> {
 }
 
 pub fn newer(version: &str) -> bool {
-    revision(version) > revision(TARGET)
+    newer_for_runtime(version, false)
+}
+
+pub fn newer_for_runtime(version: &str, trt11: bool) -> bool {
+    revision(version) > revision(target(trt11))
 }
 
 pub fn integrated_noo(version: &str) -> bool {
@@ -127,6 +150,15 @@ mod tests {
         assert_eq!(next_for("0.11.2-ssikssik-0.9.4d", TARGET), None);
         assert!(known(TARGET) && integrated_noo(TARGET));
         assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4d") && next(TARGET).is_none());
+    }
+
+    #[test]
+    fn trt11_skips_legacy_bridges_and_keeps_its_own_target() {
+        assert_eq!(next_for_runtime(PREFIX_BRIDGE, true), None);
+        assert_eq!(next_for_runtime(TARGET, true), Some(TRT11_TARGET));
+        assert_eq!(next_for_runtime(TRT11_TARGET, true), None);
+        assert_eq!(next_for_runtime(TARGET, false), None);
+        assert!(noo_progress(TRT11_TARGET));
     }
 
     #[test]
