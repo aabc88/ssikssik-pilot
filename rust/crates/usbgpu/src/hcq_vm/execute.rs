@@ -92,7 +92,7 @@ impl Execution {
                     host.call(function, &args[..node.src.len() - 1], memory)?
                 }
                 Op::Range => {
-                    if !matches!(self.program.nodes[node.src[0]].op, Op::Noop) && a == 0 {
+                    if !node.conditional_loop() && a == 0 {
                         pc = self.program.ends[pc] + 1;
                         continue;
                     }
@@ -101,7 +101,7 @@ impl Execution {
                 Op::End => {
                     let begin = node.src[1];
                     let range = &self.program.nodes[begin];
-                    let again = if matches!(self.program.nodes[range.src[0]].op, Op::Noop) {
+                    let again = if range.conditional_loop() {
                         node.src.get(2).is_none_or(|&s| self.values[s] != 0)
                     } else {
                         self.values[begin] = self.values[begin]
@@ -141,5 +141,77 @@ impl Execution {
             pc += 1;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hcq_vm::Function;
+
+    struct Idle;
+    impl Host for Idle {
+        fn poll(&mut self) -> Result<(), Error> {
+            Ok(())
+        }
+        fn call(&mut self, _: Function, _: &[u64], _: &mut Memory) -> Result<u64, Error> {
+            unreachable!()
+        }
+    }
+    /// Counts loop passes in a caller-owned word and stops below `limit`.
+    fn passes(ordering: serde_json::Value, bits: u8, limit: u64) -> u64 {
+        let mut nodes = vec![
+            serde_json::json!({"op":{"kind":"argument","slot":0},"src":[],"bits":64,"pointer":true}),
+            serde_json::json!({"op":{"kind":"constant","value":1},"src":[],"bits":64}),
+            serde_json::json!({"op":{"kind":"constant","value":limit},"src":[],"bits":64}),
+        ];
+        nodes.extend(ordering.as_array().unwrap().iter().cloned());
+        let begin = nodes.len();
+        nodes.extend([
+            serde_json::json!({"op":{"kind":"range"},"src":[begin - 1],"bits":bits}),
+            serde_json::json!({"op":{"kind":"load"},"src":[0],"bits":64}),
+            serde_json::json!({"op":{"kind":"add"},"src":[begin + 1, 1],"bits":64}),
+            serde_json::json!({"op":{"kind":"store"},"src":[0, begin + 2],"bits":64}),
+            serde_json::json!({"op":{"kind":"less"},"src":[begin + 2, 2],"bits":1}),
+        ]);
+        let end = if bits == 0 {
+            vec![begin + 3, begin, begin + 4]
+        } else {
+            vec![begin + 3, begin]
+        };
+        nodes.push(serde_json::json!({"op":{"kind":"end"},"src":end}));
+        let mut memory = Memory::default();
+        let word = memory.allocate(vec![0; 8]).unwrap();
+        Program::parse(&serde_json::to_vec(&nodes).unwrap())
+            .unwrap()
+            .bind(&mut memory, &[word])
+            .unwrap()
+            .run(&mut memory, &mut Idle)
+            .unwrap();
+        memory.scalar(word, 64).unwrap()
+    }
+    #[test]
+    fn conditional_loop_runs_until_its_condition_clears() {
+        let noop = serde_json::json!({"op":{"kind":"noop"},"src":[]});
+        let after = |source: usize| serde_json::json!({"op":{"kind":"after"},"src":[source, 1]});
+        for ordering in [
+            serde_json::json!([noop]),
+            serde_json::json!([noop, after(3)]),
+            serde_json::json!([noop, after(3), after(4)]),
+        ] {
+            assert_eq!(passes(ordering.clone(), 0, 3), 3);
+            // The body runs once before its condition is first checked.
+            assert_eq!(passes(ordering, 0, 0), 1);
+        }
+    }
+    #[test]
+    fn counted_loop_uses_its_trip_count_through_ordering() {
+        for count in [0, 1, 4] {
+            let trips = serde_json::json!({"op":{"kind":"constant","value":count},"src":[],"bits":32,"signed":true});
+            let after =
+                serde_json::json!({"op":{"kind":"after"},"src":[3, 1],"bits":32,"signed":true});
+            assert_eq!(passes(serde_json::json!([trips]), 32, 0), count);
+            assert_eq!(passes(serde_json::json!([trips, after]), 32, 0), count);
+        }
     }
 }

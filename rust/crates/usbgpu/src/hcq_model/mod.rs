@@ -303,4 +303,6 @@ impl<D: Device> Model<D> {
 }
 
 #[cfg(test)]
+mod dispatch_tests;
+#[cfg(test)]
 mod native_probe;
