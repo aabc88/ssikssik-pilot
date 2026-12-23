@@ -136,6 +136,7 @@ window.SsikssikTranslations.register("ko", {
     tools_preview_body: "본문 보기",
     tools_preview_more: "더 보기",
     tools_preview_retry: "다시 시도",
+    tools_preview_check: "업데이트 확인",
     tools_new_commits: "새 커밋",
     tools_nav_map: "지도 검색",
     tools_record_screen: "화면 녹화",

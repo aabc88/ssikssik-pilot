@@ -134,6 +134,7 @@ window.SsikssikTranslations.register("en", {
     tools_preview_body: "View message",
     tools_preview_more: "Show more",
     tools_preview_retry: "Retry",
+    tools_preview_check: "Check for updates",
     tools_new_commits: "New commits",
     tools_nav_map: "Map search",
     tools_record_screen: "Screen recording",

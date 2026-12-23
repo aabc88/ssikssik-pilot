@@ -233,7 +233,8 @@ test("a recovered status refreshes an open failed preview once without forcing G
   await resumeGitPreview();
   await resumeGitPreview();
   assert.equal(get("gitPreviewStatus").textContent, "Up to date");
-  assert.ok(get("gitPreviewPull").disabled);
+  assert.equal(get("gitPreviewPull").textContent, "Check for updates");
+  assert.ok(!get("gitPreviewPull").hidden && !get("gitPreviewPull").disabled);
   assert.deepEqual(urls, Array(2).fill("/api/tools/git_status?preview=1&offset=0"));
 
   get("gitPreview").close();
@@ -485,4 +486,32 @@ test("preview opened during an active download shows commits with Get disabled",
   assert.equal(get("gitPreviewPull").disabled, true);
   await get("gitPreviewPull").onclick();
   assert.equal(calls, 0);
+});
+
+test("up-to-date preview shows Check for updates and reloads with retry=1", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  const urls = [], statuses = [];
+  const next = { state: "ok", head: "old", target_head: "new", behind: 1, commits: [{ hash: "ef12345", subject: "New fix" }] };
+  globalThis.getJson = async url => {
+    urls.push(url);
+    return urls.length === 1 ? { state: "ok", behind: 0 } : next;
+  };
+  openGitPreview(assert.fail, assert.fail, assert.fail, assert.fail, assert.fail, status => statuses.push(status));
+  await Promise.resolve();
+  assert.equal(get("gitPreviewStatus").textContent, "Up to date");
+  assert.equal(get("gitPreviewPull").textContent, "Check for updates");
+  assert.equal(get("gitPreviewCancel").textContent, "Close");
+  assert.ok(!get("gitPreviewPull").hidden && !get("gitPreviewPull").disabled);
+
+  await get("gitPreviewPull").onclick();
+  assert.deepEqual(urls, [
+    "/api/tools/git_status?preview=1&offset=0",
+    "/api/tools/git_status?preview=1&offset=0&retry=1",
+  ]);
+  assert.deepEqual(statuses, [next]);
+  assert.match(get("gitPreviewStatus").textContent, /commits/);
+  assert.equal(get("gitPreviewPull").textContent, "Get");
+  assert.equal(get("gitPreviewCancel").textContent, "Cancel");
+  assert.ok(!get("gitPreviewPull").hidden && !get("gitPreviewPull").disabled);
 });

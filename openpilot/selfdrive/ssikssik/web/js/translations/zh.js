@@ -134,6 +134,7 @@ window.SsikssikTranslations.register("zh", {
     tools_preview_body: "查看正文",
     tools_preview_more: "查看更多",
     tools_preview_retry: "重试",
+    tools_preview_check: "检查更新",
     tools_new_commits: "新提交",
     tools_nav_map: "地图搜索",
     tools_record_screen: "屏幕录制",
