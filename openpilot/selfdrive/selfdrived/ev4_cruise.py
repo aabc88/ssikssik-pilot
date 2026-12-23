@@ -26,6 +26,8 @@ class EV4CruiseGate:
     self.last_sample = 0
     self.resume_armed = False
     self.brake_start = 0
+    self.standstill_brake_start = 0
+    self.standstill_brake_blocked = False
     self.gas_last_sample = 0
     self.gas_armed = False
     self.gas_start = 0
@@ -36,6 +38,8 @@ class EV4CruiseGate:
     self.last_sample = 0
     self.resume_armed = False
     self.brake_start = 0
+    self.standstill_brake_start = 0
+    self.standstill_brake_blocked = True
     self.gas_last_sample = 0
     self.gas_armed = False
     self.gas_start = 0
@@ -56,24 +60,48 @@ class EV4CruiseGate:
                   cs.buttonEnable or cs.buttonEvents or cs.activateCruise < 0 or cs.doorOpen or cs.seatbeltUnlatched or
                   cs.espActive or cs.espDisabled or cs.stockAeb or cs.stockFcw or cs.accFaulted or cs.vehicleSensorsInvalid or
                   cs.invalidLkasSetting or cs.steerFaultTemporary or cs.steerFaultPermanent))
-    panda = self._healthy_panda(sm, now) if clean and (enabled or self.resume_armed or self.brake_start) else None
+    observe_stopped = (not enabled and not self.standstill_brake_blocked and
+                       ((cs.brakePressed and cs.standstill) or bool(self.standstill_brake_start)))
+    panda = self._healthy_panda(sm, now) if clean and (enabled or self.resume_armed or self.brake_start or observe_stopped) else None
     start, armed = self.brake_start, self.resume_armed
+    stopped_start, stopped_blocked = self.standstill_brake_start, self.standstill_brake_blocked
     self.brake_start = 0
     self.resume_armed = False
+    self.standstill_brake_start = 0
+    if not cs.brakePressed:
+      self.standstill_brake_blocked = False
     if panda is None:
+      if cs.brakePressed and (not clean or observe_stopped):
+        self.standstill_brake_blocked = True
       return False
     if cs.brakePressed:
       if continuous and cs.activateCruise == 0 and (armed or (start and ns - start < 60_000_000_000)):
         self.brake_start = start or ns
+      elif not armed and not start:
+        if enabled or panda.controlsAllowed or not continuous or cs.activateCruise != 0:
+          self.standstill_brake_blocked = True
+        elif cs.standstill and not stopped_blocked:
+          if stopped_start and ns - stopped_start >= 60_000_000_000:
+            self.standstill_brake_blocked = True
+          else:
+            self.standstill_brake_start = stopped_start or ns
+      elif not continuous or cs.activateCruise != 0 or (start and ns - start >= 60_000_000_000):
+        self.standstill_brake_blocked = True
       return False
     self.resume_armed = (cs.activateCruise == 0 and enabled and panda.controlsAllowed and
                          sm.logMonoTime['pandaStates'] * 1e-9 > self.last_inhibit)
     # One edge only. A delayed grant cannot replay a denied entry. The board
-    # independently requires an engaged -> disengaged -> engaged heartbeat.
-    return bool(start and continuous and 200_000_000 <= ns - start < 60_000_000_000 and
-                not enabled and not panda.controlsAllowed and sm.logMonoTime['pandaStates'] > start and
-                cs.activateCruise == 2 and ((cs.standstill and cs.softHoldActive == 2) or
-                                            (not cs.standstill and cs.vEgo > 0.3 and cs.softHoldActive == 0)))
+    # independently requires an engaged -> disengaged -> engaged heartbeat or
+    # >=600 ms continuous stationary braking with no cancel latch.
+    engaged_resume = bool(start and continuous and 200_000_000 <= ns - start < 60_000_000_000 and
+                          not enabled and not panda.controlsAllowed and sm.logMonoTime['pandaStates'] > start and
+                          cs.activateCruise == 2 and ((cs.standstill and cs.softHoldActive == 2) or
+                                                      (not cs.standstill and cs.vEgo > 0.3 and cs.softHoldActive == 0)))
+    stopped_resume = bool(stopped_start and not stopped_blocked and continuous and
+                          600_000_000 <= ns - stopped_start < 60_000_000_000 and
+                          not enabled and not panda.controlsAllowed and sm.logMonoTime['pandaStates'] > stopped_start and
+                          cs.activateCruise == 2 and cs.standstill and cs.softHoldActive == 2)
+    return engaged_resume or stopped_resume
 
   def _gas_release(self, cs, sm, car_time, now, enabled):
     if not ((self.experience & ALTERNATIVE_EXPERIENCE.EV4_GAS_RESUME) and

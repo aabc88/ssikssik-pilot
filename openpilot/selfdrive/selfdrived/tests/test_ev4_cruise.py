@@ -187,6 +187,70 @@ def test_brake_release_never_retries_an_unconfirmed_event(overrides):
   assert not resume_frame(policy, 1.24, request=True, activateCruise=2)
 
 
+def stopped_braking(*, experience=33, duration_s=0.60, moving_first=False, **interruption):
+  policy = gate(experience=experience)
+  resume_frame(policy, 1.00, enabled=False, grant=False, vEgo=5. if moving_first else 0., standstill=not moving_first)
+  t = 1.01
+  if moving_first:
+    for _ in range(3):
+      resume_frame(policy, t, brakePressed=True, vEgo=2., standstill=False)
+      t += 0.05
+  start = t
+  while t <= start + duration_s - 0.05 + 1e-9:
+    resume_frame(policy, t, brakePressed=True, vEgo=0., standstill=True)
+    t += 0.05
+  if interruption:
+    mid_t = start + duration_s / 2.
+    if 't_override' in interruption:
+      mid_t = interruption.pop('t_override')
+    resume_frame(policy, mid_t, **({'brakePressed': True, 'vEgo': 0., 'standstill': True} | interruption))
+    t = mid_t + 0.05
+  return policy, start + duration_s
+
+
+@pytest.mark.parametrize('moving_first', [False, True])
+def test_stopped_brake_soft_hold_without_prior_cruise_accepts_once_and_blocks_other_auto(moving_first):
+  policy, release_t = stopped_braking(duration_s=0.60, moving_first=moving_first)
+  assert resume_frame(policy, release_t, activateCruise=2, request=True, vEgo=0., standstill=True, softHoldActive=2)
+  assert not resume_frame(policy, release_t + 0.01, activateCruise=2, request=True, grant=True, vEgo=0., standstill=True, softHoldActive=2)
+  # Residual grant still cannot authorize unrelated activateCruise=1 until physical RES/SET.
+  assert not resume_frame(policy, release_t + 0.02, activateCruise=1, grant=True, request=True, vEgo=0., standstill=True)
+
+
+@pytest.mark.parametrize('interruption', [
+  {'experience': 1}, {'duration_s': 0.59}, {'duration_s': 60.0},
+  {'cruiseCancelState': True}, {'buttonEvents': [{'type': 'cancel', 'pressed': True}]},
+  {'buttonEvents': [{'type': 'accelCruise', 'pressed': True}]}, {'gasPressed': True},
+  {'gearShifter': 'reverse'}, {'brakeHoldActive': True}, {'parkingBrake': True},
+  {'regenBraking': True}, {'healthy': False}, {'canValid': False}, {'canTimeout': True},
+  {'enabled': True}, {'grant': True}, {'activateCruise': 1},
+])
+def test_stopped_brake_soft_hold_is_discarded_on_interruption(interruption):
+  if 'experience' in interruption or 'duration_s' in interruption:
+    policy, release_t = stopped_braking(**interruption)
+  else:
+    policy, _ = stopped_braking(duration_s=0.30)
+    t = 1.15
+    resume_frame(policy, t, **({'brakePressed': True, 'vEgo': 0., 'standstill': True} | interruption))
+    # Even holding another >=600 ms on the same press stays blocked.
+    for k in range(1, 15):
+      resume_frame(policy, t + k * 0.05, brakePressed=True, vEgo=0., standstill=True)
+    release_t = t + 15 * 0.05
+  assert not resume_frame(policy, release_t, request=True, activateCruise=2, vEgo=0., standstill=True, softHoldActive=2)
+
+
+@pytest.mark.parametrize('overrides', [
+  {'enabled': True}, {'grant': True}, {'healthy': False}, {'vEgo': 0.5, 'standstill': False},
+  {'softHoldActive': 0}, {'softHoldActive': 1}, {'activateCruise': 1}, {'activateCruise': 3},
+  {'buttonEnable': True}, {'gasPressed': True}, {'brakePressed': True}, {'request': False},
+])
+def test_stopped_brake_soft_hold_release_requires_stationary_hold_and_never_retries(overrides):
+  policy, release_t = stopped_braking(duration_s=0.65)
+  base = {'t': release_t, 'request': True, 'activateCruise': 2, 'vEgo': 0., 'standstill': True, 'softHoldActive': 2}
+  assert not resume_frame(policy, **(base | overrides))
+  assert not resume_frame(policy, release_t + 0.01, request=True, activateCruise=2, vEgo=0., standstill=True, softHoldActive=2)
+
+
 def gas_tapping(*, experience=161, duration_s=0.10, **interruption):
   policy = gate(experience=experience)
   resume_frame(policy, 1.00, enabled=False, grant=False)

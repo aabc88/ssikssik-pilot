@@ -15,6 +15,7 @@ const CANFD_EV4_ALT2: u16 = 8192;
 const EV4_BRAKE_RESUME: i16 = 32;
 const EV4_GAS_RESUME: i16 = 128;
 const BRAKE_RELEASE_REQUEST: i16 = 2;
+const STOPPED_BRAKE_MIN_NS: u64 = 600_000_000;
 const GAS_TAP_REQUEST: i16 = 3;
 const GAS_TAP_MAX_NS: u64 = 400_000_000;
 
@@ -32,6 +33,11 @@ struct BrakeHistory {
     last_ns: u64,
     // None marks a confirmed engagement on the immediately preceding frame.
     start_ns: Option<u64>,
+}
+
+struct StandstillBrakeHistory {
+    last_ns: u64,
+    start_ns: u64,
 }
 
 struct GasHistory {
@@ -53,6 +59,8 @@ pub(super) struct Ev4CruiseGate {
     last_inhibit: f64,
     pressed: Option<ButtonType>,
     brake_history: Option<BrakeHistory>,
+    standstill_brake_history: Option<StandstillBrakeHistory>,
+    standstill_brake_blocked: bool,
     gas_history: Option<GasHistory>,
     // A brake/gas-derived permission cannot authorize an unrelated automatic
     // request, even after invalidation. Only an accepted physical edge resets it.
@@ -71,6 +79,8 @@ impl Ev4CruiseGate {
             last_inhibit: 0.,
             pressed: None,
             brake_history: None,
+            standstill_brake_history: None,
+            standstill_brake_blocked: false,
             gas_history: None,
             // Do not inherit a grant from an unobserved resume after restart.
             block_other_auto: config.alternative_experience
@@ -83,6 +93,8 @@ impl Ev4CruiseGate {
         self.last_inhibit = car_time;
         self.pressed = None;
         self.brake_history = None;
+        self.standstill_brake_history = None;
+        self.standstill_brake_blocked = true;
         self.gas_history = None;
     }
 
@@ -105,7 +117,15 @@ impl Ev4CruiseGate {
             return false;
         }
         let previous = self.brake_history.take();
+        let previous_stopped = self.standstill_brake_history.take();
+        let stopped_blocked = self.standstill_brake_blocked;
+        if !cs.brake_pressed {
+            self.standstill_brake_blocked = false;
+        }
         let Some(panda) = status else {
+            if cs.brake_pressed {
+                self.standstill_brake_blocked = true;
+            }
             return false;
         };
         if frame.can_timeout
@@ -130,6 +150,9 @@ impl Ev4CruiseGate {
             || cs.stock_aeb
             || cs.stock_fcw
         {
+            if cs.brake_pressed {
+                self.standstill_brake_blocked = true;
+            }
             return false;
         }
         let last_ns = (frame.car_time * 1e9).round() as u64;
@@ -142,32 +165,77 @@ impl Ev4CruiseGate {
             }
             return false;
         }
-        let Some(previous) = previous else {
-            return false;
+        let engaged_resume = if let Some(previous) = previous {
+            if (1..120_000_000).contains(&last_ns.saturating_sub(previous.last_ns)) {
+                let start = previous.start_ns.unwrap_or(last_ns);
+                let duration = last_ns - start;
+                if cs.brake_pressed {
+                    if cs.activate_cruise == 0 && duration < 60_000_000_000 {
+                        self.brake_history = Some(BrakeHistory {
+                            last_ns,
+                            start_ns: Some(start),
+                        });
+                    } else {
+                        self.standstill_brake_blocked = true;
+                    }
+                    return false;
+                }
+                // Consume the first release even when a different event suppresses
+                // ButtonEnable. A later report cannot resurrect it.
+                cs.activate_cruise == BRAKE_RELEASE_REQUEST
+                    && !frame.enabled
+                    && (200_000_000..60_000_000_000).contains(&duration)
+                    && panda.stamp_ns > start
+                    && !panda.allowed
+                    && ((!cs.standstill && cs.v_ego > 0.3 && cs.soft_hold_active == 0)
+                        || (cs.standstill && cs.soft_hold_active == 2))
+            } else {
+                if cs.brake_pressed {
+                    self.standstill_brake_blocked = true;
+                    return false;
+                }
+                false
+            }
+        } else {
+            false
         };
-        if !(1..120_000_000).contains(&last_ns.saturating_sub(previous.last_ns)) {
-            return false;
-        }
-        let start = previous.start_ns.unwrap_or(last_ns);
-        let duration = last_ns - start;
         if cs.brake_pressed {
-            if cs.activate_cruise == 0 && duration < 60_000_000_000 {
-                self.brake_history = Some(BrakeHistory {
-                    last_ns,
-                    start_ns: Some(start),
-                });
+            if frame.enabled || panda.allowed || cs.activate_cruise != 0 {
+                self.standstill_brake_blocked = true;
+            } else if cs.standstill && !stopped_blocked {
+                if let Some(prev) = previous_stopped {
+                    if !(1..120_000_000).contains(&last_ns.saturating_sub(prev.last_ns))
+                        || last_ns - prev.start_ns >= 60_000_000_000
+                    {
+                        self.standstill_brake_blocked = true;
+                    } else {
+                        self.standstill_brake_history = Some(StandstillBrakeHistory {
+                            last_ns,
+                            start_ns: prev.start_ns,
+                        });
+                    }
+                } else {
+                    self.standstill_brake_history = Some(StandstillBrakeHistory {
+                        last_ns,
+                        start_ns: last_ns,
+                    });
+                }
             }
             return false;
         }
-        // Consume the first release even when a different event suppresses
-        // ButtonEnable. A later report cannot resurrect it.
-        cs.activate_cruise == BRAKE_RELEASE_REQUEST
-            && !frame.enabled
-            && (200_000_000..60_000_000_000).contains(&duration)
-            && panda.stamp_ns > start
-            && !panda.allowed
-            && ((!cs.standstill && cs.v_ego > 0.3 && cs.soft_hold_active == 0)
-                || (cs.standstill && cs.soft_hold_active == 2))
+        let stopped_resume = previous_stopped.is_some_and(|prev| {
+            !stopped_blocked
+                && (1..120_000_000).contains(&last_ns.saturating_sub(prev.last_ns))
+                && (STOPPED_BRAKE_MIN_NS..60_000_000_000)
+                    .contains(&last_ns.saturating_sub(prev.start_ns))
+                && cs.activate_cruise == BRAKE_RELEASE_REQUEST
+                && !frame.enabled
+                && !panda.allowed
+                && panda.stamp_ns > prev.start_ns
+                && cs.standstill
+                && cs.soft_hold_active == 2
+        });
+        engaged_resume || stopped_resume
     }
 
     fn gas_release(
@@ -262,7 +330,10 @@ impl Ev4CruiseGate {
     ) -> Result<(), Error> {
         let enable = events.contains(&E::ButtonEnable);
         let observe_brake = self.experience & EV4_BRAKE_RESUME != 0
-            && (frame.enabled || self.brake_history.is_some());
+            && (frame.enabled
+                || self.brake_history.is_some()
+                || self.standstill_brake_history.is_some()
+                || (!self.standstill_brake_blocked && cs.brake_pressed && cs.standstill));
         let observe_gas = self.experience & EV4_GAS_RESUME != 0
             && self.experience & 1 != 0
             && (!frame.enabled || self.gas_history.is_some());
@@ -784,6 +855,113 @@ mod tests {
                 allowed: false,
             };
             assert_eq!(gate.brake_release(&cs, frame, Some(status)), expected);
+        }
+    }
+
+    #[test]
+    fn stopped_brake_soft_hold_without_prior_cruise_accepts_once_and_respects_guards() {
+        for moving_first in [false, true] {
+            let mut gate = resume_gate();
+            let mut cs = drive();
+            cs.standstill = !moving_first;
+            cs.v_ego = if moving_first { 5. } else { 0. };
+            let mut t = 1_000_000_000;
+            tick(&mut gate, &cs, t, false, false);
+            cs.brake_pressed = true;
+            if moving_first {
+                for _ in 0..3 {
+                    t += 50_000_000;
+                    tick(&mut gate, &cs, t, false, false);
+                }
+            }
+            cs.standstill = true;
+            cs.v_ego = 0.;
+            for _ in 0..13 {
+                t += 50_000_000;
+                tick(&mut gate, &cs, t, false, false);
+            }
+            cs.brake_pressed = false;
+            cs.soft_hold_active = 2;
+            cs.activate_cruise = BRAKE_RELEASE_REQUEST;
+            assert!(
+                tick(&mut gate, &cs, t + 50_000_000, false, false),
+                "moving_first={moving_first}"
+            );
+            assert!(gate.block_other_auto);
+            assert!(!tick(&mut gate, &cs, t + 60_000_000, false, true));
+            cs.activate_cruise = 1;
+            assert!(!tick(&mut gate, &cs, t + 70_000_000, false, true));
+        }
+
+        // Strict duration boundaries: 599 ms rejected, 600 ms accepted, 60 s rejected.
+        for (duration_ns, standstill, hold, expected) in [
+            (599_999_999, true, 2, false),
+            (600_000_000, true, 2, true),
+            (59_999_999_999, true, 2, true),
+            (60_000_000_000, true, 2, false),
+            (600_000_000, false, 2, false),
+            (600_000_000, true, 0, false),
+        ] {
+            let mut gate = resume_gate();
+            let mut cs = drive();
+            cs.standstill = standstill;
+            cs.v_ego = if standstill { 0. } else { 0.5 };
+            cs.soft_hold_active = hold;
+            cs.activate_cruise = BRAKE_RELEASE_REQUEST;
+            let start_ns = 1_000_000_000;
+            let end = start_ns + duration_ns;
+            gate.standstill_brake_history = Some(StandstillBrakeHistory {
+                last_ns: end - 10_000_000,
+                start_ns,
+            });
+            let frame = sample(end as f64 * 1e-9);
+            let status = PandaStatus {
+                stamp_ns: end,
+                allowed: false,
+            };
+            assert_eq!(gate.brake_release(&cs, frame, Some(status)), expected);
+        }
+
+        // Interruptions during stationary braking block re-arming for the entire brake press.
+        for fault in 0..9 {
+            let mut gate = resume_gate();
+            let mut cs = drive();
+            cs.standstill = true;
+            cs.v_ego = 0.;
+            cs.brake_pressed = true;
+            let mut t = 1_000_000_000;
+            tick(&mut gate, &cs, t, false, false);
+            let mut mid = cs.clone();
+            let mut frame = sample(1.05);
+            let mut status = report(PARAM, false, 1_050_000_000, None, gate.experience);
+            match fault {
+                0 => mid.gas_pressed = true,
+                1 => frame.cancel_latched = true,
+                2 => mid.button_events.push(Button {
+                    kind: ButtonType::AccelCruise,
+                    pressed: true,
+                }),
+                3 => mid.gear_shifter = GearShifter::Reverse,
+                4 => frame.regen_braking = true,
+                5 => frame.enabled = true,
+                6 => status = report(PARAM, true, 1_050_000_000, None, gate.experience),
+                7 => status = report(PARAM, false, 800_000_000, None, gate.experience),
+                _ => frame = sample(1.13), // 130 ms gap
+            }
+            gate.filter_events(&mut vec![], &mid, &status, frame)
+                .unwrap();
+            t = 1_150_000_000;
+            for _ in 0..14 {
+                t += 50_000_000;
+                tick(&mut gate, &cs, t, false, false);
+            }
+            cs.brake_pressed = false;
+            cs.soft_hold_active = 2;
+            cs.activate_cruise = BRAKE_RELEASE_REQUEST;
+            assert!(
+                !tick(&mut gate, &cs, t + 50_000_000, false, false),
+                "fault={fault}"
+            );
         }
     }
 

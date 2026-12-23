@@ -446,6 +446,134 @@ def test_hold_cannot_issue_acceleration_or_leave_a_grant_after_a_gas_tap():
   assert tx_scc()
 
 
+def begin_stopped_brake(alt=RESUME | 1, always=ALWAYS, *, duration=15, moving_first=False, cancel_before=None):
+  stream = Inputs(EV4 | always, alt)
+  stream.tick(moving=moving_first)
+  stream.tick(moving=moving_first)
+  if cancel_before is not None:
+    stream.tick(cancel_before, moving=moving_first)
+    stream.tick(moving=moving_first)
+  if moving_first:
+    for _ in range(3):
+      stream.tick(brake=True, moving=True)
+      assert not panda.get_controls_allowed() and not tx_scc()
+  for _ in range(duration):
+    stream.tick(brake=True, moving=False)
+    assert not panda.get_controls_allowed() and not tx_scc()
+  return stream
+
+
+@pytest.mark.usefixtures("brake_session")
+@pytest.mark.parametrize("always", [0, ALWAYS])
+@pytest.mark.parametrize("alt", [RESUME, RESUME | 1])
+@pytest.mark.parametrize("moving_first", [False, True])
+def test_stopped_brake_soft_hold_without_prior_cruise_is_hold_only(always, alt, moving_first):
+  # In tick(), 0x175 runs before 0xA0, so moving->stopped needs 1 extra tick for 0xA0 to confirm standstill.
+  stream = begin_stopped_brake(alt, always, duration=16 if moving_first else 15, moving_first=moving_first)
+  stream.tick(moving=False)
+  assert not panda.get_controls_allowed() and not tx_scc()
+  panda.heartbeat_engaged = True
+  assert not tx_scc()  # TX alone cannot grant authority.
+  stream.tick(moving=False)
+  assert panda.get_controls_allowed()
+  assert tx_scc(0, 0, 1)
+  assert not tx_scc() and not tx_scc(0, 0, 0) and not tx_scc(0, 1, 1) and not tx_scc(1, 0, 1)
+  # Hold-only: a gas tap immediately revokes authority and cannot auto-launch.
+  stream.tick(moving=False, gas=True)
+  stream.tick(moving=False)
+  assert not panda.get_controls_allowed() and not tx_scc()
+  # Re-entering with a stale heartbeat cannot re-grant.
+  panda.heartbeat_engaged = True
+  stream.tick(moving=False)
+  assert not panda.get_controls_allowed() and not tx_scc()
+
+
+@pytest.mark.usefixtures("brake_session")
+@pytest.mark.parametrize("condition", [
+  "opt_out", "short", "expired", "cancel_before", "main_before", "cancel_then_lfa",
+  "cancel_during", "main_during", "res_during", "set_during", "gap_during", "gas_during",
+  "shift_during", "moving_at_release", "roll_during", "heartbeat_during", "late_host",
+  "counter", "crc", "rx_timeout", "rebrake", "regen_during", "no_heartbeat_on_engaged_brake",
+  "moving_first_short",
+])
+def test_stopped_brake_soft_hold_rejects_cancelled_short_or_interrupted_stops(condition):
+  if condition == "no_heartbeat_on_engaged_brake":
+    # Engaged brake that lost heartbeat must NOT fall back to en0=0 stopped soft hold.
+    stream = begin_brake(alt=RESUME | 1, engage=True, heartbeat=False, moving=False, duration=20)
+  else:
+    cancel_before = {"cancel_before": 4, "main_before": 8, "cancel_then_lfa": 4}.get(condition)
+    duration = {"short": 14, "moving_first_short": 15, "expired": 1500}.get(condition, 20)
+    stream = begin_stopped_brake(alt=1 if condition == "opt_out" else RESUME | 1,
+                                 duration=duration, moving_first=condition == "moving_first_short",
+                                 cancel_before=cancel_before)
+    if condition == "cancel_then_lfa":
+      stream.tick(0x80, brake=True, moving=False)
+      stream.tick(brake=True, moving=False)
+    elif condition in ("cancel_during", "main_during", "res_during", "set_during", "gap_during"):
+      btn = {"cancel_during": 4, "main_during": 8, "res_during": 1, "set_during": 2, "gap_during": 3}[condition]
+      stream.tick(btn, brake=True, moving=False)
+      for _ in range(16):  # even holding >=600 ms longer on the same press stays blocked
+        stream.tick(brake=True, moving=False)
+    elif condition == "gas_during":
+      stream.rx(0x35, gas=True, gear=5)
+      for _ in range(16):
+        stream.tick(brake=True, moving=False)
+    elif condition == "shift_during":
+      stream.rx(0x35, gear=6)
+      for _ in range(16):
+        stream.tick(brake=True, moving=False)
+    elif condition == "roll_during":
+      stream.tick(brake=True, moving=True)
+      for _ in range(14):  # only 560 ms after stopping again
+        stream.tick(brake=True, moving=False)
+    elif condition == "heartbeat_during":
+      panda.heartbeat_engaged = True
+      stream.tick(brake=True, moving=False)
+      panda.heartbeat_engaged = False
+      for _ in range(16):
+        stream.tick(brake=True, moving=False)
+    elif condition == "counter":
+      stream.rx(0x175, brake=True, moving=False, step=2)
+      for _ in range(16):
+        stream.tick(brake=True, moving=False)
+    elif condition == "crc":
+      assert not stream.rx(0x175, brake=True, moving=False, corrupt=True)
+      for _ in range(16):
+        stream.tick(brake=True, moving=False)
+    elif condition == "rx_timeout":
+      for _ in range(4):
+        stream.tick(brake=True, moving=False, omit=0xEA)
+      for _ in range(16):
+        stream.tick(brake=True, moving=False)
+    elif condition == "regen_during":
+      panda.set_regen_braking_for_test(True)
+      stream.tick(brake=True, moving=False)
+      panda.set_regen_braking_for_test(False)
+      for _ in range(16):
+        stream.tick(brake=True, moving=False)
+
+  release_moving = condition == "moving_at_release"
+  stream.tick(moving=release_moving)
+  assert not panda.get_controls_allowed() and not tx_scc()
+  if condition == "late_host":
+    for _ in range(5):
+      stream.tick(moving=False)
+  elif condition == "rebrake":
+    stream.tick(brake=True, moving=False)
+    stream.tick(moving=False)
+  panda.heartbeat_engaged = True
+  for _ in range(8):
+    stream.tick(moving=release_moving)
+    assert not panda.get_controls_allowed() and not tx_scc()
+
+  # Confirm a subsequent physical RES release still recovers normal cruise authority.
+  if condition in ("cancel_before", "cancel_then_lfa"):
+    panda.heartbeat_engaged = False
+    stream.tick(1, moving=False)
+    stream.tick(moving=False)
+    assert panda.get_controls_allowed()
+
+
 @pytest.mark.parametrize("always", [0, ALWAYS])
 def test_synthetic_regen_inhibits_cruise_and_revokes_always_lateral(always):
   stream = Inputs(EV4 | always)
