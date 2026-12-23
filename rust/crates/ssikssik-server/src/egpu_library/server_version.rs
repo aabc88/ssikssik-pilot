@@ -108,7 +108,7 @@ mod tests {
             ("0.10.4-ssikssik-0.9.1", "", true, "pending"),
             ("0.10.4-ssikssik-0.9.1", LETTER_BRIDGE, false, "confirming"),
             (LETTER_BRIDGE, "", true, "pending"),
-            // The old receiver needs 0.9.3 before it accepts the new version prefix.
+            // The old receiver needs the 0.9.4 bridge before it accepts the new prefix.
             (LETTER_BRIDGE, TARGET, false, "pending"),
             (LETTER_BRIDGE, PREFIX_BRIDGE, false, "confirming"),
             ("0.10.4-ssikssik-0.9.2a", PREFIX_BRIDGE, false, "confirming"),
@@ -116,7 +116,8 @@ mod tests {
             ("0.10.4-ssikssik-0.9.2b", PREFIX_BRIDGE, false, "confirming"),
             (PREFIX_BRIDGE, "", true, "pending"),
             (PREFIX_BRIDGE, TARGET, false, "confirming"),
-            ("0.11.2-ssikssik-0.9.3b", "", false, "newer"),
+            ("0.11.2-ssikssik-0.9.3b", "", false, "pending"),
+            ("0.11.2-ssikssik-0.9.4d", "", false, "newer"),
             ("0.10.4-ssikssik-0.10", "", false, "newer"),
             ("0.10.4-ssikssik-0.4", "", false, "unsupported"),
             ("0.10.4-ssikssik-n16.9", "", false, "unsupported"),
