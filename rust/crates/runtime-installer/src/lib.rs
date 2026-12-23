@@ -2,6 +2,7 @@ mod activation;
 mod archive;
 mod companions;
 mod identity;
+mod patches;
 pub mod prebuilt;
 pub mod transaction;
 mod transport;
@@ -414,6 +415,14 @@ fn install_incremental(
         }
     };
 
+    // Releases without a binaries bundle may publish patches against the
+    // executables already installed here. This is only a smaller download path.
+    let patch_plan = if use_delta && binaries_bundle.is_none() {
+        patches::plan(base, sha, staging, reuse_roots, &missing_delta, download)
+    } else {
+        patches::Plan::default()
+    };
+
     let delta_temp_peak = if use_delta {
         let mut sizes: Vec<u64> = missing_delta.iter().map(|(_, d)| d.gz_bytes).collect();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
@@ -457,6 +466,7 @@ fn install_incremental(
     let growth = max_temp_archive
         .checked_add(unpack_growth)
         .and_then(|n| n.checked_add(source_growth))
+        .and_then(|n| n.checked_add(patch_plan.bytes()))
         .ok_or_else(|| invalid("incremental space requirement overflow"))?;
     ensure_space(root, reserve_bytes, growth)?;
 
@@ -502,6 +512,17 @@ fn install_incremental(
         download_bundle(bundle, &mut downloaded_bytes, &mut downloaded_assets)?;
     } else {
         if use_delta {
+            let patched = patches::apply(
+                &patch_plan,
+                base,
+                dl_dir.path(),
+                staging,
+                &missing_delta,
+                download,
+                &mut downloaded_bytes,
+                &mut downloaded_assets,
+            )?;
+            missing_delta.retain(|(artifact, _)| !patched.contains(&artifact.path));
             download_deltas(
                 &missing_delta,
                 base,

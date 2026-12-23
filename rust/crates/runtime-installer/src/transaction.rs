@@ -3614,6 +3614,213 @@ mod tests {
         assert_eq!(checkout_sha(&root).unwrap(), v3);
     }
 
+    fn noise(seed: u32, len: usize) -> Vec<u8> {
+        let mut x = seed | 1;
+        (0..len)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                (x >> 8) as u8
+            })
+            .collect()
+    }
+
+    /// Replace one release executable, keeping manifest and descriptor consistent.
+    fn replace_v3_binary(dl: &mut MapDownload, sha: &str, name: &str, data: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        let base = format!(
+            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}"
+        );
+        let release = format!("{base}/runtime-release.json");
+        let manifest_url = format!("{base}/runtime-manifest.json");
+        let rel = format!("rust/bin/{name}");
+        let digest = format!("{:x}", Sha256::digest(data));
+        let gz = gzip_bytes(data);
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&dl.assets[&manifest_url]).unwrap();
+        for file in manifest["files"].as_array_mut().unwrap() {
+            if file["path"] == rel.as_str() {
+                file["sha256"] = digest.clone().into();
+            }
+        }
+        let manifest = serde_json::to_vec(&manifest).unwrap();
+        let mut descriptor: serde_json::Value =
+            serde_json::from_slice(&dl.assets[&release]).unwrap();
+        descriptor["manifest_sha256"] = format!("{:x}", Sha256::digest(&manifest)).into();
+        descriptor["manifest_bytes"] = manifest.len().into();
+        let delta = &mut descriptor["delta_files"][&rel];
+        let old = delta["bytes"].as_u64().unwrap();
+        let asset = format!("bin-{name}-{}.gz", &digest[..16]);
+        delta["asset"] = asset.clone().into();
+        delta["sha256"] = digest.clone().into();
+        delta["gz_sha256"] = format!("{:x}", Sha256::digest(&gz)).into();
+        delta["gz_bytes"] = gz.len().into();
+        delta["bytes"] = data.len().into();
+        descriptor["unpacked_bytes"] =
+            (descriptor["unpacked_bytes"].as_u64().unwrap() - old + data.len() as u64).into();
+        dl.put(manifest_url, manifest);
+        dl.put(release, serde_json::to_vec(&descriptor).unwrap());
+        dl.put(
+            format!(
+                "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-bins-v1/{asset}"
+            ),
+            gz,
+        );
+        digest
+    }
+
+    #[test]
+    fn schema_v3_patches_changed_binaries_and_falls_back_to_complete_files() {
+        use sha2::{Digest, Sha256};
+        let make_patch = |old: &[u8], new: &[u8]| {
+            let mut encoder =
+                zstd::stream::write::Encoder::with_ref_prefix(Vec::new(), 3, old).unwrap();
+            encoder.window_log(24).unwrap();
+            encoder.write_all(new).unwrap();
+            encoder.finish().unwrap()
+        };
+        let (server, ui) = ("openpilot-ssikssik-server", "openpilot-manager");
+        // valid / no index / damaged part / patch for another result / other base only
+        for case in ["ok", "missing", "damaged", "wrong", "other-base"] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("openpilot");
+            let source = temp.path().join("source");
+            let staging = temp.path().join("safe_staging");
+            let params = temp.path().join("params");
+            fs::create_dir_all(&params).unwrap();
+            let v1 = init_repo(&root);
+            output(
+                git_command(temp.path())
+                    .args(["clone", "--no-hardlinks", "--dissociate", "--"])
+                    .arg(&root)
+                    .arg(&source),
+            )
+            .unwrap();
+            git(&source, &["config", "user.name", "Test"]).unwrap();
+            git(&source, &["config", "user.email", "test@example.com"]).unwrap();
+            git(&source, &["config", "commit.gpgsign", "false"]).unwrap();
+            let v2 = commit_file(&source, "README.md", "v2\n", "v2");
+            let lib = valid_aarch64_elf(b"libfoo-v3");
+            let mut dl = MapDownload::new();
+            for sha in [&v1, &v2] {
+                publish_v3_release(
+                    &mut dl,
+                    sha,
+                    "runtime-companions-1111222233334444",
+                    "runtime-metadata-aaaa1111bbbb2222",
+                    &[],
+                    |_| "v1".into(),
+                    |_| "runtime-bins-v1".into(),
+                    b"BO_ 100 MSG: 8 V3\n",
+                    &lib,
+                );
+            }
+            let old = |tag: &[u8], seed| {
+                let mut data = valid_aarch64_elf(tag);
+                data.extend(noise(seed, 900_000));
+                data
+            };
+            let new = |old: &[u8]| {
+                let mut data = old.to_vec();
+                data.splice(500_000..500_000, *b"inserted setting");
+                data[200] ^= 1;
+                data
+            };
+            let (old_server, old_ui) = (old(b"server", 7), old(b"ui", 99));
+            let (new_server, new_ui) = (new(&old_server), new(&old_ui));
+            let a1 = replace_v3_binary(&mut dl, &v1, server, &old_server);
+            let b1 = replace_v3_binary(&mut dl, &v1, ui, &old_ui);
+            let a2 = replace_v3_binary(&mut dl, &v2, server, &new_server);
+            let b2 = replace_v3_binary(&mut dl, &v2, ui, &new_ui);
+
+            let first = make_patch(&old_server, &new_server);
+            let second = match case {
+                "wrong" => make_patch(&old_ui, &old_server),
+                _ => make_patch(&old_ui, &new_ui),
+            };
+            let mut part = first.clone();
+            part.extend(&second);
+            let index = serde_json::json!({
+                "schema": 1, "source_commit": v2, "bases": [{
+                    "base_commit": v1,
+                    "parts": [{
+                        "name": "runtime-patch-0-0.bin",
+                        "sha256": format!("{:x}", Sha256::digest(&part)),
+                        "bytes": part.len(),
+                        "patches": [
+                            {"base_sha256": if case == "other-base" { "0".repeat(64) } else { a1 },
+                             "sha256": a2, "offset": 0, "bytes": first.len()},
+                            {"base_sha256": if case == "other-base" { "0".repeat(64) } else { b1 },
+                             "sha256": b2, "offset": first.len(), "bytes": second.len()},
+                        ],
+                    }],
+                }],
+            });
+            let base = format!(
+                "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{v2}"
+            );
+            if case == "damaged" {
+                part[10] ^= 1;
+            }
+            dl.put(format!("{base}/runtime-patch-0-0.bin"), part.clone());
+            if case != "missing" {
+                dl.put(
+                    format!("{base}/runtime-patches.json"),
+                    serde_json::to_vec(&index).unwrap(),
+                );
+            }
+
+            crate::run(
+                &crate::Options {
+                    root: root.clone(),
+                    check: false,
+                    offline: None,
+                    reuse_roots: Vec::new(),
+                    reserve_bytes: 0,
+                },
+                &dl,
+            )
+            .unwrap();
+            // Nothing is installed yet, so a first install never asks for patches.
+            assert!(!dl.take_requested().iter().any(|u| u.contains("patch")));
+            prepare(
+                StageOptions {
+                    root: root.clone(),
+                    source: Some(source),
+                    target: v2.clone(),
+                    staging: Some(staging.clone()),
+                    _params: None,
+                    branch: Some("main".into()),
+                    detach: false,
+                    ff_only: true,
+                    offline: None,
+                    reuse_roots: Vec::new(),
+                    reserve: 0,
+                    device_build: false,
+                },
+                &dl,
+            )
+            .unwrap();
+            let requests = dl.take_requested();
+            let full = requests.iter().filter(|u| u.contains("/bin-")).count();
+            let expected = match case {
+                "ok" => 0,
+                "wrong" => 1,
+                _ => 2,
+            };
+            assert_eq!(full, expected, "{case}: {requests:?}");
+            if case == "ok" {
+                assert!(part.len() < 20_000, "{}", part.len());
+            }
+            assert!(activate(&root, &staging, &params).unwrap());
+            assert_eq!(checkout_sha(&root).unwrap(), v2);
+            let bin = root.join("rust/bin");
+            assert_eq!(fs::read(bin.join(server)).unwrap(), new_server, "{case}");
+            assert_eq!(fs::read(bin.join(ui)).unwrap(), new_ui, "{case}");
+        }
+    }
+
     #[test]
     fn schema_v3_rejects_invalid_release_tag_missing_delta_and_tampered_cas_asset() {
         let sha = "a".repeat(40);
