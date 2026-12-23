@@ -40,7 +40,11 @@ fn timeout_condition(detail: &str, phase: &str, prefix: &str) -> bool {
 
 #[must_use]
 pub fn gpu_bootloader_timeout(detail: &str, phase: &str) -> bool {
-    timeout_condition(detail, phase, "TimeoutError: BL not ready. Timed out after ")
+    timeout_condition(
+        detail,
+        phase,
+        "TimeoutError: BL not ready. Timed out after ",
+    )
 }
 
 #[must_use]
@@ -71,34 +75,45 @@ pub fn gpu_unreachable(detail: &str) -> bool {
         || line.starts_with("TLP error after retries")
 }
 
+/// The startup check of the faster image upload failed. The next worker of
+/// this boot skips it, so this is not evidence against the model.
+#[must_use]
+pub fn gpu_upload_check_failure(detail: &str) -> bool {
+    runtime_terminal(detail) == crate::gpu::CHECK_FAILED
+}
+
 #[must_use]
 pub fn gpu_worker_busy(detail: &str) -> bool {
     runtime_terminal(detail) == "previous eGPU worker is still exiting"
 }
 
-// Match usb3::bulk_out diagnostics only when no bytes were transferred.
-// Partial writes must not be treated as a recoverable link failure.
-fn native_bulk_out_no_progress(operation: &str) -> bool {
-    let Some((attempts, requested)) = operation
-        .strip_prefix("bulk out 0x02 failed after ")
-        .and_then(|tail| tail.strip_suffix(" bytes)"))
-        .and_then(|tail| tail.split_once(" attempts (0/"))
-    else {
-        return false;
-    };
-    decimal(attempts)
-        && matches!(attempts.parse::<u8>(), Ok(1..=10))
-        && decimal(requested)
-        && requested.parse::<usize>().is_ok_and(|n| n > 0)
+// Parse usb3::bulk_out diagnostics into transferred and requested bytes.
+fn native_bulk_out(operation: &str) -> Option<(usize, usize)> {
+    let (attempts, bytes) = operation
+        .strip_prefix("bulk out 0x02 failed after ")?
+        .strip_suffix(" bytes)")?
+        .split_once(" attempts (")?;
+    let (sent, requested) = bytes.split_once('/')?;
+    if !decimal(attempts)
+        || !matches!(attempts.parse::<u8>(), Ok(1..=10))
+        || !decimal(sent)
+        || !decimal(requested)
+    {
+        return None;
+    }
+    let (sent, requested) = (sent.parse().ok()?, requested.parse().ok()?);
+    (sent < requested).then_some((sent, requested))
 }
 
 // Main retries a bulk OUT I/O failure once during cold start. The native
 // bridge also reports the byte count, so never replay a partial transfer.
 pub(super) fn bulk_out_io_failure(detail: &str) -> bool {
     let lower = runtime_terminal(detail).to_ascii_lowercase();
-    lower.strip_suffix(": input/output error").is_some_and(|op| {
-        op == "bulk out 0x02 failed" || native_bulk_out_no_progress(op)
-    })
+    lower
+        .strip_suffix(": input/output error")
+        .is_some_and(|op| {
+            op == "bulk out 0x02 failed" || native_bulk_out(op).is_some_and(|(sent, _)| sent == 0)
+        })
 }
 
 #[must_use]
@@ -122,8 +137,9 @@ pub fn gpu_transport_failure(detail: &str) -> bool {
             | "bulk in failed"
             | "f3 pcie power failed"
             | "f2 setup failed"
-            | "f2 read arm failed"
-    ) || native_bulk_out_no_progress(operation)
+            | "f2 read arm failed" // An unplugged cable can stop a transfer midway. That worker is never
+                                   // resumed: a retry reloads the model and its state from the beginning.
+    ) || native_bulk_out(operation).is_some()
         || operation
             .strip_prefix("bulk out 0x")
             .or_else(|| operation.strip_prefix("bulk in 0x"))
@@ -214,7 +230,10 @@ mod tests {
                 "RuntimeError: AMD:0 failed with 1",
                 "traceback\nRuntimeError: AMD:2 failed with -1\n",
             ] {
-                assert!(gpu_usb_link_failure(link_err, runtime), "{runtime}: {link_err}");
+                assert!(
+                    gpu_usb_link_failure(link_err, runtime),
+                    "{runtime}: {link_err}"
+                );
             }
             for restart_err in [
                 "AMD failed with -7",
@@ -233,13 +252,25 @@ mod tests {
                 "ValueError: quoted RuntimeError: AMD failed with -7",
                 "ValueError: invalid precompiled model output",
             ] {
-                assert!(!gpu_restart_failure(rejected, runtime), "{runtime}: {rejected}");
+                assert!(
+                    !gpu_restart_failure(rejected, runtime),
+                    "{runtime}: {rejected}"
+                );
             }
         }
         let unknown = "0".repeat(64);
-        assert!(!gpu_usb_link_failure("RuntimeError: AMD failed with -1", &unknown));
-        assert!(!gpu_restart_failure("RuntimeError: AMD failed with -7", &unknown));
-        assert!(!gpu_restart_failure("RuntimeError: Device hang detected", &unknown));
+        assert!(!gpu_usb_link_failure(
+            "RuntimeError: AMD failed with -1",
+            &unknown
+        ));
+        assert!(!gpu_restart_failure(
+            "RuntimeError: AMD failed with -7",
+            &unknown
+        ));
+        assert!(!gpu_restart_failure(
+            "RuntimeError: Device hang detected",
+            &unknown
+        ));
     }
 
     #[test]

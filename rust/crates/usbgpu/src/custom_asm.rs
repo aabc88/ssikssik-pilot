@@ -10,7 +10,10 @@ pub(crate) const SRAM_BASE: u64 = 0xf000;
 
 // F2 wIndex packs the first 16 KiB slot below the number of slots.
 fn staging_index(offset: u64, length: usize) -> Result<u16, Error> {
-    if !matches!(offset, 0 | SRAM_HALF) || length as u64 > 2 * SRAM_HALF - offset {
+    if !offset.is_multiple_of(0x4000)
+        || offset >= 2 * SRAM_HALF
+        || length as u64 > 2 * SRAM_HALF - offset
+    {
         return Err(Error::Contract("F2 transfer outside staging SRAM"));
     }
     Ok(((length.div_ceil(0x4000) as u16) << 8) | (offset / 0x4000) as u16)
@@ -255,14 +258,20 @@ impl<T: Transport, C: Clock> CustomAsm<T, C> {
             .len()
             .checked_next_multiple_of(512)
             .ok_or(Error::Contract("SRAM data length overflow"))?;
-        let index = staging_index(offset, length)?;
         let mut padded = data.to_vec();
         padded.resize(length, 0);
+        self.scsi_write_blocks(offset, &mut padded)
+    }
+    pub(crate) fn scsi_write_blocks(&mut self, offset: u64, data: &mut [u8]) -> Result<(), Error> {
+        if data.is_empty() || !data.len().is_multiple_of(512) {
+            return Err(Error::Contract("F2 transfer requires whole blocks"));
+        }
+        let index = staging_index(offset, data.len())?;
         let lock = self.usb.lock.clone();
         let _guard = lock.enter()?;
-        let code = self.control(0x40, 0xf2, (length / 512) as u16, index, &mut [], 1000)?;
+        let code = self.control(0x40, 0xf2, (data.len() / 512) as u16, index, &mut [], 1000)?;
         self.usb.transport.checked(code, "F2 setup failed")?;
-        self.usb.bulk_out(2, &padded, 1000)
+        self.usb.bulk_out_buffer(2, data, 1000)
     }
     pub fn scsi_read_arm(&mut self, length: usize) -> Result<(), Error> {
         let code = self.control(
@@ -299,5 +308,12 @@ mod staging_tests {
         assert_eq!(staging_index(0, 512 << 10).unwrap(), 0x2000);
         assert!(staging_index(SRAM_HALF, (256 << 10) + 512).is_err());
         assert!(staging_index(1, 512).is_err());
+        // A short last chunk ends at the end of its half.
+        assert_eq!(staging_index(SRAM_HALF - 0x4000, 0x4000).unwrap(), 0x010f);
+        assert_eq!(
+            staging_index(2 * SRAM_HALF - 0x8000, 0x8000).unwrap(),
+            0x021e
+        );
+        assert!(staging_index(2 * SRAM_HALF, 0).is_err());
     }
 }

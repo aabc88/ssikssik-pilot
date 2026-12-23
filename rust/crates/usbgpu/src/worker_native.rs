@@ -26,6 +26,7 @@ pub struct NativeRuntime<B: HcqBus> {
     checkpoint: Option<crate::hcq_model::Checkpoint>,
     last_map: Vec<u8>,
     startup_frames: u8,
+    timing: crate::worker_timing::Timing,
     local: Option<PreWarp>,
 }
 impl<B: HcqBus> NativeRuntime<B> {
@@ -35,6 +36,7 @@ impl<B: HcqBus> NativeRuntime<B> {
             checkpoint: None,
             last_map: Vec::new(),
             startup_frames: 0,
+            timing: Default::default(),
             local: None,
         }
     }
@@ -154,8 +156,7 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
     }
 
     fn run(&mut self, packed: &[u8], info: &Info, output: &mut [u8]) -> Result<(), Error> {
-        // Trace startup only. Reset ends the synthetic probe before handover.
-        let started = (self.startup_frames < 14).then(std::time::Instant::now);
+        let started = std::time::Instant::now();
         let start = info
             .layout
             .get("img")
@@ -172,7 +173,7 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
         if let Some(local) = &mut self.local {
             crate::worker_progress::mark("local_prepare");
             let images = local.prepare(frames, transforms)?;
-            local_us = started.map_or(0, |t| t.elapsed().as_micros());
+            local_us = started.elapsed().as_micros();
             crate::worker_progress::mark("input_upload");
             if matches!(local, PreWarp::Cpu) {
                 self.model
@@ -185,7 +186,7 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
             self.model
                 .prepare_input("new_img", |gpu, _| gpu.warp(frames, transforms))?;
         }
-        let prepared = started.map(|t| t.elapsed());
+        let prepared = started.elapsed();
         crate::worker_progress::mark("input_upload");
         for name in ["desire", "traffic_convention", "action_t"] {
             self.model.write_input(name, info.input(packed, name)?)?;
@@ -201,24 +202,33 @@ impl<B: HcqBus> Runtime for NativeRuntime<B> {
             }
         }
         crate::worker_progress::mark("model_call");
-        let inputs = started.map(|t| t.elapsed());
+        let inputs = started.elapsed();
         self.model.run()?;
-        let executed = started.map(|t| t.elapsed());
+        let executed = started.elapsed();
         crate::worker_progress::mark("output_read");
         if self.model.output_size("outputs")? != output.len() {
             return Err(Error::Contract("worker model output length mismatch"));
         }
         self.model.read_output("outputs", output)?;
-        if let (Some(t), Some(a), Some(b), Some(c)) = (started, prepared, inputs, executed) {
+        let stages = [
+            prepared,
+            inputs - prepared,
+            executed - inputs,
+            started.elapsed() - executed,
+        ];
+        // Trace every startup frame. Reset ends the synthetic probe before handover.
+        if self.startup_frames < 14 {
             self.startup_frames += 1;
             eprintln!(
                 "eGPU worker frame={} image_us={} inputs_us={} model_us={} output_us={} local_prepare_us={local_us}",
                 self.startup_frames,
-                a.as_micros(),
-                (b - a).as_micros(),
-                (c - b).as_micros(),
-                (t.elapsed() - c).as_micros()
+                stages[0].as_micros(),
+                stages[1].as_micros(),
+                stages[2].as_micros(),
+                stages[3].as_micros()
             );
+        } else if let Some(summary) = self.timing.record(stages) {
+            eprintln!("{summary}");
         }
         Ok(())
     }

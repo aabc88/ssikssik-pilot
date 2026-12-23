@@ -82,6 +82,13 @@ impl Warp {
             graph,
         })
     }
+    pub(crate) fn input(&self, name: &str) -> Result<Buffer, Error> {
+        let view = self
+            .inputs
+            .get(name)
+            .ok_or(Error::Contract("warp input missing"))?;
+        self.graph.view(*view)
+    }
     pub fn camera(&self) -> [u32; 2] {
         self.camera
     }
@@ -91,19 +98,17 @@ impl Warp {
         frames: &[u8],
         transforms: &[u8],
     ) -> Result<(), Error> {
-        for (name, bytes) in [("frames", frames), ("transforms", transforms)] {
-            let view = self
-                .inputs
-                .get(name)
-                .ok_or(Error::Contract("warp input missing"))?;
-            if view.bytes != Some(bytes.len() as u64) {
-                return Err(Error::Contract("warp input byte size mismatch"));
-            }
-            gpu.upload(self.graph.view(*view)?, bytes)
-                .inspect_err(|error| {
-                    eprintln!("eGPU warp sub-stage=upload_{name} failed: {error}");
-                })?;
+        let frame_input = self.input("frames")?;
+        let transform_input = self.input("transforms")?;
+        if frame_input.size() != frames.len() as u64
+            || transform_input.size() != transforms.len() as u64
+        {
+            return Err(Error::Contract("warp input byte size mismatch"));
         }
+        gpu.upload_images(&[(frame_input, frames), (transform_input, transforms)])
+            .inspect_err(|error| {
+                eprintln!("eGPU warp sub-stage=upload failed: {error}");
+            })?;
         self.graph.run(gpu).inspect_err(|error| {
             eprintln!("eGPU warp sub-stage=graph_run failed: {error}");
         })

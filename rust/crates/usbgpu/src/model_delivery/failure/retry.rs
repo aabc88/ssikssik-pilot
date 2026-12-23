@@ -133,6 +133,10 @@ mod tests {
                 "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error",
                 false,
             ),
+            (
+                "bulk OUT 0x02 failed after 1 attempts (186368/262144 bytes): Input/Output Error",
+                false,
+            ),
             ("bulk IN failed: Operation timed out", false),
         ] {
             for phase in ["load", "boot_validation", "inference"] {

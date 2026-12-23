@@ -284,6 +284,7 @@ pub fn retryable_preparation(detail: &str, runtime: &str) -> bool {
         || failure::gpu_bootloader_timeout(detail, "load")
         || failure::gpu_mapping_timeout(detail, "load")
         || failure::gpu_pcie_link_down(detail)
+        || failure::gpu_upload_check_failure(detail)
 }
 /// JetlinkJoinDriving: the peer may also join while driving straight and
 /// steady: fresh controls, moving, the wheel within WARM_JOIN_STEER_DEG, no
@@ -408,12 +409,13 @@ mod warm_join_tests {
             "F0 IN failed: -7",
             "bulk IN failed: Operation timed out",
             "bulk OUT 0x02 failed after 1 attempts (0/262144 bytes): Pipe error",
+            "bulk OUT 0x02 failed after 1 attempts (186368/262144 bytes): Input/Output Error",
         ] {
             assert!(retryable_preparation(error, ""));
             assert!(retryable(error, ""));
         }
         for error in [
-            "bulk OUT 0x02 failed after 1 attempts (4/4096 bytes): Pipe error",
+            "bulk OUT 0x02 failed after 1 attempts (4096/4096 bytes): Pipe error",
             "bulk OUT 0x02 failed after 11 attempts (0/4096 bytes): Pipe error",
             "bulk OUT 0x02 failed after 1 attempts (0/0 bytes): Pipe error",
             "F0 IN failed: 4",

@@ -4,8 +4,8 @@ mod terminal;
 pub use retry::retry_rejection;
 pub use terminal::{
     gpu_bootloader_timeout, gpu_mapping_timeout, gpu_pcie_link_down, gpu_restart_failure,
-    gpu_transport_failure, gpu_unreachable, gpu_usb_link_failure, gpu_worker_busy,
-    VERIFIED_USB_RUNTIMES,
+    gpu_transport_failure, gpu_unreachable, gpu_upload_check_failure, gpu_usb_link_failure,
+    gpu_worker_busy, VERIFIED_USB_RUNTIMES,
 };
 
 use crate::Error;
@@ -25,8 +25,16 @@ pub fn pcie_not_ready(detail: &str) -> bool {
     if terminal::bulk_out_io_failure(detail) {
         return true;
     }
-    let lower = detail.trim_end().rsplit('\n').next().unwrap_or("").to_lowercase();
-    if matches!(lower.as_str(), "f0 out failed: -1" | "runtimeerror: f0 out failed: -1") {
+    let lower = detail
+        .trim_end()
+        .rsplit('\n')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "f0 out failed: -1" | "runtimeerror: f0 out failed: -1"
+    ) {
         return true;
     }
     [
@@ -124,6 +132,7 @@ pub fn record_with_worker(
         || gpu_bootloader_timeout(detail, phase)
         || gpu_mapping_timeout(detail, phase)
         || gpu_worker_busy(detail)
+        || gpu_upload_check_failure(detail)
         || gpu_transport_failure(detail)
         || gpu_unreachable(detail)
         || gpu_usb_link_failure(detail, runtime_sha));
@@ -258,6 +267,15 @@ mod tests {
             Error::Protocol(
                 "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error".into(),
             ),
+            // The hub was unplugged during a frame (EV6, 2026-12-23).
+            Error::Protocol(
+                "bulk OUT 0x02 failed after 1 attempts (186368/262144 bytes): Input/Output Error"
+                    .into(),
+            ),
+            Error::Protocol(format!(
+                "Device hang detected\n{}",
+                crate::gpu::CHECK_FAILED
+            )),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let model = dir.path().join("model.pkl");
@@ -270,7 +288,10 @@ mod tests {
             crate::worker::report_error(&error, &mut wire).unwrap();
             let detail: String =
                 serde_json::from_slice(wire.strip_prefix(b"ERROR ").unwrap()).unwrap();
-            for phase in ["load", "boot_validation"] {
+            for phase in ["load", "boot_validation", "inference"] {
+                if phase == "inference" && matches!(error, Error::Timeout { .. }) {
+                    continue;
+                }
                 let receipt = dir.path().join("boot_validation.json");
                 fs::write(&receipt, b"old").unwrap();
                 assert!(
@@ -353,7 +374,14 @@ mod tests {
                 json!({"pickle": {"sha256": &digest}, "runtime": {"sha256": sha}}).to_string(),
             )
             .unwrap();
-            assert!(!record(&p, "RuntimeError: AMD:0 failed with -1", Kind::Detail, "load", 3.0).unwrap());
+            assert!(!record(
+                &p,
+                "RuntimeError: AMD:0 failed with -1",
+                Kind::Detail,
+                "load",
+                3.0
+            )
+            .unwrap());
             assert!(!sub.path().join("rejected").exists());
             // -7 / Device hang stays rejected for the current boot, classified as device_restart_required.
             assert!(record(

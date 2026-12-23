@@ -59,11 +59,19 @@ impl<T: Transport, C: Clock> Usb3<T, C> {
         })
     }
     pub fn bulk_out(&mut self, endpoint: u8, bytes: &[u8], timeout_ms: u32) -> Result<(), Error> {
-        let mut payload = bytes.to_vec();
+        self.bulk_out_buffer(endpoint, &mut bytes.to_vec(), timeout_ms)
+    }
+    /// As `bulk_out`, without copying a transfer the caller already owns.
+    pub(crate) fn bulk_out_buffer(
+        &mut self,
+        endpoint: u8,
+        bytes: &mut [u8],
+        timeout_ms: u32,
+    ) -> Result<(), Error> {
         for attempt in 1..=10 {
             let result = {
                 let _guard = self.lock.enter()?;
-                self.transport.bulk(endpoint, &mut payload, timeout_ms)?
+                self.transport.bulk(endpoint, bytes, timeout_ms)?
             };
             if result.code >= 0 {
                 if result.actual as usize != bytes.len() {

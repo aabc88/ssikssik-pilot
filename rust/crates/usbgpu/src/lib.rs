@@ -134,6 +134,7 @@ pub mod worker_artifact;
 pub mod worker_local;
 pub mod worker_native;
 pub mod worker_progress;
+mod worker_timing;
 
 pub mod gpu_memory;
 

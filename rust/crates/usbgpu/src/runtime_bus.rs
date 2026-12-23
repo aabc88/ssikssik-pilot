@@ -13,6 +13,10 @@ pub trait RuntimeBus: Bus {
     fn read_controller(&mut self, address: u64, size: usize) -> Result<Vec<u8>, Error>;
     fn write_controller(&mut self, address: u64, data: &[u8]) -> Result<(), Error>;
     fn arm_staging_read(&mut self, size: usize) -> Result<(), Error>;
+    /// Write whole blocks at a 16 KiB slot of the custom bridge's staging SRAM.
+    fn write_staging(&mut self, _offset: u64, _data: &mut [u8]) -> Result<(), Error> {
+        Err(Error::Contract("staged upload requires custom bridge"))
+    }
     fn memory_barrier(&mut self) -> Result<(), Error> {
         std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
         Ok(())
@@ -79,6 +83,12 @@ impl<T: Transport, C: Clock> RuntimeBus for NativeBus<T, C> {
             0,
             data,
         )
+    }
+    fn write_staging(&mut self, offset: u64, data: &mut [u8]) -> Result<(), Error> {
+        match &mut self.device.controller {
+            Controller::Custom(controller) => controller.scsi_write_blocks(offset, data),
+            Controller::Stock(_) => Err(Error::Contract("staged upload requires custom bridge")),
+        }
     }
     fn arm_staging_read(&mut self, size: usize) -> Result<(), Error> {
         match &mut self.device.controller {

@@ -270,6 +270,7 @@ pub struct Gpu<B: RuntimeBus> {
     pub next_timeline: u32,
     uploads: UploadSlots,
     second_staging: Option<Buffer>,
+    stream: Option<Stream>,
     compute: QueueBinding,
     copy: Option<QueueBinding>,
     arguments: Buffer,
@@ -393,6 +394,7 @@ impl<B: RuntimeBus> Gpu<B> {
             next_timeline: 1,
             uploads: UploadSlots::default(),
             second_staging,
+            stream: None,
             compute,
             copy,
             arguments,
@@ -905,6 +907,9 @@ fn format_hang_error(detail: &str) -> String {
 
 mod staging;
 use staging::UploadSlots;
+mod stream;
+use stream::Stream;
+pub(crate) use stream::{CHECK_FAILED, CHECK_MARKER};
 mod batch;
 pub(crate) use batch::{Batch, Launch};
 

@@ -70,7 +70,12 @@ impl<B: HcqBus> HcqGpu<B> {
             return Err(Error::Contract("HCQ warp already loaded"));
         }
         let buffer = self.owned(output)?;
-        self.warp = Some(crate::warp::Warp::load(descriptor, &mut self.gpu, buffer)?);
+        let warp = crate::warp::Warp::load(descriptor, &mut self.gpu, buffer)?;
+        self.gpu.enable_stream(
+            warp.input("frames")?,
+            std::path::Path::new(crate::gpu::CHECK_MARKER),
+        )?;
+        self.warp = Some(warp);
         Ok(())
     }
     pub(crate) fn upload_image(&mut self, output: Allocation, images: &[u8]) -> Result<(), Error> {
