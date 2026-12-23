@@ -103,7 +103,10 @@ const FALLBACK_STRINGS = {
   version_newer: "Newer version installed",
   version_unsupported: "Manual update needed",
   version_checked: "Last checked",
-  version_hint: "Keep Jetson connected by USB with the ignition off.",
+  version_hint: "Stay in Park or turn the ignition off. Keep the Jetson connected by USB.",
+  version_downloading: "Downloading",
+  version_uploading: "Sending to Jetson",
+  version_keep: "Stay in Park and keep power and USB connected.",
   host_temp: "Temp",
   host_gpu: "GPU load",
   host_power: "Power",
@@ -222,7 +225,16 @@ function render(status = lastStatus) {
   renderLibrary(status?.library, false, status?.jetlink || null);
 }
 
-function renderServerVersion(server) {
+// The comma downloads the server package, then sends it over USB.
+function serverUpdate(host) {
+  const item = host?.state === "loading" ? host.preparation : null;
+  const step = { "server-download": "version_downloading", "server-upload": "version_uploading" }[item?.step];
+  if (!step) return null;
+  const percent = Number.isFinite(item.fraction) ? Math.floor(Math.min(1, Math.max(0, item.fraction)) * 100 + 1e-6) : 0;
+  return { label: `${t(step)} ${percent}%`, percent };
+}
+
+function renderServerVersion(server, update = null) {
   const row = document.getElementById("jetlinkVersion");
   row.hidden = !server;
   if (!server) return;
@@ -233,11 +245,15 @@ function renderServerVersion(server) {
   const name = document.getElementById("jetlinkVersionName");
   name.textContent = `${t("version_server")} ${current}` + (pending ? ` → ${short(target)}` : "");
   name.title = version ? current : "";
-  row.dataset.state = state;
-  document.getElementById("jetlinkVersionState").textContent = t(`version_${state}`);
+  row.dataset.state = update ? "pending" : state;
+  document.getElementById("jetlinkVersionState").textContent = update ? update.label : t(`version_${state}`);
+  const progress = document.getElementById("jetlinkVersionProgress");
+  progress.hidden = !update;
+  progress.ariaValueNow = update ? String(update.percent) : null;
+  document.getElementById("jetlinkVersionProgressBar").style.width = `${update?.percent || 0}%`;
   const date = new Date(checked * 1000);
   const pad = n => String(n).padStart(2, "0");
-  document.getElementById("jetlinkVersionDetail").textContent = checked
+  document.getElementById("jetlinkVersionDetail").textContent = update ? t("version_keep") : checked
     ? `${t("version_checked")} ${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
     : t("version_hint");
 }
@@ -297,7 +313,7 @@ function renderStatus(status) {
   const hostEl = document.getElementById("jetlinkHealth");
   const stats = document.getElementById("jetlinkStats");
   const host = status.jetlink;
-  renderServerVersion(host && status.library?.orin_server);
+  renderServerVersion(host && status.library?.orin_server, serverUpdate(host));
   const noo = nooPreparation(host);
   const usbBlocked = String(host?.reason || "").includes("[adb-handoff:");
   const fresh = host && host.fresh !== false && !usbBlocked;

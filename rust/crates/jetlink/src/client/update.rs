@@ -161,6 +161,7 @@ fn download(
     root: &Path,
     marker: &Path,
     check: impl Fn() -> Result<(), Error>,
+    tx: &SyncSender<Event>,
 ) -> Result<File, Error> {
     check()?;
     let version = release.version;
@@ -176,8 +177,14 @@ fn download(
     // but a failed DNS lookup during boot should not cost half an hour.
     mark_attempt(marker, version)?;
     fs::create_dir_all(root)?;
+    let total = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok()?.parse().ok())
+        .unwrap_or(0);
+    let mut meter = Meter::new(tx, "server-download", total);
     verified(
-        response.body_mut().as_reader(),
+        Metered(response.body_mut().as_reader(), &mut meter),
         tempfile::tempfile_in(root)?,
         release.digest,
         check,
@@ -272,8 +279,55 @@ fn transfer(
     Ok(())
 }
 
+/// Reports whole percent changes. Never waits for the USB owner: a report it
+/// has no room for is replaced by the next one.
+struct Meter<'a> {
+    tx: &'a SyncSender<Event>,
+    step: &'static str,
+    done: u64,
+    total: u64,
+    shown: u64,
+}
+
+impl<'a> Meter<'a> {
+    fn new(tx: &'a SyncSender<Event>, step: &'static str, total: u64) -> Self {
+        Self {
+            tx,
+            step,
+            done: 0,
+            total,
+            shown: 0,
+        }
+    }
+
+    fn add(&mut self, bytes: u64) {
+        self.done = self.done.saturating_add(bytes);
+        // Without a known size there is no percentage to show.
+        let percent = self.done.min(self.total).saturating_mul(100) / self.total.max(1);
+        if percent != self.shown
+            && self
+                .tx
+                .try_send(Event::Progress(self.step, percent as f64 / 100.))
+                .is_ok()
+        {
+            self.shown = percent;
+        }
+    }
+}
+
+struct Metered<'a, 'b, R>(R, &'a mut Meter<'b>);
+
+impl<R: Read> Read for Metered<'_, '_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read(buf)?;
+        self.1.add(n as u64);
+        Ok(n)
+    }
+}
+
 enum Event {
     Packet(String, SyncSender<String>),
+    Progress(&'static str, f64),
     Done(Result<(), Error>),
 }
 
@@ -295,15 +349,20 @@ fn start(
                     }
                     permitted()
                 };
-                let file = download(release, &root, Path::new(ATTEMPT), check)?;
+                let file = download(release, &root, Path::new(ATTEMPT), check, &tx)?;
                 check()?;
                 let stream = relay()?;
+                let mut meter = Meter::new(&tx, "server-upload", file.metadata()?.len());
                 transfer(file, release.version, stream, |line| {
+                    let sent = line.strip_prefix("data ").map_or(0, |v| v.len() / 4 * 3);
                     let (reply, wait) = mpsc::sync_channel(1);
                     tx.send(Event::Packet(line, reply))
                         .map_err(|_| Error::Closed)?;
-                    wait.recv_timeout(Duration::from_secs(9))
-                        .map_err(|_| Error::Closed)
+                    let reply = wait
+                        .recv_timeout(Duration::from_secs(9))
+                        .map_err(|_| Error::Closed)?;
+                    meter.add(sent as u64);
+                    Ok(reply)
                 })
             })();
             let _ = tx.send(Event::Done(result));
@@ -434,6 +493,7 @@ impl<T: Transport> Client<T> {
         let owner = std::sync::Arc::new(());
         let events = start(release, dir.clone(), std::sync::Arc::downgrade(&owner))?;
         self.report("loading", "download", None, None);
+        self.set_progress("server-download", 0.);
         let queued = self.serve_update(events)?;
         if !queued {
             self.update_after = crate::now_ns()
@@ -486,7 +546,7 @@ impl<T: Transport> Client<T> {
         }
     }
 
-    fn set_noo_progress(&self, step: &str, fraction: f64) {
+    fn set_progress(&self, step: &str, fraction: f64) {
         if let Ok(mut status) = self.status.lock() {
             status["preparation"]["step"] = json!(step);
             status["preparation"]["fraction"] = json!(fraction);
@@ -567,7 +627,7 @@ impl<T: Transport> Client<T> {
                         .filter(|_| line == "poll noo-v8-3 progress")
                         .ok_or(Error::Contract("invalid NOO v8 preparation reply"))?;
                     downloading = step == "download" && fraction < 1.;
-                    self.set_noo_progress(step, fraction);
+                    self.set_progress(step, fraction);
                 }
             }
             // The Jetson cancels work when polls stop. Check ownership and
@@ -596,11 +656,13 @@ impl<T: Transport> Client<T> {
                     // A regular HELLO discards the server's partial transfer.
                     return Ok(false);
                 }
+                Ok(Event::Progress(step, fraction)) => self.set_progress(step, fraction),
                 Ok(Event::Packet(line, reply)) => {
                     if !started {
                         started = true;
                         end = Instant::now() + Duration::from_secs(85);
                         self.report("loading", "upload", None, None);
+                        self.set_progress("server-upload", 0.);
                     }
                     let answer = self.update_packet(&line)?;
                     reply.send(answer).map_err(|_| Error::Closed)?;
@@ -870,6 +932,38 @@ mod tests {
         c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
         c.update_gate = Some(|| Ok(()));
         c
+    }
+
+    #[test]
+    fn meter_reports_whole_percents_without_waiting() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let next = || match rx.try_recv() {
+            Ok(Event::Progress(step, fraction)) => Some((step, fraction)),
+            _ => None,
+        };
+        let mut meter = Meter::new(&tx, "server-download", 1000);
+        meter.add(9);
+        assert_eq!(next(), None);
+        meter.add(1);
+        // The owner is busy: skip this report, then catch up.
+        meter.add(100);
+        assert_eq!(next(), Some(("server-download", 0.01)));
+        meter.add(0);
+        assert_eq!(next(), Some(("server-download", 0.11)));
+        meter.add(5000);
+        assert_eq!(next(), Some(("server-download", 1.)));
+        let mut unknown = Meter::new(&tx, "server-download", 0);
+        unknown.add(5000);
+        assert_eq!(next(), None);
+        let mut copied = Vec::new();
+        let mut meter = Meter::new(&tx, "server-download", 4);
+        Metered(&b"data"[..], &mut meter)
+            .read_to_end(&mut copied)
+            .unwrap();
+        assert_eq!(
+            (copied.as_slice(), next()),
+            (&b"data"[..], Some(("server-download", 1.)))
+        );
     }
 
     #[test]

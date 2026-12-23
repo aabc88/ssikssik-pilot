@@ -208,6 +208,7 @@
   font-variant-numeric: tabular-nums;
 }
 #jetlinkVersion > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+#jetlinkVersionProgress:not([hidden]) { display: block; margin-top: 8px; }
 #jetlinkVersionName { color: var(--tl-ink); font-weight: 650; }
 #jetlinkVersionState { color: var(--tl-ink2); font-weight: 600; }
 #jetlinkVersion:is([data-state="installed"], [data-state="updated"], [data-state="newer"]) #jetlinkVersionState {

@@ -335,6 +335,31 @@ test("host reasons use Korean translations while preserving unknown diagnostics"
   }
 });
 
+test("Jetson server update shows download and USB transfer progress", (t) => {
+  const saved = globalThis.document;
+  t.after(() => { globalThis.document = saved; });
+  const elements = new Map();
+  globalThis.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} } });
+    return elements.get(id);
+  } };
+  const render = (available, state, preparation) => {
+    SsikssikEgpuModel.render({ available, jetlink: { label: "jetSON", severity: "unknown", state, preparation },
+      library: { orin_server: { version: "0.11.2-ssikssik-0.9.4a", target: "0.11.2-ssikssik-0.9.4b", state: "pending", checked: 1 } } });
+    return [elements.get("jetlinkVersionState").textContent, elements.get("jetlinkVersionProgress").hidden,
+      elements.get("jetlinkVersionProgressBar").style.width];
+  };
+  for (const available of [false, true]) {
+    assert.deepEqual(render(available, "loading", { stage: "download", step: "server-download", fraction: 0 }), ["Downloading 0%", false, "0%"]);
+    assert.deepEqual(render(available, "loading", { stage: "download", step: "server-download", fraction: 0.29 }), ["Downloading 29%", false, "29%"]);
+    assert.match(elements.get("jetlinkVersionDetail").textContent, /Park/);
+    assert.deepEqual(render(available, "loading", { stage: "upload", step: "server-upload", fraction: 1 }), ["Sending to Jetson 100%", false, "100%"]);
+    // Model downloads and a lost link must not look like a server update.
+    assert.deepEqual(render(available, "loading", { stage: "download", fraction: 0.5 }), ["Auto-update pending", true, "0%"]);
+    assert.deepEqual(render(available, "disconnected", { step: "server-upload", fraction: 0.5 }), ["Auto-update pending", true, "0%"]);
+  }
+});
+
 test("Jetson version shows the last reported release and keeps queued installs unconfirmed", (t) => {
   const saved = globalThis.document;
   t.after(() => { globalThis.document = saved; });
