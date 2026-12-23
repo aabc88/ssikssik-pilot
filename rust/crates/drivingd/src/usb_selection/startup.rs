@@ -2,7 +2,10 @@
 use super::{clear_activity, fail, refresh_status, Configuration};
 use crate::{recovery::Recovery, recovery_prepare::Preparation, usb_model::UsbModel, Error};
 use openpilot_params::Params;
-use openpilot_usbgpu::{model, model_delivery::failure::pcie_not_ready};
+use openpilot_usbgpu::{
+    model,
+    model_delivery::failure::{gpu_pcie_link_down, pcie_not_ready},
+};
 use std::{
     sync::atomic::Ordering,
     thread,
@@ -12,6 +15,22 @@ use std::{
 const POLL: Duration = Duration::from_millis(100);
 const DISCOVERY: Duration = Duration::from_secs(5);
 const LOAD: Duration = Duration::from_secs(120);
+const LINK_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+    Duration::from_secs(5),
+    Duration::from_secs(5),
+];
+
+fn retry_delay(detail: &str, completed_retries: usize) -> Option<Duration> {
+    if gpu_pcie_link_down(detail) {
+        LINK_RETRY_DELAYS.get(completed_retries).copied()
+    } else if completed_retries == 0 && pcie_not_ready(detail) {
+        Some(LINK_RETRY_DELAYS[0])
+    } else {
+        None
+    }
+}
 
 #[derive(Default)]
 pub struct Initial {
@@ -74,23 +93,32 @@ fn load(config: &Configuration, params: &Params, camera: [u32; 2]) -> Result<Ini
     // The saved budget belongs to background retries, never to cold boot.
     // Do not reset it here: runtime failures still respect exhausted budgets.
     eprintln!("eGPU startup: loading before internal standby");
-    let mut result = prep.launch_initial(config.cancelled.clone(), deadline);
-    if result
-        .as_ref()
-        .is_err_and(|e| pcie_not_ready(&e.to_string()))
-        && !cancelled()
-    {
-        eprintln!("eGPU startup: PCIe not ready, retrying once");
-        for _ in 0..20 {
-            if cancelled() || Instant::now() >= deadline {
-                break;
-            }
-            thread::sleep(POLL);
+    let mut completed_retries = 0;
+    let result = loop {
+        let result = prep.launch_initial(config.cancelled.clone(), deadline);
+        let Some((detail, delay)) = result.as_ref().err().and_then(|error| {
+            let detail = error.to_string();
+            retry_delay(&detail, completed_retries).map(|delay| (detail, delay))
+        }) else {
+            break result;
+        };
+        let retry_at = Instant::now() + delay;
+        if cancelled() || retry_at >= deadline {
+            break result;
         }
-        if !cancelled() && Instant::now() < deadline {
-            result = prep.launch_initial(config.cancelled.clone(), deadline);
+        eprintln!(
+            "eGPU startup: PCIe not ready; retrying in {}s after attempt {}: {detail}",
+            delay.as_secs(),
+            completed_retries + 1
+        );
+        while !cancelled() && Instant::now() < retry_at {
+            thread::sleep(POLL.min(retry_at.saturating_duration_since(Instant::now())));
         }
-    }
+        if cancelled() || Instant::now() >= deadline {
+            break result;
+        }
+        completed_retries += 1;
+    };
     if cancelled() {
         clear_activity(params)?;
         return Ok(Initial::default());
@@ -126,6 +154,19 @@ fn should_wait(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retries_link_training_but_keeps_other_startup_errors_bounded() {
+        let link = "PCIe link not up (LTSSM=0x48), custom firmware not ready";
+        for (index, seconds) in [2, 3, 5, 5].into_iter().enumerate() {
+            assert_eq!(retry_delay(link, index), Some(Duration::from_secs(seconds)));
+        }
+        assert_eq!(retry_delay(link, 4), None);
+        let bulk = "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error";
+        assert_eq!(retry_delay(bulk, 0), Some(Duration::from_secs(2)));
+        assert_eq!(retry_delay(bulk, 1), None);
+        assert_eq!(retry_delay(&format!("{link}\nchecksum mismatch"), 0), None);
+    }
+
     #[test]
     fn wait_only_for_known_missing_device_with_ready_model() {
         for bits in 0..16 {
