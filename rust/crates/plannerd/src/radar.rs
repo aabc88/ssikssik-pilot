@@ -11,6 +11,8 @@ pub struct Radar {
     pub leads_left: Vec<Lead>,
     pub leads_right: Vec<Lead>,
     pub lead_cut_in_risk: Lead,
+    /// `leadsCutIn` is not empty.
+    pub cut_in: bool,
     pub closing_merge: bool,
     pub radar_fault: bool,
 }

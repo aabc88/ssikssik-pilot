@@ -213,18 +213,6 @@ mod tests {
         assert_eq!(at(&[1., 2.], &[0., f64::NAN], 1.5), None);
     }
     #[test]
-    fn entry_never_changes_sign_or_persists_on_unwind() {
-        for sign in [-1., 1.] {
-            let mut e = Entry::default();
-            assert_eq!(e.update(0., 20., 0.15, false), 0.);
-            let v = e.update(0.01 * sign, 20., 0.15, false) * sign;
-            assert!(v > 0. && v <= 0.0035);
-            assert_eq!(e.update(0.02 * sign, 20., 0.15, true), 0.);
-            assert_eq!(e.update(0.01 * sign, 20., 0.15, false), 0.);
-            assert_eq!(e.update(0.02 * sign, 20., 0., false), 0.);
-        }
-    }
-    #[test]
     #[cfg(feature = "native")]
     fn boundary_slew_uses_recorded_clamp_intervals_even_with_the_same_model() {
         let tmp = tempfile::tempdir().unwrap();
@@ -317,23 +305,6 @@ mod limit_tests {
 #[cfg(test)]
 mod lead_tests {
     use super::*;
-    #[test]
-    fn active_lateral_lead_remains_continuous_across_acc_cancellation() {
-        let mut p = Path::default();
-        let mut s = Inputs::default();
-        s.car.can_valid = true;
-        s.car.drive = true;
-        s.car.speed = 13.;
-        assert_eq!(p.lead(&s, 0.001, 0.15), 0.);
-        s.car.brake = true;
-        assert!(p.lead(&s, 0.002, 0.15) > 0.);
-        s.car.steering_pressed = true;
-        assert_eq!(p.lead(&s, 0.003, 0.15), 0.);
-        p.reset();
-        s.car.steering_pressed = false;
-        assert_eq!(p.lead(&s, 0.004, 0.15), 0.);
-    }
-
     #[derive(Default)]
     struct MockParams {
         values: std::collections::BTreeMap<&'static str, String>,

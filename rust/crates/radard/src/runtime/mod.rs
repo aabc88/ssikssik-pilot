@@ -1,6 +1,7 @@
 mod platform;
 use crate::{
     daemon::{Radar, SERVICES},
+    load_shed::LoadShed,
     wire, Error,
 };
 use num_traits::ToPrimitive;
@@ -86,6 +87,7 @@ pub fn run(frames: Option<u64>) -> Result<(), Error> {
         integer(&params, "EnableCornerRadar")?,
     )?;
     let mut radar = Radar::new(config);
+    let mut load_shed = LoadShed::new(integer(&params, "RadarCutInLoadShed")? > 0);
     let mut diagnostics = RuntimeDiagnostics::new(
         "radard",
         openpilot_logging::runtime::DEFAULT_DAEMON_INTERVAL_S,
@@ -100,6 +102,19 @@ pub fn run(frames: Option<u64>) -> Result<(), Error> {
         let cpu_started = seconds(rustix::time::ClockId::ThreadCPUTime);
         if let Some(bytes) = radar.process(&subscriber.state, stamp()?)? {
             publisher.send("radarState", &bytes)?;
+            if load_shed.update(monotonic()) {
+                radar.controller.cutin_load_shed = load_shed.active;
+                logger.emit(
+                    log_site!(),
+                    Record::text(
+                        Level::Info,
+                        format!(
+                            "radard cut-in load shed active={} hz={:.1}",
+                            load_shed.active, load_shed.hz
+                        ),
+                    ),
+                )?;
+            }
         }
         diagnostics.record(
             &mut logger,

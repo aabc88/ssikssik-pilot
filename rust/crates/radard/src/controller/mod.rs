@@ -108,6 +108,9 @@ pub struct Controller<P: CutOutPredictor = Predictor> {
     pub _stationary_range_last_point: Option<Point>,
     pub _stationary_range_last_time_s: Option<f64>,
     pub _stationary_range_anchor_time_s: Option<f64>,
+    /// Set each frame while `RadarCutInLoadShed` is active.
+    #[serde(skip)]
+    pub cutin_load_shed: bool,
     #[serde(skip)]
     pub _vision_transition_radar: Option<(f64, Point)>,
     #[serde(skip)]
@@ -174,6 +177,7 @@ impl<P: CutOutPredictor> Controller<P> {
             _stationary_range_last_point: None,
             _stationary_range_last_time_s: None,
             _stationary_range_anchor_time_s: None,
+            cutin_load_shed: false,
             _vision_transition_radar: None,
             _vision_transition_previous: None,
             _vision_transition_since_s: 0.,

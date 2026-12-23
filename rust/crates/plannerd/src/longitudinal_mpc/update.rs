@@ -243,7 +243,7 @@ impl LongitudinalMpc {
             jerk_cost_factor: response_jerk_factor,
             obstacle_cost_factor,
         })?;
-        let comfort_reliefs = self.gaps(
+        let (comfort_reliefs, queue_trial) = self.gaps(
             &input,
             mode,
             following,
@@ -288,7 +288,6 @@ impl LongitudinalMpc {
         let mut warning = self.run(clock)?;
         if comfort_reliefs.iter().flatten().any(|v| *v != 0.)
             && self.solution_status == 0
-            && self.comfort_states.iter().any(|state| state.relief > 0.)
         {
             let reserve_ok = [lead0, lead1].iter().enumerate().all(|(index, lead)| {
                 if !comfort_reliefs.iter().any(|row| row[index] != 0.) {
@@ -301,6 +300,9 @@ impl LongitudinalMpc {
                         - self.parameters[i][5]
                             * trajectory::safe_distance(self.x[i][1], following, brake, stop)
                 });
+                if queue_trial {
+                    return super::gaps::queue_path_has_reserve(&gaps, &danger, stop);
+                }
                 crate::braking_gap::has_reserve(&self.speed, &gaps, &danger, &TIMES, stop)
             });
             if !reserve_ok {

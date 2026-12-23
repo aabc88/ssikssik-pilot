@@ -24,6 +24,8 @@ pub struct CarState {
     pub v_cruise: f64,
     pub v_cruise_cluster: f64,
     pub parking_brake: bool,
+    pub brake_hold_active: bool,
+    pub can_valid: bool,
     pub non_forward_gear: bool,
 }
 

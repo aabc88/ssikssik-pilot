@@ -44,8 +44,7 @@ impl DrivingMode {
     pub fn lead_response(self, requested: i32) -> i32 {
         let ceiling = match self {
             Self::Eco => 2,
-            Self::Safe => 3,
-            Self::Normal | Self::High => 5,
+            Self::Safe | Self::Normal | Self::High => 5,
         };
         requested.clamp(0, ceiling)
     }
@@ -185,6 +184,14 @@ impl DrivingModeDetector {
 #[cfg(test)]
 mod setting_tests {
     use super::DrivingMode;
+
+    #[test]
+    fn only_eco_limits_the_lead_response() {
+        for mode in [DrivingMode::Safe, DrivingMode::Normal, DrivingMode::High] {
+            assert_eq!([-1, 0, 3, 5, 6].map(|v| mode.lead_response(v)), [0, 0, 3, 5, 5]);
+        }
+        assert_eq!([-1, 0, 3, 5].map(|v| DrivingMode::Eco.lead_response(v)), [0, 0, 2, 2]);
+    }
 
     #[test]
     fn an_out_of_range_driving_mode_reads_as_normal() {

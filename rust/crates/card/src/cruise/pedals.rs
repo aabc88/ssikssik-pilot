@@ -378,6 +378,14 @@ impl CruiseCarrot {
                                 false,
                                 false,
                             );
+                        } else if self.preview_accel.is_some() && self.s._activate_cruise == 0 {
+                            self.control(
+                                1,
+                                CancelTimer::Immediate,
+                                "Cruise on (lead preview)",
+                                false,
+                                false,
+                            );
                         } else {
                             self.add_log(&format!(
                                 "leadCar d={:.1},v={:.1},{v:.1}, {safe:.1}",
@@ -610,6 +618,8 @@ pub(super) mod tests {
             auto_state: 0,
             s: CruiseState::new(0, false, false),
             ev4_lateral_lock: None,
+            lead_entry: None,
+            preview_accel: None,
             params: openpilot_params::Params::open(&root, "d").unwrap(),
             pcm_cruise: false,
             brand: "hyundai".into(),
@@ -894,5 +904,45 @@ pub(super) mod tests {
             assert_eq!(c.auto_speed_up(Number::float(88.)).value, 88.);
         }
         assert!((c.auto_speed_up(Number::float(88.)).value - 65.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_lead_preview_only_adds_a_cruise_request_outside_the_safe_distance_rules() {
+        // (preview, gap, cruise-on distance, pending request) -> request, reason
+        for (preview, gap, on_dist, pending, expected) in [
+            (Some(-0.3), 12., 4., 0, (1, "Cruise on (lead preview)")),
+            (None, 12., 4., 0, (0, "")),
+            (Some(-0.3), 12., 4., -1, (-1, "")),
+            (Some(-0.3), 12., 15., 0, (1, "Cruise on (fcw dist)")),
+            (Some(-0.3), 3., 4., 0, (1, "Cruise on (fcw)")),
+        ] {
+            let mut c = cruise();
+            c.s.auto_cruise_control = 1.;
+            c.s._cruise_available = true;
+            c.s._brake_pressed_count = -10;
+            c.s._gas_pressed_count = -10;
+            c.s.v_ego_kph_set = 7.;
+            c.s.desired_speed = 250.;
+            c.s.d_rel = gap;
+            c.s.v_rel = -0.6;
+            c.s.cruise_on_dist = on_dist;
+            c.s._activate_cruise = pending;
+            c.preview_accel = preview;
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.reborrow().init_cruise_state().set_available(true);
+            cs.set_gear_shifter(car_state::GearShifter::Drive);
+            cs.set_v_ego(2.);
+            cs.set_can_valid(true);
+            c.update_cruise_state(cs.reborrow_as_reader(), false, Number::int(30.))
+                .unwrap();
+            assert_eq!(c.s._activate_cruise, expected.0, "{preview:?} {gap} {on_dist}");
+            assert_eq!(
+                c.s.log.contains("lead preview"),
+                expected.1.contains("lead preview"),
+                "{}",
+                c.s.log
+            );
+        }
     }
 }

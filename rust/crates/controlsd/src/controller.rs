@@ -4,7 +4,7 @@ use crate::{
     inputs::{Inputs, Pose},
     interface::ControlInterface,
     lateral::{Lateral, Log},
-    longitudinal::Longitudinal,
+    longitudinal::{Handover, Longitudinal},
     parameters::Parameters,
     suspend::Suspend,
     Error,
@@ -15,6 +15,7 @@ use openpilot_control_policy::{
     pid::{Gain, Gains, Multiplicative, Pid, Step},
     vehicle::VehicleModel,
 };
+use openpilot_messaging::lead_entry::{Preview, CRAWL_LIMIT};
 
 /// The laneless smoothing of the model's curvature in controlsd (carrot c4-v1).
 /// `lagd` correlates against post-smoothing `controlsState.desiredCurvature`
@@ -349,6 +350,7 @@ pub struct Controls {
     pub interface: ControlInterface,
     pub vm: VehicleModel,
     pub longitudinal: Longitudinal,
+    lead_entry: Option<Preview>,
     pub lateral: Lateral,
     pub(crate) ev4_path: crate::ev4_path::Path,
     pub(crate) early_route_turn: Option<crate::early_route_turn::EarlyRouteTurn>,
@@ -415,6 +417,7 @@ impl Controls {
         }
         let turn_speed = params.integer("AutoTurnControlSpeedTurn")?;
         let longitudinal = Longitudinal::new(&config, params)?;
+        let lead_entry = config.openpilot_long.then(|| Preview::new(true));
         let lateral = Lateral::new(&config, &interface, params)?;
         let vm = VehicleModel::new(config.physical.clone());
         let physical_hold = crate::physical_hold::HoldReader::new(&config);
@@ -424,6 +427,7 @@ impl Controls {
             interface,
             vm,
             longitudinal,
+            lead_entry,
             lateral,
             suspend: Suspend::default(),
             meb,
@@ -544,13 +548,29 @@ impl Controls {
             cs.cruise * (1. / 3.6),
         )?;
         let parallax = crate::carrot_cruise::candidate(input, long_active, params)?;
-        let [accel, target, jerk] = self.longitudinal.update_with_parallax(
+        let entry = self.lead_entry.as_mut().and_then(|preview| {
+            // A moving pedal override can supply measurements, never a command.
+            let allowed = input.lead_entry.as_ref().is_some_and(|f| {
+                let moving = f.speed >= CRAWL_LIMIT;
+                (moving || (lateral && !self.config.pcm_cruise))
+                    && (!enabled
+                        || long_active
+                        || (moving && (cs.gas || self.longitudinal.recent_gas_time > 0.90)))
+                    && !cs.paddle_pause
+                    && parallax.is_none()
+                    && !f.cancelled
+                    && f.activate >= 0
+            });
+            let entry = preview.update(input.lead_entry.as_ref(), input.now, allowed, long_active);
+            entry.filter(|_| long_active)
+        });
+        let [accel, target, jerk] = self.longitudinal.update_with_handover(
             &self.config,
             params,
             long_active,
             input,
             limits,
-            parallax,
+            Handover { parallax, entry },
         )?;
         self.parallax_lat_active = self.px_selection.select(input, parallax, lateral);
         let model_current = current_model(input);

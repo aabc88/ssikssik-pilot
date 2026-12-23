@@ -19,7 +19,7 @@ use openpilot_cereal::{
     log_capnp::event,
 };
 use openpilot_desire::command::CommandReader;
-use openpilot_messaging::state::State;
+use openpilot_messaging::{lead_entry, state::State};
 use openpilot_params::Params;
 use std::path::Path;
 
@@ -145,6 +145,8 @@ pub struct CruiseCarrot {
     parallax: parallax_auto::Selector,
     auto_state: u8,
     ev4_lateral_lock: Option<Ev4LateralLock>,
+    lead_entry: Option<lead_entry::Preview>,
+    preview_accel: Option<f64>,
     params: Params,
     pcm_cruise: bool,
     brand: String,
@@ -178,6 +180,9 @@ impl CruiseCarrot {
                 keep_on_gas: cp.get_alternative_experience() & 1 != 0,
                 ..Ev4LateralLock::default()
             }),
+            lead_entry: (cp.get_openpilot_longitudinal_control() && !cp.get_pcm_cruise())
+                .then(|| lead_entry::Preview::new(false)),
+            preview_accel: None,
             params,
             pcm_cruise: cp.get_pcm_cruise(),
             brand: cp.get_brand()?.to_str()?.to_owned(),
@@ -228,7 +233,8 @@ impl CruiseCarrot {
             return Ok(());
         }
         let unit = if is_metric { 1. } else { 1.609344 };
-        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?) * unit;
+        // A mode number, not a speed.
+        self.s.auto_cruise_control = f64::from(self.int("AutoCruiseControl")?);
         self.s.soft_hold_on_cancel = self.params.get_bool("SoftHoldOnCancel")?;
         self.s.auto_gas_tok_speed = 0.;
         self.s.auto_gas_cancel_speed = f64::from(self.int("AutoGasCancelSpeed")?) * unit;
@@ -310,6 +316,22 @@ impl CruiseCarrot {
             self.s._cruise_ready = false;
             self.s._paddle_decel_active = false;
             self.s._soft_hold_active = 0;
+        }
+        if let Some(preview) = &mut self.lead_entry {
+            let allowed = self.s.auto_cruise_control == 1.
+                && !cc.get_enabled()
+                && !cc.get_long_active()
+                && cc.get_lat_active()
+                && self.s.cruise_on_dist > 0.
+                && !self.s._cruise_cancel_state
+                && self.s._cancel_timer == 0
+                && self.s.auto_cruise_control_cancel_timer == 0
+                && self.s._soft_hold_active == 0
+                && !self.s._paddle_decel_active
+                && !self.s.carrot_cruise_active
+                && lead_entry::fresh(sm, "carControl", now)?;
+            let frame = lead_entry::decode(sm, cs, now)?;
+            self.preview_accel = preview.update(frame.as_ref(), now, allowed, false);
         }
         self.prepare_brake_gas(cs)?;
         if cc.get_enabled() {

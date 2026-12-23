@@ -51,6 +51,8 @@ pub enum Error {
     Float(#[from] openpilot_calibrationd::types::Error),
     #[error(transparent)]
     State(#[from] openpilot_messaging::state::Error),
+    #[error(transparent)]
+    LeadEntry(#[from] openpilot_messaging::lead_entry::Error),
     #[cfg(feature = "native")]
     #[error(transparent)]
     Messaging(#[from] openpilot_messaging::runtime::Error),
