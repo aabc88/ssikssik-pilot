@@ -5,7 +5,7 @@ index 9367513..55a1772 100644
 @@ -228,12 +228,26 @@ public final class TrtBackend: EngineBackend {
    }
  }
- 
+
 -/// TensorRT's build phases as one fraction, as trt/build.py's _Monitor made
 -/// them: the root phase's step over its step count, named by the phase, sent
 -/// again at every nested phase's start and step too. Never stops the build.
@@ -30,7 +30,7 @@ index 9367513..55a1772 100644
 +  /// The root phase and the ones open inside it, outermost first.
 +  private var open: [Phase] = []
 +  private var shown = 0.0
- 
+
    init(_ report: @escaping ProgressFn) {
      self.report = report
 @@ -242,16 +256,38 @@ final class BuildMonitor {
@@ -78,7 +78,7 @@ index 9367513..55a1772 100644
 -    report("build", min(max(frac, 0), 1), root.phase)
    }
  }
- 
+
 diff --git a/JetlinkKit/Tests/JetlinkTRTTests/TrtBackendTests.swift b/JetlinkKit/Tests/JetlinkTRTTests/TrtBackendTests.swift
 index 9c4ee2c..4865ae3 100644
 --- a/JetlinkKit/Tests/JetlinkTRTTests/TrtBackendTests.swift
@@ -86,7 +86,7 @@ index 9c4ee2c..4865ae3 100644
 @@ -16,7 +16,7 @@ struct TrtNamingTests {
      #expect(TrtBackend.workspaceBytes(available: 16 << 30) == 4 << 30)
    }
- 
+
 -  @Test("Build progress is the root phase's step over its steps, as _Monitor made it")
 +  @Test("Build progress is the root phase's finished steps, and how far the nested phases of the one under way are")
    func monitor() {
@@ -135,7 +135,7 @@ index 9c4ee2c..4865ae3 100644
 +    #expect(seen.all.last?.frac == 1)
 +  }
  }
- 
+
  struct Event: Equatable, CustomStringConvertible {
 @@ -122,9 +155,9 @@ extension Recorded<Event> {
        var events = seen.all
@@ -153,7 +153,7 @@ index 9c4ee2c..4865ae3 100644
 @@ -226,7 +259,7 @@ extension Recorded<Event> {
        return request
      }
- 
+
 -    @Test("A stateful model builds, loads, warms into a graph and serves frames; the new plan outlives the prune")
 +    @Test("A stateful model builds, loads, warms into a graph and serves frames; plans stay while there is room")
      func serves() throws {
@@ -168,6 +168,6 @@ index 9c4ee2c..4865ae3 100644
 +      #expect(plans.count == 9)
        #expect(plans.contains(cache.entry(request).path.lastPathComponent))
 -      #expect(!plans.contains { $0.hasPrefix("0000000000000000") })
- 
+
        let report = try host.benchmark(seconds: 0.5, run: BenchmarkRun())
        #expect(report.frames > 0)
