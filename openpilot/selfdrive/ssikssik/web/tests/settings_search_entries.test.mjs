@@ -99,8 +99,8 @@ test("the overlay index matches an NFD query against its NFC haystack", () => {
 
 test("settings search accepts renamed labels while returning the stored keys", () => {
   const items = [
-    { name: "CarrotCruiseMode", title: "크루즈 모드" },
-    { name: "StopDistanceCarrot", title: "정지 거리" },
+    { name: "SsikssikCruiseMode", title: "크루즈 모드" },
+    { name: "StopDistanceSsikssik", title: "정지 거리" },
     { name: "CustomSR", title: "사용자 조향비" },
   ];
   const model = createSettingsDerivedModel({
@@ -111,9 +111,10 @@ test("settings search accepts renamed labels while returning the stored keys", (
     ["SsikssikCruiseMode", "StopDistanceSsikssik", "CustomSR"]);
   for (const query of ["SsikssikCruiseMode", "CarrotCruiseMode"]) {
     assert.deepEqual(names(filterSettingSearchEntries(model.buildSearchEntries(), { query })),
-      ["CarrotCruiseMode"]);
+      ["SsikssikCruiseMode"]);
     assert.equal(model.searchItemEntries(query).entries[0].item, items[0]);
   }
+  assert.equal(settingParameterLabel("StopDistanceCarrot"), "StopDistanceSsikssik");
   assert.equal(model.searchItemEntries("StopDistanceSsikssik").entries[0].item, items[1]);
 });
 

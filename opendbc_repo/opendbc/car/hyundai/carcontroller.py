@@ -1851,8 +1851,8 @@ class HyundaiJerk:
     self.jerk_error_filter = MyMovingAverage(max(1, round(CANFD_JERK_ERROR_FILTER_TIME / DT_CTRL)), 0.0)
 
   def check_ssikssik_cruise(self, CC, CS, hud_control, stopping, accel, a_target):
-    ssikssik_cruise_decel = self.params.get_float("CarrotCruiseDecel")
-    ssikssik_cruise_atc_decel = self.params.get_float("CarrotCruiseAtcDecel")
+    ssikssik_cruise_decel = self.params.get_float("SsikssikCruiseDecel")
+    ssikssik_cruise_atc_decel = self.params.get_float("SsikssikCruiseAtcDecel")
     if ssikssik_cruise_atc_decel >= 0 and 0 < hud_control.atcDistance < 500:
       ssikssik_cruise_decel = max(ssikssik_cruise_decel, ssikssik_cruise_atc_decel)
     self.ssikssik_cruise = 0

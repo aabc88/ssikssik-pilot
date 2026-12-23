@@ -312,7 +312,7 @@ class SsikssikPlanner:
       self.cruise_max_accel = read_cruise_max_accel(self.params)
     elif self.params_count == 40:
       self.comfortBrake = read_comfort_brake(self.params)
-      self.stop_distance = self.params.get_float("StopDistanceCarrot") / 100.
+      self.stop_distance = self.params.get_float("StopDistanceSsikssik") / 100.
       self.eco_over_speed = self.params.get_int("CruiseEcoControl")
       self.autoNaviSpeedDecelRate = float(self.params.get_int("AutoNaviSpeedDecelRate")) * 0.01
       self.aChangeCostStarting = self.params.get_float("AChangeCostStarting")

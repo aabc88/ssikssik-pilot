@@ -84,7 +84,7 @@ def python_plan(case):
 
 def cases():
   keys = ("DisableLogging", "JoystickDebugMode", "LongitudinalManeuverMode", "LateralManeuverMode", "IsDriverViewEnabled",
-          "DriverMonitoringEnabled", "DriverMonitoringSessionDisabled", "ShareData", "CarrotVisionEnabled", "HardwareC3xLite",
+          "DriverMonitoringEnabled", "DriverMonitoringSessionDisabled", "ShareData", "SsikssikVisionEnabled", "HardwareC3xLite",
           "SoftwareMenu", "ObdBleDongle", "SsikssikJetlinkUSB", "UbloxAvailable")
   for device in ("mici", "tici", "tizi", "C3", "comma c3", "COMMA TICI", "C3X", "linux", "darwin"):
     for variant in range(4):

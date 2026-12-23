@@ -18,7 +18,7 @@ PANE = b"synthetic C3X pane\xff\n"
 
 @pytest.fixture
 def capture(monkeypatch, tmp_path):
-  params = {"CarName": "TEST", "GitBranch": b"main", "HardwareSerial": b"testserial", "CarrotException": "spi_error"}
+  params = {"CarName": "TEST", "GitBranch": b"main", "HardwareSerial": b"testserial", "SsikssikException": "spi_error"}
   monkeypatch.setattr(dispatcher, "Params", lambda: params)
   monkeypatch.setattr(dispatcher, "TMUX_LOG_PATH", str(tmp_path / "automatic.log"))
   monkeypatch.setattr(dispatcher.jobs, "persist_now", lambda: None)
@@ -38,7 +38,7 @@ def capture(monkeypatch, tmp_path):
   monkeypatch.setattr(dispatcher, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
   monkeypatch.setattr(dispatcher, "append_report", report)
   yield snapshots
-  assert params["CarrotException"] == "spi_error"
+  assert params["SsikssikException"] == "spi_error"
   assert all(not p.exists() for p in snapshots)
 
 

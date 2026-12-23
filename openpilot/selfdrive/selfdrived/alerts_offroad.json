@@ -17,7 +17,7 @@
     "severity": 1,
     "_comment": "Set extra field to the failed reason."
   },
-  "Offroad_CarrotAutoUpdateFailed": {
+  "Offroad_SsikssikAutoUpdateFailed": {
     "text": "ssikssik automatic update failed. Automatic reboot has been blocked.\n%1",
     "severity": 1,
     "_comment": "Set extra field to the failed reason. This is separate from Offroad_UpdateFailed so updated.py does not clear it."

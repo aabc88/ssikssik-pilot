@@ -10,6 +10,7 @@ import threading
 import zlib
 from typing import Any, Dict, List, Optional
 
+from openpilot.common.ssikssik_param_aliases import PARAM_ALIASES, canonical_param_key, canonical_param_values
 from openpilot.jetlink_adapter import LEGACY_USB_KEY, USB_KEY
 
 try:
@@ -373,6 +374,7 @@ INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonL
 SECRET_PARAMS = frozenset({
   "AccessToken",
   "AssistNowToken",
+  "SsikssikExceptionDiscordWebhookUrl",
   "CarrotExceptionDiscordWebhookUrl",
   "CarrotDiscordWebhookUrl",
   "CarrotDiscordWebhookURL",
@@ -384,7 +386,7 @@ SECRET_PARAMS = frozenset({
   "MapboxSecretKey",
 })
 BACKUP_EXCLUDED_PARAMS = frozenset({
-  "DriverMonitoringEnabled", "ModelVSignalDecel", "CarrotResearchMode",
+  "DriverMonitoringEnabled", "ModelVSignalDecel", "SsikssikResearchMode",
   # Older backups and native Params builds may still contain the retired ej controls.
   "LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode", "LatEntryLead",
   "SteerActuatorDelayAutoMigrated",
@@ -395,12 +397,7 @@ BACKUP_EXCLUDED_PARAMS = frozenset({
 
 
 def _canonical_backup_values(values: dict) -> dict:
-  # USB is the only renamed key in backups. Model, spec and progress are JSON.
-  if LEGACY_USB_KEY not in values:
-    return values
-  result = values.copy()
-  result.setdefault(USB_KEY, result.pop(LEGACY_USB_KEY))
-  return result
+  return canonical_param_values(values, PARAM_ALIASES | {LEGACY_USB_KEY: USB_KEY})
 
 
 def filter_param_backup_values(values: dict[str, Any]) -> dict[str, Any]:
@@ -529,7 +526,8 @@ def _backup_param_names() -> List[str]:
 def _qr_decode_names() -> List[str]:
   # Old QR codes store a hash of the original name. Only include it on read.
   names = _backup_param_names()
-  return names + [LEGACY_USB_KEY] if USB_KEY in names else names
+  allowed = set(names)
+  return names + [old for old, new in (PARAM_ALIASES | {LEGACY_USB_KEY: USB_KEY}).items() if new in allowed]
 
 
 def _backup_param_type_map(names: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -1317,7 +1315,7 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
     raise RuntimeError("Params/ParamKeyType not available")
 
   values = _canonical_backup_values(values)
-  selected = {USB_KEY if k == LEGACY_USB_KEY else k for k in (selected_keys or [])}
+  selected = {USB_KEY if k == LEGACY_USB_KEY else canonical_param_key(k) for k in (selected_keys or [])}
   params = Params()
   definitions = _catalog_definitions()
   current_values = get_param_values(list(values.keys()), {})

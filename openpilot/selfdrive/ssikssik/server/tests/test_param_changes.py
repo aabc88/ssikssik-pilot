@@ -283,3 +283,11 @@ def test_an_unusable_payload_is_ignored(log_path):
   assert param_changes.observe_param_values(None) == 0
   assert param_changes.observe_param_values({}) == 0
   assert param_changes.observe_param_values("nope") == 0
+
+
+def test_renamed_parameter_history_keeps_legacy_records_and_integrity(log_path):
+  param_changes.append_param_change("CarrotCruiseMode", 0, 2)
+  param_changes.append_param_change("SsikssikCruiseMode", 2, 3)
+  assert [r["next"] for r in param_changes.read_param_changes(name="SsikssikCruiseMode")] == [3, 2]
+  assert param_changes.count_changes_since(0, {"SsikssikCruiseMode"}) == 1
+  assert param_changes.verify_param_changes()["valid"]

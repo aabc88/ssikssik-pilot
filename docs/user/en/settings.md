@@ -1,5 +1,7 @@
 # Understanding Settings
 
+On the first start after updating, existing `Carrot` settings move to the new `Ssikssik` keys. A value already saved under a new key takes precedence. Older backups and settings profiles can still be loaded.
+
 Speed/distance display and entry follow the device metric preference. See [units and cruise long-press behavior](speed-deceleration.md).
 
 [한국어](../ko/settings.md)
@@ -120,7 +122,7 @@ A catalog default is not a recommended tune for every vehicle. Vehicle tuning, e
 |---|---:|---:|
 | `SteerActuatorDelay` | `30` | 0.30 seconds |
 | `LateralTorqueAccelFactor x0.001` | `2500` | 2.500 |
-| `StopDistanceCarrot` | `600` | 6.00 m (600 cm) base value |
+| `StopDistanceSsikssik` | `600` | 6.00 m (600 cm) base value |
 | Percentage `%` | `105` | 105% |
 
 Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hundred or one thousand times larger than it really is.
@@ -300,12 +302,12 @@ Stock-navigation curve deceleration and junction acceleration assistance default
 |---|---|---|
 | [Driving mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto` | Eco, safe, normal, high-speed modes and automatic selection |
 | [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration by speed band |
-| [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting`, `StopGoLongAssist` | Stop position, stop entry, and restart behavior |
+| [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceSsikssik`, `StoppingAccel`, `VEgoStopping`, `AChangeCostStarting`, `StopGoLongAssist` | Stop position, stop entry, and restart behavior |
 | [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay` | Ray EV Comma Pedal applies saved gains; other Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains |
 | [Following gap](cruise-gap.md#following-gap) | `TFollowPreset`, `TFollowStep`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost` | Lane-change, speed and deceleration adjustments |
 | [Following response](cruise-gap.md#lead-response) | `LeadAccelResponse` | One response for all gap levels |
 | Lead-2 predictive assist | `Lead2PreDecelEnable` | Limits reacceleration and temporarily increases the time gap when the second vehicle ahead slows down. Off by default. |
-| [ssikssik cruise](cruise-gap.md#carrot-cruise) | `CarrotResearchMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits Modes 2 and 3 use standard steering during lane changes or driver steering. |
+| [ssikssik cruise](cruise-gap.md#carrot-cruise) | `SsikssikResearchMode`, `CruiseEcoControl`, `CruiseCoastingPercent`, `SsikssikCruiseMode`, `SsikssikCruiseDecel`, `SsikssikCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits Modes 2 and 3 use standard steering during lane changes or driver steering. |
 
 The default [ssikssik Cruise Mode](cruise-gap.md#carrot-cruise) is 0 for standard cruise. When ready, mode 3 uses Parallax for speed and steering during a planned traffic light stop or near a guided turn or fork while cruise is already active. Mode 3 starts off at every boot. Set LFA button mode to 2 and tap LFA to toggle PX READY. Engage regular cruise separately.
 
@@ -320,7 +322,6 @@ During manual steering at 3.6–36 km/h, the study compares steering predictions
 Eco caps lead response at 2; Safe, Normal and High retain the selected value. Caps apply to the common setting and never raise lower choices or 0. Eco ×1.1 and Safe ×1.2 TF multipliers remain, with gradual release of mode allowance. Automatic selection uses Safe for stopping approaches and sustained slow following. Outside a stopping approach, lead acceleration above 1.0 m/s² for about 0.5 seconds restores Normal/Eco; otherwise, it requires three seconds of flow recovery or four seconds with no lead at 15 km/h or above.
 
 The gap button uses the three or four levels supported by the vehicle. Base times are 1.10, 1.20, 1.40 and 1.60 seconds. Previous cycle, time and gap-specific response settings no longer apply. **Following time scale** sets gap 1. Use the **Increase per level** ruler for gaps 2–4. Release to save the value at the center marker. The − and + buttons adjust the step by 1%. The default scale is 100%. A step of 0 uses the default gap table for the selected scale. Changes apply on the next drive.
-
 
 `LeadAccelResponse`: Adjusts how the car follows a lead vehicle as it starts or speeds up. Lower levels close the gap more gradually; higher levels follow more quickly. Level 0 turns off the acceleration boost, and level 5 is the most responsive test setting. See [Following responsiveness](cruise-gap.md#lead-response) for details. Extra-headroom hold conditions apply up to 1.2 times TF distance (speed × TF + stopping distance), ease progressively from 1.2 to 1.5 times, and no longer pause recovery at or above 1.5 times regardless of lead speed.
 
@@ -350,7 +351,7 @@ These settings describe the car, harness, and device hardware configuration. Do 
 | Hyundai/Kia | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera` | SCC connection, LDWS behavior, and speed-event haptics |
 | CAN FD/HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `HDPuse`, `CcncLaneTypeDetection` | Vehicle communication and lane detection |
 | Radar | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar`, `SsikssikRadarMode`, `SsikssikRadarCutInSensitivity` | SCC radar, front-track orientation, corner radar, and ssikssik Radar processing and cut-in sensitivity |
-| Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `CarrotVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | Driver monitoring and selected vehicle alerts |
+| Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `SsikssikVisionEnabled`, `MuteDoor`, `MuteSeatbelt` | Driver monitoring and selected vehicle alerts |
 | Vehicle assistance | `MaxAngleFrames`, `SpeedFromPCM` | Steering-angle frames and stock-SCC speed control |
 | Device hardware | `CommaPedalEnabled`, `HardwareC3xLite`, `ObdBleDongle` | Comma Pedal permission, C3X Lite configuration and OBD logging |
 
@@ -365,7 +366,7 @@ These settings describe the car, harness, and device hardware configuration. Do 
 
 Three physical CANCEL presses within three seconds pause monitoring for this ignition session. Repeat the gesture to resume monitoring. This does not change the saved setting or enable monitoring when it is switched off in settings.
 
-`DriverMonitoringMode` applies while driver monitoring is on. It defaults to 0: stock comma camera monitoring criteria, or 15/30/45-second interaction monitoring when the camera is absent or failed. Mode 1 is for controlled experiments, with empty-road timing extensions and an interaction grace before camera warnings. A shared exception resets the usage restriction after one continuous second of valid Park, standstill and disengaged status. Mode changes apply live at roughly half-second intervals without rebooting. Switching preserves accumulated monitoring time, warning counts and lockout, and ends the previous interaction grace and forward-attention streak. See [driver monitoring and experimental-use conditions](driver-monitoring.md). `CarrotVisionEnabled` controls web road video independently. `DisableDM` remains migration-only; only its old value 2 video function is migrated once to `CarrotVisionEnabled`. Validated original `STEER_TOUCH_2AF` input on Hyundai/Kia/Genesis CAN-FD is supported without a vehicle-name whitelist, with held-contact and new-contact behavior depending on camera availability and mode.
+`DriverMonitoringMode` applies while driver monitoring is on. It defaults to 0: stock comma camera monitoring criteria, or 15/30/45-second interaction monitoring when the camera is absent or failed. Mode 1 is for controlled experiments, with empty-road timing extensions and an interaction grace before camera warnings. A shared exception resets the usage restriction after one continuous second of valid Park, standstill and disengaged status. Mode changes apply live at roughly half-second intervals without rebooting. Switching preserves accumulated monitoring time, warning counts and lockout, and ends the previous interaction grace and forward-attention streak. See [driver monitoring and experimental-use conditions](driver-monitoring.md). `SsikssikVisionEnabled` controls web road video independently. `DisableDM` remains migration-only; only its old value 2 video function is migrated once to `SsikssikVisionEnabled`. Validated original `STEER_TOUCH_2AF` input on Hyundai/Kia/Genesis CAN-FD is supported without a vehicle-name whitelist, with held-contact and new-contact behavior depending on camera availability and mode.
 
 See [Radar tracks and corner radar](radar.md) before changing radar modes.
 
@@ -439,12 +440,12 @@ ESP32-S3 Wi-Fi display support has been removed. Connect the USB display to Jets
 
 The Jetson HUD shows the highest internal sensor temperature below `jetSON`, or in the upper-right corner in full-screen navigation/graph modes. If temperature data has not refreshed for three seconds, it shows `--°C`. A top-strip temperature warning starts 5°C below each sensor's configured thermal limit; reaching that limit shows an overheating warning. For example, a device configured to throttle at 99°C warns from 94°C. Check the fan and ventilation when warned. Vehicle driving alerts take precedence, and Jetson temperature remains separate from device temperature/memory statistics. This feature requires updated Jetson HUD software.
 
-With `CarrotVisionEnabled` on, the external HUD and web camera view can be used together. Simultaneous video use may increase device load. See the [ssikssik Web guide](ssikssik-web.md).
+With `SsikssikVisionEnabled` on, the external HUD and web camera view can be used together. Simultaneous video use may increase device load. See the [ssikssik Web guide](ssikssik-web.md).
 
 | Group | Parameters | Purpose |
 |---|---|---|
 | C4 driving screen | `NewUi`, `NewUiLeadInfo` | Driving view and lead relative speed and distance in Wayon mode |
-| Information | `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowRadarInfo`, `ParallaxHorn`, `ShowPathEnd`, `CarrotTireTrajectory` | Vehicle and device information, web target following distance and tire trajectory |
+| Information | `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowRadarInfo`, `ParallaxHorn`, `ShowPathEnd`, `SsikssikTireTrajectory` | Vehicle and device information, web target following distance and tire trajectory |
 | Brightness/on-road view | `ShowCustomBrightness`, `ScreenOn`, `ShowModelView` | Brightness, screen power, camera and driving path display |
 | External HUD | `ClusterHud`, `ShowCameraWithCluster`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
 

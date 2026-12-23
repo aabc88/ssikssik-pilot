@@ -22,7 +22,7 @@ pub fn queue_exception(params: &Params, writes: &Writes, reason: &str) -> bool {
     let Ok(_guard) = QUEUE_LOCK.lock() else {
         return false;
     };
-    match params.get("CarrotException") {
+    match params.get("SsikssikException") {
         Ok(current) if current.as_deref().is_none_or(|v| v.is_empty()) => {
             writes.send(Write::Exception(reason.into())).is_ok()
         }

@@ -190,14 +190,14 @@ void spi_error_report_thread() {
       }
 
       if (has_pending_event && alert_tracker.ready(now_ms)) {
-        const std::string pending_reason = params.get("CarrotException");
+        const std::string pending_reason = params.get("SsikssikException");
         if (pending_reason.empty()) {
-          params.put("CarrotException", "spi_error");
-          LOGW("spi_tmux_trigger: queued CarrotException=spi_error");
+          params.put("SsikssikException", "spi_error");
+          LOGW("spi_tmux_trigger: queued SsikssikException=spi_error");
           alert_tracker.mark_capture_requested();
           has_pending_event = false;
         } else if (pending_reason == "spi_error") {
-          LOGW("spi_tmux_trigger: coalesced with CarrotException=spi_error");
+          LOGW("spi_tmux_trigger: coalesced with SsikssikException=spi_error");
           alert_tracker.mark_capture_requested();
           has_pending_event = false;
         }

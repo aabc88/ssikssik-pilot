@@ -104,14 +104,14 @@ class TestManager:
     CP = car.CarParams.new_message()
     CP.notCar = False
     params = Params()
-    params.put_bool("CarrotVisionEnabled", True)
-    params.put_bool("CarrotVisionActive", False)
+    params.put_bool("SsikssikVisionEnabled", True)
+    params.put_bool("SsikssikVisionActive", False)
 
     params.put("ClusterHud", "0")
     assert not managed_processes["ssikssik_vision_encoderd"].should_run(False, params, CP)
     assert managed_processes["ssikssik_webrtcd"].should_run(True, params, CP)
     assert managed_processes["ssikssik_vision_encoderd"].should_run(True, params, CP)
-    params.put_bool("CarrotVisionActive", True)
+    params.put_bool("SsikssikVisionActive", True)
     assert managed_processes["ssikssik_vision_encoderd"].should_run(True, params, CP)
 
     params.put("ClusterHud", "1")
@@ -120,9 +120,9 @@ class TestManager:
     assert managed_processes["ssikssik_vision_encoderd"].should_run(True, params, CP)
     assert not managed_processes["ssikssik_vision_encoderd"].should_run(False, params, CP)
 
-    params.put_bool("CarrotVisionActive", False)
+    params.put_bool("SsikssikVisionActive", False)
     assert managed_processes["ssikssik_vision_encoderd"].should_run(True, params, CP)
-    params.put_bool("CarrotVisionEnabled", False)
+    params.put_bool("SsikssikVisionEnabled", False)
     assert managed_processes["ssikssik_cluster"].should_run(True, params, CP)
     assert not managed_processes["ssikssik_webrtcd"].should_run(True, params, CP)
     assert not managed_processes["ssikssik_vision_encoderd"].should_run(True, params, CP)
@@ -139,8 +139,8 @@ class TestManager:
     CP = car.CarParams.new_message()
     CP.notCar = False
     params = Params()
-    params.put_bool("CarrotVisionEnabled", True)
-    params.put_bool("CarrotVisionActive", True)
+    params.put_bool("SsikssikVisionEnabled", True)
+    params.put_bool("SsikssikVisionActive", True)
     params.put("ClusterHud", "2")
 
     assert not managed_processes["ssikssik_cluster"].should_run(True, params, CP)

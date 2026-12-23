@@ -68,7 +68,7 @@ def test_c4_only_hides_unused_display_and_lite_settings(settings, device_type):
   filtered, _, menu, hidden = filter_settings_catalog_for_brand(
     groups, counts, categories, "", hda1_ccnc=True, device_type=device_type,
   )
-  expected = {"ShowTpms", "ShowDeviceState", "CarrotTireTrajectory", "HardwareC3xLite"}
+  expected = {"ShowTpms", "ShowDeviceState", "SsikssikTireTrajectory", "HardwareC3xLite"}
   assert hidden == (expected if device_type == "mici" else set())
   names = {p["name"] for items in filtered.values() for p in items}
   menu_names = {k for cat in menu for g in cat["groups"] for section in g["sections"] for k in section["items"]}
@@ -853,7 +853,7 @@ def test_wide_camera_fallback_setting_is_exposed(settings, params):
 
   system = next(category for category in settings["menu"] if category["id"] == "SYSTEM")
   camera = next(group for group in system["groups"] if group["id"] == "SYS_CAMERA")
-  assert camera["params"] == ["UseWideCamera", "CarrotVisionEnabled"]
+  assert camera["params"] == ["UseWideCamera", "SsikssikVisionEnabled"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"UseWideCamera", {PERSISTENT, BOOL, "1"}}' in params_keys
@@ -1516,12 +1516,12 @@ def test_pre_lane_web_distances_are_persistent_integers(params):
 
 def test_carrot_cruise_mode(params):
   assert all(p['name'] != 'CarrotParallaxV4' for p in params)
-  item = next(p for p in params if p['name'] == 'CarrotCruiseMode')
+  item = next(p for p in params if p['name'] == 'SsikssikCruiseMode')
   assert (item['min'], item['default'], item['max'], item['unit']) == (0, 0, 3, 1)
-  assert item['related'] == ['LfaButtonMode', 'ParallaxLaneAssist', 'CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
+  assert item['related'] == ['LfaButtonMode', 'ParallaxLaneAssist', 'SsikssikCruiseDecel', 'SsikssikCruiseAtcDecel']
   assist = next(p for p in params if p['name'] == 'ParallaxLaneAssist')
   assert (assist['min'], assist['default'], assist['max'], assist['control']) == (0, 1, 1, 'toggle')
-  assert assist['related'] == ['CarrotCruiseMode']
+  assert assist['related'] == ['SsikssikCruiseMode']
   assert '{"ParallaxLaneAssist", {PERSISTENT, BOOL, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding='utf-8')
   assert 'PX 레디' in item['descr'] and '부팅 시 꺼짐' in item['descr']
   assert 'PX READY' in item['edescr'] and 'PX READY' in item['cdescr']

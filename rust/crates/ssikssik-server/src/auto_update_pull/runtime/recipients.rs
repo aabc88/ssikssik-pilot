@@ -9,7 +9,7 @@ pub(super) fn alert(
     detail: &Value,
 ) -> Result<(), Error> {
     let params = params.ok_or_else(|| Error::Source("Params unavailable".into()))?;
-    let name = "Offroad_CarrotAutoUpdateFailed";
+    let name = "Offroad_SsikssikAutoUpdateFailed";
     if show {
         let definitions = Value::parse(&fs::read_to_string(
             repository.join("openpilot/selfdrive/selfdrived/alerts_offroad.json"),

@@ -309,7 +309,7 @@ class TestSecurityHardening(unittest.TestCase):
     for key in (
       "AccessToken",
       "AssistNowToken",
-      "CarrotExceptionDiscordWebhookUrl",
+      "SsikssikExceptionDiscordWebhookUrl",
       "CarrotParamValueCfId",
       "CarrotParamValueCfSecret",
       "GithubSshKeys",

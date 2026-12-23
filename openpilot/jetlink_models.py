@@ -132,7 +132,7 @@ def available_models():
 
 def parallax_requested(params) -> bool:
   try:
-    return int(params.get_int("CarrotCruiseMode")) in (1, 2, 3)
+    return int(params.get_int("SsikssikCruiseMode")) in (1, 2, 3)
   except Exception:
     return False
 

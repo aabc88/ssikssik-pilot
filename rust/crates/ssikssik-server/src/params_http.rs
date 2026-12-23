@@ -344,7 +344,7 @@ mod tests {
         for name in [
             "AccessToken",
             "AssistNowToken",
-            "CarrotExceptionDiscordWebhookUrl",
+            "SsikssikExceptionDiscordWebhookUrl",
             "CarrotParamValueCfId",
             "CarrotParamValueCfSecret",
             "GithubSshKeys",

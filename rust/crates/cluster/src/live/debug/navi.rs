@@ -9,8 +9,8 @@ use openpilot_logmessaged::{JsonValue, JsonView};
 impl DebugState {
     pub(super) fn refresh_navigation(&mut self, params: &Settings, now: f64) {
         let params = params.memory.as_ref().unwrap_or(&params.persistent);
-        self.navi_image = json::read(params, "CarrotNaviImage").and_then(|data| image(&data));
-        self.navi_debug = json::read(params, "CarrotNaviDebug").map(|data| {
+        self.navi_image = json::read(params, "SsikssikNaviImage").and_then(|data| image(&data));
+        self.navi_debug = json::read(params, "SsikssikNaviDebug").map(|data| {
             let received = data
                 .get("receivedMono")
                 .and_then(|value| json::finite(&value))

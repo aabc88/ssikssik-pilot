@@ -36,7 +36,7 @@ pub(super) struct Bridge {
 impl Bridge {
     pub fn new(params: Option<Params>, wake: Rc<Notify>) -> Self {
         if let Some(params) = &params {
-            let _ = params.put("CarrotNaviHudMapProfile", b"0");
+            let _ = params.put("SsikssikNaviHudMapProfile", b"0");
         }
         Self {
             clients: Clients::default(),
@@ -142,7 +142,7 @@ impl Bridge {
                             .unwrap_or_default()
                             .as_nanos()
                     );
-                    let _ = params.put("CarrotNaviWebBootstrapRequest", token.as_bytes());
+                    let _ = params.put("SsikssikNaviWebBootstrapRequest", token.as_bytes());
                 }
             }
         }
@@ -163,7 +163,7 @@ impl Bridge {
         }
         if let Some(params) = &self.params {
             let _ = params.put(
-                "CarrotNaviHudMapProfile",
+                "SsikssikNaviHudMapProfile",
                 if self.hud_clients > 0 { b"1" } else { b"0" },
             );
         }

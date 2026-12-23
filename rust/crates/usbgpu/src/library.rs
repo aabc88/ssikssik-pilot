@@ -236,7 +236,7 @@ impl Library {
         )
     }
 
-    /// Sample `CarrotCruiseMode` only on device (`/TICI`), matching `big_model_catalog.py`.
+    /// Sample `SsikssikCruiseMode` only on device (`/TICI`), matching `big_model_catalog.py`.
     pub fn parallax_requested(&self) -> bool {
         if !Path::new("/TICI").is_file() {
             return false;
@@ -244,7 +244,7 @@ impl Library {
         let Ok(params) = openpilot_params::Params::for_runtime() else {
             return false;
         };
-        let Ok(Some(bytes)) = params.get("CarrotCruiseMode") else {
+        let Ok(Some(bytes)) = params.get("SsikssikCruiseMode") else {
             return false;
         };
         std::str::from_utf8(bytes.trim_ascii())

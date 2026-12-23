@@ -54,8 +54,8 @@ NetworkType = log.DeviceState.NetworkType
 NAVI_HTTP_PORT = 7713
 NAVI_HTTP_MAX_BODY_SIZE = 16 * 1024 * 1024
 NAVI_EVENT_TYPES = ("complexCrossroad", "rgdata", "vrtx", "ssinf", "sinf", "route")
-NAVI_DEBUG_PARAM = "CarrotNaviDebug"
-NAVI_IMAGE_PARAM = "CarrotNaviImage"
+NAVI_DEBUG_PARAM = "SsikssikNaviDebug"
+NAVI_IMAGE_PARAM = "SsikssikNaviImage"
 NAVI_IMAGE_BASE64_MAX_CHARS = 6 * 1024 * 1024
 NAVI_ROUTE_MAX_POINTS = 4096
 NAVI_ROUTE_SUMMARY_MAX_SCAN = 20000
@@ -108,22 +108,22 @@ def queue_ssikssik_exception_tmux_send(context: str = "", reason: str = "tmux_se
   with _ssikssik_exception_tmux_send_lock:
     try:
       params = Params()
-      current = params.get("CarrotException")
+      current = params.get("SsikssikException")
       if current in (None, "", b""):
         put_nonblocking = getattr(params, "put_nonblocking", None)
         if callable(put_nonblocking):
-          put_nonblocking("CarrotException", reason)
+          put_nonblocking("SsikssikException", reason)
         else:
-          params.put("CarrotException", reason)
+          params.put("SsikssikException", reason)
         _ssikssik_exception_tmux_send_queued = True
-        print(f"[ssikssik_man] CarrotException {reason} queued: {context or 'exception'}")
+        print(f"[ssikssik_man] SsikssikException {reason} queued: {context or 'exception'}")
         return True
       elif current == reason:
         _ssikssik_exception_tmux_send_queued = True
         return True
       return False
     except Exception as e:
-      print(f"[ssikssik_man] failed to queue CarrotException {reason}: {e}")
+      print(f"[ssikssik_man] failed to queue SsikssikException {reason}: {e}")
       return False
 
 
@@ -966,10 +966,10 @@ class SsikssikMan:
                 is_tmux_sent = True
               else:
                 onroad_tmux_next_attempt_at = now + SSIKSSIK_EXCEPTION_UPLOAD_RETRY_SECONDS
-          ssikssik_exception = self.params.get("CarrotException")
+          ssikssik_exception = self.params.get("SsikssikException")
           if not is_onroad and (ssikssik_exception == "can_error" or pending_tmux_reason == "can_error"):
             if ssikssik_exception == "can_error":
-              self.params.put("CarrotException", "")
+              self.params.put("SsikssikException", "")
             pending_tmux_reason = None
             pending_tmux_next_attempt_at = 0.0
             reset_ssikssik_exception_tmux_send_queue()
@@ -992,8 +992,8 @@ class SsikssikMan:
             if web_ok:
               print(f"[ssikssik_man] tmux uploaded to NAS for {pending_tmux_reason}")
               if pending_tmux_reason == "exception":
-                self.params.put_bool("CarrotExceptionSent", True)
-              self.params.put("CarrotException", "")
+                self.params.put_bool("SsikssikExceptionSent", True)
+              self.params.put("SsikssikException", "")
               pending_tmux_reason = None
               pending_tmux_next_attempt_at = 0.0
               reset_ssikssik_exception_tmux_send_queue()

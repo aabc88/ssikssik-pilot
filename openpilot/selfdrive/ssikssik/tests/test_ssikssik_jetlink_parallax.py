@@ -84,7 +84,7 @@ def test_drive_model_selection_parallax_lifecycle(monkeypatch):
   p = FakeParams()
   p.put_bool(bridge.USB_KEY, True)
   p.put_bool("IsOffroad", True)
-  p.put_int("CarrotCruiseMode", 0)
+  p.put_int("SsikssikCruiseMode", 0)
   park_state = {"parked": False, "requests": 0}
   monkeypatch.setattr(bridge.park, "in_park", lambda: park_state["parked"])
   monkeypatch.setattr(bridge.park, "request", lambda: park_state.__setitem__("requests", park_state["requests"] + 1))
@@ -97,8 +97,8 @@ def test_drive_model_selection_parallax_lifecycle(monkeypatch):
   session.update(p, False)
   assert models.selected_sha(p) == models.SPRINGBOCK
 
-  # Offroad: toggling CarrotCruiseMode to 1 promotes to Parallax even without re-choosing model.
-  p.put_int("CarrotCruiseMode", 1)
+  # Offroad: toggling SsikssikCruiseMode to 1 promotes to Parallax even without re-choosing model.
+  p.put_int("SsikssikCruiseMode", 1)
   session.update(p, False)
   assert models.selected_sha(p) == PARALLAX_SHA
 
@@ -110,10 +110,10 @@ def test_drive_model_selection_parallax_lifecycle(monkeypatch):
 
   # Offroad without NEXT_MODEL_KEY: toggling mode 1 -> 0 -> 3 demotes and promotes cleanly.
   p.remove(bridge.NEXT_MODEL_KEY)
-  p.put_int("CarrotCruiseMode", 0)
+  p.put_int("SsikssikCruiseMode", 0)
   session.update(p, False)
   assert models.selected_sha(p) == models.SPRINGBOCK
-  p.put_int("CarrotCruiseMode", 3)
+  p.put_int("SsikssikCruiseMode", 3)
   session.update(p, False)
   assert models.selected_sha(p) == PARALLAX_SHA
 
@@ -122,7 +122,7 @@ def test_drive_model_selection_parallax_lifecycle(monkeypatch):
   p.put_bool("IsOnroad", True)
   session.update(p, True)  # transition False -> True
   assert models.selected_sha(p) == PARALLAX_SHA
-  p.put_int("CarrotCruiseMode", 0)
+  p.put_int("SsikssikCruiseMode", 0)
   with patch("openpilot.common.big_model_catalog.boot_id", return_value="boot-1"):
     assert models.choose_model(p, models.SPRINGBOCK)
   session.update(p, True)
@@ -142,20 +142,20 @@ def test_drive_model_selection_parallax_lifecycle(monkeypatch):
   p.remove(bridge.NEXT_MODEL_KEY)
   park_state["parked"] = True
   park_state["requests"] = 0
-  p.put_int("CarrotCruiseMode", 2)
+  p.put_int("SsikssikCruiseMode", 2)
   session.update(p, True)
   assert models.selected_sha(p) == PARALLAX_SHA
   assert park_state["requests"] == 1
-  p.put_int("CarrotCruiseMode", 0)
+  p.put_int("SsikssikCruiseMode", 0)
   session.update(p, True)
   assert models.selected_sha(p) == models.SPRINGBOCK
   assert park_state["requests"] == 2
 
-  # Non-Springbok models are completely unaffected by CarrotCruiseMode.
+  # Non-Springbok models are completely unaffected by SsikssikCruiseMode.
   park_state["parked"] = False
   p.put_bool("IsOnroad", False)
   p.put_bool("IsOffroad", True)
-  p.put_int("CarrotCruiseMode", 2)
+  p.put_int("SsikssikCruiseMode", 2)
   for sha in (models.FAIRY, N16_SHA):
     with patch("openpilot.common.big_model_catalog.boot_id", return_value="boot-2"):
       assert models.choose_model(p, sha)
@@ -558,7 +558,7 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   monkeypatch.setattr(feature.jetlink_park, "in_park", lambda: False)
 
   # 1. Mode 0 on Fairy: Parallax absent from orin_models.
-  p.put_int("CarrotCruiseMode", 0)
+  p.put_int("SsikssikCruiseMode", 0)
   p.put(bridge.MODEL_KEY, {"sha256": models.FAIRY})
   lib = feature.jetson_library()
   shas = [row[0] for row in lib["orin_models"]]
@@ -566,7 +566,7 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   assert lib["orin_model"] == models.FAIRY and lib["orin_next_model"] is None
 
   # 2. Active == PARALLAX_SHA, requested == SPRINGBOCK, Mode 2 -> Parallax listed right after Springbok, next suppressed.
-  p.put_int("CarrotCruiseMode", 2)
+  p.put_int("SsikssikCruiseMode", 2)
   p.put(bridge.MODEL_KEY, {"sha256": PARALLAX_SHA})
   p.put(bridge.NEXT_MODEL_KEY, {"sha256": models.SPRINGBOCK})
   lib = feature.jetson_library()
@@ -576,7 +576,7 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   assert lib["orin_model"] == PARALLAX_SHA and lib["orin_next_model"] is None
 
   # 3. Active == SPRINGBOCK, requested is None, Mode 1 (toggled mid-drive) -> next_model is PARALLAX_SHA.
-  p.put_int("CarrotCruiseMode", 1)
+  p.put_int("SsikssikCruiseMode", 1)
   p.put(bridge.MODEL_KEY, {"sha256": models.SPRINGBOCK})
   p.remove(bridge.NEXT_MODEL_KEY)
   lib = feature.jetson_library()
@@ -585,7 +585,7 @@ def test_egpu_model_jetson_library_and_catalog_parallax_compat(monkeypatch, tmp_
   assert lib["orin_model"] == models.SPRINGBOCK and lib["orin_next_model"] == PARALLAX_SHA
 
   # 4. Active == PARALLAX_SHA, Mode 0 (turned off mid-drive) -> next_model is SPRINGBOCK.
-  p.put_int("CarrotCruiseMode", 0)
+  p.put_int("SsikssikCruiseMode", 0)
   p.put(bridge.MODEL_KEY, {"sha256": PARALLAX_SHA})
   lib = feature.jetson_library()
   assert lib["orin_model"] == PARALLAX_SHA and lib["orin_next_model"] == models.SPRINGBOCK

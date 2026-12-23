@@ -162,7 +162,7 @@ def test_startup_report_request_without_gpu_work(present, compiled, failed, pend
               if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
               and n.value.func.id == 'config_realtime_process')
   main.body = main.body[:stop]
-  values = {'CarrotException': pending, 'UsbGpuStartupFailed': failed}
+  values = {'SsikssikException': pending, 'UsbGpuStartupFailed': failed}
   class Params:
     def get(self, key, **kwargs):
       return values.get(key)
@@ -176,5 +176,5 @@ def test_startup_report_request_without_gpu_work(present, compiled, failed, pend
                'usbgpu_compiled_path': lambda: 'model.pkl' if compiled else None}
   exec(compile(ast.Module(body=[queue, main], type_ignores=[]), str(source), 'exec'), namespace)
   namespace['main']()
-  assert values['CarrotException'] == expected
+  assert values['SsikssikException'] == expected
   assert values['UsbGpuActive'] is False

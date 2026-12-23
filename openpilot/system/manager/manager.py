@@ -2,11 +2,13 @@
 import datetime
 import importlib
 import os
+from pathlib import Path
 import signal
 import sys
 import time
 import traceback
 
+from openpilot.common.ssikssik_param_aliases import migrate_ssikssik_params
 from openpilot.jetlink_adapter import DriveModelSelection, migrate_jetlink_params
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
@@ -77,6 +79,7 @@ def manager_init() -> UpdateStatus:
   update_status = UpdateStatus(BASEDIR)
 
   params = Params()
+  migrate_ssikssik_params(Path(params.get_param_path()))
   migrate_jetlink_params(params)
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)

@@ -42,21 +42,20 @@ impl History {
     }
     pub fn read(&self, limit: usize, name: &Value, source: &Value) -> Result<Value, Error> {
         let mut records = Vec::new();
+        let wanted = if name.truth() {
+            Some(canonical_history_name(&name.py_string()?)?)
+        } else {
+            None
+        };
         for line in self.lines().into_iter().rev() {
             let Ok(record @ Value::Object(_)) = Value::parse(&line) else {
                 continue;
             };
-            if name.truth()
-                && !text::equal(
-                    &if record.has("name") {
-                        record.get("name").py_string()?
-                    } else {
-                        Value::text("")
-                    },
-                    &name.py_string()?,
-                )
-            {
-                continue;
+            if let Some(wanted) = &wanted {
+                let recorded = canonical_history_name(&record.get("name").py_string()?)?;
+                if &recorded != wanted {
+                    continue;
+                }
             }
             if source.truth()
                 && !text::equal(
@@ -176,15 +175,20 @@ impl History {
             if ts < timestamp.int()? {
                 continue;
             }
-            let Value::Text(name) = text::string(record.get("name"), true)? else {
-                return Err(Error::Source("expected parameter name".into()));
-            };
+            let name = canonical_history_name(&text::string(record.get("name"), true)?)?;
             if name.is_empty() || allowed.is_some_and(|allowed| !matches!(allowed,Value::Object(fields) if fields.iter().any(|(key,_)| *key==name))) { continue; }
             names.insert(name);
         }
         Ok(names.len())
     }
 }
+fn canonical_history_name(value: &Value) -> Result<Vec<u32>, Error> {
+    let Value::Text(name) = value else {
+        return Err(Error::Source("expected parameter name".into()));
+    };
+    Ok(crate::params::canonical_ssikssik_key(name.clone()))
+}
+
 fn report(valid: bool, checked: usize, index: Option<usize>, reason: &str) -> Value {
     Value::object([
         ("ok", Value::Bool(true)),

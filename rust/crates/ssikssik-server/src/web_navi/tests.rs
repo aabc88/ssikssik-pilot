@@ -332,11 +332,11 @@ async fn hud_profile_and_late_old_close_preserve_new_owner() -> Result<(), Error
     let service = Service::start(Some(params.clone()))?;
     let (addr, server) = spawn_server(Some(Arc::clone(&service))).await?;
 
-    // Wait for owner thread to initialize Bridge::new, then verify CarrotNaviHudMapProfile = 0
+    // Wait for owner thread to initialize Bridge::new, then verify SsikssikNaviHudMapProfile = 0
     let initial = service.status().await?;
     assert!(!status_bool(&initial, "hudMapProfile"));
     assert_eq!(
-        params.get("CarrotNaviHudMapProfile")?.as_deref(),
+        params.get("SsikssikNaviHudMapProfile")?.as_deref(),
         Some(b"0".as_slice())
     );
 
@@ -347,7 +347,7 @@ async fn hud_profile_and_late_old_close_preserve_new_owner() -> Result<(), Error
     let st = wait_status(&service, |s| status_u64(s, "mediaClients") == 1).await?;
     assert!(!status_bool(&st, "hudMapProfile"));
     assert_eq!(
-        params.get("CarrotNaviHudMapProfile")?.as_deref(),
+        params.get("SsikssikNaviHudMapProfile")?.as_deref(),
         Some(b"0".as_slice())
     );
 
@@ -360,7 +360,7 @@ async fn hud_profile_and_late_old_close_preserve_new_owner() -> Result<(), Error
     .await?;
     assert_eq!(recv_json(&mut hud_state).await?["status"], "accepted");
     assert_eq!(
-        params.get("CarrotNaviHudMapProfile")?.as_deref(),
+        params.get("SsikssikNaviHudMapProfile")?.as_deref(),
         Some(b"0".as_slice())
     );
 
@@ -373,7 +373,7 @@ async fn hud_profile_and_late_old_close_preserve_new_owner() -> Result<(), Error
     assert_eq!(recv_json(&mut hud_media_1).await?["status"], "accepted");
     wait_status(&service, |s| status_bool(s, "hudMapProfile")).await?;
     assert_eq!(
-        params.get("CarrotNaviHudMapProfile")?.as_deref(),
+        params.get("SsikssikNaviHudMapProfile")?.as_deref(),
         Some(b"1".as_slice())
     );
 
@@ -389,7 +389,7 @@ async fn hud_profile_and_late_old_close_preserve_new_owner() -> Result<(), Error
     assert_eq!(status_u64(&st, "mediaClients"), 1);
     assert!(status_bool(&st, "hudMapProfile"));
     assert_eq!(
-        params.get("CarrotNaviHudMapProfile")?.as_deref(),
+        params.get("SsikssikNaviHudMapProfile")?.as_deref(),
         Some(b"1".as_slice())
     );
 
@@ -416,7 +416,7 @@ async fn hud_profile_and_late_old_close_preserve_new_owner() -> Result<(), Error
     drop(hud_media_1);
     wait_status(&service, |s| status_u64(s, "mediaClients") == 1).await?;
     assert_eq!(
-        params.get("CarrotNaviHudMapProfile")?.as_deref(),
+        params.get("SsikssikNaviHudMapProfile")?.as_deref(),
         Some(b"1".as_slice())
     );
 
@@ -431,7 +431,7 @@ async fn hud_profile_and_late_old_close_preserve_new_owner() -> Result<(), Error
     })
     .await?;
     assert_eq!(
-        params.get("CarrotNaviHudMapProfile")?.as_deref(),
+        params.get("SsikssikNaviHudMapProfile")?.as_deref(),
         Some(b"0".as_slice())
     );
     assert_eq!(
@@ -557,7 +557,7 @@ async fn repeated_forced_disconnects_and_reconnects_leave_no_leaks() -> Result<(
         assert_eq!(status_u64(&st, "mediaClients"), 0);
         assert!(!status_bool(&st, "hudMapProfile"));
         assert_eq!(
-            params.get("CarrotNaviHudMapProfile")?.as_deref(),
+            params.get("SsikssikNaviHudMapProfile")?.as_deref(),
             Some(b"0".as_slice())
         );
     }

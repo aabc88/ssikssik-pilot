@@ -1098,7 +1098,7 @@ mod tests {
             .unwrap();
 
         // Mode 0: Parallax is hidden from orin_models and orin_next_model is null.
-        params.put("CarrotCruiseMode", b"0").unwrap();
+        params.put("SsikssikCruiseMode", b"0").unwrap();
         let status = status_with_parked(&library, &repo, Some(&params), false);
         assert_eq!(status["orin_model"], SPRINGBOCK_SHA);
         assert_eq!(status["orin_next_model"], serde_json::Value::Null);
@@ -1108,7 +1108,7 @@ mod tests {
         );
 
         // Mode 1 while on Springbok: orin_next_model shows PARALLAX_SHA and inserts Parallax right after Springbok.
-        params.put("CarrotCruiseMode", b"1").unwrap();
+        params.put("SsikssikCruiseMode", b"1").unwrap();
         let status = status_with_parked(&library, &repo, Some(&params), false);
         assert_eq!(status["orin_model"], SPRINGBOCK_SHA);
         assert_eq!(status["orin_next_model"], PARALLAX_SHA);
@@ -1144,7 +1144,7 @@ mod tests {
         assert!(request_path.exists());
 
         // Switching mode back to 0 while active on Parallax shows SPRINGBOCK_SHA as orin_next_model.
-        params.put("CarrotCruiseMode", b"0").unwrap();
+        params.put("SsikssikCruiseMode", b"0").unwrap();
         let status = status_with_parked(&library, &repo, Some(&params), false);
         assert_eq!(status["orin_model"], PARALLAX_SHA);
         assert_eq!(status["orin_next_model"], SPRINGBOCK_SHA);

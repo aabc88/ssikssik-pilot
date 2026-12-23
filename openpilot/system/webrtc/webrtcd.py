@@ -26,7 +26,7 @@ from openpilot.system.webrtc.ssikssik_state import SsikssikStateChannelProxy
 from openpilot.cereal import messaging, log
 
 
-SSIKSSIK_VISION_ACTIVE_PARAM = "CarrotVisionActive"
+SSIKSSIK_VISION_ACTIVE_PARAM = "SsikssikVisionActive"
 SSIKSSIK_VISION_BUSY_CODE = "carrot_vision_busy"
 _ssikssik_vision_params: Any | None = None
 _ssikssik_vision_active: bool | None = None

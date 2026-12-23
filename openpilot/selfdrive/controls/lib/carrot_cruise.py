@@ -33,7 +33,7 @@ def candidate(sm, cs, enabled, now, params):
     return None
   if (not enabled or
       cs.brakePressed or cs.gasPressed or cs.softHoldActive or
-      params.get_int('CarrotCruiseMode') != action.parallaxMode or
+      params.get_int('SsikssikCruiseMode') != action.parallaxMode or
       not all(sm.valid[k] and sm.alive[k] and 0 <= now - sm.logMonoTime[k] * 1e-9 < .15
               for k in ('modelV2', 'longitudinalPlan', 'carState')) or
       not 0 <= now - model.timestampEof * 1e-9 < .20 or

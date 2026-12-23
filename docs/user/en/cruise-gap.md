@@ -34,7 +34,7 @@ Change them in **ssikssik Web → Settings → Driving control → Cruise and fo
 
 The same symptom can therefore have different causes. A slow launch might come from the low-speed acceleration table, start acceleration-change cost, PID gains, or a vehicle limit.
 
-Catalog defaults and initial Params values currently differ for `StopDistanceCarrot`. Use the value shown on your device as the baseline.
+Catalog defaults and initial Params values currently differ for `StopDistanceSsikssik`. Use the value shown on your device as the baseline.
 
 <a id="driving-mode"></a>
 ## 1. Driving mode
@@ -117,11 +117,11 @@ Vehicle response can vary. This experimental feature cannot guarantee braking fo
 
 | Setting | Stored-value interpretation | Direction when increased or moved toward zero |
 |---|---|---|
-| `StopDistanceCarrot` | `600` → 6.00 m | Increases fixed clearance to a stopped lead |
+| `StopDistanceSsikssik` | `600` → 6.00 m | Increases fixed clearance to a stopped lead |
 | `VEgoStopping` | `50` → 0.50 m/s | Higher values enter stopping state at a higher planned speed |
 | `AChangeCostStarting` | MPC acceleration-change cost | Higher values smooth initial acceleration changes |
 
-### `StopDistanceCarrot`
+### `StopDistanceSsikssik`
 
 Range 400–1000 cm, step 10 cm. The code divides by 100 and uses it as the fixed-distance term:
 
@@ -360,13 +360,13 @@ Relaxes cruise braking that would bring a small overspeed back to the set speed.
 - Applies only to ordinary cruise with openpilot longitudinal control, a reference above 10km/h, and the set speed, margin setting and eligibility unchanged for at least one second. The physical-speed reference is fixed using the conversion ratio at entry; later ratio changes neither restart the wait nor raise the reference.
 - Leads, cut-in candidates, stopping, curve acceleration limiting, ATC, lane changes, and Experimental Mode prevent relief. A changed set speed or margin, or loss of eligibility, requires a new reference and another one-second wait.
 - Navigation or other speed caps at or below the coasting ceiling prevent relief. External deceleration, pedal input, target changes, or invalid inputs give priority to normal control.
-- Does not apply while `CruiseEcoControl` raises the target or the existing ssikssik Cruise acceleration-limiting mode is active. This setting is separate from `CarrotCruiseDecel`.
+- Does not apply while `CruiseEcoControl` raises the target or the existing ssikssik Cruise acceleration-limiting mode is active. This setting is separate from `SsikssikCruiseDecel`.
 
 Adjust under Settings > Driving > Cruise & Gap > ssikssik Cruise. Changes are read approximately once per second while running. Increase the margin to allow more overspeed before normal braking returns, or select 0% to restore existing control.
 
 A zero SCC acceleration request does not guarantee zero regeneration or braking. Actual regeneration and ride comfort depend on the vehicle; driving validation has not yet been completed.
 
-### ssikssik Cruise Mode (CarrotCruiseMode)
+### ssikssik Cruise Mode (SsikssikCruiseMode)
 
 While ssikssik Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. Mode 3 starts off. With LFA button mode 2 selected, tap LFA to toggle PX READY. This does not engage cruise. With cruise engaged and suitable inputs, it assists with steering and speed during signal stops, straight departures, guided turns and forks. It only adds deceleration on approaches to curves or stopped vehicles. Curve assistance requires TurnSpeedControlMode 1 or 2.
 
@@ -400,7 +400,7 @@ The [upstream model card](https://github.com/commaai/openpilot/blob/00b8f4c9cde3
 
 Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
 
-### Conditions for `CarrotCruiseDecel` and `CarrotCruiseAtcDecel`
+### Conditions for `SsikssikCruiseDecel` and `SsikssikCruiseAtcDecel`
 
 These are currently implemented only in the **Hyundai/Kia controller** and require all of the following:
 
@@ -411,7 +411,7 @@ These are currently implemented only in the **Hyundai/Kia controller** and requi
 
 Button, LFA, or paddle settings can activate the state.
 
-### `CarrotCruiseDecel`
+### `SsikssikCruiseDecel`
 
 Range -1–200, step 10. Non-negative values are scaled by `0.01 m/s²`.
 
@@ -425,11 +425,11 @@ Range -1–200, step 10. Non-negative values are scaled by `0.01 m/s²`.
 
 For a positive value, the stronger deceleration of the planner command and override is selected. Command change is rate-limited to about 1.0 m/s² per second. The `-1` description can look like a global cruise-off option, but it is specifically a coasting path inside ssikssik cruise conditions. If both planned and requested values are already below about -0.1 m/s², normal planning remains active.
 
-### `CarrotCruiseAtcDecel`
+### `SsikssikCruiseAtcDecel`
 
 This override applies only when an ATC turn point is 0–500 m ahead. Range -1–200, step 10:
 
-- `-1`: leave `CarrotCruiseDecel` unchanged.
+- `-1`: leave `SsikssikCruiseDecel` unchanged.
 - `0–200`: use the numerically larger deceleration magnitude of the base and ATC values.
 
 For base 50 and ATC 100, the turn section uses about -1.00 m/s². For base 100 and ATC 50, it retains the stronger base value.

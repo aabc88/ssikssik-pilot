@@ -535,7 +535,7 @@ mod tests {
         let p = Params::open(directory.path(), "d").unwrap();
         p.put_bool(USB, true).unwrap();
         p.put_bool("IsOffroad", true).unwrap();
-        p.put("CarrotCruiseMode", b"0").unwrap();
+        p.put("SsikssikCruiseMode", b"0").unwrap();
         assert_eq!(
             model(PARALLAX_SHA),
             Some((PARALLAX_SHA, PARALLAX_NAME, PARALLAX_SIZE))
@@ -574,9 +574,9 @@ mod tests {
         assert!(selection.update(&p, false).unwrap());
         assert_eq!(selected(&p).unwrap().unwrap().0, SPRINGBOCK_SHA);
 
-        // Offroad: enabling CarrotCruiseMode=1 shows PARALLAX_SHA as next and right after Springbok,
+        // Offroad: enabling SsikssikCruiseMode=1 shows PARALLAX_SHA as next and right after Springbok,
         // and promotes ACTIVE on update even without re-choosing model.
-        p.put("CarrotCruiseMode", b"1").unwrap();
+        p.put("SsikssikCruiseMode", b"1").unwrap();
         let mut web = json!({});
         library(&p, &mut web, false).unwrap();
         assert_eq!(web["orin_next_model"], PARALLAX_SHA);
@@ -605,7 +605,7 @@ mod tests {
 
         // Offroad without NEXT: toggling mode 1 -> 0 -> 2 demotes and promotes cleanly.
         p.remove(NEXT).unwrap();
-        p.put("CarrotCruiseMode", b"0").unwrap();
+        p.put("SsikssikCruiseMode", b"0").unwrap();
         let mut web = json!({});
         library(&p, &mut web, false).unwrap();
         assert_eq!(web["orin_next_model"], SPRINGBOCK_SHA);
@@ -614,7 +614,7 @@ mod tests {
             .unwrap());
         assert_eq!(selected(&p).unwrap().unwrap().0, SPRINGBOCK_SHA);
 
-        p.put("CarrotCruiseMode", b"2").unwrap();
+        p.put("SsikssikCruiseMode", b"2").unwrap();
         assert!(selection
             .update_with_boot_and_parked(&p, false, "boot-1", false)
             .unwrap());
@@ -626,7 +626,7 @@ mod tests {
         assert!(!selection
             .update_with_boot_and_parked(&p, true, "boot-1", false)
             .unwrap());
-        p.put("CarrotCruiseMode", b"0").unwrap();
+        p.put("SsikssikCruiseMode", b"0").unwrap();
         p.put(
             NEXT,
             &serde_json::to_vec(&json!({"sha256": SPRINGBOCK_SHA, "boot": "boot-1"})).unwrap(),
@@ -651,19 +651,19 @@ mod tests {
 
         // P-gear park window while started promotes/demotes even without NEXT.
         p.remove(NEXT).unwrap();
-        p.put("CarrotCruiseMode", b"2").unwrap();
+        p.put("SsikssikCruiseMode", b"2").unwrap();
         assert!(selection
             .update_with_boot_and_parked(&p, true, "boot-2", true)
             .unwrap());
         assert_eq!(selected(&p).unwrap().unwrap().0, PARALLAX_SHA);
-        p.put("CarrotCruiseMode", b"0").unwrap();
+        p.put("SsikssikCruiseMode", b"0").unwrap();
         assert!(selection
             .update_with_boot_and_parked(&p, true, "boot-2", true)
             .unwrap());
         assert_eq!(selected(&p).unwrap().unwrap().0, SPRINGBOCK_SHA);
 
-        // Non-Springbok models are completely unaffected by CarrotCruiseMode.
-        p.put("CarrotCruiseMode", b"2").unwrap();
+        // Non-Springbok models are completely unaffected by SsikssikCruiseMode.
+        p.put("SsikssikCruiseMode", b"2").unwrap();
         p.put(
             NEXT,
             &serde_json::to_vec(&json!({"sha256": FAIRY_SHA, "boot": "boot-2"})).unwrap(),

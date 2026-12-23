@@ -15,7 +15,7 @@ from tools.jetlink.study import score, worker, sender, device
 
 
 def permission(yes=True, logging=True):
-  return NS(get_bool=lambda k: {'CarrotResearchMode': yes, 'DisableLogging': not logging}[k])
+  return NS(get_bool=lambda k: {'SsikssikResearchMode': yes, 'DisableLogging': not logging}[k])
 
 
 def test_explicit_permission():
@@ -24,10 +24,10 @@ def test_explicit_permission():
 
   assert all(not r.opted_in(p) for p in (permission(False), permission(True, False), permission("1"), None))
   assert r.opted_in(permission())
-  assert filter_param_backup_values({'CarrotResearchMode': True}) == {}
-  assert 'CarrotResearchMode' in DENIED_SETTINGS
+  assert filter_param_backup_values({'SsikssikResearchMode': True}) == {}
+  assert 'SsikssikResearchMode' in DENIED_SETTINGS
   catalog = json.loads((Path(__file__).parents[2] / 'ssikssik_settings.json').read_bytes())
-  (item,) = [p for p in catalog['params'] if p['name'] == 'CarrotResearchMode']
+  (item,) = [p for p in catalog['params'] if p['name'] == 'SsikssikResearchMode']
   assert item['default'] == 0 and item['control'] == 'toggle'
 
 

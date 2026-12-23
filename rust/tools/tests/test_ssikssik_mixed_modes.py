@@ -16,7 +16,7 @@ def test_c4_mixed_services_are_covered_by_two_distinct_modes():
   frames = case["frames"][:5]
   for frame, (started, not_car) in zip(frames, [(False, False), (True, False), (False, False), (True, True), (False, True)], strict=True):
     frame.update(started=started, not_car=not_car, tty=True, quectel=False, brand="hyundai", flags=flags,
-                 params=dict.fromkeys(("CarrotVisionEnabled", "ShareData", "ObdBleDongle", "CcncLaneTypeDetection"), 1))
+                 params=dict.fromkeys(("SsikssikVisionEnabled", "ShareData", "ObdBleDongle", "CcncLaneTypeDetection"), 1))
   decisions = python_plan(dict(case, frames=frames))["decisions"]
   idle, vehicle, stopped, noncar, parked = [candidates.intersection(names) for names, _ in decisions]
   assert idle == stopped == parked == {"logmessaged", "statsd", "timed", "deleter", "cweb_push", "tombstoned",

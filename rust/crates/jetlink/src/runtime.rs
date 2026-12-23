@@ -445,7 +445,7 @@ impl Runtime {
             Ok(Complete::Connected(model)) => {
                 let sha = &model.client.session.spec.sha256;
                 // Only a negotiated NOO session may use the Parallax export
-                // for Springbok when CarrotCruiseMode is off.
+                // for Springbok when SsikssikCruiseMode is off.
                 let active = if model.client.session.noo_v8 && !self.peer.accepts(sha) {
                     openpilot_ssikssik::catalog::SPRINGBOCK_SHA
                 } else {

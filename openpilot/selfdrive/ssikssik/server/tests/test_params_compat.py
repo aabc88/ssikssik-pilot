@@ -177,7 +177,7 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
 
   class BackupParams:
     def all_keys(self):
-      return ["DriverMonitoringEnabled", "DriverMonitoringMode", "CarrotVisionEnabled"]
+      return ["DriverMonitoringEnabled", "DriverMonitoringMode", "SsikssikVisionEnabled"]
 
     def get_type(self, key):
       return FakeParamKeyType.INT if key == "DriverMonitoringMode" else FakeParamKeyType.BOOL
@@ -189,7 +189,7 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
       return {
         "DriverMonitoringEnabled": "0",
         "DriverMonitoringMode": "1",
-        "CarrotVisionEnabled": "1",
+        "SsikssikVisionEnabled": "1",
       }[key]
 
   monkeypatch.setattr(params_service, "HAS_PARAMS", True)
@@ -198,26 +198,26 @@ def test_driver_monitoring_enabled_is_excluded_from_file_and_qr_backups(monkeypa
 
   assert params_service.get_all_param_values_for_backup() == {
     "DriverMonitoringMode": "1",
-    "CarrotVisionEnabled": "1",
+    "SsikssikVisionEnabled": "1",
   }
   # Keep the existing QR schema so older QR codes still decode the key and the
   # restore filter can safely ignore its value.
   assert params_service._backup_param_names() == [
     "DriverMonitoringEnabled",
     "DriverMonitoringMode",
-    "CarrotVisionEnabled",
+    "SsikssikVisionEnabled",
   ]
 
   qr = params_service.build_params_qr_payload({
     "DriverMonitoringEnabled": "0",
     "DriverMonitoringSessionDisabled": "1",
     "DriverMonitoringMode": "1",
-    "CarrotVisionEnabled": "1",
+    "SsikssikVisionEnabled": "1",
   })
   assert qr["count"] == 2
   assert params_service.parse_params_qr_payload(qr["payload"]) == {
     "DriverMonitoringMode": "1",
-    "CarrotVisionEnabled": "1",
+    "SsikssikVisionEnabled": "1",
   }
 
   # Simulate a QR made before the exclusion policy. The stable schema still
@@ -360,3 +360,14 @@ def test_old_backup_drops_removed_clock_limit_settings(tmp_path):
   path = tmp_path / "settings.json"
   path.write_text(json.dumps({"CameraOffset": 5, "CpuClockMode": 2, "GpuClockMode": 1}), encoding="utf-8")
   assert params_service.read_param_backup_values(str(path)) == {"CameraOffset": 5}
+
+
+@pytest.mark.parametrize("version", [2, 3, 4])
+def test_renamed_cruise_key_reads_old_qr_codes(monkeypatch, version):
+  old, new = "CarrotCruiseMode", "SsikssikCruiseMode"
+  build = getattr(params_service, f"_build_params_qr_payload_v{version}")
+  monkeypatch.setattr(params_service, "_backup_param_names", lambda: [old])
+  qr = build({old: "2"})
+  monkeypatch.setattr(params_service, "_backup_param_names", lambda: [new])
+  assert params_service.parse_params_qr_payload(qr["payload"]) == {new: "2"}
+  assert params_service.parse_params_qr_payload(build({new: "3"})["payload"]) == {new: "3"}

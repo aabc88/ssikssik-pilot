@@ -120,3 +120,42 @@ fn wifi_pairing_state_is_excluded_from_edits_and_backups() {
         .number_eq(2));
     assert!(result.get("result").get("ok_cnt").number_eq(0));
 }
+
+#[test]
+fn previous_qr_codes_and_restore_selection_use_the_new_cruise_key() {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut backend = temporary_backend(temporary.path());
+    let old_key = "CarrotCruiseMode";
+    let new_key = "SsikssikCruiseMode";
+    let legacy = Value::object([(old_key, Value::text("2"))]);
+    let old = Codec::with_schema(
+        Some(Schema {
+            names: vec![old_key.into()],
+            types: Vec::new(),
+        }),
+        false,
+    );
+    let current = Codec::new(&backend);
+    for version in [2, 4] {
+        let qr = old.build_version(&legacy, version).unwrap();
+        assert_eq!(
+            current.parse(qr.get("payload")).unwrap(),
+            Value::object([(new_key, Value::text("2"))])
+        );
+    }
+    let history = History::new(Paths {
+        log: temporary.path().join("log"),
+        baseline: temporary.path().join("baseline"),
+    });
+    let catalog = Catalog::from_data(Value::object([])).unwrap();
+    let mut restore = Restore::new(&mut backend, &catalog, &history);
+    let result = restore
+        .apply(
+            &legacy,
+            &Value::Array(vec![Value::text(old_key)]),
+            &Value::text("restore"),
+        )
+        .unwrap();
+    assert!(result.get("result").get("ok_cnt").number_eq(1));
+    assert!(restore.backend.get(new_key, &Value::Null).number_eq(2));
+}

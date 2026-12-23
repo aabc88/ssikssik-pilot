@@ -134,7 +134,7 @@ async def _malloc_trim_loop(app: web.Application):
       continue
     params = app.get("params")
     try:
-      if params is not None and params.get_bool("CarrotVisionActive"):
+      if params is not None and params.get_bool("SsikssikVisionActive"):
         continue
     except Exception:
       pass

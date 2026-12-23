@@ -684,11 +684,11 @@ function showSsikssikVisionBadgeHint(el) {
 }
 
 async function fetchSsikssikDeviceRuntimeState() {
-  const r = await fetch("/api/params_bulk?names=CarrotVisionEnabled,ClusterHud,IsOffroad,IsOnroad", { cache: "no-store" });
+  const r = await fetch("/api/params_bulk?names=SsikssikVisionEnabled,ClusterHud,IsOffroad,IsOnroad", { cache: "no-store" });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(j.error || `HTTP ${r.status}`);
   const changed = updateSsikssikDeviceRuntimeState({
-    carrotVisionEnabled: j.values?.CarrotVisionEnabled,
+    carrotVisionEnabled: j.values?.SsikssikVisionEnabled,
     clusterHud: j.values?.ClusterHud,
     isOffroad: j.values?.IsOffroad,
     isOnroad: j.values?.IsOnroad,
@@ -859,7 +859,7 @@ function rtcInitAuto() {
 }
 
 window.addEventListener("carrot:paramchange", (ev) => {
-  if (!["CarrotVisionEnabled", "ClusterHud", "IsOffroad", "IsOnroad"].includes(ev?.detail?.name)) return;
+  if (!["SsikssikVisionEnabled", "ClusterHud", "IsOffroad", "IsOnroad"].includes(ev?.detail?.name)) return;
   syncSsikssikVisionAvailability().catch(() => {});
 });
 

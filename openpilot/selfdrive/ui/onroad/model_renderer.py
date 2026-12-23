@@ -488,7 +488,7 @@ class ModelRenderer(Widget):
     self._ssikssik_show_radar_info = ui_state.params.get_int("ShowRadarInfo")
     self._ssikssik_radar_lat_factor = 0.5
 
-    self._ssikssik_tire_trajectory = ui_state.params.get_int("CarrotTireTrajectory")
+    self._ssikssik_tire_trajectory = ui_state.params.get_int("SsikssikTireTrajectory")
     self._ssikssik_params_next_refresh_time = now + SSIKSSIK_PARAM_REFRESH_INTERVAL
 
 
@@ -1254,7 +1254,7 @@ class ModelRenderer(Widget):
   def _draw_tire_trajectory_ssikssik(self, sm):
     """타이어 궤적: 모델 예측 경로 위에 차폭(±0.9m) 타이어 트랙을 그라데이션 밴드로 그리고,
     차선 중앙 대비 편차(danger_ratio)에 따라 초록->빨강으로 색을 바꾼다. 이탈 임박 시 펄스.
-    하단에 L/R/C 방향 + 편차(m) 표시. CarrotTireTrajectory 토글로만 노출된다."""
+    하단에 L/R/C 방향 + 편차(m) 표시. SsikssikTireTrajectory 토글로만 노출된다."""
     if self._ssikssik_tire_trajectory <= 0:
       return
     if not sm.valid['modelV2']:

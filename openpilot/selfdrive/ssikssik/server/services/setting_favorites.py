@@ -3,6 +3,8 @@ import json
 import os
 from typing import Any, Dict, List, Optional
 
+from openpilot.common.ssikssik_param_aliases import canonical_param_key
+
 from ..config import SSIKSSIK_SETTING_FAVORITES_PATH
 
 
@@ -19,7 +21,7 @@ def _normalize_favorites(value: Any) -> List[str]:
   out: List[str] = []
   seen = set()
   for item in value:
-    name = str(item or "").strip()
+    name = canonical_param_key(str(item or "").strip())
     if not name or name in seen:
       continue
     seen.add(name)

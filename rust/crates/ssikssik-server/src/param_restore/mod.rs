@@ -4,7 +4,7 @@ mod kind;
 mod tests;
 use crate::{
     param_changes::{text, Change, History},
-    params::{canonical_backup, Backend, LEGACY_USB},
+    params::{backup_aliases, canonical_backup, Backend},
     settings::Catalog,
     Error, Value,
 };
@@ -160,8 +160,8 @@ impl<'a> Restore<'a> {
                 && (selected.is_empty()
                     || selected.iter().any(|candidate| {
                         text::equal(candidate, &key_value)
-                            || (candidate.text_eq(LEGACY_USB)
-                                && key_value.text_eq(openpilot_ssikssik::USB))
+                            || backup_aliases()
+                                .any(|(old, new)| candidate.text_eq(old) && key_value.text_eq(new))
                     }));
             if apply {
                 selected_count += 1;

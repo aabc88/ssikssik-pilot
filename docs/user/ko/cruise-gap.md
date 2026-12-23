@@ -38,7 +38,7 @@
 
 ssikssik Web의 **기본값** 버튼과 전체 설정 초기화는 `ssikssik_settings.json`의 `default`를 사용합니다. 반면 Params 키가 처음 생성될 때는 `params_keys.h`의 초기값을 사용합니다. 현재 브랜치에는 두 값이 다른 항목이 일부 있습니다.
 
-- `StopDistanceCarrot`
+- `StopDistanceSsikssik`
 
 어느 숫자에 억지로 맞추지 말고 **ssikssik Web에 표시되는 내 장치의 현재 값**을 기준으로 기록하고 조정하세요.
 
@@ -141,11 +141,11 @@ openpilot이 가감속을 담당하고 레이더가 같은 앞차를 확인할 �
 
 | 설정 | 저장값 해석 | 값이 커지거나 0에 가까워질 때 |
 |---|---|---|
-| `StopDistanceCarrot` | `600` → 6.00m | 정지 선행차에 대한 기본 여유 거리 증가 |
+| `StopDistanceSsikssik` | `600` → 6.00m | 정지 선행차에 대한 기본 여유 거리 증가 |
 | `VEgoStopping` | `50` → 0.50m/s | 값이 클수록 더 높은 계획 속도에서 정지 상태로 판단 |
 | `AChangeCostStarting` | MPC 가속 변화 비용 | 값이 클수록 출발 가속도 변화가 완만해짐 |
 
-### `StopDistanceCarrot`
+### `StopDistanceSsikssik`
 
 범위는 `400~1000cm`, 변경 단위는 `10cm`입니다. 코드는 저장값을 100으로 나누어 미터로 바꾼 뒤 목표 안전거리 계산의 고정 거리 항으로 사용합니다.
 
@@ -214,7 +214,7 @@ openpilot이 가감속을 담당하고 레이더가 같은 앞차를 확인할 �
 
 | 증상 | 먼저 확인할 설정 |
 |---|---|
-| 정차 후 앞차와 너무 멀거나 가까움 | `StopDistanceCarrot` |
+| 정차 후 앞차와 너무 멀거나 가까움 | `StopDistanceSsikssik` |
 | 정지 상태 진입이 늦거나 출발 판정이 둔함 | `VEgoStopping` |
 | 정차 후 첫 가속이 튀거나 너무 느림 | `AChangeCostStarting`, 저속 `CruiseMaxVals` |
 
@@ -287,7 +287,7 @@ Volkswagen MEB(ID.4 포함)는 기본 Ki를 단일 지점의 0으로 사용하�
 
 현대·기아 구성은 네 성향을 모두 노출할 수 있고, 다른 차종은 최대 성향 수가 3으로 제한되어 `moreRelaxed`가 직접 선택되지 않을 수 있습니다.
 
-시간 차간은 거리 그 자체가 아닙니다. 예를 들어 100km/h에서 시간 차간 부분만 계산하면 1.20초는 약 33m입니다. 여기에 제동거리와 `StopDistanceCarrot`이 더해지고 선행차가 계속 움직일 수 있는 거리가 빠지므로 최종 목표 거리는 달라집니다.
+시간 차간은 거리 그 자체가 아닙니다. 예를 들어 100km/h에서 시간 차간 부분만 계산하면 1.20초는 약 33m입니다. 여기에 제동거리와 `StopDistanceSsikssik`이 더해지고 선행차가 계속 움직일 수 있는 거리가 빠지므로 최종 목표 거리는 달라집니다.
 
 ### 실제 적용 순서
 
@@ -361,7 +361,7 @@ Volkswagen MEB(ID.4 포함)는 기본 Ki를 단일 지점의 0으로 사용하�
 - `DynamicTFollowLC=100`
 - `MyDrivingMode=3`, `MyDrivingModeAuto=0`
 
-이 상태에서도 차간이 이상하면 Gap1~4, `StopDistanceCarrot`, 종방향 성향과 레이더 선행차 인식을 먼저 확인합니다. 기준 동작을 확인한 뒤 속도 보정, 감속 부스트, 동적 차간을 하나씩 추가하세요.
+이 상태에서도 차간이 이상하면 Gap1~4, `StopDistanceSsikssik`, 종방향 성향과 레이더 선행차 인식을 먼저 확인합니다. 기준 동작을 확인한 뒤 속도 보정, 감속 부스트, 동적 차간을 하나씩 추가하세요.
 
 [7개 세부 구역으로 돌아가기](#7개-세부-구역)
 
@@ -436,7 +436,7 @@ EV4 카메라 SCC에서 실제 추종 반응이 3단계 이상이면 출발이 �
 <a id="carrot-cruise"></a>
 ## 7. 씩씩 크루즈
 
-관련 설정은 `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseMode`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel`입니다. 이름이 비슷하지만 적용 위치가 다릅니다.
+관련 설정은 `CruiseEcoControl`, `CruiseCoastingPercent`, `SsikssikCruiseMode`, `SsikssikCruiseDecel`, `SsikssikCruiseAtcDecel`입니다. 이름이 비슷하지만 적용 위치가 다릅니다.
 
 ### `CruiseEcoControl`
 
@@ -462,13 +462,13 @@ HEV 차량의 EV 모드 개입을 목적으로 만든 목표 속도 보정입니
 - 오픈파일럿 종방향 제어의 일반 크루즈에서, 설정속도·여유 설정과 적용 조건이 1초 이상 유지되고 기준속도가 10km/h를 초과할 때 적용됩니다. 허용 조건에 진입할 때 속도 보정비율로 환산한 기준을 고정하므로, 이후 보정비율 변화로 대기시간을 다시 시작하거나 기준속도를 올리지 않습니다.
 - 앞차·끼어들기 후보, 정지 제어, 커브 가속 제한, ATC, 차선 변경, 실험모드에서는 완화하지 않습니다. 설정속도·여유 설정이 바뀌거나 적용 조건이 해제되면 기준을 다시 잡고 1초를 기다립니다.
 - 내비 등의 제한속도가 코스팅 상한 이하이면 적용하지 않습니다. 외부 감속·운전자 페달 개입·목표속도 변경·입력 이상이 생기면 일반 제어를 우선합니다.
-- `CruiseEcoControl`이 목표속도를 올리는 동안과 기존 씩씩크루즈 가속 제한 모드에서는 적용하지 않습니다. 기존 `CarrotCruiseDecel` 동작과 별개입니다.
+- `CruiseEcoControl`이 목표속도를 올리는 동안과 기존 씩씩크루즈 가속 제한 모드에서는 적용하지 않습니다. 기존 `SsikssikCruiseDecel` 동작과 별개입니다.
 
 설정 > 주행 제어 > 크루즈·차간 > 씩씩 크루즈에서 조절하며, 변경은 실행 중 약 1초 주기로 반영됩니다. 코스팅 중 속도가 더 유지되기를 원할 때 여유를 늘리고, 기존 감속으로 돌아가려면 0%로 설정합니다.
 
 SCC 가속도 0 명령이 무회생·무제동을 의미하지는 않습니다. 실제 회생과 승차감은 차종에 따라 다르며 차량 주행 검증은 아직 완료되지 않았습니다.
 
-### 씩씩 크루즈 모드 (CarrotCruiseMode)
+### 씩씩 크루즈 모드 (SsikssikCruiseMode)
 
 씩씩 크루즈를 켠 동안 Parallax를 사용할 범위를 선택합니다. 기본값 0은 기존 제어를 유지합니다.
 
@@ -508,7 +508,7 @@ Parallax가 적용되는 동안 현대·기아의 아래 고정 감속 설정을
 
 ### 씩씩 크루즈 감속 설정의 적용 조건
 
-`CarrotCruiseDecel`과 `CarrotCruiseAtcDecel`은 현재 코드에서 **현대·기아 차량 제어기**에만 구현되어 있습니다. 다음 조건을 모두 만족할 때 작동합니다.
+`SsikssikCruiseDecel`과 `SsikssikCruiseAtcDecel`은 현재 코드에서 **현대·기아 차량 제어기**에만 구현되어 있습니다. 다음 조건을 모두 만족할 때 작동합니다.
 
 - 씩씩 크루즈 상태가 활성화됨
 - 운전자 가속 오버라이드가 아님
@@ -517,7 +517,7 @@ Parallax가 적용되는 동안 현대·기아의 아래 고정 감속 설정을
 
 씩씩 크루즈 상태는 크루즈 버튼, LFA 버튼 또는 패들 버튼 설정에 따라 활성화될 수 있습니다.
 
-### `CarrotCruiseDecel`
+### `SsikssikCruiseDecel`
 
 범위는 `-1~200`, 변경 단위는 `10`입니다. 0 이상의 저장값에는 `0.01m/s²`를 곱한 감속 크기를 사용합니다.
 
@@ -533,19 +533,19 @@ Parallax가 적용되는 동안 현대·기아의 아래 고정 감속 설정을
 
 설정 설명의 `-1: 크루즈 OFF`는 기능 전체를 끈다는 뜻으로 읽기 쉽지만, 실제 코드는 씩씩 크루즈 조건에서 차량 제어기의 종방향 활성 명령을 잠시 해제하는 코스팅 경로입니다. 계획 가속도와 현재 요청이 **모두** 약 `-0.1m/s²` 이하 감속 상태이면 이 코스팅 경로에 들어가지 않고 일반 계획을 유지합니다.
 
-### `CarrotCruiseAtcDecel`
+### `SsikssikCruiseAtcDecel`
 
 경로상의 ATC 회전 지점이 0~500m 안에 있을 때만 적용하는 감속도입니다.
 
 범위는 `-1~200`, 변경 단위는 `10`입니다.
 
-- `-1`: `CarrotCruiseDecel`을 변경하지 않음
+- `-1`: `SsikssikCruiseDecel`을 변경하지 않음
 - `0~200`: 기본 감속도와 비교해 숫자가 더 큰 값을 사용
 
 예를 들어 기본값이 `50`, ATC가 `100`이면 회전 구간에서 약 `-1.00m/s²`를 사용합니다. 기본값이 `100`, ATC가 `50`이면 더 약한 ATC 값으로 낮추지 않고 기본 `-1.00m/s²`를 유지합니다.
 
 > [!WARNING]
-> 큰 양수는 플래너가 원래 요청한 것보다 강한 감속을 직접 강제할 수 있습니다. 허용된 시험 환경에서 작은 단계로 검증하지 않았다면 `CarrotCruiseDecel`과 `CarrotCruiseAtcDecel`을 임의로 올리지 마세요.
+> 큰 양수는 플래너가 원래 요청한 것보다 강한 감속을 직접 강제할 수 있습니다. 허용된 시험 환경에서 작은 단계로 검증하지 않았다면 `SsikssikCruiseDecel`과 `SsikssikCruiseAtcDecel`을 임의로 올리지 마세요.
 
 코드에서 ATC 거리는 내부 `carrotMan` 메시지의 `xDistToTurn`을 통해 전달됩니다. 이는 내부 서비스 이름이며 사용자용 씩씩맨(SsikssikMan) 앱이나 CarrotLink를 지원한다는 뜻이 아닙니다. 두 앱은 현재 지원하지 않습니다.
 

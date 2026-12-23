@@ -14,10 +14,10 @@ def test_boot_configuration_with_native_params(tmp_path, legacy):
   configure_monitoring(params, env)
   assert type(params.get('DriverMonitoringMode')) is int
   assert params.get('DriverMonitoringMode') == 0
-  assert params.get('CarrotVisionEnabled') is (legacy == 2)
+  assert params.get('SsikssikVisionEnabled') is (legacy == 2)
   assert 'CARROT_DM_MODE' not in env
   params.put_int('DriverMonitoringMode', 1)
-  params.put_bool('CarrotVisionEnabled', False)
+  params.put_bool('SsikssikVisionEnabled', False)
   configure_monitoring(params, env)
   assert 'CARROT_DM_MODE' not in env
-  assert params.get('CarrotVisionEnabled') is False
+  assert params.get('SsikssikVisionEnabled') is False

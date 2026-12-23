@@ -24,7 +24,7 @@ The [source frame fix](https://github.com/commaai/openpilot/commit/0417b2f2582d4
 
 ## Model selection
 
-While parked, choose Springbok on Jetson and select `CarrotCruiseMode` 1, 2 or 3. The effective name is **Springbok + Parallax V4.2.13**. Mode 0 stops policy requests. Restart both devices after changing the boot profile and wait for the selected model to become ready.
+While parked, choose Springbok on Jetson and select `SsikssikCruiseMode` 1, 2 or 3. The effective name is **Springbok + Parallax V4.2.13**. Mode 0 stops policy requests. Restart both devices after changing the boot profile and wait for the selected model to become ready.
 
 V3 reuses the pinned Parallax camera ONNX and its compatible engine. Updating the local head alone requires no Jetson server replacement or engine rebuild. Ordinary Springbok uses a different graph without the necessary intermediate features. The V2 NOO v8 entry requires its own signed release. The opt-in V3 path requires JetlinkOrinNooV8, Springbok and a host that echoes the exact camera SHA under ssikssik_noo_v8 after checking the helper. V3 carries 64 float controls and 65,536 map bytes. Its reply carries the unmodified 22,040 camera outputs followed by 166 corrected lateral channels. Only the local model parser and NOO readouts see the corrected channels. The Parallax head keeps the original row. A failed or late response invalidates the session.
 

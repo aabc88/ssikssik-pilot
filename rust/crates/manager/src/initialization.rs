@@ -28,6 +28,7 @@ pub fn initialize(
     startup.save_bootlog()?;
     let metadata = startup.build_metadata()?;
     startup.checkout_status()?;
+    openpilot_params::migrate_ssikssik_keys(paths.params)?;
     crate::parameters::migrate_jetlink_params(paths.params)?;
     for flags in [
         openpilot_params::CLEAR_ON_MANAGER_START,

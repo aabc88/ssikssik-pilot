@@ -58,14 +58,14 @@ impl Settings {
             stop_go_assist: 0,
             stop_go_start_strength: 5,
             ldws: params.get_bool("IsLdwsCar")?,
-            cruise_decel: super::settings_float::read(params, "CarrotCruiseDecel")?,
-            cruise_atc_decel: super::settings_float::read(params, "CarrotCruiseAtcDecel")?,
+            cruise_decel: super::settings_float::read(params, "SsikssikCruiseDecel")?,
+            cruise_atc_decel: super::settings_float::read(params, "SsikssikCruiseAtcDecel")?,
         })
     }
 
     pub fn refresh_cruise_decel(&mut self, params: &Params) -> Result<(), Error> {
-        self.cruise_decel = super::settings_float::read(params, "CarrotCruiseDecel")?;
-        self.cruise_atc_decel = super::settings_float::read(params, "CarrotCruiseAtcDecel")?;
+        self.cruise_decel = super::settings_float::read(params, "SsikssikCruiseDecel")?;
+        self.cruise_atc_decel = super::settings_float::read(params, "SsikssikCruiseAtcDecel")?;
         Ok(())
     }
 

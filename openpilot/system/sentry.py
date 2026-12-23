@@ -31,8 +31,8 @@ def report_tombstone(fn: str, message: str, contents: str) -> None:
 def capture_exception(*args, **kwargs) -> None:
   cloudlog.error("crash", exc_info=kwargs.get('exc_info', 1))
   params = Params()
-  if not params.get_bool("CarrotExceptionSent"):
-    params.put("CarrotException", "exception")
+  if not params.get_bool("SsikssikExceptionSent"):
+    params.put("SsikssikException", "exception")
 
   try:
     sentry_sdk.capture_exception(*args, **kwargs)

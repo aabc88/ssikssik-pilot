@@ -250,7 +250,7 @@ impl CruiseCarrot {
         self.s._cruise_speed_unit_basic = self.int("CruiseSpeedUnitBasic")?;
         self.s._paddle_mode = self.int("PaddleMode")?;
         self.s._cruise_button_mode = 0;
-        let mode = self.int("CarrotCruiseMode")?;
+        let mode = self.int("SsikssikCruiseMode")?;
         if (self.s._carrot_cruise_mode == 3) != (mode == 3) {
             self.parallax = Default::default();
             self.s.carrot_cruise_active = false;

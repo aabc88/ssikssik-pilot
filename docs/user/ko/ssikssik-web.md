@@ -41,7 +41,7 @@ ssikssik Web은 로컬 장치 관리 화면입니다. 인터넷에 직접 노출
 
 ### 실시간 영상과 HUD
 
-`CarrotVisionEnabled`를 켜면 외부 HUD를 사용하는 동안에도 웹 카메라뷰를 시작할 수 있습니다. 동시 영상 사용은 기기 부하를 높일 수 있으며, 영상이 끊기면 웹 카메라뷰를 중지해 비교하세요.
+`SsikssikVisionEnabled`를 켜면 외부 HUD를 사용하는 동안에도 웹 카메라뷰를 시작할 수 있습니다. 동시 영상 사용은 기기 부하를 높일 수 있으며, 영상이 끊기면 웹 카메라뷰를 중지해 비교하세요.
 
 - `주행 비전 시작`을 누르면 카메라 스트림 연결을 시작합니다.
 - 영상 위 HUD에는 차량 속도, 설정 속도, 제한속도, 차간거리, 선행차와 주행 경고가 표시될 수 있습니다.
@@ -208,7 +208,7 @@ Rust 실행 패키지는 적용할 때 내려받아 검증합니다. 내려받�
 - `capture tmux`: 현재 tmux 로그를 파일로 캡처해 브라우저로 다운로드합니다.
 - `send tmux`: 서버 로그 전송을 요청합니다.
 
-차량 CAN 통신 오류는 현재 온로드에서 새로 수신 중인 `carState` 또는 `radarState`가 실제 오류를 보고할 때만 tmux 진단 로그를 자동 전송합니다. 이전 주행 종료 때 남은 timeout은 사용하지 않으며, 오류 확인 후 5초를 기다려 후속 로그까지 캡처합니다. 자동 전송 로그의 `CarrotException can_error queued`는 오류 원인이 아니라 진단 로그 전송이 예약되었다는 표시이며, 바로 앞의 `current onroad CAN error detected from ...`에서 판정 소스를 확인할 수 있습니다.
+차량 CAN 통신 오류는 현재 온로드에서 새로 수신 중인 `carState` 또는 `radarState`가 실제 오류를 보고할 때만 tmux 진단 로그를 자동 전송합니다. 이전 주행 종료 때 남은 timeout은 사용하지 않으며, 오류 확인 후 5초를 기다려 후속 로그까지 캡처합니다. 자동 전송 로그의 `SsikssikException can_error queued`는 오류 원인이 아니라 진단 로그 전송이 예약되었다는 표시이며, 바로 앞의 `current onroad CAN error detected from ...`에서 판정 소스를 확인할 수 있습니다.
 - `install required`: ssikssik Web 부가기능에 필요한 패키지를 확인·설치합니다.
 - `delete all videos`: 화면녹화 파일을 삭제합니다.
 - `delete all logs`: 저장된 주행 로그를 삭제합니다.

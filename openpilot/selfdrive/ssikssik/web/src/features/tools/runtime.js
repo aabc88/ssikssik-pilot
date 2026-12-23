@@ -1797,7 +1797,7 @@ function initToolsPage() {
     if (!SETTINGS || !SETTINGS.items_by_group) {
       return { text: "", count: 0 };
     }
-    const allNames = getAllSettingNames(SETTINGS).filter((name) => name !== "CarrotResearchMode");
+    const allNames = getAllSettingNames(SETTINGS).filter((name) => name !== "SsikssikResearchMode");
     const values = await bulkGet(allNames);
     const orderedValues = {};
     allNames.forEach((name) => {

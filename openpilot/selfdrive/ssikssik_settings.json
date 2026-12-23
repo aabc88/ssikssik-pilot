@@ -336,7 +336,7 @@
               "en": "Stop & Resume",
               "zh": "停车与再起步",
               "params": [
-                "StopDistanceCarrot",
+                "StopDistanceSsikssik",
                 "StoppingAccel",
                 "VEgoStopping",
                 "AChangeCostStarting",
@@ -380,12 +380,12 @@
               "params": [
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
-                "CarrotCruiseMode",
+                "SsikssikCruiseMode",
                 "ParallaxLaneAssist",
                 "JetlinkOrinNooV8",
-                "CarrotResearchMode",
-                "CarrotCruiseDecel",
-                "CarrotCruiseAtcDecel"
+                "SsikssikResearchMode",
+                "SsikssikCruiseDecel",
+                "SsikssikCruiseAtcDecel"
               ]
             },
             {
@@ -649,7 +649,7 @@
             "RobotFaceUI",
             "RobotFaceTest",
             "ScreenOn",
-            "CarrotTireTrajectory"
+            "SsikssikTireTrajectory"
           ]
         },
         {
@@ -743,7 +743,7 @@
           "zh": "摄像头",
           "params": [
             "UseWideCamera",
-            "CarrotVisionEnabled"
+            "SsikssikVisionEnabled"
           ]
         },
         {
@@ -1726,14 +1726,14 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseMode",
+      "name": "SsikssikCruiseMode",
       "title": "씩씩 크루즈 모드",
       "descr": "씩씩크루즈 활성 중 Parallax 적용 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\n3: 부팅 시 꺼짐. LFA버튼작동모드 2에서 짧게 눌러 PX 레디 켜기·끄기. 레디 상태로 크루즈 주행 중 신호 정지·출발 후 직진·회전·분기에서 가감속과 조향, 커브·정지차량 접근은 감속 보조만\n차로 변경 진행 중이나 운전자 조향이 감지되면 기본 조향을 사용함.\n모드 1~3에서 마이크 특징값은 JetLink V3는 콤마에서 처리하고 V2는 USB로 Jetson에 전송. 소리 입력 없이도 작동함.\nSpringbok 선택 후 콤마와 Jetson 모두 재부팅 필요. 첫 준비 시 인터넷 필요. 준비 전과 오류 시 기존 방식으로 작동함. 실험용.",
       "related": [
         "LfaButtonMode",
         "ParallaxLaneAssist",
-        "CarrotCruiseDecel",
-        "CarrotCruiseAtcDecel"
+        "SsikssikCruiseDecel",
+        "SsikssikCruiseAtcDecel"
       ],
       "egroup": "CRUISE",
       "etitle": "ssikssik Cruise Mode",
@@ -1748,7 +1748,7 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotResearchMode",
+      "name": "SsikssikResearchMode",
       "title": "조향 연구 참여 (Jetson)",
       "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기 재시작 필요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교함. 차량 제어와 자동 전송 없음. 시동을 끈 뒤 도구 → Settings에서 요약 저장 가능. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지함.",
       "egroup": "CRUISE",
@@ -1769,7 +1769,7 @@
       "name": "ParallaxLaneAssist",
       "title": "Parallax 고속 차로 중앙 보정",
       "descr": "고속에서 Parallax 조향이 허용될 때 차선을 이용해 차로 중앙 쪽으로 조금 보정함. 끄면 보정만 서서히 사라지고 기존 조향은 유지됨. 약 1초마다 설정 확인.",
-      "related": ["CarrotCruiseMode"],
+      "related": ["SsikssikCruiseMode"],
       "egroup": "CRUISE",
       "etitle": "Parallax highway lane centering",
       "edescr": "Uses lane lines to help center the car at highway speed when Parallax steering is active. Switching off fades out the correction and keeps the underlying steering. Checked about once per second.",
@@ -1789,7 +1789,7 @@
       "title": "JetLink V3 · Springbok NOO v8 (실험)",
       "descr": "Jetson에서 Springbok 선택 시 내비 경로 보정을 요청함. 기본 꺼짐. 씩씩 크루즈 모드가 0이어도 사용 가능하며 Parallax 제어 설정은 그대로 유지함.\nJetLink V3 서버 0.9.2a에서 NOO v8 r2 통합 모델 자동 준비 및 120초 검사. 두 기기 모두 인터넷 연결 필요. 검증 실패 시 기존 V3로 복귀. 일반 회전 명령은 ‘내비 모델 안내 명령’ 1에서 전달함.\n조향이 달라질 수 있으며 실차 미검증. 주차 후 시동을 끈 상태에서만 변경하고 콤마를 재시작할 것.",
       "related": [
-        "CarrotCruiseMode",
+        "SsikssikCruiseMode",
         "NavModelCommand"
       ],
       "egroup": "CRUISE",
@@ -1807,7 +1807,7 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseDecel",
+      "name": "SsikssikCruiseDecel",
       "title": "씩씩 크루즈 감속도",
       "descr": "씩씩크루즈 감속도를 설정함.\n-1: 씩씩크루즈 끔",
       "egroup": "CRUISE",
@@ -1823,11 +1823,11 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseAtcDecel",
+      "name": "SsikssikCruiseAtcDecel",
       "title": "씩씩 크루즈 ATC 감속도",
       "descr": "ATC 작동 중 씩씩크루즈 감속도를 설정함.\n-1: 기존 값 유지",
       "related": [
-        "CarrotCruiseDecel"
+        "SsikssikCruiseDecel"
       ],
       "egroup": "CRUISE",
       "etitle": "ssikssik cruise ATC deceleration",
@@ -1920,7 +1920,7 @@
     },
     {
       "group": "주행튜닝",
-      "name": "StopDistanceCarrot",
+      "name": "StopDistanceSsikssik",
       "title": "정차 거리",
       "descr": "앞차 뒤에 정차할 때의 기준 거리를 설정함.",
       "egroup": "LONG",
@@ -3291,7 +3291,7 @@
     },
     {
       "group": "시작",
-      "name": "CarrotVisionEnabled",
+      "name": "SsikssikVisionEnabled",
       "title": "씩씩비전 사용",
       "descr": "전방 영상을 웹으로 전송함.\n외부 HUD와 함께 쓰면 기기 부하가 커질 수 있음.",
       "egroup": "START",
@@ -3561,7 +3561,7 @@
     },
     {
       "group": "화면패스",
-      "name": "CarrotTireTrajectory",
+      "name": "SsikssikTireTrajectory",
       "title": "타이어 궤적",
       "descr": "차선 이탈 정도를 타이어 궤적 색상(초록→빨강)으로 표시함.\n하단에 좌우 편차를 m 단위로 표시함.",
       "egroup": "DISP",

@@ -49,7 +49,7 @@ test("fixed-unit settings convert, existing selected-unit cruise steps do not co
     assert.equal(settingUnits(item(name), false).format(30), "30mph", name);
     assert.equal(settingUnits(item(name), true).format(30), "30km/h", name);
   }
-  assert.equal(settingUnits(item("StopDistanceCarrot"), false).format(600), "19.685ft");
+  assert.equal(settingUnits(item("StopDistanceSsikssik"), false).format(600), "19.685ft");
   assert.equal(settingUnits(item("AutoTurnControlRightLaneChange"), false).format(1609), "0.99979mi");
   assert.equal(settingUnits(item("AutoNaviRearCameraHoldDistance"), false).unit, "ft");
   assert.equal(settingUnits(item("AutoRoadSpeedLimitOffset"), false).format(-1), "-1");
@@ -157,7 +157,7 @@ test("titles omit default numbers without losing CAN IDs or changing deferred bu
 });
 
 test("stopping distance keeps foot steps, deceleration stays signed and HDP keeps numeric choices", () => {
-  const distance = item("StopDistanceCarrot");
+  const distance = item("StopDistanceSsikssik");
   const metric = settingUnits(distance, true);
   const feet = settingUnits(distance, false);
   assert.equal(metric.format(600), "6.00m");

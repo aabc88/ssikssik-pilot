@@ -115,13 +115,13 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
     self.assertNotIn("SteerHandoverMode", result.index["settings"])
     self.assertIn("SignalAssistMode", result.index["settings"])
     self.assertIn("ModelVSignalDecel", result.index["settings"])
-    self.assertIn("CarrotCruiseMode", result.index["settings"])
+    self.assertIn("SsikssikCruiseMode", result.index["settings"])
     self.assertIn("CruiseCoastingPercent", result.index["settings"])
     self.assertIn("RadarTrackFlip", result.index["settings"])
     self.assertIn("DriverMonitoringEnabled", result.index["settings"])
     self.assertNotIn("DriverMonitoringSessionDisabled", result.index["settings"])
     self.assertIn("DriverMonitoringMode", result.index["settings"])
-    self.assertIn("CarrotVisionEnabled", result.index["settings"])
+    self.assertIn("SsikssikVisionEnabled", result.index["settings"])
     for added in ("AtcPreLaneChange", "AtcPreLaneChangeDistance", "AtcCityPreLaneChangeDistance", "VehicleNaviForkShadow", "Lead2PreDecelEnable",
                   "VehicleNaviCurveControl", "VehicleNaviCurveMppControl", "VehicleNaviRampCurveControl",
                   "VehicleNaviCurveSpeedFactor", "VehicleNaviCurveCtrlEnd", "VehicleNaviJunctionAssist"):

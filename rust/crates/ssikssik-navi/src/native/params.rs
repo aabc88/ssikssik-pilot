@@ -42,7 +42,7 @@ impl MapReader {
             3 => 30,
             _ => 10,
         };
-        let screen_center_y_ratio = if self.read_int("CarrotNaviHudMapProfile", 0)? == 1 {
+        let screen_center_y_ratio = if self.read_int("SsikssikNaviHudMapProfile", 0)? == 1 {
             0.68
         } else {
             0.8

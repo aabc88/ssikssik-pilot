@@ -313,7 +313,7 @@
               "en": "Stop & Resume",
               "zh": "停车与再起步",
               "params": [
-                "StopDistanceCarrot",
+                "StopDistanceSsikssik",
                 "StoppingAccel",
                 "VEgoStopping",
                 "AChangeCostStarting"
@@ -351,8 +351,8 @@
               "params": [
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
-                "CarrotCruiseDecel",
-                "CarrotCruiseAtcDecel"
+                "SsikssikCruiseDecel",
+                "SsikssikCruiseAtcDecel"
               ]
             }
           ]
@@ -407,7 +407,7 @@
           "params": [
             "DriverMonitoringEnabled",
             "DriverMonitoringMode",
-            "CarrotVisionEnabled",
+            "SsikssikVisionEnabled",
             "MuteDoor",
             "MuteSeatbelt"
           ]
@@ -451,7 +451,7 @@
             "ShowDeviceState",
             "ShowRadarInfo",
             "ShowPathEnd",
-            "CarrotTireTrajectory"
+            "SsikssikTireTrajectory"
           ]
         },
         {
@@ -971,11 +971,11 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseDecel",
+      "name": "SsikssikCruiseDecel",
       "title": "씩씩크루즈감속도x0.01(-1)",
       "descr": "씩씩크루즈 감속도 지정\n -1:크루즈OFF",
       "egroup": "CRUISE",
-      "etitle": "CarrotCruiseDecel(-1)",
+      "etitle": "SsikssikCruiseDecel(-1)",
       "edescr": "ssikssik Cruise Deceleration Setting, -1: Cruise OFF",
       "cgroup": "巡航设置",
       "ctitle": "ssikssik巡航减速度(-1)",
@@ -987,7 +987,7 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseAtcDecel",
+      "name": "SsikssikCruiseAtcDecel",
       "title": "씩씩크루즈감속도ATCx0.01(-1)",
       "descr": "씩씩크루즈 ATC 감속도 지정\n -1:변경안함",
       "egroup": "CRUISE",
@@ -1036,7 +1036,7 @@
     },
     {
       "group": "주행튜닝",
-      "name": "StopDistanceCarrot",
+      "name": "StopDistanceSsikssik",
       "title": "StopDistance(600)cm",
       "descr": "정지위치 * 0.8",
       "egroup": "LONG",
@@ -1776,7 +1776,7 @@
     },
     {
       "group": "시작",
-      "name": "CarrotVisionEnabled",
+      "name": "SsikssikVisionEnabled",
       "title": "ssikssik Vision 사용",
       "descr": "웹 도로 영상 스트리밍을 활성화합니다. 운전자 감시와 독립적으로 동작하며 외부 HUD와 함께 사용할 수 있습니다. 동시 영상 사용 시 기기 부하가 증가할 수 있습니다.",
       "egroup": "START",
@@ -1987,7 +1987,7 @@
     },
     {
       "group": "화면패스",
-      "name": "CarrotTireTrajectory",
+      "name": "SsikssikTireTrajectory",
       "title": "타이어 궤적",
       "descr": "차선 이탈 정도를 타이어 경로에 그라데이션(초록→빨강)으로 표시하고 하단에 편차(L/R/C, m)를 함께 표시합니다.\n0:끄기, 1:켜기",
       "egroup": "DISP",

@@ -57,7 +57,7 @@ pub fn parallax_graph_requested(p: &Params) -> bool {
 
 #[must_use]
 pub fn parallax_requested(p: &Params) -> bool {
-    let Ok(Some(bytes)) = p.get("CarrotCruiseMode") else {
+    let Ok(Some(bytes)) = p.get("SsikssikCruiseMode") else {
         return false;
     };
     std::str::from_utf8(bytes.trim_ascii())
@@ -689,14 +689,14 @@ mod tests {
         assert_eq!(effective_sha(&p, FAIRY_SHA), FAIRY_SHA);
 
         for mode in [b"1".as_slice(), b"2", b"3"] {
-            p.put("CarrotCruiseMode", mode).unwrap();
+            p.put("SsikssikCruiseMode", mode).unwrap();
             assert!(parallax_requested(&p));
             assert_eq!(effective_sha(&p, SPRINGBOCK_SHA), PARALLAX_SHA);
             assert_eq!(effective_sha(&p, PARALLAX_SHA), PARALLAX_SHA);
             assert_eq!(effective_sha(&p, FAIRY_SHA), FAIRY_SHA);
         }
         for mode in [b"0".as_slice(), b"4", b"bad"] {
-            p.put("CarrotCruiseMode", mode).unwrap();
+            p.put("SsikssikCruiseMode", mode).unwrap();
             assert!(!parallax_requested(&p));
             assert_eq!(effective_sha(&p, SPRINGBOCK_SHA), SPRINGBOCK_SHA);
         }

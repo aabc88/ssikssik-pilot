@@ -62,17 +62,17 @@ USBGPU_TMUX_ERROR_REASON = "egpu_error"
 def queue_usbgpu_error_tmux(params: Params, context: str) -> bool:
   """Request one tmux capture without replacing another pending diagnostic."""
   try:
-    pending_reason = params.get("CarrotException")
+    pending_reason = params.get("SsikssikException")
     if isinstance(pending_reason, bytes):
       pending_reason = pending_reason.decode("utf-8", errors="ignore")
     if pending_reason in (None, ""):
-      params.put("CarrotException", USBGPU_TMUX_ERROR_REASON)
+      params.put("SsikssikException", USBGPU_TMUX_ERROR_REASON)
       cloudlog.warning(f"queued {USBGPU_TMUX_ERROR_REASON} tmux capture: {context}")
       return True
     if pending_reason == USBGPU_TMUX_ERROR_REASON:
       return True
     cloudlog.warning(
-      f"did not replace pending CarrotException={pending_reason!r} with "
+      f"did not replace pending SsikssikException={pending_reason!r} with "
       f"{USBGPU_TMUX_ERROR_REASON}: {context}"
     )
   except Exception:
@@ -592,7 +592,7 @@ def main(demo=False):
 
     inference_started = time.monotonic()
     if link is not None:
-      px_mode = params.get_int('CarrotCruiseMode')
+      px_mode = params.get_int('SsikssikCruiseMode')
       px_calibrated = use_extra_client and calib_done and not prepare_only
       if model.chestnut and getattr(getattr(model, 'spec', None), 'sha256', None) == parallax.PARALLAX_SHA:
         if px_sensors is None:
@@ -612,7 +612,7 @@ def main(demo=False):
       elif px_sensors is not None:
         px_sensors = None
     elif parallax_enabled:
-      px_mode = params.get_int('CarrotCruiseMode')
+      px_mode = params.get_int('SsikssikCruiseMode')
       px_calibrated = use_extra_client and calib_done and not prepare_only
       if hasattr(model, 'parallax_input'):
         if px_sensors is None:

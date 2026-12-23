@@ -117,10 +117,10 @@ pub fn set_defaults(params: &impl Parameters, overwrite: bool) -> Result<(), Err
 /// Run before filling defaults so an absent migration marker remains observable.
 pub fn configure_monitoring(params: &impl Parameters) -> Result<(), Error> {
     if params.get("DriverMonitoringMode")?.is_none() {
-        if params.get("CarrotVisionEnabled")?.is_none() {
+        if params.get("SsikssikVisionEnabled")?.is_none() {
             let old = params.get("DisableDM")?.unwrap_or_default();
             let streaming = openpilot_manager_catalog::integer_value("DisableDM", &old)? == 2;
-            params.put_bool("CarrotVisionEnabled", streaming)?;
+            params.put_bool("SsikssikVisionEnabled", streaming)?;
         }
         params.put("DriverMonitoringMode", b"0")?;
     }

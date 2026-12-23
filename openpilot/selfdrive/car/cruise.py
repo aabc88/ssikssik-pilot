@@ -350,7 +350,7 @@ class VCruiseSsikssik:
       self._cruise_button_long_delay = self.params.get_int("CruiseButtonLongDelay")
       self._cruise_speed_unit_basic = self.params.get_int("CruiseSpeedUnitBasic")
       self._paddle_mode = self.params.get_int("PaddleMode")
-      mode = self.params.get_int("CarrotCruiseMode")
+      mode = self.params.get_int("SsikssikCruiseMode")
       if mode != self._carrot_cruise_mode and 3 in (mode, self._carrot_cruise_mode):
         self.parallax_auto = ParallaxAuto()
         self.ssikssik_cruise_active = False

@@ -1244,7 +1244,7 @@ def test_parallax_button_uses_current_mode_and_basic_step(mode, active, expected
   helper, CS, CC = make_remote_helper("accelCruise", enabled=True)
   helper.ssikssik_cruise_active = True
   helper.frame = 0
-  values = {"CarrotCruiseMode": mode, "CruiseSpeedUnitBasic": 1, "CruiseButtonLongDelay": 40}
+  values = {"SsikssikCruiseMode": mode, "CruiseSpeedUnitBasic": 1, "CruiseButtonLongDelay": 40}
   helper.params = SimpleNamespace(get_int=lambda name: values.get(name, 0), get_float=lambda name: 0., get_bool=lambda name: False)
   helper.update_params(True)
   assert helper._update_cruise_buttons(CS, CC, 83) == expected

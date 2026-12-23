@@ -221,7 +221,7 @@ impl Predicate {
                         .is_ok_and(|mode| mode == 1 || mode == 2)
             }
             ShareData => started && params.get_bool("ShareData")?,
-            WebRtc => params.get_bool("CarrotVisionEnabled")?,
+            WebRtc => params.get_bool("SsikssikVisionEnabled")?,
             C3xLite => started && params.get_bool("HardwareC3xLite")?,
             ClusterHud => {
                 // Device tab master switch, on unless it was turned off.

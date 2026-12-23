@@ -151,7 +151,7 @@ impl CarrotPlanner {
             30 => self.config.cruise_max_accel = read_cruise_max_accel(parameters)?,
             40 => {
                 self.config.comfort_brake = read_comfort_brake(parameters)?;
-                let stop = parameters.float("StopDistanceCarrot")? / 100.;
+                let stop = parameters.float("StopDistanceSsikssik")? / 100.;
                 if stop.is_finite() && stop > 0. {
                     self.config.stop_distance = stop;
                 }
@@ -389,7 +389,7 @@ mod tests {
         fn float(&mut self, key: &'static str) -> Result<f64, Error> {
             if self.corrupt {
                 return Ok(match key {
-                    "StopDistanceCarrot" => 0.,
+                    "StopDistanceSsikssik" => 0.,
                     "TrafficStopDistanceAdjust" => f64::NAN,
                     "TFollowDecelBoost" | "AChangeCostStarting" => f64::INFINITY,
                     "DynamicTFollowLC" => f64::NAN,
@@ -400,7 +400,7 @@ mod tests {
                 });
             }
             Ok(match key {
-                "StopDistanceCarrot" => 550.,
+                "StopDistanceSsikssik" => 550.,
                 "TrafficStopDistanceAdjust" => -150.,
                 "AChangeCostStarting" => 10.,
                 "TFollowDecelBoost" => 75.,

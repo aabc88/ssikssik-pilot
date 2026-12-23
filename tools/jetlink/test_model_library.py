@@ -278,7 +278,7 @@ def test_parallax_signed_boot_selection(store, monkeypatch, mode, legacy_v4):
   monkeypatch.setattr(Path, 'is_file', lambda path: path.as_posix() == '/TICI' or original(path))
   setting = [mode, legacy_v4]
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', SimpleNamespace(
-    Params=lambda: SimpleNamespace(get_int=lambda key: {'CarrotCruiseMode': setting[0], 'CarrotParallaxV4': setting[1]}.get(key, 0))))
+    Params=lambda: SimpleNamespace(get_int=lambda key: {'SsikssikCruiseMode': setting[0], 'CarrotParallaxV4': setting[1]}.get(key, 0))))
   assert C.freeze_boot() == 'n16'
   assert C.parallax_profile() is None
   C.select('springbock')
@@ -406,7 +406,7 @@ def test_steering_study_needs_explicit_consent_and_reboot(store, monkeypatch):
   real_file, read = Path.is_file, Path.read_text
   monkeypatch.setattr(Path, 'is_file', lambda path: path.as_posix() == '/TICI' or real_file(path))
   device = '/sys/firmware/devicetree/base/model'
-  state = {'CarrotCruiseMode': 3, 'CarrotResearchMode': False, 'DisableLogging': False, 'device': 'mici'}
+  state = {'SsikssikCruiseMode': 3, 'SsikssikResearchMode': False, 'DisableLogging': False, 'device': 'mici'}
   monkeypatch.setattr(Path, 'read_text', lambda path, *a, **kw: 'comma ' + state['device'] + '\x00'
                       if path.as_posix() == device else read(path, *a, **kw))
   params = SimpleNamespace(get_bool=state.__getitem__, get_int=state.__getitem__)
@@ -416,11 +416,11 @@ def test_steering_study_needs_explicit_consent_and_reboot(store, monkeypatch):
   assert not C.study_requested()
   C.freeze_boot()
   assert C.parallax_profile() == normal and not C.study_active()
-  state['CarrotResearchMode'] = True
+  state['SsikssikResearchMode'] = True
   assert C.study_requested()
   C.freeze_boot()
   assert C.parallax_profile() == normal and not C.study_active()
-  for key, bad in [('DisableLogging', True), ('CarrotCruiseMode', 0), ('device', 'tici')]:
+  for key, bad in [('DisableLogging', True), ('SsikssikCruiseMode', 0), ('device', 'tici')]:
     old, state[key] = state[key], bad
     assert not C.study_requested()
     state[key] = old
@@ -433,14 +433,14 @@ def test_steering_study_needs_explicit_consent_and_reboot(store, monkeypatch):
   C.freeze_boot()
   assert jet.selected_release(store / 'host_release.json', required=True) == trial
   assert C.study_active()
-  state['CarrotResearchMode'] = False
+  state['SsikssikResearchMode'] = False
   assert not C.study_requested()
   C.freeze_boot()
   assert C.parallax_profile() == trial
   monkeypatch.setattr(C, 'boot_id', lambda: 'opt-out')
   C.freeze_boot()
   assert C.parallax_profile() == normal and not C.study_active()
-  state['CarrotResearchMode'] = True
+  state['SsikssikResearchMode'] = True
   C.select('springbock')
   monkeypatch.setattr(C, 'boot_id', lambda: 'regular')
   C.freeze_boot()

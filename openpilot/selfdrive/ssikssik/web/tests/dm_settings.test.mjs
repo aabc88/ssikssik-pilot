@@ -23,7 +23,7 @@ test("experimental DM requires acknowledgement before a settings write", async (
   assert.equal(writes.length, 1);
   assert.equal(prompts, 2);
   await context.setParam("DriverMonitoringMode", 0);
-  await context.setParam("CarrotVisionEnabled", 1);
+  await context.setParam("SsikssikVisionEnabled", 1);
   assert.equal(prompts, 2);
   assert.equal(writes.length, 3);
 });

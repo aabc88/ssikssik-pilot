@@ -33,7 +33,7 @@ def main() -> NoReturn:
       except Exception as e:
         print(f"decode error: {e}, skipping log")
         print(f"Raw bytes (hex): {raw_bytes.hex()[:200]}...")  # ?욌?遺꾨쭔 異쒕젰
-        Params().put("CarrotException", "log")
+        Params().put("SsikssikException", "log")
         continue
 
       if level >= log_level:

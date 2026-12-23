@@ -41,7 +41,7 @@ The Drive page displays live video and driving state. Its usual layout contains 
 
 ### Live video and HUD
 
-With `CarrotVisionEnabled` on, you can start the web camera view while the external HUD is enabled. Simultaneous video use may increase device load; if video stutters, stop the web camera view and compare.
+With `SsikssikVisionEnabled` on, you can start the web camera view while the external HUD is enabled. Simultaneous video use may increase device load; if video stutters, stop the web camera view and compare.
 
 - Select `Start Drive Vision` to begin connecting to the camera stream.
 - The HUD may show vehicle speed, set speed, speed limit, following gap, lead vehicle, and driving alerts.
@@ -214,7 +214,7 @@ Previous automatic download and reboot preferences are inactive, and background 
 - `capture tmux`: capture the current tmux log and download it through the browser.
 - `send tmux`: request a server-log upload.
 
-CAN diagnostics are uploaded automatically only when a currently received `carState` or `radarState` from the present onroad session reports a real CAN error. A timeout left over from the previous drive is not used, and capture is delayed for five seconds after detection so the log includes the immediate aftermath. In an automatic diagnostic log, `CarrotException can_error queued` means the upload was queued; the preceding `current onroad CAN error detected from ...` line identifies the source used for the decision.
+CAN diagnostics are uploaded automatically only when a currently received `carState` or `radarState` from the present onroad session reports a real CAN error. A timeout left over from the previous drive is not used, and capture is delayed for five seconds after detection so the log includes the immediate aftermath. In an automatic diagnostic log, `SsikssikException can_error queued` means the upload was queued; the preceding `current onroad CAN error detected from ...` line identifies the source used for the decision.
 - `install required`: check and install packages used by optional ssikssik Web features.
 - `delete all videos`: delete screen recordings.
 - `delete all logs`: delete stored driving logs.

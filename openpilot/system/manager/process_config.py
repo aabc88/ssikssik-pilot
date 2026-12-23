@@ -124,7 +124,7 @@ def cluster_hud_active(params: Params) -> bool:
 def enable_webrtc(started, params, CP: car.CarParams) -> bool:
   # Cluster HUD and ssikssik Vision can consume the road camera concurrently.
   # The web encoder remains idle until a ssikssik Vision session requests it.
-  return params.get_bool("CarrotVisionEnabled")
+  return params.get_bool("SsikssikVisionEnabled")
 
 def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HardwareC3xLite")
@@ -189,10 +189,10 @@ procs = [
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
   # Preserve generic multi-camera WebRTC for notCar users. ssikssik Vision on a
-  # real device is road-only and independently enabled by CarrotVisionEnabled.
+  # real device is road-only and independently enabled by SsikssikVisionEnabled.
   NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], notcar),
   # Prewarm the hardware encoder with the rest of the onroad stack. The
-  # encoder process stays idle until CarrotVisionActive is set by a session.
+  # encoder process stays idle until SsikssikVisionActive is set by a session.
   NativeProcess("ssikssik_vision_encoderd", "openpilot/system/loggerd", ["./encoderd", "--carrot-vision-road"], and_(iscar, enable_webrtc)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 

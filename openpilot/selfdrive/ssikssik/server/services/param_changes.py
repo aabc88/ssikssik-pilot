@@ -27,6 +27,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from openpilot.common.ssikssik_param_aliases import canonical_param_key
+
 from ..config import SSIKSSIK_FINGERPRINT_BASELINE_PATH, SSIKSSIK_PARAM_CHANGES_PATH
 
 # Enough to cover a long session of tinkering without letting the file grow
@@ -94,8 +96,8 @@ def read_param_changes(limit: int = 0, name: str = "", source: str = "") -> List
   one source (e.g. every change a profile apply made)."""
   records = [record for record in (_parse(line) for line in _read_lines()) if record is not None]
   if name:
-    wanted = str(name)
-    records = [record for record in records if str(record.get("name", "")) == wanted]
+    wanted = canonical_param_key(str(name))
+    records = [record for record in records if canonical_param_key(str(record.get("name", ""))) == wanted]
   if source:
     wanted_source = str(source)
     records = [record for record in records if str(record.get("source", "")) == wanted_source]
@@ -297,7 +299,7 @@ def count_changes_since(ts: int, allowed: Optional[set] = None) -> int:
   for record in read_param_changes():
     if int(record.get("ts") or 0) < ts:
       continue
-    name = str(record.get("name") or "")
+    name = canonical_param_key(str(record.get("name") or ""))
     if not name or (allowed is not None and name not in allowed):
       continue
     names.add(name)

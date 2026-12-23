@@ -474,7 +474,7 @@ pub fn run(
         }
         let px_selected = external.parallax_selected();
         let px_mode = if px_selected {
-            parameters::integer(&params, "CarrotCruiseMode").unwrap_or(0)
+            parameters::integer(&params, "SsikssikCruiseMode").unwrap_or(0)
         } else {
             0
         };

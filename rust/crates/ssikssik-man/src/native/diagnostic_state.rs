@@ -129,10 +129,10 @@ pub(super) fn idle(
             }
         }
     }
-    let mut exception = parameters::text(upload.params, "CarrotException");
+    let mut exception = parameters::text(upload.params, "SsikssikException");
     if !onroad && (exception == "can_error" || state.pending.as_deref() == Some("can_error")) {
         if exception == "can_error" {
-            upload.params.put("CarrotException", b"")?;
+            upload.params.put("SsikssikException", b"")?;
         }
         state.pending = None;
         state.next_pending = 0.;
@@ -161,9 +161,9 @@ pub(super) fn idle(
         if network && now >= state.next_pending {
             if upload.send_to_nas(&reason, false) {
                 if reason == "exception" {
-                    upload.params.put_bool("CarrotExceptionSent", true)?;
+                    upload.params.put_bool("SsikssikExceptionSent", true)?;
                 }
-                upload.params.put("CarrotException", b"")?;
+                upload.params.put("SsikssikException", b"")?;
                 state.pending = None;
                 state.next_pending = 0.;
             } else {

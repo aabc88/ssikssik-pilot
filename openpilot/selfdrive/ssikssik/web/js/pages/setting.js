@@ -122,7 +122,8 @@ function getSettingProfileByGroup(group) {
 }
 
 function findSettingItemByName(name) {
-  return getSettingDerivedModel().findItemByName(name);
+  const model = getSettingDerivedModel();
+  return model.findItemByName(name) || model.findItemByName(settingDerivedRuntime.parameterLabel(name));
 }
 
 function getProfileSettingEntries(profile) {
