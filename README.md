@@ -1,77 +1,119 @@
-# ssikssik-pilot
+<div align="center">
 
-> **`ssikssik-rust` 개발 브랜치** · [Rust 빌드와 EV4 비교 결과](rust/README.md)
->
-> AGNOS 20.8을 사용하는 콤마 4에서는 기본으로 전체 Rust 런타임(`openpilot-launch`)으로 부팅합니다. AGNOS 20.8 미만 기기(OS 업데이트 경로), C3 계열 기기 또는 `SSIKSSIK_RUST_ALLOW_PYTHON=1` 설정 시 기존 `launch_chffrplus.sh` 경로를 사용합니다.
+# ssikssik-pilot · Rust
 
-> [!IMPORTANT]
-> **씩씩파일럿은 콤마 4(C4)를 기준으로 개발하고 테스트합니다.**
-> 콤마 3(C3), 3X(C3X), 3X Lite 등 C3 계열에서는 설치나 부팅에 문제가 생길 수 있습니다. 화면 표시, 블루투스, 젯링크 등 일부 기능도 정상적으로 작동하지 않을 수 있습니다.
+**씩씩파일럿의 ARM64 Rust 런타임과 콤마·JetLink 연동**
 
-[원본 주요 업데이트](CHANGELOG.md)
+[main](https://github.com/ssikssik/ssikssik-pilot) · [빌드와 개발 안내](rust/README.md) · [사용 설명서](docs/user/README.md) · [런타임 배포본](https://github.com/ssikssik/ssikssik-pilot/releases) · [Jetson 서버](https://github.com/ssikssik/ssikssik-jetson)
 
-## 콤마 3X Rust 시험 지원
+</div>
 
-`ssikssik-rust`에서 콤마 3X(`tizi`)는 AGNOS `20.8-carrot-bt1` 또는 `20.8`이면 Rust 런타임과 네이티브 eGPU 워커로 시작합니다. 사전빌드 설치 과정에서는 Python 도구를 사용할 수 있습니다. C4 전용 bt2는 설치하지 않습니다.
+---
 
-- C3X의 1928×1208 카메라에서는 내장 CD210과 Cheddar를 지원합니다. Scarab·DTR6·K-model을 선택하면 저장한 선택은 유지하고 내장 모델로 CD210을 실행합니다. 외장 eGPU 모델 선택은 유지됩니다.
-- 체스트넛 인식 이력이 있는데 부팅 시 장치가 보이지 않으면 외장 USB 컨트롤러와 허브의 절전을 일시 해제하고 최대 4회 재확인합니다. 5Gbps 이상으로 연결되지 않으면 내장 모델을 사용합니다. 전원이나 케이블 이상은 자동으로 복구되지 않을 수 있습니다.
-- 실기 검증 전입니다. 기존 Python 실행 경로는 `SSIKSSIK_RUST_ALLOW_PYTHON=1`로 선택할 수 있습니다.
+이 페이지는 **ssikssik-rust 브랜치** 안내입니다. main의 기능과 사용자 설정을 바탕으로 매니저·차량 인터페이스·플래너·모델·화면·웹 서비스를 Rust 실행 파일로 구성합니다. 앱 버전은 [1.0-ssikssik](openpilot/common/version.h)입니다.
 
-## 지원 기기와 버전
+> **먼저 읽어 주세요**
+> - 계속 바뀌는 개발 브랜치입니다. 업데이트 뒤에는 언제든 직접 운전할 수 있는 상태에서 동작을 확인하세요.
+> - 개발과 실기 확인은 콤마 4 중심입니다. C3X는 시험 지원이며, 빌드·패키지 검증이 실제 주행 검증을 뜻하지는 않습니다.
+> - **(실차 확인 전)** 은 오프라인 시험만 하고 실제 차로 확인하지 못했다는 뜻입니다. 표시가 없다고 모든 차종에서 확인된 것은 아닙니다.
+> - **(기본 꺼짐)** 기능은 씩씩웹 설정에서 직접 켜야 동작합니다.
 
-`main`의 [앱 버전](openpilot/common/version.h)은 **`1.0-ssikssik`**입니다. EV4 조향, 가감속 플래너, vNAVI는 [carrot-ssikssik](https://github.com/ssikssik/openpilot/tree/carrot-ssikssik)을 따릅니다. 기본 주행 모델 Scarab, 운전자 모니터링 모델과 C4용 AGNOS 20.8은 [openpilot 0.11.3 소스](https://github.com/commaai/openpilot/tree/825e2ae257c71c006870175b6ad510b2e501dfe2)에서 가져왔습니다. [공식 1.0과의 차이](https://github.com/commaai/openpilot/compare/825e2ae257c71c006870175b6ad510b2e501dfe2...v1.0)는 버전 번호와 릴리스 제목뿐입니다. 두 모델의 파일 해시도 공식 1.0과 일치합니다.
+## 시작하기
 
-| 기기 | 씩씩파일럿이 선택하는 AGNOS | 지원 범위 |
-| --- | --- | --- |
-| **콤마 4** (C4, `mici`) | [`20.8-ssikssik-bt2` 시험판](https://github.com/ssikssik/ssikssik-pilot/releases/tag/agnos-20.8-ssikssik-bt2) | **권장 기기** · C4 한 대에서 bt1 → bt2 자동 설치, 부팅, 블루투스 검색을 확인했습니다. |
-| 콤마 3X (C3X, `tizi`) | [`20.8-carrot-bt1`](openpilot/system/hardware/tici/agnos-carrot.json) | 기존 설치 경로 유지 · 현재 버전의 실기 호환성 미확인 |
-| 콤마 3 (C3, `tici`) | [`19.8-carrot-bt1`](openpilot/system/hardware/tici/agnos-tici.json) | C3 전용 부팅 이미지 사용 · 현재 버전의 실기 호환성 미확인 |
+| 기기·조건 | 실행 경로 |
+| --- | --- |
+| 콤마 4 · AGNOS 20.8 | 전체 Rust 런타임을 기본으로 시작합니다. |
+| 콤마 3X · AGNOS 20.8 또는 20.8-carrot-bt1 | Rust 런타임과 네이티브 eGPU 워커를 시험 지원합니다. C4 전용 bt2를 설치하지 않습니다. |
+| 그 외 OS·기기 또는 Python 실행 선택 | [시작 스크립트](launch_openpilot.sh)의 기존 Python 경로를 사용합니다. `SSIKSSIK_RUST_ALLOW_PYTHON=1`로 선택할 수 있습니다. |
 
-[설치 프로그램](launch_env.sh)이 기기에 맞는 이미지를 선택합니다. 기종을 확인할 수 없으면 OS 업데이트를 보류합니다. **C4용 bt2는 C3 계열에 설치하지 마세요.** 3X Lite 사용자는 [기기 하드웨어 설정](docs/user/ko/settings.md)에서 `HardwareC3xLite` 항목도 확인하세요.
+C3X의 1928×1208 카메라는 내부 CD210·Cheddar를 지원합니다. Scarab·DTR6·K-model을 선택한 경우 저장한 선택은 유지하고 CD210으로 실행합니다. 외부 eGPU 선택은 유지합니다. 체스트넛 초기 인식 복구 후에도 5Gbps 이상 연결이 안 되면 내부 모델을 사용합니다. [C3X 실행 조건](launch_openpilot.sh)
 
-### Carrot 버전과 비교
+## 설치와 업데이트
 
-같은 openpilot 버전이라도 브랜치와 시점에 따라 AGNOS가 다릅니다. 아래 표는 Carrot의 각 커밋을 비교한 것입니다. 씩씩파일럿 설치에는 위의 기기별 표를 참고하세요.
+이미 씩씩파일럿을 쓰는 기기는 씩씩웹 **도구 → 업데이트**에서 변경 내용을 확인한 뒤 받습니다. 브랜치를 바꿀 때는 실행 방식과 지원 기기를 먼저 확인하세요. Jetson 서버는 콤마 앱과 별도로 설치합니다.
 
-| Carrot 브랜치·시점 | openpilot | AGNOS | 대상 기기 |
-| --- | --- | --- | --- |
-| [carrot-ssikssik](https://github.com/ssikssik/openpilot/commit/2665104df7827427e64783af0d73c1036b5a5df8) | 0.11.1 | C4·C3X `20.8-carrot-bt1` · C3 `19.8-carrot-bt1` | C4 중심, C3·C3X 호환 |
-| [이전 Carrot 버전](https://github.com/ssikssik/openpilot/commit/d1d4ef7ce3b3ddf2cd64f65e3bbaeb703ac1a145) | 0.11.1 | `19.6.3-carrot` | C3·C3X·C4 |
-| [c3-wip](https://github.com/ssikssik/openpilot/commit/f2118063e379fa7f5e0d1c0364910b79864ca553) | 0.9.9 | `12.4` | C3·C3X |
+> **`installer.comma.ai/ssikssik/…` 주소로는 이 저장소를 설치할 수 없습니다.** comma 공식 설치기는 이름이 `openpilot`인 저장소만 받으므로 다른 저장소인 [ssikssik/openpilot](https://github.com/ssikssik/openpilot)에 연결됩니다. 씩씩파일럿 전용 설치 주소는 아직 없습니다.
 
-### 순정 openpilot과 비교
+## 최근 바뀐 점
 
-2026년 12월 16일에 확인한 **comma.ai 순정 배포 브랜치** 기준입니다. 기기별 배포 시점에 따라 [씩씩파일럿이 참고한 소스의 AGNOS 버전](https://github.com/commaai/openpilot/blob/825e2ae257c71c006870175b6ad510b2e501dfe2/launch_env.sh)과 다를 수 있습니다.
+2026년 12월 22~23일 변경입니다. 전체 내역은 씩씩웹 업데이트 창과 [커밋 기록](https://github.com/ssikssik/ssikssik-pilot/commits/ssikssik-rust)에서 볼 수 있습니다.
 
-| 기기 | 순정 배포 브랜치 | openpilot | AGNOS |
-| --- | --- | --- | --- |
-| 콤마 4 | `release-mici` | [1.0](https://github.com/commaai/openpilot/blob/4cbaf87aa42dba546c8b9cc019bf1a6a6733d2e7/openpilot/common/version.h) | [20.8](https://github.com/commaai/openpilot/blob/4cbaf87aa42dba546c8b9cc019bf1a6a6733d2e7/launch_env.sh) |
-| 콤마 3X | `release-tizi` | [1.0](https://github.com/commaai/openpilot/blob/4cbaf87aa42dba546c8b9cc019bf1a6a6733d2e7/openpilot/common/version.h) | [20.8](https://github.com/commaai/openpilot/blob/4cbaf87aa42dba546c8b9cc019bf1a6a6733d2e7/launch_env.sh) |
-| 콤마 3 | `release-tici` ([장기 지원](https://blog.comma.ai/010release/)) | [0.10.0](https://github.com/commaai/openpilot/blob/551d088497144425feb14299c6d725b63f1b942e/common/version.h) | [12.8](https://github.com/commaai/openpilot/blob/551d088497144425feb14299c6d725b63f1b942e/launch_env.sh) |
+- **EV4 조작을 다른 현대·기아 차와 똑같이 맞췄습니다.** 메인 버튼은 가감속만 끝내고 상시 조향은 유지합니다. 조향까지 끄려면 CANCEL을 길게 누르거나 LFA 버튼을 씁니다. 페달과 자동 크루즈 켜기도 같은 규칙을 씁니다. **(실차 확인 전)**
+- **차간거리**는 배율과 단계별 증가폭 눈금자 하나로 조절합니다.
+- **젯슨 서버 자동 업데이트**는 시동을 켠 채 P단에 정차한 상태에서도 진행합니다. 대상 버전은 0.9.4a입니다.
+- **씩씩웹**에서 업데이트마다 바뀐 내용을 보고, 정차 중 재부팅 없이 eGPU를 다시 연결하고, tmux 로그를 바로 보낼 수 있습니다.
 
-## 업데이트와 모델 선택
+## 런타임 패키지
 
-- **공식 AGNOS 20.8 또는 씩씩파일럿 bt1을 쓰는 콤마 4**에서는 새 앱 실행 후 주차·시동 OFF 조건이 확인되면 차량 케이블을 연결한 채 bt2가 자동으로 설치됩니다. 비활성 슬롯의 이전 OS가 교체되며 다음 재부팅 때 적용됩니다. 리모컨 페어링과 버튼 입력은 아직 실기로 검증하지 않았습니다. [설치 조건과 복귀 방법](tools/agnos/c4_bluetooth/README.md)
-- 콤마 내부 모델은 웹 설정의 **도구 → 모델 변경 → 다음 부팅 내부 모델**에서 Scarab (1.0), CD210, Cheddar, DTR6 중 하나를 선택합니다. 주차 후 시동을 끄고 콤마를 재부팅하면 적용됩니다. [DTR6 원본과 빌드 방법](openpilot/selfdrive/modeld/models/README.md)
-- 젯슨에는 기존 씩씩파일럿의 USB 젯링크를 사용합니다. 콤마 4 개발자 설정 또는 웹 모델 설정에서 USB를 켜고 주행 전에 모델을 선택합니다. 기본 모델 43종 중 N16 4종과 LS2 Nav 2종이 NOO를 지원합니다. T6w5는 **Jetlink 모델 → N16 → N16 KR T6w5 (v9)**에서 선택합니다. **Jetlink 모델 → LS2 Nav**에서 **LS2 Nav v2 A0**와 **LS2 Nav L10B**를 선택할 수 있습니다. 두 모델은 N16을 지원하는 젯슨 서버가 필요합니다. [젯슨 서버 설치와 신규 모델 등록](https://github.com/ssikssik/ssikssik-jetson#콤마에서-신규-모델-받기)을 참고하세요. [이전 저장소](https://github.com/ssikssik/ssikssik-pilot-old)
+- 씩씩웹에서 소스를 업데이트하면 해당 커밋에 맞는 ARM64 런타임 패키지를 준비합니다. 빌드 중이거나 다운로드가 끝나지 않은 상태를 설치 완료로 보지 마세요.
+- [배포 목록](https://github.com/ssikssik/ssikssik-pilot/releases)의 `runtime-커밋` 사전 배포본과 현재 소스 커밋을 함께 확인합니다.
+- 전체 Rust 실행에는 서비스 실행 파일과 모델·메시지 정의·기기별 자료가 함께 필요합니다. [빌드와 서비스 교체](rust/README.md#arm64-linux에서-빌드)
+- 소스만 바꾼 뒤 일부 실행 파일을 섞어 쓰지 않도록 [패키지 확인 도구](launch_openpilot.sh)를 사용합니다.
 
-**젯슨 기존 사용자**는 [서버 버전 확인과 업데이트 방법](https://github.com/ssikssik/ssikssik-jetson/blob/main/upgrade.md)을 먼저 확인하세요. `n16.3` 이하는 서버만 한 번 설치하고, `n16.4`와 `n16.5`는 시동을 끈 뒤 콤마에서 자동으로 업데이트합니다.
+<details>
+<summary>개발자용 ARM64 Linux 빌드</summary>
 
-## 젯링크 신규 모델
+저장소 루트에서 실행합니다. SDK, 도구와 출력 경로는 [빌드 안내](rust/README.md#arm64-linux에서-빌드)에 정리돼 있습니다.
 
-1. 젯슨에 호환 서버를 설치하고 콤마에 인터넷을 연결한 뒤 **Jetlink USB**를 켭니다. 시동을 끄거나 시동이 켜진 상태에서 P단으로 정차하면 처음 목록을 확인하고 이후 6시간마다 갱신합니다. 실패하면 기존 목록을 유지하고 5분 뒤 다시 시도합니다.
-2. 콤마에서 **Jetlink 모델 → 신규 모델**을 열거나 웹 설정에서 모델을 선택합니다. 추가된 호환 모델이 있을 때만 신규 그룹이 보입니다. 이미 메뉴를 열어 두었다면 다시 열어 보세요.
-3. 젯슨에 모델이 없으면 콤마가 선택한 파일만 받아 SHA-256을 검증하고 USB로 전송합니다. 젯슨이 TensorRT 엔진을 빌드하거나 기존 엔진을 로드합니다. 준비가 끝날 때까지 정차 상태에서 전원과 연결을 유지하세요. P단에서는 차량이 멈추고 제어가 해제된 상태가 0.5초 이상 확인되어야 합니다. 주행 중 웹에서 고르면 다음 주차 시점까지 예약됩니다.
-4. P단 작업 중에는 내부 모델이 출력을 유지합니다. P단을 벗어나거나 차량 신호가 끊기면 콤마는 전송을 중단합니다. 젯슨에서 이미 시작한 빌드는 계속될 수 있습니다. 다시 P단에 정차하면 남은 작업을 시도합니다. 시동을 켤 때 Jetlink USB가 꺼져 있었다면 설정과 모델 준비는 P단에서도 가능하고 실제 젯링크 추론은 다음 시동부터 시작합니다.
+```sh
+rust/tools/ssikssik_build.sh runtime cd210
+```
 
-## 업데이트와 호환성
+[런타임 빌드 목록](rust/ci/runtime/build-args.json) · [공동작업 현황](https://github.com/ssikssik/ssikssik-pilot/issues/10)
 
-웹 화면과 내부 모듈은 `ssikssik` 이름을 사용합니다. 기존 설정과 백업은 그대로 읽습니다. 웹 터미널에서 `ssikssik help`로 명령을 확인할 수 있습니다. 기존 `carrot` 명령도 지원합니다.
+</details>
 
-- 설정 파일은 [ssikssik_settings.json](openpilot/selfdrive/ssikssik_settings.json)입니다. 저장된 설정 키와 `/data/carrot`의 사용자 데이터 경로는 유지합니다.
-- 외부 내비와 주행 로그의 메시지 이름, NAS 업로드 형식, 블루투스 기기 식별자, 안드로이드 패키지 이름은 기존 연결을 위해 유지합니다.
-- [NAS 수신 서버](tools/ssikssik_upload_server/) · [로그 업로드 안내](docs/ssikssik_web_upload.md) · [웹 터미널 명령](openpilot/selfdrive/ssikssik/server/terminal_commands/README.md)
+## 화면과 설정
+
+- **콤마 주행 화면**에서 차선, 앞차, 사각지대와 감속 사유를 확인합니다. 화면 모드와 정보 표시는 차종과 기기에 따라 다릅니다.
+- **씩씩웹**에서 모델 선택, 설정 검색·즐겨찾기·프로필, 변경 기록과 백업·복원을 사용합니다. 콤마와 같은 네트워크에서 화면의 QR 코드를 스캔하거나 `http://장치-IP:7000`으로 접속합니다.
+- **외부 HUD와 씩씩비전**에서 주행·내비 정보를 표시합니다. 장치별 연결과 표시 설정은 [화면 안내](docs/user/ko/settings.md)를 확인하세요.
+- **블랙박스**에서 주행 영상과 로그를 확인하고 구간 다운로드·공유를 준비합니다. [로그 전송 안내](docs/user/ko/dashcam-log-sharing.md)
+
+## 크루즈·차간거리와 차로 변경
+
+**차간거리 배율**로 1단계 시간을 정하고, WIP-FR 방식의 **단계별 증가폭** 눈금자 하나로 2~4단계를 조절합니다. 증가폭이 0이면 **기본간격**으로 표시하고 선택한 배율의 기본 차간거리표를 적용합니다. 눈금자를 놓을 때 저장하며 다음 주행부터 적용합니다.
+
+예를 들어 100% 배율과 +10% 증가폭은 1.10초·1.21초·1.32초·1.43초입니다. EV4도 같은 계산을 쓰며 이전의 단계별 최소 시간 제한은 없습니다. 속도·주행 모드·감속 보정은 별도로 반영됩니다. [크루즈·차간거리 안내](docs/user/ko/cruise-gap.md)
+
+- 차로 변경과 ATC는 운전자 입력, 내비 안내, 차선과 사각지대 조건을 함께 확인합니다. [차로 변경 안내](docs/user/ko/lane-change.md)
+- EV4 조향각 한도는 ±175°입니다. 차종별 기능과 입력 신호의 지원 범위는 서로 다릅니다.
+- **ej 차선 중앙 유지**는 삭제했습니다. 모델 조향과 카메라 오프셋·차선 경계 클램프 설정은 [조향 안내](docs/user/ko/lane-centering.md)를 참고하세요.
+
+## 모델과 JetLink
+
+콤마 내부 모델과 Jetson의 외부 주행 모델을 각각 선택할 수 있습니다. [내부 모델 자료](openpilot/selfdrive/modeld/models/README.md) · [젯슨 설치 안내](https://github.com/ssikssik/ssikssik-jetson)
+
+| 구성 | 사용 안내 |
+| --- | --- |
+| 콤마 내부 모델 | 씩씩웹 **도구 → 모델 변경**에서 Scarab (1.0, 기본)·CD210·Cheddar·DTR6·K-model Nav 중 다음 부팅 모델을 선택합니다. 기기별 지원 모델을 확인한 뒤 주차하고 재부팅합니다. |
+| JetLink V3 | JetLink USB를 켜고 젯슨 모델을 선택합니다. N16·LS2 Nav 등 모델별 호환 조건과 준비 상태를 확인합니다. |
+| Springbok NOO v8 | **(기본 꺼짐)** 실제 도로에서 검증하지 않은 실험 기능입니다. 호환 Orin NX와 서버, 통합 모델이 필요합니다. [설치 조건](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) |
+| 젯슨 신규 모델 | 호환 목록에 추가된 모델을 고르면 콤마가 파일을 검증하고 USB로 전송합니다. 젯슨에서 엔진 준비가 완료될 때까지 기다립니다. |
+
+젯슨 서버의 현재 자동 업데이트 대상은 **0.9.4a**입니다. 구형 서버는 수신기 호환성에 따라 중간 버전을 거쳐 갱신됩니다. 서버 자동 업데이트는 시동 OFF 상태나, 시동을 켠 채 P단에 완전히 정차하고 주행 보조를 해제한 상태에서 진행합니다. [기존 사용자 업데이트 안내](https://github.com/ssikssik/ssikssik-jetson/blob/main/upgrade.md)
+
+## 연결·확장 기능
+
+| 기능 | 자세한 안내 |
+| --- | --- |
+| 리모컨·방향지시등 장치 | [지원 장치와 설정](docs/user/ko/indicator-adapters.md) |
+| 블루투스 OBD 동글 | [씩씩웹과 진단 기능](docs/user/ko/ssikssik-web.md) |
+| ssikssik Assist | [안드로이드 연결과 음성 기능](docs/user/ko/ssikssik-assist.md) |
+| NAS·영상·로그 업로드 | [업로드 서버](tools/ssikssik_upload_server/) · [사용 안내](docs/ssikssik_web_upload.md) |
+| 웹 터미널 | [ssikssik 명령 안내](openpilot/selfdrive/ssikssik/server/terminal_commands/README.md) |
+
+## 주차 절전과 USB 복귀
+
+Jetson 주차 절전은 호환 하드웨어, 호스트 전용 설정과 기기별 페어링을 따로 준비한 경우에만 사용합니다. 일반 서버 업데이트가 자동으로 절전을 켜지는 않습니다.
+
+지원 구성에서는 P단·시동 OFF·문 닫힘을 확인한 뒤 5분 후 절전하고 문 열림 신호로 USB 복귀를 요청합니다. 해당 절차는 Wi-Fi 없이 동작합니다. 모든 보드와 케이블에서 같은 복귀 결과를 보장하지 않으므로 [USB 주차 절전 조건](https://github.com/ssikssik/ssikssik-jetson/tree/main/usb-sc7)을 먼저 확인하세요.
+
+설정 파일은 [ssikssik_settings.json](openpilot/selfdrive/ssikssik_settings.json)입니다. 기존 사용자 데이터와 외부 연결의 호환 이름은 유지합니다.
+
+## 더 알아보기
+
+[한국어·영어 사용자 설명서](docs/user/README.md) · [원본 주요 업데이트](CHANGELOG.md) · [기반 CarrotPilot](https://github.com/ajouatom/openpilot/tree/carrot-wip)
 
 ## 사용 전 확인
 
@@ -93,7 +135,3 @@ ssikssik-pilot은 개발 중인 운전자 보조 소프트웨어이며 인증된
 [기능별 출처와 전체 작성자 기록](CREDITS.md) · [Wayon·sunnypilot 원저작자 및 라이선스 고지](docs/third_party/sunnypilot-bsm-license.md)
 
 > This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use.
-
----
-
-[씩씩파일럿 사용 안내](docs/user/README.md) · [기반 프로젝트의 원본 문서](https://github.com/ajouatom/openpilot/tree/carrot-wip)
