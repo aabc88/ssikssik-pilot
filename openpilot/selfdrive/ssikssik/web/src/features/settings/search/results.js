@@ -1,3 +1,4 @@
+import { settingParameterLabel } from "../derived_model.js";
 import { collectSettingSearchMatches } from "./entries.js";
 
 /* DOM rendering for the overlay search result list. All page-owned helpers
@@ -83,10 +84,11 @@ export function renderSettingSearchResults(options = {}) {
       const button = documentRef.createElement("button");
       button.type = "button";
       button.className = "setting-search-result";
+      const label = settingParameterLabel(entry.name);
       button.innerHTML = `
         <div class="setting-search-result__group">${highlight(text(metaLabel), query)}</div>
-        <div class="setting-search-result__title">${highlight(text(entry.title || entry.name), query)}</div>
-        ${entry.name && entry.name !== entry.title ? `<div class="setting-search-result__name">${highlight(text(entry.name), query)}</div>` : ""}
+        <div class="setting-search-result__title">${highlight(text(entry.title || label), query)}</div>
+        ${label && label !== entry.title ? `<div class="setting-search-result__name">${highlight(text(label), query)}</div>` : ""}
         ${entry.descr ? `<div class="setting-search-result__descr">${highlight(text(entry.descr), query)}</div>` : ""}
       `;
       button.addEventListener("click", () => {

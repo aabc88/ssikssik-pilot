@@ -26,6 +26,11 @@ export function localizedSettingItemText(item, keyKo, keyEn, fallback = "", lang
   return item[keyEn] || item[keyKo] || fallback;
 }
 
+// These labels are only for display and search. Params, profiles, and history use the stored key.
+export function settingParameterLabel(name) {
+  return String(name ?? "").replace(/Carrot/gi, "Ssikssik");
+}
+
 export function createSettingsDerivedModel(options = {}) {
   const catalog = options.catalog || null;
   const favorites = Array.isArray(options.favorites) ? options.favorites : [];
@@ -227,7 +232,7 @@ export function createSettingsDerivedModel(options = {}) {
     if (!keywords.length) return { entries: [], total: 0 };
     if (!inlineSearchIndex) {
       const text = (node) => node
-        ? [node.name, node.title, node.etitle, node.ctitle, node.descr, node.edescr, node.cdescr]
+        ? [node.name, settingParameterLabel(node.name), node.title, node.etitle, node.ctitle, node.descr, node.edescr, node.cdescr]
         : [];
       const seen = new Set();
       const ordered = groups.flatMap(({ group }) => (itemsByGroup[group] || []).map((item) => ({ group, item })))
@@ -276,8 +281,9 @@ export function createSettingsDerivedModel(options = {}) {
     // NFC so a decomposed query (some IMEs, macOS) still matches; the shared
     // matcher normalizes its query the same way. A child also carries the
     // parent's text so the feature name finds its nested controls.
-    const haystack = [sourceLabel, profileName, groupLabel, contextGroupLabel, item.name, title, descr,
-      parentItem?.name, parentTitle, parentDescr]
+    const haystack = [sourceLabel, profileName, groupLabel, contextGroupLabel,
+      item.name, settingParameterLabel(item.name), title, descr,
+      parentItem?.name, settingParameterLabel(parentItem?.name), parentTitle, parentDescr]
       .join("\n")
       .normalize("NFC")
       .toLowerCase();

@@ -1162,7 +1162,8 @@ function openSettingSheet(options) {
   if (kicker && kicker !== title) kickerNode.textContent = kicker;
   else kickerNode.remove();
   const keyNode = sheet.querySelector(".setting-sheet__key");
-  if (item.name && item.name !== title) keyNode.textContent = item.name;
+  const keyLabel = settingDerivedRuntime.parameterLabel(item.name);
+  if (keyLabel && keyLabel !== title) keyNode.textContent = keyLabel;
   else keyNode.remove();
   const close = sheet.querySelector(".setting-sheet__close");
   close.setAttribute("aria-label", getUIText("setting_sheet_close", "Close"));
@@ -3266,7 +3267,7 @@ if (btnSettingFabFingerprint) {
         withName: true,
         displayName: (record) => {
           const item = findSettingItemByName(record?.name)?.item;
-          return settingItemTitle(item, record?.name || "") || record?.name || "";
+          return settingItemTitle(item, settingDerivedRuntime.parameterLabel(record?.name));
         },
         formatValue: (value) => String(value ?? ""),
         formatFor: (record, value) => {
@@ -3771,7 +3772,7 @@ async function renderItems(group, options = {}) {
         ${riskBadge}
         ${renderSettingFavoriteMark(name)}
       </div>
-      ${settingMarqueeHtml(name, "name")}
+      ${settingMarqueeHtml(settingDerivedRuntime.parameterLabel(name), "name")}
       ${rangeMetaHtml}
     ` : `
       <div class="setting-title-row">

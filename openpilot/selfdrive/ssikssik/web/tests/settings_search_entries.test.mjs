@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSettingsDerivedModel } from "../src/features/settings/derived_model.js";
+import { createSettingsDerivedModel, settingParameterLabel } from "../src/features/settings/derived_model.js";
 import {
   collectSettingSearchMatches,
   DEFAULT_SEARCH_RESULT_LIMIT,
@@ -95,6 +95,26 @@ test("the overlay index matches an NFD query against its NFC haystack", () => {
 
   assert.deepEqual(names(filterSettingSearchEntries(entries, { query: "감속".normalize("NFD") })), ["Decel"]);
   assert.deepEqual(names(filterSettingSearchEntries(entries, { query: "DECEL" })), ["Decel"]);
+});
+
+test("settings search accepts renamed labels while returning the stored keys", () => {
+  const items = [
+    { name: "CarrotCruiseMode", title: "크루즈 모드" },
+    { name: "StopDistanceCarrot", title: "정지 거리" },
+    { name: "CustomSR", title: "사용자 조향비" },
+  ];
+  const model = createSettingsDerivedModel({
+    catalog: { groups: [{ group: "SPEED" }], items_by_group: { SPEED: items } },
+  });
+
+  assert.deepEqual(items.map(({ name }) => settingParameterLabel(name)),
+    ["SsikssikCruiseMode", "StopDistanceSsikssik", "CustomSR"]);
+  for (const query of ["SsikssikCruiseMode", "CarrotCruiseMode"]) {
+    assert.deepEqual(names(filterSettingSearchEntries(model.buildSearchEntries(), { query })),
+      ["CarrotCruiseMode"]);
+    assert.equal(model.searchItemEntries(query).entries[0].item, items[0]);
+  }
+  assert.equal(model.searchItemEntries("StopDistanceSsikssik").entries[0].item, items[1]);
 });
 
 test("detail children are searchable through their parent's screen", () => {

@@ -9,6 +9,7 @@ import {
   createSettingsDerivedModelMemo,
   localizedSettingItemText,
   localizedSettingNodeLabel,
+  settingParameterLabel,
   SETTING_DERIVED_IDS,
 } from "./derived_model.js";
 import { createSettingsEntryController } from "./entry_controller.js";
@@ -109,6 +110,7 @@ export function installSettingsRuntimeFacade(target = globalThis, options = {}) 
       getModel: derivedModelMemo.get,
       localizedNodeLabel: localizedSettingNodeLabel,
       localizedItemText: localizedSettingItemText,
+      parameterLabel: settingParameterLabel,
       ids: SETTING_DERIVED_IDS,
     }),
     entry: Object.freeze({ createController: createSettingsEntryController }),
