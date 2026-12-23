@@ -113,6 +113,10 @@ const FALLBACK_STRINGS = {
   host_wait: "Waiting for readings",
   noo_preparing: "Preparing NOO v8",
   noo_steps: "Model download, engine build and inference check. Keep the ignition off and both devices powered.",
+  noo_step_download: "Downloading model",
+  noo_step_build: "Building engine",
+  noo_step_check: "Checking inference",
+  noo_keep: "Keep the ignition off and both devices powered.",
   noo_elapsed: "Elapsed",
   noo_limit: "limit",
   host_ip: "Host IP",
@@ -164,8 +168,10 @@ function clock(seconds) {
   return `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
 }
 
-// The Jetson reports neither its current step nor a percentage. Show only that
-// preparation is running and for how long.
+// Servers from 0.9.4b report the current step and its percentage. Older ones
+// report neither, so show only that preparation is running and for how long.
+const NOO_STEPS = ["download", "build", "check"];
+
 function nooPreparation(host) {
   const item = host?.state === "loading" ? host.preparation : null;
   if (item?.stage !== "noo-v8") return null;
@@ -173,7 +179,15 @@ function nooPreparation(host) {
     ? `${t("noo_elapsed")} ${clock(item.elapsed_s)}`
       + (Number.isInteger(item.limit_s) ? ` / ${t("noo_limit")} ${clock(item.limit_s)}` : "")
     : "";
-  return { title: t("noo_preparing"), detail: [elapsed, t("noo_steps")].filter(Boolean).join(" · ") };
+  const step = NOO_STEPS.indexOf(item.step);
+  const fraction = step >= 0 && Number.isFinite(item.fraction) ? Math.min(1, Math.max(0, item.fraction)) : null;
+  const current = fraction === null ? ""
+    : `${step + 1}/${NOO_STEPS.length} ${t(`noo_step_${item.step}`)} ${Math.floor(fraction * 100)}%`;
+  return {
+    title: t("noo_preparing"),
+    detail: [current, elapsed, t(current ? "noo_keep" : "noo_steps")].filter(Boolean).join(" · "),
+    fraction,
+  };
 }
 
 function modelDisplayName(status) {
@@ -325,7 +339,8 @@ function renderStatus(status) {
     else card.classList.remove("is-running");
     stateEl.textContent = usbBlocked ? t("host_usb_error") : noo ? noo.title : t(`host_${host.severity || "unknown"}`);
     detailEl.textContent = usbBlocked ? "" : noo?.detail || "";
-    progressEl.hidden = true;
+    progressEl.hidden = usbBlocked || !Number.isFinite(noo?.fraction);
+    progressBar.style.width = progressEl.hidden ? "0%" : `${noo.fraction * 100}%`;
     amountEl.textContent = "";
     action.hidden = true;
     return;

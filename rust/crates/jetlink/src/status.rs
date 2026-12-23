@@ -269,6 +269,7 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
             let item = &link["preparation"];
             serde_json::json!({
                 "stage": item["stage"].as_str().map(|v| v.chars().take(40).collect::<String>()),
+                "step": item["step"].as_str().filter(|v| matches!(*v, "download" | "build" | "check")),
                 "fraction": item["fraction"].as_f64().filter(|v| (0. ..=1.).contains(v)),
                 "message": item["message"].as_str().map(|v| v.chars().take(200).collect::<String>()),
                 "elapsed_s": item["started"].as_f64().map(|v| now - v).filter(|v| *v >= 0.).map(|v| v as u64),
@@ -489,7 +490,12 @@ mod freshness_tests {
         assert_eq!(show(&link, 292.9)["elapsed_s"], 192);
         assert_eq!(show(&link, 292.9)["limit_s"], 2400);
         assert_eq!(show(&link, 99.)["elapsed_s"], json!(null));
-        link["preparation"] = json!({"stage": "noo-v8"});
+        link["preparation"]["step"] = json!("download");
+        link["preparation"]["fraction"] = json!(0.423);
+        assert_eq!(show(&link, 292.9)["step"], "download");
+        assert_eq!(show(&link, 292.9)["fraction"], 0.423);
+        link["preparation"] = json!({"stage": "noo-v8", "step": "other"});
+        assert!(show(&link, 292.9)["step"].is_null());
         assert_eq!(show(&link, 292.9)["elapsed_s"], json!(null));
         link["state"] = json!("ready");
         assert!(show(&link, 292.9).is_null());

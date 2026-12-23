@@ -17,17 +17,17 @@ cp "$here/NooV8.swift" "$here/JetsonAddresses.swift" "$here/USBUpdate.swift" "$h
 cp "$here/NooV8Tests.swift" "$here/JetsonAddressesTests.swift" "$here/TrtSpaceTests.swift" "$src/JetlinkKit/Tests/JetlinkServerTests/"
 cp "$here/ssikssik_update.py" "$here/ssikssik_wifi.py" "$src/"
 cd "$src"
-export JETLINK_VERSION=0.11.2-ssikssik-0.9.4a
+export JETLINK_VERSION=0.11.2-ssikssik-0.9.4b
 if [[ ${2:-} == --source-only ]]; then exit 0; fi
 curl -fsSL --retry 3 https://raw.githubusercontent.com/ssikssik/ssikssik-jetson/2bfc8edc0db6379c7fb0c9f65b3dc57773bf9e78/install-n16.sh -o usb-install.sh
 echo '4e11e96962b51222c3004da32fe05959bc021e71c2782e708d15d6f63b38220d  usb-install.sh' | sha256sum -c -
 # The signed-off server digest covers the receiver and the complete opt-in
 # installer. Fetch only reviewed sources. No TensorRT artifacts ship in it.
-helper_rev=a37322c87ffbb5dbda659a71bcd05a6fc0404cfa
+helper_rev=5299378e46ef3a83dfabfaa26cdcb8958a81c4f3
 # Keep the published 0.9.2 helper unchanged. Letter builds require a
 # matching version check in both the engine preparer and the inference test.
 if [[ $JETLINK_VERSION =~ [a-z]$ ]]; then
-  helper_rev=a37322c87ffbb5dbda659a71bcd05a6fc0404cfa
+  helper_rev=5299378e46ef3a83dfabfaa26cdcb8958a81c4f3
 fi
 git init -q helper-src
 git -C helper-src fetch --depth 1 https://github.com/ssikssik/ssikssik-jetson.git "$helper_rev"

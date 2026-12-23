@@ -4,7 +4,9 @@
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
 pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.4";
-pub const TARGET: &str = "0.11.2-ssikssik-0.9.4a";
+pub const TARGET: &str = "0.11.2-ssikssik-0.9.4b";
+/// The first server that answers a NOO v8 progress poll.
+const NOO_PROGRESS: &str = "0.11.2-ssikssik-0.9.4b";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 
 fn number(s: &str) -> Option<u32> {
@@ -96,6 +98,11 @@ pub fn integrated_noo(version: &str) -> bool {
     matches!(revision(version), Some((9, 1.., _)))
 }
 
+pub fn noo_progress(version: &str) -> bool {
+    // Older servers cancel the preparation on an unknown request.
+    integrated_noo(version) && revision(version) >= revision(NOO_PROGRESS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,9 +122,28 @@ mod tests {
         assert_eq!(next_for(B, TARGET), Some(PREFIX_BRIDGE));
         assert_eq!(next_for(PREFIX_BRIDGE, TARGET), Some(TARGET));
         assert_eq!(next_for(TARGET, TARGET), None);
-        assert_eq!(next_for("0.11.2-ssikssik-0.9.4b", TARGET), None);
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4a", TARGET), Some(TARGET));
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4c", TARGET), None);
         assert!(known(TARGET) && integrated_noo(TARGET));
-        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4b") && next(TARGET).is_none());
+        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4c") && next(TARGET).is_none());
+    }
+
+    #[test]
+    fn only_servers_that_understand_it_get_a_progress_poll() {
+        for old in [
+            PATCH_BRIDGE,
+            PREFIX_BRIDGE,
+            "0.11.2-ssikssik-0.9.4a",
+            "0.9.4b",
+            "",
+        ] {
+            assert!(!noo_progress(old), "{old}");
+        }
+        for new in [TARGET, "0.11.2-ssikssik-0.9.4c", "0.11.2-ssikssik-0.9.5"] {
+            assert!(noo_progress(new), "{new}");
+        }
+        // Another minor release may use another preparation protocol.
+        assert!(!noo_progress("0.11.2-ssikssik-0.10.1"));
     }
 
     #[test]

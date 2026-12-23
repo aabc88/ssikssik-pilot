@@ -24,8 +24,7 @@ const LETTER_BRIDGE_SHA256: &str =
     "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
 const PREFIX_BRIDGE_SHA256: &str =
     "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
-const TARGET_SHA256: &str =
-    "94f11e3c4982bb328fbc49b4a992bfb4be43a103e1c430be1719de25b9ab890b";
+const TARGET_SHA256: &str = "2118c86d7ca5cb23d39f85bd1308e9da68d1112194f44dcadeaab568b00449ba";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -48,6 +47,14 @@ fn release(current: &str) -> Option<Release> {
         _ => return None,
     };
     Some(Release { version, digest })
+}
+
+/// "pending <step> <permille>".
+fn noo_step(reply: &str) -> Option<(&str, f64)> {
+    let (step, value) = reply.strip_prefix("pending ")?.split_once(' ')?;
+    let digits = (1..=4).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit());
+    let permille = value.parse::<u16>().ok().filter(|v| digits && *v <= 1000)?;
+    matches!(step, "download" | "build" | "check").then(|| (step, f64::from(permille) / 1000.))
 }
 
 const R1: &str = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97";
@@ -332,13 +339,10 @@ impl<T: Transport> Client<T> {
         let probe = self.read_provision_version()?;
         // Never let a peer enable this feature. Only a local V3 Springbok
         // request may prepare the integrated model on a compatible USB host.
-        let integrated = noo.filter(|_| {
-            probe["ssikssik_update_v1"]
-                .as_str()
-                .is_some_and(jetson_version::integrated_noo)
-        });
+        let version = probe["ssikssik_update_v1"].as_str().unwrap_or_default();
+        let integrated = noo.filter(|_| jetson_version::integrated_noo(version));
         if let Some(params) = integrated {
-            self.prepare_noo(params)?;
+            self.prepare_noo(params, jetson_version::noo_progress(version))?;
         }
         // Every provision HELLO clears the peer's model and NOO request.
         // Re-send the complete original selection, including its pick.
@@ -441,7 +445,27 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    fn set_noo_progress(&self, step: &str, fraction: f64) {
+        if let Ok(mut status) = self.status.lock() {
+            status["preparation"]["step"] = json!(step);
+            status["preparation"]["fraction"] = json!(fraction);
+        }
+    }
+
     fn restore_v3<R>(&self, params: &Params, reason: &str) -> Result<R, Error> {
+        self.restore_v3_with(
+            params,
+            reason,
+            "NOO v8 준비 실패로 옵션을 끄고 기본 V3로 다시 연결합니다",
+        )
+    }
+
+    fn restore_v3_with<R>(
+        &self,
+        params: &Params,
+        reason: &str,
+        message: &'static str,
+    ) -> Result<R, Error> {
         // Recheck immediately before the only settings write. A cancelled
         // operation (including ignition) must not change the user's choice.
         self.require_noo(params)?;
@@ -453,19 +477,24 @@ impl<T: Transport> Client<T> {
         );
         // Only the manager publishes the active model. Reconnect for a
         // fresh model slot and HELLO rather than mutating a live contract.
-        Err(Error::Contract(
-            "NOO v8 준비 실패로 옵션을 끄고 기본 V3로 다시 연결합니다",
-        ))
+        Err(Error::Contract(message))
     }
 
-    fn prepare_noo(&mut self, params: &Params) -> Result<(), Error> {
+    /// `detailed` servers add their current step and its fraction to "pending".
+    fn prepare_noo(&mut self, params: &Params, detailed: bool) -> Result<(), Error> {
         let start = Instant::now();
         let mut line = "start noo-v8-3";
+        let poll = if detailed {
+            "poll noo-v8-3 progress"
+        } else {
+            "poll noo-v8-3"
+        };
+        let mut downloading = false;
         self.report("loading", "noo-v8", None, None);
         if let Ok(mut status) = self.status.lock() {
             status["preparation"]["message"] = json!("NOO v8 통합 모델 준비 및 추론 검사 중");
-            // Same monotonic clock as "updated". The Jetson only answers "pending",
-            // so elapsed time is the progress the comma can honestly report.
+            // Same monotonic clock as "updated". Servers before 0.9.4b only answer
+            // "pending", so elapsed time is all the comma can honestly report.
             status["preparation"]["started"] = json!(crate::now_ns() as f64 / 1e9);
             status["preparation"]["limit_s"] = json!(NOO_LIMIT.as_secs());
         }
@@ -478,13 +507,27 @@ impl<T: Transport> Client<T> {
             self.require_noo(params)?;
             match reply.as_str() {
                 "ready" => return Ok(()),
-                "pending" => line = "poll noo-v8-3",
+                "pending" => line = poll,
                 "busy" if line == "start noo-v8-3" && start.elapsed() < Duration::from_secs(60) => {
+                }
+                // The Jetson keeps the received part and continues from there.
+                "deferred" if downloading => {
+                    return self.restore_v3_with(
+                        params,
+                        "download incomplete",
+                        "NOO v8 모델을 다 받지 못해 기본 V3로 연결합니다. 젯슨 인터넷을 확인하고 다시 켜면 이어서 받습니다",
+                    );
                 }
                 "deferred" | "fallback" | "busy" | "failed" => {
                     return self.restore_v3(params, &reply);
                 }
-                _ => return Err(Error::Contract("invalid NOO v8 preparation reply")),
+                step => {
+                    let (step, fraction) = noo_step(step)
+                        .filter(|_| line == "poll noo-v8-3 progress")
+                        .ok_or(Error::Contract("invalid NOO v8 preparation reply"))?;
+                    downloading = step == "download" && fraction < 1.;
+                    self.set_noo_progress(step, fraction);
+                }
             }
             // The Jetson cancels work when polls stop. Check ownership and
             // offroad conditions while waiting, not just before each packet.
@@ -552,7 +595,7 @@ mod tests {
         assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.4");
         assert_eq!(prefix.digest, PREFIX_BRIDGE_SHA256);
         let letter = release(prefix.version).unwrap();
-        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4a");
+        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4b");
         assert_eq!(letter.digest, TARGET_SHA256);
         assert_ne!(patch.digest, prefix.digest);
         assert_ne!(prefix.digest, letter.digest);
@@ -572,7 +615,7 @@ mod tests {
         }
         for current in [
             TARGET,
-            "0.11.2-ssikssik-0.9.4b",
+            "0.11.2-ssikssik-0.9.4c",
             "0.10.4-ssikssik-0.9.5",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
@@ -678,7 +721,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.11.2-ssikssik-0.9.4a" => "tls dGxz",
+                    "start 0.11.2-ssikssik-0.9.4b" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -687,7 +730,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.11.2-ssikssik-0.9.4a" => {
+                    "apply 0.11.2-ssikssik-0.9.4b" => {
                         apply = true;
                         "queued"
                     }
@@ -910,24 +953,86 @@ mod tests {
             assert_eq!(status["preparation"]["limit_s"], 2400);
         }
         assert_eq!(c.transport.sent.len(), 5);
-        for (packet, expected) in
-            c.transport.sent[1..4]
-                .iter()
-                .zip(["start noo-v8-3", "start noo-v8-3", "poll noo-v8-3"])
-        {
+        for (packet, expected) in c.transport.sent[1..4].iter().zip([
+            "start noo-v8-3",
+            "start noo-v8-3",
+            "poll noo-v8-3 progress",
+        ]) {
             assert_eq!(
                 packet,
                 &json!({"name":"provision","nonce":"nonce","ssikssik_update":expected})
             );
         }
         assert_eq!(c.transport.sent[4], payload["client"]);
-        c.transport.version = Some("0.11.2-ssikssik-0.9.4a");
+        c.transport.version = Some("0.11.2-ssikssik-0.9.4b");
         c.transport.helper = ["ready"].into();
         c.transport.ack = false;
         assert!(c
             .check_before_model(&hello, &packet, Some(&params))
             .is_err());
         assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
+    }
+
+    #[test]
+    fn noo_update_reports_the_current_step_only_from_servers_that_offer_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = requested(dir.path());
+        let mut c = client(dir.path());
+        c.transport.helper = [
+            "pending",
+            "pending download 423",
+            "pending build 7",
+            "ready",
+        ]
+        .into();
+        c.prepare_noo(&params, true).unwrap();
+        {
+            let status = c.status.lock().unwrap();
+            assert_eq!(status["preparation"]["step"], "build");
+            assert_eq!(status["preparation"]["fraction"], 0.007);
+        }
+        // An older server never gets the new request and may not send a step.
+        let sent = c.transport.sent.len();
+        c.transport.helper = ["pending", "pending build 7"].into();
+        assert!(c.prepare_noo(&params, false).is_err());
+        assert_eq!(
+            c.transport.sent[sent + 1]["ssikssik_update"],
+            "poll noo-v8-3"
+        );
+        assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
+        for (last, resumable) in [
+            ("download 990", true),
+            ("download 1000", false),
+            ("build 10", false),
+        ] {
+            params.put_bool("JetlinkOrinNooV8", true).unwrap();
+            let last: &'static str = format!("pending {last}").leak();
+            c.transport.helper = ["pending", last, "deferred"].into();
+            let Err(Error::Contract(message)) = c.prepare_noo(&params, true) else {
+                panic!("must fall back")
+            };
+            assert_eq!(message.contains("이어서"), resumable, "{last}");
+            assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
+        }
+    }
+
+    #[test]
+    fn noo_step_accepts_only_the_documented_form() {
+        assert_eq!(noo_step("pending download 0"), Some(("download", 0.)));
+        assert_eq!(noo_step("pending check 1000"), Some(("check", 1.)));
+        for bad in [
+            "pending",
+            "pending ",
+            "pending build",
+            "pending build 1001",
+            "pending build +5",
+            "pending build 5 5",
+            "pending other 5",
+            "pending build 00005",
+            "pending build -1",
+        ] {
+            assert_eq!(noo_step(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -945,10 +1050,10 @@ mod tests {
         assert_eq!(c.transport.sent.len(), 2);
         c.transport.version = Some(TARGET);
         params.put_bool("JetlinkOrinNooV8", false).unwrap();
-        assert!(c.prepare_noo(&params).is_err());
+        assert!(c.prepare_noo(&params, true).is_err());
         params.put_bool("JetlinkOrinNooV8", true).unwrap();
         params.put(openpilot_ssikssik::ACTIVE, b"{}").unwrap();
-        assert!(c.prepare_noo(&params).is_err());
+        assert!(c.prepare_noo(&params, true).is_err());
         assert_eq!(c.transport.sent.len(), 2);
         assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
     }
@@ -960,7 +1065,7 @@ mod tests {
             let params = requested(dir.path());
             let mut c = client(dir.path());
             c.transport.helper = [reply].into();
-            assert!(c.prepare_noo(&params).is_err());
+            assert!(c.prepare_noo(&params, true).is_err());
             assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
             assert!(params.get_bool(openpilot_ssikssik::USB).unwrap());
             assert_eq!(
@@ -987,7 +1092,7 @@ mod tests {
             c.app.as_mut().unwrap().parked = std::sync::Arc::new(move || {
                 calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3
             });
-            assert!(matches!(c.prepare_noo(&params), Err(Error::Closed)));
+            assert!(matches!(c.prepare_noo(&params, true), Err(Error::Closed)));
             assert_eq!(c.transport.sent.len(), 1);
             assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
         }

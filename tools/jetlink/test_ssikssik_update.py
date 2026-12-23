@@ -62,7 +62,7 @@ def test_noo_parked_lease(root, code, expected, monkeypatch):
   replies = []
   monkeypatch.setattr(receiver, "receive", lambda _: "noo-v8-3")
   monkeypatch.setattr(receiver, "send", replies.append)
-  monkeypatch.setattr(receiver, "poll_noo", lambda: receiver.time.sleep(.01) is None)
+  monkeypatch.setattr(receiver, "poll_noo", lambda: receiver.time.sleep(.01) or "plain")
   with patch.object(receiver, "trusted_release") as network:
     receiver.main()
     network.assert_not_called()
@@ -80,7 +80,7 @@ def test_noo_only_allow_pinned_request_and_parked_heartbeat(root, monkeypatch):
     (root / "current").rename(folder)
     (root / "current").symlink_to(folder)
     (folder / "VERSION").write_text(folder.name)
-    with patch.object(receiver, "poll_noo", return_value=False):
+    with patch.object(receiver, "poll_noo", return_value=None):
       receiver.maintain_noo(folder.name)
     assert replies[-1] == "pending"
     for invalid in ("noo-v8-1", "noo-v8-2", "noo-v8-3 /tmp/other", "../noo-v8-3"):
@@ -89,8 +89,9 @@ def test_noo_only_allow_pinned_request_and_parked_heartbeat(root, monkeypatch):
     child.assert_not_called()
 
 
-@pytest.mark.parametrize("packet,expected", [(b"poll noo-v8-3\n", True), (b"", False),
-                                             (b"poll noo-v8-3", False), (b"poll noo-v8-2\n", False)])
+@pytest.mark.parametrize("packet,expected", [(b"poll noo-v8-3\n", "plain"), (b"poll noo-v8-3 progress\n", "progress"),
+                                             (b"", None), (b"poll noo-v8-3", None), (b"poll noo-v8-2\n", None),
+                                             (b"poll noo-v8-3 progress", None), (b"poll noo-v8-3 /tmp/other\n", None)])
 def test_noo_poll_only_accepts_complete_heartbeat(packet, expected, monkeypatch):
   import os
   rd, wr = os.pipe()
@@ -104,11 +105,29 @@ def test_noo_poll_only_accepts_complete_heartbeat(packet, expected, monkeypatch)
     assert receiver.poll_noo() == expected
 
 
+@pytest.mark.parametrize("poll,expected", [("progress", "pending build 420"), ("plain", "pending")])
+def test_noo_progress_only_when_requested(root, poll, expected, monkeypatch):
+  folder = root / (receiver.PREFIX + "9.1")
+  (root / "current").rename(folder)
+  (root / "current").symlink_to(folder)
+  helper = folder / "bin/noo-v8/auto-helper.sh"
+  helper.parent.mkdir()
+  # Ignore malformed or unfinished lines. Keep the last complete one.
+  helper.write_text("""printf 'download 10\\nbuild 420\\nbuild 1001\\nother 5\\nchec' >&"$SSIKSSIK_NOO_PROGRESS_FD"\nsleep .3\n""")
+  replies = []
+  monkeypatch.setattr(receiver, "send", replies.append)
+  monkeypatch.setattr(receiver, "poll_noo", lambda: receiver.time.sleep(.05) or poll)
+  before = set(receiver.os.listdir("/dev/fd"))
+  receiver.maintain_noo(folder.name)
+  assert replies[0] == "pending" and replies[-2:] == [expected, "ready"]
+  assert set(receiver.os.listdir("/dev/fd")) == before
+
+
 def test_noo_disconnect_stops_running_worker(root, monkeypatch):
   current = receiver.PREFIX + "9"
   (root / "current").rename(root / current)
   (root / "current").symlink_to(root / current)
-  with patch.object(receiver, "poll_noo", side_effect=[True, False]), patch.object(receiver.subprocess, "Popen") as child:
+  with patch.object(receiver, "poll_noo", side_effect=["plain", None]), patch.object(receiver.subprocess, "Popen") as child:
     proc = child.return_value.__enter__.return_value
     proc.poll.return_value = None
     receiver.maintain_noo(current)

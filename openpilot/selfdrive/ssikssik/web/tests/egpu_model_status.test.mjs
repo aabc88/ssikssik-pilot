@@ -400,6 +400,21 @@ for (const language of ["ko", "en", "zh"]) {
     assert.ok(text("egpuModelDetail").includes(strings.egpu_model_noo_steps));
     assert.doesNotMatch(text("egpuModelDetail"), /%/);
     assert.equal(running.at(-1), true);
+    assert.equal(elements.get("egpuModelProgress").hidden, true);
+    // A 0.9.4b server also reports its step.
+    for (const [step, fraction, expected] of [["download", 0.429, "1/3 {} 42%"], ["build", 0, "2/3 {} 0%"], ["check", 1, "3/3 {} 100%"]]) {
+      SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { ...preparation, step, fraction } } });
+      const label = strings[`egpu_model_noo_step_${step}`];
+      assert.ok(label);
+      assert.ok(text("egpuModelDetail").startsWith(expected.replace("{}", label)), text("egpuModelDetail"));
+      assert.ok(text("egpuModelDetail").includes("03:12"));
+      assert.ok(text("egpuModelDetail").endsWith(strings.egpu_model_noo_keep));
+      assert.equal(elements.get("egpuModelProgress").hidden, false);
+      assert.equal(elements.get("egpuModelProgressBar").style.width, `${fraction * 100}%`);
+    }
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { ...preparation, step: "other", fraction: 0.5 } } });
+    assert.doesNotMatch(text("egpuModelDetail"), /%/);
+    assert.equal(elements.get("egpuModelProgress").hidden, true);
     // An older USB owner has no start time. Never invent one.
     SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "noo-v8", elapsed_s: null } } });
     assert.equal(text("egpuModelDetail"), strings.egpu_model_noo_steps);

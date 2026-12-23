@@ -150,24 +150,47 @@ def queue(folder):
 NOO_REQUEST = "noo-v8-3"
 NOO_LEASE = 8
 NOO_LIMIT = 2300
+# Commas before 0.9.4b accept only a bare "pending", so progress is sent on request.
+NOO_POLLS = {b"poll noo-v8-3\n": "plain", b"poll noo-v8-3 progress\n": "progress"}
+NOO_PROGRESS = re.compile(rb"(?:download|build|check) (?:[0-9]{1,3}|1000)")
 
 
 def poll_noo():
+  """The kind of poll received, or None once the lease is over."""
   # One request, one reply. A partial packet must not extend the parked lease.
-  expected = b"poll " + NOO_REQUEST.encode() + b"\n"
   end = time.monotonic() + NOO_LEASE
   line = bytearray()
-  while len(line) < len(expected):
+  while bytes(line) not in NOO_POLLS:
     remaining = end - time.monotonic()
     if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
-      return False
-    data = os.read(sys.stdin.fileno(), len(expected) - len(line))
+      return None
+    data = os.read(sys.stdin.fileno(), max(map(len, NOO_POLLS)) - len(line))
     if not data:
-      return False
+      return None
     line.extend(data)
-    if not expected.startswith(line):
-      return False
-  return True
+    if not any(expected.startswith(line) for expected in NOO_POLLS):
+      return None
+  return NOO_POLLS[bytes(line)]
+
+
+class NooProgress:
+  """The helper's latest "stage permille" line, read without ever waiting for it."""
+  def __init__(self, fd):
+    os.set_blocking(fd, False)
+    self.fd = fd
+    self.buffer = b""
+    self.latest = ""
+
+  def reply(self, poll):
+    try:
+      while data := os.read(self.fd, 4096):
+        *lines, self.buffer = (self.buffer + data)[-8192:].split(b"\n")
+        for line in lines:
+          if NOO_PROGRESS.fullmatch(line):
+            self.latest = " " + line.decode()
+    except BlockingIOError:
+      pass
+    return "pending" + (self.latest if poll == "progress" else "")
 
 
 def maintain_noo(current):
@@ -184,11 +207,22 @@ def maintain_noo(current):
   # Require a second offroad check before doing any work. EOF also cancels on
   # a new HELLO, when the Swift USB session closes the updater's input pipe.
   send("pending")
-  if not poll_noo():
+  poll = poll_noo()
+  if not poll:
     return
   deadline = time.monotonic() + NOO_LIMIT
-  with subprocess.Popen(["/bin/bash", script, "--parked"], stdin=subprocess.DEVNULL,
-                        stdout=sys.stderr, stderr=sys.stderr) as proc:
+  source, sink = os.pipe()
+  try:
+    progress = NooProgress(source)
+    child = subprocess.Popen(["/bin/bash", script, "--parked"], stdin=subprocess.DEVNULL,
+                             stdout=sys.stderr, stderr=sys.stderr, pass_fds=(sink,),
+                             env=dict(os.environ, SSIKSSIK_NOO_PROGRESS_FD=str(sink)))
+  except BaseException:
+    os.close(source)
+    raise
+  finally:
+    os.close(sink)
+  with os.fdopen(source, "rb", buffering=0), child as proc:
     try:
       while True:
         if time.monotonic() >= deadline:
@@ -198,8 +232,9 @@ def maintain_noo(current):
         if result is not None:
           send({0: "ready", 75: "deferred"}.get(result, "fallback"))
           return
-        send("pending")
-        if not poll_noo():
+        send(progress.reply(poll))
+        poll = poll_noo()
+        if not poll:
           return
     finally:
       if proc.poll() is None:

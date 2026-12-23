@@ -24,13 +24,16 @@ PREFIX = "0.10.4-ssikssik-0."
 PATCH_BRIDGE = PREFIX + "9"
 LETTER_BRIDGE = PATCH_BRIDGE + ".2"
 PREFIX_BRIDGE = PATCH_BRIDGE + ".4"
-TARGET = "0.11.2-ssikssik-0.9.4a"
+TARGET = "0.11.2-ssikssik-0.9.4b"
 NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
+# The first server that answers a progress poll. Older ones cancel on an unknown request.
+NOO_PROGRESS_VERSION = "0.11.2-ssikssik-0.9.4b"
+NOO_STAGES = {"download": "모델 다운로드", "build": "엔진 생성", "check": "추론 검사"}
 PATCH_BRIDGE_SHA256 = "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
 LETTER_BRIDGE_SHA256 = "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
 PREFIX_BRIDGE_SHA256 = "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c"
-SHA256 = "94f11e3c4982bb328fbc49b4a992bfb4be43a103e1c430be1719de25b9ab890b"
+SHA256 = "2118c86d7ca5cb23d39f85bd1308e9da68d1112194f44dcadeaab568b00449ba"
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
@@ -184,6 +187,13 @@ def _exchange(client, line):
   return json.loads(bytes(msg.payload))["ssikssik_update"]
 
 
+def _noo_progress(reply):
+  """The label and fraction of "pending <stage> <permille>", or None."""
+  if (match := re.fullmatch(r"pending (download|build|check) ([0-9]{1,4})", reply)) and int(match[2]) <= 1000:
+    return NOO_STAGES[match[1]], int(match[2]) / 1000
+  return None
+
+
 def provision_noo(op, client, hello, stopped, progress, reconnect):
   """Maintain the parked lease for integrated engine preparation, then negotiate a fresh V3 session."""
   from jetlink.client import NOO_INTEGRATED_SHA, NooUnavailable
@@ -208,6 +218,7 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
   started = time.monotonic()
   deadline = started + NOO_TIMEOUT
   command = "start " + NOO_MODEL
+  detailed = revision >= _revision(NOO_PROGRESS_VERSION)
   while True:
     check()
     if time.monotonic() >= deadline:
@@ -218,7 +229,9 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
     if result == "pending":
       if command.startswith("start "):
         progress.report("waiting", 0., "NOO v8 통합 모델 준비 및 추론 검사 중")
-      command = "poll " + NOO_MODEL
+      command = "poll " + NOO_MODEL + (" progress" if detailed else "")
+    elif detailed and command.startswith("poll ") and (step := _noo_progress(result)):
+      progress.report("waiting", step[1], f"NOO v8 {step[0]} {step[1]:.0%}")
     elif result != "busy" or not command.startswith("start ") or time.monotonic() - started >= 60.:
       break
     for _ in range(10):

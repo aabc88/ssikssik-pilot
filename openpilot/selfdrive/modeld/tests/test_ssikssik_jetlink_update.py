@@ -12,7 +12,7 @@ from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
 PATCH_BRIDGE = "0.10.4-ssikssik-0.9"
-NEW = "0.11.2-ssikssik-0.9.4a"
+NEW = "0.11.2-ssikssik-0.9.4b"
 R1 = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
 INTEGRATED = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030"
 
@@ -101,7 +101,7 @@ def test_four_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "94f11e3c4982bb328fbc49b4a992bfb4be43a103e1c430be1719de25b9ab890b"
+  assert u.SHA256 == "2118c86d7ca5cb23d39f85bd1308e9da68d1112194f44dcadeaab568b00449ba"
   assert u.PREFIX_BRIDGE_SHA256 == "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c"
   assert u.LETTER_BRIDGE_SHA256 == "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
   assert u.PATCH_BRIDGE_SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
@@ -214,7 +214,7 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
 
 @pytest.mark.parametrize("version, state", [(None, "unknown"), ([], "unknown"), ("10.6", "unknown"), (NEW, "installed"),
                                            (OLD, "pending"), (u.BRIDGE, "pending"), (u.PREFIX + "10", "newer"),
-                                           (PATCH_BRIDGE + ".4b", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
+                                           (PATCH_BRIDGE + ".4c", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
                                            (NEW + ".2", "unknown"), (OLD + ".1", "unknown"),
                                            ("0.10.4-ssikssik-n16.3", "unsupported")])
 def test_version_from_usb_provisioning_only(setup, version, state):
@@ -364,14 +364,36 @@ def test_bridge_keeps_verified_graph_without_requesting_r2(helper, deferred, mon
   helper.op.put.assert_not_called()
 
 
-@pytest.mark.parametrize("version", [NEW, "0.11.2-ssikssik-0.9.4b"])
-def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version):
+@pytest.mark.parametrize("version,poll", [
+  (u.LETTER_BRIDGE, "poll noo-v8-3"), ("0.11.2-ssikssik-0.9.4a", "poll noo-v8-3"),
+  (NEW, "poll noo-v8-3 progress"), ("0.11.2-ssikssik-0.9.4c", "poll noo-v8-3 progress"),
+])
+def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version, poll, monkeypatch):
+  monkeypatch.setattr(u, "next_release", lambda _: None)  # The server update was deferred.
   helper.hello["ssikssik_update_v1"] = version
   helper.replies = ["busy", "pending", "pending", "ready"]
   assert helper.worker.provision()
-  assert helper.commands == ["version", "start noo-v8-3", "start noo-v8-3", "poll noo-v8-3", "poll noo-v8-3", "noo"]
+  assert helper.commands == ["version", "start noo-v8-3", "start noo-v8-3", poll, poll, "noo"]
   assert helper.elapsed == pytest.approx(3.)
   assert helper.worker.client.orin_noo_v8
+  helper.op.put.assert_not_called()
+
+
+def test_helper_reports_step_progress(helper):
+  helper.replies = ["pending", "pending download 423", "pending build 0", "pending check 1000", "ready"]
+  assert helper.worker.provision()
+  calls = [call.args for call in helper.worker.parts.progress.report.call_args_list]
+  assert [c for c in calls if "%" in c[2]] == [
+    ("waiting", .423, "NOO v8 모델 다운로드 42%"), ("waiting", 0., "NOO v8 엔진 생성 0%"), ("waiting", 1., "NOO v8 추론 검사 100%")]
+
+
+@pytest.mark.parametrize("version,reply", [("0.11.2-ssikssik-0.9.4a", "pending build 5"), (NEW, "pending build 1001"), (NEW, "pending other 5")])
+def test_helper_rejects_unrequested_or_invalid_progress(helper, version, reply, monkeypatch):
+  monkeypatch.setattr(u, "next_release", lambda _: None)
+  helper.hello["ssikssik_update_v1"] = version
+  helper.replies = ["pending", reply]
+  with pytest.raises(ValueError):
+    helper.worker.provision()
   helper.op.put.assert_not_called()
 
 
@@ -465,6 +487,7 @@ def test_letter_release_hop():
   for current in (u.LETTER_BRIDGE, PATCH_BRIDGE + ".2a", PATCH_BRIDGE + ".2b", PATCH_BRIDGE + ".3"):
     assert u.next_release(current) == (u.PREFIX_BRIDGE, u.PREFIX_BRIDGE_SHA256)
   assert u.next_release(u.PREFIX_BRIDGE) == (NEW, u.SHA256)
-  for v in ("9.4a", "9.4b", "9.5", "10", "9a", "9.2aa", "9.2A", "9.02a"):
+  assert u.next_release("0.11.2-ssikssik-0.9.4a") == (NEW, u.SHA256)
+  for v in ("9.4b", "9.4c", "9.5", "10", "9a", "9.2aa", "9.2A", "9.02a"):
     assert u.next_release(u.PREFIX + v) is None
-  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".4b")
+  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".4c")
