@@ -79,6 +79,7 @@ function bindDeviceToggleRows(container) {
           }
         }
         await setParam(param, event.target.checked ? 1 : 0);
+        if (param === "ExternalHudEnabled") refreshSettingCatalogVisibility();
         if (event.target.checked && (param === "JoystickDebugMode" || param === "LongitudinalManeuverMode")) {
           const otherParam = param === "JoystickDebugMode" ? "LongitudinalManeuverMode" : "JoystickDebugMode";
           await setParam(otherParam, 0);

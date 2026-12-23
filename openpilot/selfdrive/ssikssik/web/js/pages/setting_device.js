@@ -556,6 +556,7 @@ function renderDeviceToggleItems(values) {
         confirmKey: toggle.confirmKey || "",
         confirmedParam: toggle.confirmedParam || "",
         confirmed: Boolean(values[toggle.confirmedParam]),
+        descr: toggle.descrKey ? getUIText(toggle.descrKey, "") : "",
       },
     );
   });

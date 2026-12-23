@@ -8,6 +8,7 @@ from typing import Any
 from aiohttp import web
 
 from openpilot.cereal import log, messaging
+from openpilot.common.external_hud import external_hud_enabled
 
 from ...services.params import HAS_PARAMS, Params
 from .client_hub import SsikssikNaviClientHub
@@ -76,7 +77,7 @@ class SsikssikNaviWebBridge:
     try:
       self._stream_allowed = bool(
         self._params is not None
-        and self._params.get_int("ClusterHud") != 1
+        and (self._params.get_int("ClusterHud") != 1 or not external_hud_enabled(self._params))
       )
     except Exception:
       self._stream_allowed = False

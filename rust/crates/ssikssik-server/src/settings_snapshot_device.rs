@@ -54,6 +54,7 @@ const GROUPS: &[(&str, &[(&str, Default)])] = &[
             ("RecordFront", Bool(false)),
             ("RecordAudio", Bool(false)),
             ("IsMetric", Bool(false)),
+            ("ExternalHudEnabled", Bool(true)),
             ("LongitudinalPersonality", Integer(1)),
         ],
     ),

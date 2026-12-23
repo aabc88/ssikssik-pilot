@@ -261,6 +261,19 @@ mod tests {
     }
 
     #[test]
+    fn external_hud_switch_overrides_the_saved_hud_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "d").unwrap();
+        params.put("ClusterHud", b"1").unwrap();
+        let reader = Reader::new(params.clone());
+        assert_eq!(reader.hud_mode(), 1);
+        params.put("ExternalHudEnabled", b"0").unwrap();
+        assert_eq!(reader.hud_mode(), 0);
+        params.put("ExternalHudEnabled", b"1").unwrap();
+        assert_eq!(reader.hud_mode(), 1);
+    }
+
+    #[test]
     fn autorun_wait_loop_recovers_usb_panel_without_s3_diversion() {
         for contents in [VALID_S3_CONFIG_JSON, CORRUPT_S3_CONFIG_JSON] {
             s3_test_env::with_config_file(contents, || {

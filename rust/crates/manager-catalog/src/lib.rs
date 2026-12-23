@@ -223,7 +223,11 @@ impl Predicate {
             ShareData => started && params.get_bool("ShareData")?,
             WebRtc => params.get_bool("CarrotVisionEnabled")?,
             C3xLite => started && params.get_bool("HardwareC3xLite")?,
-            ClusterHud => caught(params.get_int("ClusterHud").map(|value| value == 1))?,
+            ClusterHud => {
+                // Device tab master switch, on unless it was turned off.
+                caught(params.get_int("ClusterHud").map(|value| value == 1))?
+                    && params.get_bool_default("ExternalHudEnabled")?
+            }
             All(predicates) => {
                 for predicate in predicates {
                     if !predicate.evaluate(state, params, paths)? {
@@ -247,6 +251,23 @@ impl Predicate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_hud_switch_stops_the_cluster_hud_only_when_explicitly_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut params = openpilot_params::Params::open(dir.path(), "d").unwrap();
+        params.put("ClusterHud", b"1").unwrap();
+        let mut runs = |params: &mut openpilot_params::Params| {
+            Predicate::ClusterHud
+                .evaluate(State::default(), params, &mut SystemGpsPaths)
+                .unwrap()
+        };
+        assert!(runs(&mut params));
+        params.put_bool("ExternalHudEnabled", false).unwrap();
+        assert!(!runs(&mut params));
+        params.put_bool("ExternalHudEnabled", true).unwrap();
+        assert!(runs(&mut params));
+    }
 
     #[test]
     fn dm_model_stays_resident_for_session_pauses_only() {

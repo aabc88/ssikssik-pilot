@@ -507,6 +507,9 @@ class ClusterHudModeParamReader:
         if self._params is None:
             return None
         try:
+            # The Jetson renderer has no such key, so only an explicit off stops the HUD.
+            if self._params.get("ExternalHudEnabled") is False:
+                return 0
             return int(self._params.get_int(CLUSTER_HUD_PARAM))
         except Exception:
             return None

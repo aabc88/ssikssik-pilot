@@ -697,6 +697,8 @@ window.SsikssikTranslations.register("ko", {
     record_audio: "마이크 오디오 녹음",
     record_front_lock: "오디오 녹음",
     is_metric: "미터법 사용",
+    external_hud_enabled: "외부 HUD 사용",
+    external_hud_enabled_desc: "끄면 본체·Jetson USB HUD를 실행하지 않고 관련 설정을 숨김. 저장된 값은 유지됨.",
     enable_adb: "ADB 활성화",
     enable_ssh: "SSH 활성화",
     ssh_keys: "SSH 키",

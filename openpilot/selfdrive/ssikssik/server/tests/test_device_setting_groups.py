@@ -36,6 +36,8 @@ def test_parameters_the_ui_depends_on_are_not_dropped():
   assert "LongitudinalPersonality" in grouped["Toggles"]
   assert "ExperimentalModeConfirmed" in grouped["Toggles"]
   assert "SoftwareMenu" in grouped["Device"]
+  assert "ExternalHudEnabled" in grouped["Toggles"]
+  assert device_info.DEVICE_SETTING_DEFAULTS["ExternalHudEnabled"] is True
   assert {"GithubUsername", "GithubSshKeys"} <= set(grouped["Developer"])
 
 

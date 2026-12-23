@@ -68,6 +68,7 @@ fn hidden(item: &Value, vehicle: &Vehicle, device: &str) -> Result<bool, Error> 
         || (!vehicle.oem_rear_bsm && name.starts_with("AutoOvertake"))
         || (!vehicle.hda1_ccnc && item.get("visible_hda1").truth())
         || (!vehicle.usb2can && item.get("usb2can_only").truth())
+        || (vehicle.external_hud_off && item.get("group").text_eq("외부 HUD"))
     {
         return Ok(true);
     }
@@ -122,7 +123,10 @@ impl Catalog {
                 return Ok(result);
             }
             groups.retain(|(name, items)| {
-                items.truth() || !name.iter().copied().eq("조향토크".chars().map(u32::from))
+                items.truth()
+                    || !["조향토크", "외부 HUD"]
+                        .iter()
+                        .any(|empty| name.iter().copied().eq(empty.chars().map(u32::from)))
             });
         }
         let mut group_list = array(&result.groups_list)?.clone();
@@ -191,7 +195,8 @@ mod tests {
             {"name":"AutoOvertakeReturnEnabled","group":"Overtake"},
             {"name":"Simple","hidden_devices":["mici"]},
             {"name":"LateralTorqueKp","group":"조향토크"},
-            {"name":"ManualTurnIndicator","group":"방향지시등","usb2can_only":true}
+            {"name":"ManualTurnIndicator","group":"방향지시등","usb2can_only":true},
+            {"name":"ClusterHud","group":"외부 HUD"}
         ]}"#,
             )
             .unwrap(),
@@ -280,6 +285,28 @@ mod tests {
             .get("ManualTurnIndicator")
             .get("usb2can_only")
             .truth());
+    }
+
+    #[test]
+    fn external_hud_menu_follows_the_device_switch() {
+        let source = catalog();
+        for external_hud_off in [false, true] {
+            let vehicle = Vehicle {
+                external_hud_off,
+                ..Vehicle::default()
+            };
+            let menus = source.for_device(&vehicle, "mici").unwrap();
+            assert_eq!(menus.groups.has("외부 HUD"), !external_hud_off);
+            assert_eq!(
+                array(&menus.groups_list)
+                    .unwrap()
+                    .iter()
+                    .any(|group| group.get("group").text_eq("외부 HUD")),
+                !external_hud_off
+            );
+        }
+        // Hiding a row leaves the source catalog, and so the value, intact.
+        assert!(source.by_name.get("ClusterHud").get("name").truth());
     }
 
     #[test]

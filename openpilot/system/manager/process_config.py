@@ -7,6 +7,7 @@ import importlib.util
 from openpilot import jetlink_adapter
 from openpilot.cereal import car
 from openpilot.common.modem import uses_qmi_modem
+from openpilot.common.external_hud import external_hud_enabled
 from openpilot.common.params import Params
 from openpilot.selfdrive.ssikssik.bluetooth.support import bt2_status
 from openpilot.common.api import comma_connect_enabled
@@ -116,7 +117,7 @@ def enable_ccnc_lane_type(started, params, CP: car.CarParams) -> bool:
 
 def cluster_hud_active(params: Params) -> bool:
   try:
-    return params.get_int("ClusterHud") == 1
+    return params.get_int("ClusterHud") == 1 and external_hud_enabled(params)
   except Exception:
     return False
 

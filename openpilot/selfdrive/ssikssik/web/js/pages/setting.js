@@ -444,10 +444,25 @@ async function presentSettingsEntry(catalog, options = {}) {
   return catalog;
 }
 
-// ShowUsb2canSettings decides which rows the server lists. Fetch the filtered
-// catalog again so menus and search follow the switch without a page reload.
+// ShowUsb2canSettings and the Device tab's ExternalHudEnabled decide which rows
+// the server lists. Fetch the filtered catalog again so menus and search follow
+// the switch without a page reload.
 function refreshSettingCatalogVisibility() {
-  settingEntryController.prepare({ force: true }).catch(() => {});
+  return settingEntryController.prepare({ force: true }).then(({ catalog }) => {
+    const groupRemoved = CURRENT_GROUP && CURRENT_GROUP !== SETTING_INLINE_SEARCH_GROUP
+      && !getSettingDerivedModel().getGroupMeta(CURRENT_GROUP);
+    if (!isSsikssikSettingTabActive()) {
+      // Returning to this tab must not reopen a group that no longer exists.
+      if (groupRemoved) {
+        CURRENT_GROUP = null;
+        CURRENT_SETTING_DETAIL = null;
+      }
+      return undefined;
+    }
+    if (groupRemoved) return presentSettingsEntry(catalog, { reusePreparedData: true });
+    renderGroups({ animateGroups: false });
+    return undefined;
+  }).catch(() => {});
 }
 
 function loadSettings(options = {}) {

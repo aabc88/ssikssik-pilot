@@ -205,6 +205,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ScreenOn", {PERSISTENT, BOOL, "1"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
     {"ShowCameraWithCluster", {PERSISTENT, INT, "0"}},
+    {"ExternalHudEnabled", {PERSISTENT, BOOL, "1"}},
     {"ClusterHud", {PERSISTENT, INT, "0"}},
     {"ClusterHudConnected", {CLEAR_ON_MANAGER_START, BOOL}},
     {"ClusterHudDebug", {PERSISTENT, INT, "0"}},

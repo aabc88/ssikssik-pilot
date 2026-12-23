@@ -212,6 +212,12 @@ async fn http_pre_upgrade_methods_unavailable_and_cluster_hud_gate() -> Result<(
         assert_eq!(blocked_status, 409, "path={path}");
     }
 
+    // The external HUD master switch overrides a saved ClusterHud value.
+    params.put("ExternalHudEnabled", b"0")?;
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    let (open_status, _) = send_http(addr, Method::GET, "/ws/carrot_navi/state").await?;
+    assert_eq!(open_status, 400);
+
     server.abort();
     service.shutdown().await?;
     Ok(())

@@ -127,6 +127,14 @@ class TestManager:
     assert not managed_processes["ssikssik_webrtcd"].should_run(True, params, CP)
     assert not managed_processes["ssikssik_vision_encoderd"].should_run(True, params, CP)
 
+  def test_external_hud_switch_stops_the_cluster_hud(self):
+    CP = car.CarParams.new_message()
+    params = Params()
+    params.put("ClusterHud", 1)
+    for enabled in (False, True):
+      params.put_bool("ExternalHudEnabled", enabled)
+      assert managed_processes["ssikssik_cluster"].should_run(True, params, CP) == enabled
+
   def test_removed_cluster_hud_mode_is_inactive(self):
     CP = car.CarParams.new_message()
     CP.notCar = False

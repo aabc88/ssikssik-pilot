@@ -195,7 +195,12 @@ impl Reader {
                 display: self.radar(config::CLUSTER_RADAR_DISPLAY_PARAM, 0, 1),
                 color: self.radar(config::CLUSTER_RADAR_SOURCE_COLOR_PARAM, 0, 1),
             },
-            hud_mode: self.integer(config::CLUSTER_HUD_PARAM),
+            // Device tab master switch: an explicit off closes the running HUD.
+            hud_mode: if self.bytes("ExternalHudEnabled").as_deref() == Some(b"0") {
+                Some(0)
+            } else {
+                self.integer(config::CLUSTER_HUD_PARAM)
+            },
             encoder: self.encoder(),
             gate: self.gate(),
         }

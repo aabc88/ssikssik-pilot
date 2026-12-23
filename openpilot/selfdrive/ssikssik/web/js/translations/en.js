@@ -683,6 +683,8 @@ window.SsikssikTranslations.register("en", {
     record_audio: "Record Microphone Audio",
     record_front_lock: "Record audio",
     is_metric: "Use Metric System",
+    external_hud_enabled: "Use external HUD",
+    external_hud_enabled_desc: "When off, the device and Jetson USB HUDs stay off and their settings are hidden. Saved values are kept.",
     enable_adb: "Enable ADB",
     enable_ssh: "Enable SSH",
     ssh_keys: "SSH Keys",

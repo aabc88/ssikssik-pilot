@@ -434,6 +434,8 @@ A saved change takes effect at the **next vehicle-parameter initialization**; it
 
 Display contains 30 settings. External-HUD settings control the layout and output of separate display hardware.
 
+**Device → Toggles → Use external HUD** (`ExternalHudEnabled`, on by default) in the web settings controls every external HUD. When off, neither the device USB HUD nor the Jetson USB HUD runs, and the external HUD menu is hidden from the settings list, search and favorites. Saved values are kept and apply again when you turn it back on.
+
 `ClusterHud` (External HUD Display) switches a **direct USB HUD** on or off. A HUD connected to Jetson starts automatically even when this value is `0`, and normally turns its display off with ignition. Use the existing always-on `ClusterHudDebug` modes to keep it visible offroad. Brightness and layout settings also apply to the Jetson HUD.
 
 ESP32-S3 Wi-Fi display support has been removed. Connect the USB display to Jetson. Supported receivers accept HUD, navigation and signal information over bounded USB transfers during inference; older receivers keep Wi-Fi until updated. Update through Git Pull and reboot both devices when the Jetson runtime changes.

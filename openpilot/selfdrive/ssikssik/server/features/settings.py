@@ -3,6 +3,8 @@ import os
 
 from aiohttp import web
 
+from openpilot.common.external_hud import external_hud_enabled
+
 from ..config import UNIT_CYCLE
 from ..services.device_info import (
   current_device_type,
@@ -30,6 +32,7 @@ def _settings_catalog_payload(cache_parts: tuple | None = None) -> dict:
     hda1_ccnc=vehicle.hda1_ccnc, device_type=current_device_type(), fingerprint=vehicle.fingerprint,
     torque_available=vehicle.torque_available, angle_control=vehicle.angle_control, hidden_settings=vehicle.hidden_settings,
     show_usb2can=usb2can_settings_visible(), show_auto_overtake=vehicle.oem_rear_bsm,
+    show_external_hud=not HAS_PARAMS or external_hud_enabled(Params()),
   )
   return {
     "path": path,

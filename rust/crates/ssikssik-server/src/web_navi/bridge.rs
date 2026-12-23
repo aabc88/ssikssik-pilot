@@ -65,6 +65,9 @@ impl Bridge {
         }
         self.next_gate = Instant::now() + Duration::from_millis(100);
         self.allowed = self.params.as_ref().is_some_and(|params| {
+            if matches!(params.get("ExternalHudEnabled"), Ok(Some(value)) if value == b"0") {
+                return true;
+            }
             let Ok(bytes) = params.get("ClusterHud") else {
                 return false;
             };

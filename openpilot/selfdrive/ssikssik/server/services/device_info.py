@@ -112,6 +112,7 @@ DEVICE_SETTING_GROUPS: tuple[tuple[str, tuple[tuple[str, Any], ...]], ...] = (
     ("RecordFront", False),
     ("RecordAudio", False),
     ("IsMetric", False),
+    ("ExternalHudEnabled", True),
     ("LongitudinalPersonality", 1),
   )),
   ("Developer", (

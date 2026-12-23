@@ -1029,6 +1029,46 @@ def test_usb2can_only_settings_follow_the_developer_switch(settings, shown):
   assert USB2CAN_ONLY <= {item["name"] for item in groups["방향지시등"]}
 
 
+@pytest.mark.parametrize("shown", [True, False])
+def test_external_hud_settings_follow_the_device_switch(settings, shown):
+  groups, by_name, groups_list = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  hud = {item["name"] for item in groups["외부 HUD"]}
+  assert {"ClusterHud", "ClusterHudDebug", "ClusterNaviMapTheme", "ShowCameraWithCluster"} <= hud
+  filtered_groups, filtered_list, filtered_categories, hidden_names = filter_settings_catalog_for_brand(
+    groups, groups_list, categories, "hyundai", fingerprint="KIA_EV4", angle_control=True, hda1_ccnc=True,
+    show_external_hud=shown,
+  )
+  visible = {item["name"] for items in filtered_groups.values() for item in items}
+  menu = {name for category in filtered_categories for group in category["groups"] for section in group["sections"]
+          for name in section["items"]}
+  menu_groups = {group["id"] for category in filtered_categories for group in category["groups"]}
+  assert hud.isdisjoint(visible) != shown and hud.isdisjoint(menu) != shown
+  assert ("DISP_HUD" in menu_groups) == shown and ("외부 HUD" in {g["group"] for g in filtered_list}) == shown
+  assert (hud <= hidden_names) != shown
+  # Vehicle cluster options and the device screen settings are not external HUD settings.
+  assert {"ShowModelView", "ShowCustomBrightness", "HyundaiCanfdClusterDirectTx"} <= visible
+  # The cached source catalogue keeps every definition, so saved values remain readable.
+  assert hud == {item["name"] for item in groups["외부 HUD"]}
+
+
+def test_external_hud_switch_is_on_unless_explicitly_off():
+  from openpilot.common.external_hud import external_hud_enabled
+
+  class Fake:
+    def __init__(self, value):
+      self.value = value
+
+    def get(self, key):
+      assert key == "ExternalHudEnabled"
+      return self.value
+
+  assert '{"ExternalHudEnabled", {PERSISTENT, BOOL, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert all(external_hud_enabled(Fake(value)) for value in (True, None, b"1"))
+  assert not any(external_hud_enabled(Fake(value)) for value in (False, b"0"))
+  assert external_hud_enabled(object())  # an unreadable store keeps the HUD
+
+
 def test_usb2can_switch_reads_params():
   class Typed:
     def __init__(self, value):

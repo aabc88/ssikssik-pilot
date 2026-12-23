@@ -10,6 +10,7 @@ import time
 import traceback
 from pathlib import Path
 
+from openpilot.common.external_hud import external_hud_enabled
 from openpilot.common.params import Params
 from openpilot.system.hardware import TICI
 
@@ -90,6 +91,8 @@ def _report_cluster_failure(exc: BaseException) -> None:
 
 
 def _read_hud_mode(params: Params) -> int:
+    if not external_hud_enabled(params):
+        return 0
     try:
         return int(params.get_int(HUD_PARAM))
     except Exception as exc:

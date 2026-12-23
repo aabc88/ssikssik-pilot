@@ -559,6 +559,8 @@ window.SsikssikTranslations.register("zh", {
     record_audio: "Record Microphone Audio",
     record_front_lock: "Record audio",
     is_metric: "Use Metric System",
+    external_hud_enabled: "使用外部 HUD",
+    external_hud_enabled_desc: "关闭后不运行本机和 Jetson USB HUD，并隐藏相关设置。已保存的值会保留。",
     enable_adb: "启用 ADB",
     enable_ssh: "启用 SSH",
     ssh_keys: "SSH 密钥",
