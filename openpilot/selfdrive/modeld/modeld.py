@@ -730,6 +730,13 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      elif (DH.kick_model and DH.tbt_turn_blinker_side and indicator_valid and
+            not sm['carControl'].latActive and not sm['carState'].standstill):
+        # latActive drops before wheel standstill and returns after roll-away.
+        # Keep lamp permission separate from the steering and lane change gates.
+        turn_hold_allowed = (all(sm.valid[k] and sm.alive[k] and 0 <= indicator_now-sm.recv_time[k] < .35
+                                 for k in ('selfdriveState', 'carrotMan')) and
+                             (sm['selfdriveState'].active or params.get_bool("AlwaysLateral")))
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 commanded_lamps=int(sm['carControl'].leftBlinker) | (int(sm['carControl'].rightBlinker) << 1),
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,

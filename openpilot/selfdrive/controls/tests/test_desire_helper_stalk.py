@@ -716,20 +716,20 @@ class TestKickTbtTurnStandstillHold:
   def _step(self, *, atc_type="turn left", x_turn_info=1, x_dist=25.0, v_kph=0.0, standstill=True,
             lateral_active=True, lat_enabled=True, left_blinker=False, right_blinker=False,
             blinker_lever=0, cruise_cancel=False, gear="drive",
-            steer_deg=0.0, steer_pressed=False, steer_torque=0.0):
+            steer_deg=0.0, steer_pressed=False, steer_torque=0.0, hold_allowed=False, can_valid=True, fault=False):
     self.ssikssik_man.atcType = atc_type
     self.ssikssik_man.xTurnInfo = x_turn_info
     self.ssikssik_man.xDistToTurn = x_dist
     cs = SimpleNamespace(
       vEgo=v_kph / 3.6, aEgo=0.0, standstill=standstill, latEnabled=lat_enabled,
-      steerFaultTemporary=False, steerFaultPermanent=False, gearShifter=gear,
+      steerFaultTemporary=fault, steerFaultPermanent=False, gearShifter=gear,
       cruiseCancelState=cruise_cancel, blinkerLever=blinker_lever,
       leftBlinker=left_blinker, rightBlinker=right_blinker, blinkerLamp=0,
       leftBlinkerStalkCount=0, rightBlinkerStalkCount=0,
       steeringPressed=steer_pressed, steeringTorque=steer_torque, steeringAngleDeg=steer_deg,
       leftBlindspot=False, rightBlindspot=False, leftBlindspotOem=False, rightBlindspotOem=False,
       leftLaneLine=10, rightLaneLine=10, laneLineInfoMonoTime=0,
-      trailerConnected=False, canValid=True, naviTunnel=False, naviRoundabout=False,
+      trailerConnected=False, canValid=can_valid, naviTunnel=False, naviRoundabout=False,
       tbtRearInputsAvailable=False, tbtLeftRearBlocked=False, tbtRightRearBlocked=False,
       vehicleNaviControlledAccessRoad=False, vehicleNaviCurrentLane=0, vehicleNaviLaneCount=0,
     )
@@ -740,7 +740,41 @@ class TestKickTbtTurnStandstillHold:
       laneLineProbs=[0.9, 0.9, 0.9, 0.9],
       roadEdges=[SimpleNamespace(y=[-5.4] * 33), SimpleNamespace(y=[5.4] * 33)],
     )
-    self.helper.update(cs, md, lateral_active, 0.0, self.ssikssik_man, SimpleNamespace())
+    self.helper.update(cs, md, lateral_active, 0.0, self.ssikssik_man, SimpleNamespace(), turn_hold_allowed=hold_allowed)
+
+  @pytest.mark.parametrize('phase,direction,distance', [('turn', 1, 39), ('turn', 2, 39), ('atc', 1, 58), ('atc', 2, 84)])
+  def test_kick_keeps_owned_turn_across_stop_and_restart(self, phase, direction, distance):
+    self.helper.kick_model = True
+    cue = {'atc_type': phase + (' left' if direction == 1 else ' right'), 'x_turn_info': direction, 'x_dist': distance}
+    self._step(**cue, standstill=False, v_kph=3.6)
+    # Wheel standstill changes separately from latActive. The filtered speed
+    # can pass 0.3 m/s one model frame before the controls message catches up.
+    for v_ms, stopped, frames in [(.288, False, 21), (.10, True, 40), (.145, False, 5), (.408, False, 1)]:
+      for i in range(frames):
+        self._step(**cue, v_kph=v_ms*3.6, standstill=stopped, lateral_active=False, hold_allowed=not stopped,
+                   left_blinker=direction == 1 and i < 10, right_blinker=direction == 2 and i < 10)
+        assert self.helper.auto_turn_signal == direction
+        assert self.helper.boundary_indicator.blocked & direction
+        assert not self.helper.auto_turn_signal_lane_change and not self.helper.driver_blinker_state
+        assert self.helper.desire == log.Desire.none and self.helper.lane_change_state == LCS.off
+    self._step(**cue, standstill=False, v_kph=3.6)
+    assert self.helper.auto_turn_signal == direction
+
+  @pytest.mark.parametrize('override', [
+    {'hold_allowed': False}, {'lat_enabled': False}, {'can_valid': False}, {'fault': True},
+    {'v_kph': 2.}, {'v_kph': -.5}, {'gear': 'reverse'}, {'cruise_cancel': True}, {'blinker_lever': 1},
+    {'left_blinker': True, 'right_blinker': True}, {'atc_type': 'none'}, {'atc_type': 'turn right', 'x_turn_info': 2}, {'x_turn_info': 2},
+  ])
+  def test_kick_rolling_hold_never_starts_or_redirects_and_releases_on_veto(self, override):
+    self.helper.kick_model = True
+    rolling = {'standstill': False, 'v_kph': .75, 'lateral_active': False, 'hold_allowed': True}
+    self._step(**rolling)
+    assert self.helper.auto_turn_signal == LCD.none
+    self._step()
+    assert self.helper.auto_turn_signal == LCD.left
+    self._step(**(rolling | override))
+    assert self.helper.auto_turn_signal == LCD.none
+    assert not self.helper.tbt_turn_blinker_side
 
   def test_holds_blinker_through_red_light_standstill_and_brake_hold(self):
     self.helper.kick_model = True
