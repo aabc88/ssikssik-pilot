@@ -409,6 +409,12 @@
               </button>
               <button id="btnGitPullAction" class="tools-row__pill" type="button">Get</button>
             </div>
+            <div id="gitPullProgress" class="git-pull-progress" hidden>
+              <span id="gitPullProgressLabel" role="status"></span>
+              <div id="gitPullProgressTrack" class="tools-progress" role="progressbar" aria-labelledby="gitPullProgressLabel" aria-valuemin="0" aria-valuemax="100">
+                <div id="gitPullProgressBar" class="tools-progress__bar"></div>
+              </div>
+            </div>
             <div id="gitPullNotes" class="git-pull-notes" hidden aria-live="polite"></div>
             <button id="btnGitSync" class="btn tools-row" type="button">git sync</button>
             <button id="btnGitLog" class="btn tools-row" type="button">git log</button>

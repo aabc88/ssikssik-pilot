@@ -151,7 +151,7 @@ test("only the commit label previews updates, and both Get actions run the same 
     "refreshGitPullStatus", "didGitPullUpdate", "showError", "renderPowerNotice", "getUIText", toolsRuntimeSource.slice(start, end));
   const notices = [];
   let changed = false;
-  bind({ getElementById: () => action }, (id, fn) => buttons.set(id, fn),
+  bind({ getElementById: id => id.startsWith("gitPullProgress") ? null : action }, (id, fn) => buttons.set(id, fn),
     (confirm) => { calls.push("preview"); confirmPull = confirm; },
     (name) => calls.push(name), () => {}, () => Promise.reject(new Error("offline")), () => changed,
     undefined, (_, pending) => notices.push(pending), (_, fallback) => fallback);
@@ -428,7 +428,7 @@ test("onroad Get only downloads, and a separate confirmation pins apply and rebo
   const target = "a".repeat(40);
   const calls = [];
   let preview, behind = 3, alerts = 0;
-  bind({ getElementById: () => action }, (id, fn) => buttons.set(id, fn),
+  bind({ getElementById: id => id.startsWith("gitPullProgress") ? null : action }, (id, fn) => buttons.set(id, fn),
     async (name, data) => {
       calls.push([name, data]);
       return { downloaded_head: target, behind };
@@ -588,4 +588,65 @@ test("Rust preview shows a check action and collapsed list when every commit is 
   assert.equal(get("gitPreviewWaiting").hidden, false);
   assert.equal(get("gitPreviewWaitingList").childElementCount, 1);
   assert.equal(get("gitPreviewPull").textContent, "Check for updates");
+});
+
+test("outside tap during Get dismisses the preview and hands the same result to the tool page", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  const dialog = get("gitPreview");
+  dialog.getBoundingClientRect = () => ({ left: 20, right: 180, top: 20, bottom: 180 });
+  let finish;
+  const background = [];
+  openGitPreview(() => new Promise(resolve => { finish = resolve; }),
+    assert.fail, assert.fail, undefined, undefined, undefined, () => false, undefined,
+    (...result) => background.push(result));
+  await Promise.resolve();
+  const job = get("gitPreviewPull").onclick();
+  const inside = { target: dialog, clientX: 100, clientY: 100 };
+  const outside = { target: dialog, clientX: 10, clientY: 10 };
+  dialog.onpointerdown(inside);
+  dialog.onclick(outside);
+  assert.equal(dialog.open, true);
+  dialog.onpointerdown(outside);
+  dialog.onclick(outside);
+  assert.equal(dialog.open, false);
+  assert.deepEqual(background, []);
+  finish(true);
+  await job;
+  assert.deepEqual(background, [["git_pull", true]]);
+});
+
+test("direct Get renders one measured card progress bar and blocks a second Get", async () => {
+  const buttons = new Map(), nodes = new Map(), calls = [], timers = [];
+  const get = id => {
+    if (!nodes.has(id)) nodes.set(id, { dataset: {}, style: {}, setAttribute(name, value) { this[name] = value; } });
+    return nodes.get(id);
+  };
+  const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
+  const end = toolsRuntimeSource.indexOf('bindOnce("btnGitSync"', start);
+  const bind = new Function("document", "window", "bindOnce", "runTool", "getUIText", "getActionLabel", "showError",
+    "refreshToolsMetaInfo", "refreshGitPullStatus", "didGitPullUpdate", toolsRuntimeSource.slice(start, end));
+  let step, finish;
+  bind({ getElementById: get }, { setTimeout: callback => timers.push(callback) },
+    (id, fn) => buttons.set(id, fn), (name, _payload, report) => {
+      calls.push(name);
+      step = report;
+      return new Promise(resolve => { finish = resolve; });
+    }, (_, fallback) => fallback, () => ({ running: "Getting update…" }),
+    assert.fail, () => {}, () => {}, () => false);
+  const press = buttons.get("btnGitPullAction");
+  const job = press();
+  await press();
+  assert.deepEqual(calls, ["git_pull"]);
+  assert.equal(get("gitPullProgress").hidden, false);
+  step({ progress: 33, step_current: 1 });
+  step({ progress: 67, step_current: 2 });
+  assert.equal(get("gitPullProgressLabel").textContent, "Applying update…");
+  assert.equal(get("gitPullProgressTrack")["aria-valuenow"], "67");
+  assert.equal(get("gitPullProgressBar").style.width, "67%");
+  finish({});
+  await job;
+  assert.equal(get("gitPullProgressBar").style.width, "100%");
+  timers[0]();
+  assert.equal(get("gitPullProgress").hidden, true);
 });

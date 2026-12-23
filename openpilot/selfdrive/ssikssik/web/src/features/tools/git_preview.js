@@ -56,7 +56,7 @@ export function resumeGitPreview() {
   return resume?.();
 }
 
-export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus, isPulling = () => false, downloaded) {
+export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus, isPulling = () => false, downloaded, onBackgroundGet) {
   const dialog = document.getElementById("gitPreview");
   if (dialog.open && !downloaded) return;
   const status = document.getElementById("gitPreviewStatus");
@@ -216,11 +216,26 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   const detail = document.getElementById("gitPreviewDetail");
   const progress = document.getElementById("gitPreviewProgress");
   let busy = false;
+  let backgroundable = false;
+  let dismissed = false;
   update.hidden = true;
   cancel.disabled = false;
   cancel.textContent = getUIText("cancel", "Cancel");
   cancel.onclick = () => dialog.close();
   dialog.oncancel = event => { if (busy) event.preventDefault(); };
+  const outside = event => {
+    if (event.target !== dialog) return false;
+    const rect = dialog.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX > rect.right ||
+      event.clientY < rect.top || event.clientY > rect.bottom;
+  };
+  let pressedOutside = false;
+  dialog.onpointerdown = event => { pressedOutside = outside(event); };
+  dialog.onclick = event => {
+    if (!pressedOutside || !outside(event) || (busy && !backgroundable)) return;
+    dismissed = busy;
+    dialog.close();
+  };
   const defaultPull = () => run(isDownloadOnly && downloadOnly ? "git_download" : "git_pull");
   const checkUpdate = () => {
     if (busy || pull.disabled) return;
@@ -283,24 +298,26 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     const pulling = action === "git_pull";
     const downloading = action === "git_download";
     const applying = action === "git_apply_reboot";
+    backgroundable = Boolean(onBackgroundGet && (pulling || downloading));
     const labels = getActionLabel(action);
     cancel.disabled = pull.disabled = true;
     detail.hidden = true;
     if (!applying) more.hidden = true;
     update.hidden = progress.hidden = false;
     update.classList.remove("is-error");
+    let percent = 0;
     const report = (snapshot = {}) => {
-      const percent = Number(snapshot.progress);
-      const measured = percent > 0 && percent < 100;
-      const phase = pulling && snapshot.step_current ? getUIText("tools_pull_applying", "Applying update…") : labels.running;
-      message.textContent = measured ? phase + " " + Math.round(percent) + "%" : phase;
-      progress.classList.toggle("is-indeterminate", !measured);
-      progress.firstElementChild.style.width = measured ? percent + "%" : "";
+      if (dismissed) return;
+      if (Number.isFinite(snapshot.progress)) percent = Math.max(percent, Math.min(100, snapshot.progress));
+      const phase = pulling && snapshot.step_current >= 2 ? getUIText("tools_pull_applying", "Applying update…") : labels.running;
+      message.textContent = phase;
+      progress.firstElementChild.style.width = percent + "%";
     };
     report();
     try {
       if (downloading) {
         const result = await downloadOnly(report);
+        if (dismissed) return await onBackgroundGet(action, result);
         const downloaded = result?.downloaded_head;
         if (!/^[0-9a-f]{40}$/.test(downloaded) || !Number.isInteger(result?.behind) || result.behind < 0) {
           throw new Error(getUIText("tools_update_error", "Update check failed"));
@@ -323,6 +340,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         pull.hidden = true;
       } else {
         const updated = pulling ? await pullUpdate(report) : await reboot(report);
+        if (dismissed) return await onBackgroundGet(action, updated);
         if (pulling && updated) {
           message.textContent = labels.done;
           detail.textContent = getUIText("confirm_reboot", "Reboot now?");
@@ -338,6 +356,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         }
       }
     } catch (error) {
+      if (dismissed) return showError(action, error);
       update.classList.add("is-error");
       message.textContent = labels.failed;
       detail.textContent = error.message || String(error);
@@ -349,10 +368,13 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       pull.disabled = false;
       showError(action, error);
     } finally {
-      progress.hidden = true;
       busy = false;
-      cancel.disabled = false;
-      cancel.focus({ preventScroll: true });
+      backgroundable = false;
+      if (!dismissed) {
+        progress.hidden = true;
+        cancel.disabled = false;
+        cancel.focus({ preventScroll: true });
+      }
     }
   }
 }

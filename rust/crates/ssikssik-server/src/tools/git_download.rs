@@ -32,6 +32,7 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
             "시동 상태가 변경되었습니다. 새로고침 후 다시 시도하세요.",
         ));
     }
+    context.progress("Downloading update", 0, 3)?;
     let args = ["nice", "-n", "15", "bash", SCRIPT, "get"].map(str::to_owned);
     let result = context.bounded(&args, 180).await?;
     if result.code != 0 {
@@ -45,6 +46,7 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
     let Some((sha, count)) = receipt.filter(|(sha, _)| valid_target(sha)) else {
         return Ok(Reply::error(409, "Invalid download result"));
     };
+    context.progress("Checking downloaded update", 1, 3)?;
     let root = &context.config.paths.repository;
     let mut effective_sha = sha.to_owned();
     let mut effective_count = count;
@@ -133,6 +135,7 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
             Err(error) => return Ok(Reply::error(409, &error)),
         }
     }
+    context.progress("Saving download state", 2, 3)?;
     // A fetch can contain commits whose runtime is still building. Only mark
     // the revision the installer actually resolved, and never the raw tip.
     if effective_count > 0 && git_status::is_prebuilt_runtime_repo(root) {

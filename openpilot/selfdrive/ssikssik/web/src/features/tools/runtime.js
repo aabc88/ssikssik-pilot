@@ -1400,30 +1400,75 @@ function initToolsPage() {
   });
 
   async function pullUpdate(onProgress) {
-    const result = await runTool("git_pull", {}, onProgress);
-    const updated = didGitPullUpdate(result);
-    if (updated) renderPowerNotice(document.getElementById("btnToolsPower"), true, getUIText);
-    // A metadata refresh failure must not turn a completed pull into a retry.
-    await Promise.allSettled([refreshToolsMetaInfo(), refreshGitPullStatus({ force: true })]);
-    return updated;
+    return trackGitGet("git_pull", onProgress, async report => {
+      const result = await runTool("git_pull", {}, report);
+      const updated = didGitPullUpdate(result);
+      if (updated) renderPowerNotice(document.getElementById("btnToolsPower"), true, getUIText);
+      // A metadata refresh failure must not turn a completed pull into a retry.
+      await Promise.allSettled([refreshToolsMetaInfo(), refreshGitPullStatus({ force: true })]);
+      return updated;
+    });
   }
 
   async function downloadUpdate(onProgress) {
-    const result = await runTool("git_download", {}, onProgress);
-    // Discard any poll from before Get. The server invalidated its cache, so
-    // both entry points can read the new comparison base without a forced retry.
-    gitPullStatusPromise = null;
-    if (Number.isInteger(result.behind) && result.behind > 0 && /^[0-9a-f]{40}$/.test(result.downloaded_head)) {
-      const target = result.downloaded_head;
-      lastGitStatus = { ...lastGitStatus, state: "ok", downloaded_head: target, head: target,
-        target_head: target, counts_known: true, behind: 0, download_only: true, reboot_pending: false };
-      renderGitPullStatus(lastGitStatus);
-    }
-    refreshGitPullStatus({ ttlMs: 0 }).catch(() => {});
-    return result;
+    return trackGitGet("git_download", onProgress, async report => {
+      const result = await runTool("git_download", {}, report);
+      // Discard any poll from before Get. The server invalidated its cache, so
+      // both entry points can read the new comparison base without a forced retry.
+      gitPullStatusPromise = null;
+      if (Number.isInteger(result.behind) && result.behind > 0 && /^[0-9a-f]{40}$/.test(result.downloaded_head)) {
+        const target = result.downloaded_head;
+        lastGitStatus = { ...lastGitStatus, state: "ok", downloaded_head: target, head: target,
+          target_head: target, counts_known: true, behind: 0, download_only: true, reboot_pending: false };
+        renderGitPullStatus(lastGitStatus);
+      }
+      refreshGitPullStatus({ ttlMs: 0 }).catch(() => {});
+      return result;
+    });
   }
 
   const pullAction = document.getElementById("btnGitPullAction");
+  let progressOwner;
+
+  async function trackGitGet(action, onProgress, operation) {
+    const panel = document.getElementById("gitPullProgress");
+    const label = document.getElementById("gitPullProgressLabel");
+    const track = document.getElementById("gitPullProgressTrack");
+    const bar = document.getElementById("gitPullProgressBar");
+    const owner = Symbol();
+    progressOwner = owner;
+    let percent = 0;
+    const report = (snapshot = {}) => {
+      const progress = snapshot.progress;
+      if (Number.isFinite(progress)) percent = Math.max(percent, Math.min(100, progress));
+      if (label) label.textContent = action === "git_pull" && snapshot.step_current >= 2
+        ? getUIText("tools_pull_applying", "Applying update…") : getActionLabel(action).running;
+      track?.setAttribute?.("aria-valuenow", String(percent));
+      if (bar?.style) bar.style.width = percent + "%";
+      onProgress?.(snapshot);
+    };
+    pullAction.dataset.pulling = "1";
+    pullAction.disabled = true;
+    if (panel) panel.hidden = false;
+    let finished = false;
+    try {
+      report();
+      const result = await operation(report);
+      finished = true;
+      report({ progress: 100, step_current: 2 });
+      return result;
+    } finally {
+      delete pullAction.dataset.pulling;
+      pullAction.disabled = document.getElementById("gitPullBadge")?.dataset.state === "onroad";
+      if (panel) {
+        if (!finished) panel.hidden = true;
+        else window.setTimeout(() => {
+          if (progressOwner === owner) panel.hidden = true;
+        }, 350);
+      }
+    }
+  }
+
   function showUpdatePreview(downloaded) {
     openGitPreview(
       pullUpdate,
@@ -1440,6 +1485,7 @@ function initToolsPage() {
       },
       () => pullAction.dataset.pulling === "1",
       downloaded,
+      completeGitGet,
     );
   }
   bindOnce("btnGitPull", () => {
@@ -1457,36 +1503,27 @@ function initToolsPage() {
     if (pullAction.disabled) return;
     if (/^[0-9a-f]{40}$/.test(savedTarget)) return showUpdatePreview({ downloaded_head: savedTarget });
     const action = downloadOnly ? "git_download" : "git_pull";
-    let downloaded;
-    pullAction.dataset.pulling = "1";
-    pullAction.disabled = true;
     try {
-      if (downloadOnly) {
-        const result = await downloadUpdate();
-        if (!/^[0-9a-f]{40}$/.test(result.downloaded_head) || !Number.isInteger(result.behind) || result.behind < 0) {
-          throw new Error(getUIText("tools_update_error", "Update check failed"));
-        }
-        if (!result.behind) {
-          await appAlert(result.prebuilt_pending
-            ? getUIText("tools_prebuilt_pending", "The latest commit's prebuilt runtime is still building. Please retry after the build completes.")
-            : getUIText("tools_update_current", "Up to date"));
-          return;
-        }
-        downloaded = result;
-        return;
-      }
-      if (!await pullUpdate()) return;
-      if (await appConfirm(UI_STRINGS[LANG].confirm_reboot || "Reboot now?", {
-        title: UI_STRINGS[LANG].reboot || "Reboot",
-      })) {
-        await runTool("reboot", { after_git_pull: true });
-      }
+      const result = downloadOnly ? await downloadUpdate() : await pullUpdate();
+      await completeGitGet(action, result);
     } catch (e) {
       showError(action, e);
-    } finally {
-      delete pullAction.dataset.pulling;
-      pullAction.disabled = document.getElementById("gitPullBadge")?.dataset.state === "onroad";
-      if (downloaded) showUpdatePreview(downloaded);
+    }
+  }
+
+  async function completeGitGet(action, result) {
+    if (action === "git_download") {
+      if (!/^[0-9a-f]{40}$/.test(result?.downloaded_head) || !Number.isInteger(result.behind) || result.behind < 0) {
+        throw new Error(getUIText("tools_update_error", "Update check failed"));
+      }
+      if (result.behind) return showUpdatePreview(result);
+      await appAlert(result.prebuilt_pending
+        ? getUIText("tools_prebuilt_pending", "The latest commit's prebuilt runtime is still building. Please retry after the build completes.")
+        : getUIText("tools_update_current", "Up to date"));
+    } else if (result && await appConfirm(UI_STRINGS[LANG].confirm_reboot || "Reboot now?", {
+      title: UI_STRINGS[LANG].reboot || "Reboot",
+    })) {
+      await runTool("reboot", { after_git_pull: true });
     }
   }
 

@@ -6,6 +6,7 @@ use crate::{json_fields::set, Value};
 use std::sync::Arc;
 
 pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
+    context.progress("Preparing update", 0, 3)?;
     let (prepared, target) = context.prepare_pull().await?;
     if prepared.code != 0 {
         return context.result(prepared, None);
@@ -16,6 +17,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
     }
     let before_sha = before.output.trim();
     let upstream_sha = target.trim();
+    context.progress("Checking runtime build", 1, 3)?;
     let mut prebuilt_note = String::new();
     let effective_target = if before_sha != upstream_sha
         && crate::git_status::is_prebuilt_runtime_repo(&context.config.paths.repository)
@@ -72,6 +74,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
     } else {
         upstream_sha.to_owned()
     };
+    context.progress("Staging update", 2, 3)?;
     let staged = context
         .stage_update_manual(&effective_target, None, false, true)
         .await?;

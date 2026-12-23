@@ -211,3 +211,13 @@
 }
 #gitHistorySwitch { background: var(--tl-ink); color: var(--tl-card); }
 #gitHistory footer button { padding: 0 16px; }
+
+.git-pull-progress {
+  padding: 0 0 13px;
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.git-pull-progress .tools-progress { margin: 8px 0 0; }
+.git-pull-progress .tools-progress__bar { background: var(--tl-accent); }
