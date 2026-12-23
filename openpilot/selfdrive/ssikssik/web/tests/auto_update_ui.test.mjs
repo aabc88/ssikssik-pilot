@@ -92,6 +92,8 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   power.setAttribute = () => {};
   render({ state: "ok", behind: 0, reboot_pending: true });
   assert.equal(notice.hidden, false);
+  assert.equal(elements.get("btnGitPullAction").textContent, "Reboot");
+  assert.equal(elements.get("btnGitPullAction").dataset.rebootOnly, "1");
   render({ state: "error" });
   assert.equal(notice.hidden, false);
   render({ state: "fetch_error", reboot_pending: false });
@@ -115,6 +117,17 @@ test("Git contention shows waiting without a false error or up-to-date badge", (
   assert.equal(elements.get("btnTools").dataset.gitBehind, "80");
   assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("btnGitPullAction").dataset.downloadOnly, "1");
+  const target = "a".repeat(40);
+  render({ state: "ok", counts_known: true, behind: 0, downloaded_head: target, reboot_pending: false });
+  assert.equal(elements.get("btnGitPullLabel").textContent, "Download complete");
+  assert.equal(elements.get("btnGitPullAction").dataset.applyTarget, target);
+  assert.equal(elements.get("btnGitPullAction").textContent, "Apply and reboot");
+  assert.equal(notice.textContent, "Apply and reboot");
+  render({ state: "ok", counts_known: true, behind: 1, reboot_pending: true });
+  assert.equal(elements.get("btnGitPullAction").dataset.applyTarget, "");
+  assert.equal(elements.get("btnGitPullAction").dataset.rebootOnly, "0");
+  assert.equal(elements.get("btnTools").dataset.gitBehind, "1");
+  assert.equal(notice.textContent, "Restart needed");
   render({ state: "busy", behind: 3 });
   assert.equal(elements.get("btnGitPullAction").disabled, false);
   assert.equal(elements.get("gitPullBadge").dataset.state, "waiting");
@@ -153,6 +166,10 @@ test("only the commit label previews updates, and both Get actions run the same 
   assert.deepEqual(notices, [true]);
   assert.deepEqual(calls, ["git_pull", "preview", "git_pull"]);
   assert.equal(action.disabled, false);
+  action.dataset.rebootOnly = "1";
+  action.click = () => calls.push("power menu");
+  await buttons.get("btnGitPullAction")();
+  assert.deepEqual(calls, ["git_pull", "preview", "git_pull", "power menu"]);
 });
 
 function previewElements(t) {
@@ -375,7 +392,8 @@ test("onroad Get only downloads, and a separate confirmation pins apply and rebo
   const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
   const end = toolsRuntimeSource.indexOf('bindOnce("btnGitSync"', start);
   const bind = new Function("document", "bindOnce", "runTool", "getUIText", "getActionLabel", "appConfirm",
-    "appAlert", "showError", toolsRuntimeSource.slice(start, end));
+    "appAlert", "showError", "renderGitPullStatus", "refreshGitPullStatus",
+    "let lastGitStatus, gitPullStatusPromise; " + toolsRuntimeSource.slice(start, end));
   const target = "a".repeat(40);
   const calls = [];
   let accept = false, behind = 3, alerts = 0;
@@ -387,17 +405,42 @@ test("onroad Get only downloads, and a separate confirmation pins apply and rebo
       assert.match(options.title, /aaaaaaaaaa/);
       assert.equal(options.danger, true);
       return accept;
-    }, () => { alerts++; }, (_action, error) => { throw error; });
+    }, () => { alerts++; }, (_action, error) => { throw error; }, status => {
+      assert.equal(status.behind, 0);
+      assert.equal(status.downloaded_head, target);
+      action.dataset.applyTarget = status.downloaded_head;
+    }, async options => { assert.deepEqual(options, { ttlMs: 0 }); });
   const press = buttons.get("btnGitPullAction");
   await Promise.all([press(), press()]);
   assert.deepEqual(calls, [["git_download", {}]]);
   assert.equal(action.disabled, false);
   accept = true;
   await press();
-  assert.deepEqual(calls.slice(1), [["git_download", {}], ["git_apply_reboot", { target }]]);
+  assert.deepEqual(calls.slice(1), [["git_apply_reboot", { target }]]);
+  action.dataset.applyTarget = "";
   behind = 0;
   await press();
   assert.equal(alerts, 1);
-  assert.equal(calls.length, 4);
-  assert.equal(calls[3][0], "git_download");
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2][0], "git_download");
+});
+
+test("reopening a completed download after Later restores the warning and applies only on confirmation", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  const target = "d".repeat(40), applied = [];
+  globalThis.getJson = async () => ({ state: "ok", downloaded_head: target, behind: 0, counts_known: true });
+  const open = async () => {
+    openGitPreview(assert.fail, assert.fail, assert.fail, assert.fail, async sha => applied.push(sha));
+    await Promise.resolve();
+  };
+  await open();
+  assert.equal(get("gitPreviewPull").textContent, "Apply and reboot");
+  assert.match(get("gitPreviewDetail").textContent, /immediately disengage/);
+  assert.match(get("gitPreviewMessage").textContent, /dddddddddd/);
+  get("gitPreviewCancel").onclick();
+  await open();
+  assert.deepEqual(applied, []);
+  await get("gitPreviewPull").onclick();
+  assert.deepEqual(applied, [target]);
 });

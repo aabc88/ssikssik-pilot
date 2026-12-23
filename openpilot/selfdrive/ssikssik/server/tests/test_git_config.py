@@ -1032,8 +1032,11 @@ def test_driving_download_is_isolated_and_offroad_pull_reuses_objects(web_dispat
   # Cached status refreshes download_only immediately onroad -> offroad.
   assert not asyncio.run(git_status.get_git_status())["download_only"]
   status = asyncio.run(git_status.get_git_status(force=True))
-  assert status["counts_known"] and status["behind"] == 1 and not status["download_only"]
-  assert [entry["subject"] for entry in asyncio.run(git_status.pending_commits(status))] == ["update"]
+  assert status["counts_known"] and status["behind"] == 0 and not status["download_only"]
+  assert status["downloaded_head"] == status["head"] == target
+  assert status["active_head"] == git(device, "rev-parse", "HEAD")
+  assert asyncio.run(git_status.pending_commits(status)) == []
+  assert not git_state.git_reboot_pending()
   assert snapshot() == before
   transfers = []
   original = git_config.run_transfer
@@ -1047,6 +1050,32 @@ def test_driving_download_is_isolated_and_offroad_pull_reuses_objects(web_dispat
   assert not rc and sha == target, output
   assert not any(args[:2] == ["git", "fetch"] for args in transfers), transfers
   assert git(device, "show", f"{target}:version.txt") == "new"
+
+
+def test_downloaded_status_tracks_only_newer_commits_and_rejects_stale_cache(web_dispatcher, tmp_path, monkeypatch):
+  dispatcher, device, reboots = onroad_checkout(web_dispatcher, tmp_path, monkeypatch)
+  seed, remote = tmp_path / "seed", tmp_path / "origin.git"
+  base = git(device, "rev-parse", "HEAD")
+  tip = dispatch(dispatcher, "job", "git_download")["downloaded_head"]
+  git_status.clear_git_status_cache()
+  status = asyncio.run(git_status.get_git_status())
+  assert status["downloaded_head"] == tip and status["behind"] == 0 and status["download_only"]
+  cache = tmp_path / ".ssikssik-git-download"
+  (cache / "incomplete").touch()
+  assert asyncio.run(git_status.get_git_status(force=True))["head"] == base
+  (cache / "incomplete").unlink()
+
+  push_commit(seed, remote, "later")
+  status = asyncio.run(git_status.get_git_status(force=True))
+  assert status["head"] == tip and not status["counts_known"] and "downloaded_head" not in status
+  git(device, "fetch", "origin")
+  status = asyncio.run(git_status.get_git_status(force=True))
+  assert status["behind"] == 1 and "downloaded_head" not in status
+  assert [entry["subject"] for entry in asyncio.run(git_status.pending_commits(status))] == ["later"]
+  git(device, "remote", "set-url", "origin", str(remote))
+  status = asyncio.run(git_status.get_git_status(force=True))
+  assert status["head"] == base and status["behind"] == 2
+  assert not reboots
 
 
 @pytest.mark.parametrize("api", ["job", "sync"])

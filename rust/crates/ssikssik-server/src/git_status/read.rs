@@ -167,7 +167,11 @@ impl Context<'_> {
         if head != target {
             status.staged_head = self.staged_base(&head, &status.branch, target).await?;
         }
-        let head = status.staged_head.as_deref().unwrap_or(&head);
+        let base = status.staged_head.as_deref().unwrap_or(&head);
+        if base != target && head != target {
+            status.download = super::commands::downloaded_base(self, target, base).await?;
+        }
+        let head = status.comparison_head().unwrap_or(&head);
         if head == target {
             status.counts_known = true;
             return Ok(status);

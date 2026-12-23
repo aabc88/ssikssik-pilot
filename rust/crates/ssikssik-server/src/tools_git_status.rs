@@ -78,7 +78,10 @@ fn payload(
         ("available", Value::Bool(status.available)),
         ("state", Value::text(state)),
         ("counts_known", Value::Bool(status.counts_known)),
-        ("reboot_pending", Value::Bool(store.reboot_pending())),
+        (
+            "reboot_pending",
+            Value::Bool(status.staged_head.is_some() || store.reboot_pending()),
+        ),
         ("behind", Value::integer(status.behind)),
         ("ahead", Value::integer(status.ahead)),
         ("branch", Value::text(&status.branch)),
@@ -87,15 +90,20 @@ fn payload(
         fields.push(("download_only", Value::Bool(download_only)));
     }
     // The web client uses head as its comparison base for missing Git objects.
-    if let Some(staged) = status.staged_head {
-        fields.push(("head", Value::text(&staged)));
-        fields.push(("staged_head", Value::text(&staged)));
+    if let Some(head) = status.comparison_head() {
+        fields.push(("head", Value::text(head)));
+    }
+    if status.download.is_some() || status.staged_head.is_some() {
         fields.push((
             "active_head",
             Value::text(status.head.as_deref().unwrap_or_default()),
         ));
-    } else if let Some(head) = status.head {
-        fields.push(("head", Value::text(&head)));
+    }
+    if let Some(staged) = status.staged_head {
+        fields.push(("staged_head", Value::text(&staged)));
+    }
+    if let Some((sha, true)) = status.download {
+        fields.push(("downloaded_head", Value::text(&sha)));
     }
     if let Some(target) = status.target_head {
         fields.push(("target_head", Value::text(&target)));
@@ -288,6 +296,7 @@ mod tests {
             error: String::new(),
             head: Some("running".into()),
             staged_head: Some("ready".into()),
+            download: None,
             target_head: None,
             remote: None,
             remote_branch: None,
@@ -298,7 +307,20 @@ mod tests {
         let onroad = payload(status.clone(), None, &store, true);
         assert_eq!(onroad.get("state").string().ok().as_deref(), Some("ok"));
         assert_eq!(onroad.get("download_only"), &Value::Bool(true));
-        assert_eq!(onroad.get("reboot_pending"), &Value::Bool(false));
+        // A verified staged checkout is sufficient even if git.json went missing.
+        assert_eq!(onroad.get("reboot_pending"), &Value::Bool(true));
+        let mut downloaded = status.clone();
+        downloaded.staged_head = None;
+        downloaded.download = Some(("cache".into(), true));
+        let result = payload(downloaded.clone(), None, &store, true);
+        assert_eq!(result.get("reboot_pending"), &Value::Bool(false));
+        assert_eq!(result.get("head"), &Value::text("cache"));
+        assert_eq!(result.get("downloaded_head"), &Value::text("cache"));
+        assert_eq!(result.get("active_head"), &Value::text("running"));
+        downloaded.download = Some(("cache".into(), false));
+        let result = payload(downloaded.clone(), None, &store, true);
+        assert_eq!(result.get("downloaded_head"), &Value::Null);
+        assert_eq!(result.get("head"), &Value::text("cache"));
         store
             .write_pull_time(
                 &Value::Null,
@@ -308,6 +330,10 @@ mod tests {
                 },
             )
             .unwrap();
+        assert_eq!(
+            payload(downloaded, None, &store, false).get("reboot_pending"),
+            &Value::Bool(true)
+        );
         let offroad = payload(status, None, &store, false);
         assert_eq!(offroad.get("reboot_pending"), &Value::Bool(true));
         assert!(store.write(&Value::object([(

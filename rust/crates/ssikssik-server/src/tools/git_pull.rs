@@ -168,6 +168,17 @@ mod tests {
         dir.parent().unwrap().join("openpilot-process-child")
     }
 
+    fn read_status(repo: &Path) -> Arc<crate::git_status::Service> {
+        crate::git_status::Service::with_clock(
+            crate::git_status::Repository {
+                directory: repo.to_owned(),
+                lock: repo.parent().unwrap().join("status.lock"),
+                launcher: launcher_path(),
+            },
+            || 1_700_000_000.0,
+        )
+    }
+
     fn make_context(temp: &Path, repo: &Path, launcher: &Path) -> (watch::Sender<bool>, Context) {
         let state = temp.join("state");
         fs::create_dir_all(&state).unwrap();
@@ -284,6 +295,18 @@ mod tests {
                 0
             );
         }
+        let service = read_status(&device);
+        let downloaded = service.get(true).await.unwrap();
+        assert_eq!(downloaded.head.as_ref(), Some(&base));
+        assert_eq!(downloaded.download, Some((tip.clone(), true)));
+        assert_eq!(downloaded.behind, 0);
+        assert!(downloaded.counts_known);
+        assert!(service
+            .pending_commits(&downloaded, &0.into())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(!device.join(".git/FETCH_HEAD").exists());
         let (_stop, ctx) = make_context(temp.path(), &device, &launcher_path());
         let (done, pinned) = ctx.prepare_pull().await.unwrap();
         assert_eq!(done.code, 0, "{}", done.output);
@@ -592,6 +615,8 @@ mod tests {
         assert_eq!(pending_dl.value.get("downloaded_head"), &Value::text(&base));
         assert_eq!(pending_dl.value.get("behind"), &Value::integer(0));
         assert_eq!(pending_dl.value.get("prebuilt_pending"), &Value::Bool(true));
+        let service = read_status(&device);
+        assert!(service.get(true).await.unwrap().download.is_none());
 
         let unbuilt = run_action(
             Value::object([
@@ -635,6 +660,15 @@ mod tests {
         assert_eq!(dl_reply.value.get("downloaded_head"), &Value::text(&ready));
         assert_eq!(dl_reply.value.get("behind"), &Value::integer(1));
         assert_eq!(dl_reply.value.get("prebuilt_pending"), &Value::Bool(true));
+
+        // Only the actual prebuilt was offered, not the downloaded raw tip.
+        let status = service.get(true).await.unwrap();
+        assert_eq!(status.download, Some((ready.clone(), true)));
+        assert_eq!(status.behind, 1);
+        let commits = service.pending_commits(&status, &0.into()).await.unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "building");
+        assert!(!params.get_bool("DoReboot").unwrap());
 
         // 3a. git_apply_reboot imports and stages prebuilt ancestor `ready` behind unbuilt remote tip.
         let applied = run_action(

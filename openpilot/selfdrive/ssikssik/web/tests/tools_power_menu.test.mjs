@@ -132,3 +132,28 @@ test("the button sits in the Tools title row and is bound and labelled", () => {
     }
   }
 });
+
+test("a download needs explicit application, while ordinary power actions stay separate", async () => {
+  const { calls, button, deps } = harness("apply");
+  const notice = { hidden: true }, classes = new Set();
+  button.classList = {
+    toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
+    contains: name => classes.has(name),
+  };
+  button.querySelector = () => notice;
+  button.setAttribute = () => {};
+  let confirmations = 0;
+  deps.applyUpdate = () => { confirmations++; };
+  renderPowerNotice(button, false, text, true);
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /^tools_apply_reboot/);
+  await runPowerMenu(deps);
+  assert.equal(confirmations, 1);
+  assert.deepEqual(calls.dialogs[0].choices.map(c => c.value), ["apply", "reboot", "poweroff"]);
+  assert.match(calls.dialogs[0].message, /^tools_power_downloaded/);
+  assert.deepEqual(calls.posts, []);
+  renderPowerNotice(button, false, text);
+  assert.equal(notice.hidden, true);
+  await runPowerMenu(deps);
+  assert.equal(confirmations, 1);
+});

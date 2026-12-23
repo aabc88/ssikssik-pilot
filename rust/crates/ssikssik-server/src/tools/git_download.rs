@@ -133,6 +133,15 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
             Err(error) => return Ok(Reply::error(409, &error)),
         }
     }
+    // A fetch can contain commits whose runtime is still building. Only mark
+    // the revision the installer actually resolved, and never the raw tip.
+    if effective_count > 0 && git_status::is_prebuilt_runtime_repo(root) {
+        let args = ["bash", SCRIPT, "applicable", sha, &effective_sha].map(str::to_owned);
+        let saved = context.bounded(&args, 15).await?;
+        if saved.code != 0 {
+            return Ok(Reply::error(409, &saved.output));
+        }
+    }
     context.clear_cache()?;
     let body = if prebuilt_pending {
         Value::object([
@@ -153,11 +162,7 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
     Ok(Reply::ok(body))
 }
 
-async fn run_command(
-    context: &Context,
-    args: &[&str],
-    timeout: u64,
-) -> Result<Completed, Failure> {
+async fn run_command(context: &Context, args: &[&str], timeout: u64) -> Result<Completed, Failure> {
     let argv = args.iter().copied().map(str::to_owned).collect::<Vec<_>>();
     context
         .runner

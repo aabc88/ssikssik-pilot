@@ -57,6 +57,8 @@ window.SsikssikTranslations.register("ko", {
     tools_theme_dark: "다크",
     tools_theme_note: "이 브라우저에만 저장돼요. 주행·터미널 화면은 늘 어두워요.",
     tools_power: "전원",
+    tools_download_ready: "다운로드 완료",
+    tools_power_downloaded: "다운로드한 버전을 설치하려면 ‘적용 후 재부팅’을 선택하세요.",
     tools_power_pending: "재부팅 필요",
     tools_power_update_ready: "업데이트를 적용하려면 기기를 재부팅하세요.",
     tools_power_prompt: "기기를 재부팅하거나 전원을 꺼요. 주행 중(인게이지)에는 안 돼요.",

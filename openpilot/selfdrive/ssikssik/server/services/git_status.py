@@ -111,6 +111,20 @@ async def _resolve_tracking(branch: str) -> dict[str, str]:
   }
 
 
+async def _downloaded_base(target: str) -> tuple[str, str] | None:
+  # Read the existing cache only. A missing/damaged receipt must not hide updates.
+  ready = Path(REPO_DIR).parent / ".ssikssik-git-download/ready"
+  if os.name == "nt" or not await asyncio.to_thread(ready.is_file):
+    return None
+  try:
+    rc, text = await run_process(["bash", "scripts/ssikssik_git_download.sh", "status", target], cwd=REPO_DIR, timeout=GIT_TIMEOUT)
+  except (OSError, TimeoutError):
+    return None
+  if not rc and (match := re.fullmatch(r"([0-9a-f]{40}) ([0-9a-f]{40})", text.strip())):
+    return match[1], match[2]
+  return None
+
+
 async def _read_status() -> dict[str, Any]:
   rc, inside = await _git(["rev-parse", "--is-inside-work-tree"])
   if rc != 0 or inside.lower() != "true":
@@ -146,6 +160,14 @@ async def _read_status() -> dict[str, Any]:
 
   target = tips[0]
   identity["target_head"] = target
+  if head != target and (download := await _downloaded_base(target)):
+    # The preview and the browser's public history need the same comparison
+    # base. Import still requires the exact advertised tip from this download.
+    head, tip = download
+    identity["active_head"] = identity["head"]
+    identity["head"] = head
+    if tip == target:
+      identity["downloaded_head"] = head
   # Do not compare with the stale remote-tracking ref. With no connected history
   # (missing tip or shallow boundary) only the difference in revisions is known.
   ahead = behind = 0

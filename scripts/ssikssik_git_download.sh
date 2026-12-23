@@ -27,6 +27,14 @@ esac
 key=$(printf '%s\0' "$base" "$branch" "$remote" "$url" "$ref" | git_local hash-object --stdin)
 cached() { git_local --git-dir="$bare" "$@"; }
 
+read_ready() {
+  [[ ! -e "$cache/incomplete" && -f "$cache/ready" && -f "$cache/source" && $(cat "$cache/source") == "$key" ]] || fail 'Download again'
+  read -r tip count < "$cache/ready"
+  [[ "$tip" =~ ^[0-9a-f]{40}$ && "$count" =~ ^[1-9][0-9]*$ && "$base" != "$tip" ]] || fail 'Download again'
+  [[ $(cached rev-parse --verify 'refs/heads/download^{commit}') == "$tip" ]] || fail 'Download again'
+  cached merge-base --is-ancestor "$base" "$tip"
+}
+
 case "$1" in
   get)
     # Keep a single private cache. Shallow clones need the same boundary, so
@@ -49,6 +57,7 @@ case "$1" in
     # tip and transfers no pack. Bound each pack and skip all maintenance.
     rm -f "$cache/ready"
     : > "$cache/incomplete"
+    cached update-ref -d refs/heads/applicable
     (
       ulimit -f 524288
       GIT_ALLOW_PROTOCOL=$protocol cached fetch -q --no-tags --no-auto-maintenance --no-recurse-submodules \
@@ -62,16 +71,39 @@ case "$1" in
     mv "$cache/ready.tmp" "$cache/ready"
     cat "$cache/ready"
     ;;
+  applicable)
+    # Only the Rust resolver can publish an applicable prebuilt revision.
+    read_ready
+    [[ "$2" == "$tip" && "$3" =~ ^[0-9a-f]{40}$ && "$3" != "$base" ]] || fail 'Download again'
+    cached merge-base --is-ancestor "$base" "$3"
+    cached merge-base --is-ancestor "$3" "$tip"
+    cached update-ref refs/heads/applicable "$3"
+    ;;
+  status)
+    # Read-only. The source key binds the receipt to HEAD, branch, URL and ref.
+    read_ready
+    [[ "$2" =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid revision'
+    selected=$tip
+    if [[ -f rust/runtime-manifest.json && -f rust/bin/openpilot-runtime-install ]]; then
+      selected=$(cached rev-parse --verify 'refs/heads/applicable^{commit}')
+      cached merge-base --is-ancestor "$selected" "$tip"
+    fi
+    # Never count backwards past a staged version or suppress a known rewrite.
+    previous=${3:-$base}
+    [[ "$previous" =~ ^[0-9a-f]{40}$ && "$selected" != "$previous" ]] || exit 1
+    cached merge-base --is-ancestor "$previous" "$selected"
+    if [[ "$2" != "$tip" ]] && cached cat-file -e "$2^{commit}" 2>/dev/null; then
+      cached merge-base --is-ancestor "$selected" "$2"
+    fi
+    printf '%s %s\n' "$selected" "$tip"
+    ;;
   import)
     # Called after the server checks road state for manual apply or pull.
     # A browser can only identify an exact commit in the completed fast-forward
     # download chain (tip itself, or a prebuilt ancestor behind an unbuilt tip).
-    [[ -f "$cache/ready" && $(cat "$cache/source") == "$key" ]] || fail 'Download again'
-    read -r tip count < "$cache/ready"
+    read_ready
     requested=$2
-    [[ "$tip" =~ ^[0-9a-f]{40}$ && "$requested" =~ ^[0-9a-f]{40}$ && "$count" -gt 0 ]] || fail 'Download again'
-    [[ $(cached rev-parse --verify 'refs/heads/download^{commit}') == "$tip" ]] || fail 'Download again'
-    cached merge-base --is-ancestor "$base" "$tip"
+    [[ "$requested" =~ ^[0-9a-f]{40}$ ]] || fail 'Download again'
     [[ "$requested" != "$base" ]] || fail 'Download again'
     cached merge-base --is-ancestor "$requested" "$tip" || fail 'Download again'
     cached merge-base --is-ancestor "$base" "$requested" || fail 'Not a fast-forward'

@@ -294,7 +294,8 @@ function toolsLogNotice(message, options = {}) {
 }
 
 function renderGitPullStatus(status = {}) {
-  renderPowerNotice(document.getElementById("btnToolsPower"), status.reboot_pending, getUIText);
+  const downloaded = status.state === "ok" && /^[0-9a-f]{40}$/.test(status.downloaded_head);
+  renderPowerNotice(document.getElementById("btnToolsPower"), status.reboot_pending, getUIText, downloaded);
   const button = document.getElementById("btnGitPull");
   const badge = document.getElementById("gitPullBadge");
   const navButton = (typeof btnTools !== "undefined" && btnTools) ? btnTools : document.getElementById("btnTools");
@@ -327,11 +328,18 @@ function renderGitPullStatus(status = {}) {
     else if (hasError) leadLabel.textContent = getUIText("tools_update_error", "Update check failed");
     else if (remoteChanged) leadLabel.textContent = getUIText("tools_remote_changed", "Remote version changed");
     else if (hasUpdates) leadLabel.textContent = getUIText("tools_new_commits", "New commits");
+    else if (downloaded) leadLabel.textContent = getUIText("tools_download_ready", "Download complete");
+    else if (status.reboot_pending) leadLabel.textContent = getUIText("tools_power_pending", "Restart needed");
     else leadLabel.textContent = getUIText("tools_update_current", "Up to date");
   }
   const leadAction = document.getElementById("btnGitPullAction");
   if (leadAction) {
-    leadAction.textContent = getUIText("tools_pull_action", "Get");
+    const resume = downloaded && !hasUpdates;
+    const reboot = state === "ok" && !hasUpdates && !resume && status.reboot_pending === true;
+    leadAction.dataset.applyTarget = resume ? status.downloaded_head : "";
+    leadAction.dataset.rebootOnly = reboot ? "1" : "0";
+    leadAction.textContent = resume ? getUIText("tools_apply_reboot", "Apply and reboot")
+      : reboot ? getUIText("reboot", "Reboot") : getUIText("tools_pull_action", "Get");
     leadAction.dataset.downloadOnly = downloadOnly ? "1" : "0";
     leadAction.disabled = (onroad && !downloadOnly) || leadAction.dataset.pulling === "1";
   }
@@ -353,6 +361,8 @@ function renderGitPullStatus(status = {}) {
     const upstream = String(status.upstream || "").trim();
     const suffix = upstream ? ` (${upstream})` : "";
     button.title = `${behind} commits available${suffix}`;
+  } else if (downloaded || status.reboot_pending) {
+    button.title = leadLabel?.textContent || "";
   } else if (hasError) {
     button.title = autoUpdate.error || autoUpdate.error_code || status.error || status.fetch_error || "git status unavailable";
   } else {
@@ -878,8 +888,7 @@ function syncToolsMetaStatusLocale() {
 
 function rerenderPageLangUi() {
   syncToolsMetaStatusLocale();
-  const power = document.getElementById("btnToolsPower");
-  renderPowerNotice(power, power?.classList.contains("is-reboot-pending"), getUIText);
+  if (lastGitStatus) renderGitPullStatus(lastGitStatus);
   renderToolsMeta();
   renderToolsShortcuts();
   globalThis.SsikssikEgpuModel?.render?.();
@@ -1169,6 +1178,7 @@ async function runToolNow(action, payload, onProgress) {
 }
 
 function didGitPullUpdate(result) {
+  if (typeof result?.reboot_required === "boolean") return result.reboot_required;
   if (typeof result?.update_summary?.updated === "boolean") return result.update_summary.updated;
   const body = normalizeToolsOutText(result?.out || result?.log || "");
   if (!body) return false;
@@ -1345,7 +1355,9 @@ function initToolsPage() {
   });
 
   bindOnce("btnToolsPower", () => {
+    const target = lastGitStatus?.downloaded_head;
     runPowerMenu({
+      applyUpdate: /^[0-9a-f]{40}$/.test(target) ? () => getUpdate(true, target) : null,
       openDialog: openAppDialog,
       post: postJson,
       toast: showAppToast,
@@ -1396,13 +1408,28 @@ function initToolsPage() {
     return updated;
   }
 
+  async function downloadUpdate(onProgress) {
+    const result = await runTool("git_download", {}, onProgress);
+    // Discard any poll from before Get. The server invalidated its cache, so
+    // both entry points can read the new comparison base without a forced retry.
+    gitPullStatusPromise = null;
+    if (Number.isInteger(result.behind) && result.behind > 0 && /^[0-9a-f]{40}$/.test(result.downloaded_head)) {
+      const target = result.downloaded_head;
+      lastGitStatus = { ...lastGitStatus, state: "ok", downloaded_head: target, head: target,
+        target_head: target, counts_known: true, behind: 0, download_only: true, reboot_pending: false };
+      renderGitPullStatus(lastGitStatus);
+    }
+    refreshGitPullStatus({ ttlMs: 0 }).catch(() => {});
+    return result;
+  }
+
   const pullAction = document.getElementById("btnGitPullAction");
   bindOnce("btnGitPull", () => {
     if (!pullAction.disabled) openGitPreview(
       pullUpdate,
       progress => runTool("reboot", { after_git_pull: true }, progress),
       showError,
-      progress => runTool("git_download", {}, progress),
+      downloadUpdate,
       (target, progress) => runTool("git_apply_reboot", { target }, progress),
       status => {
         // Ignore a pending poll that may still return the previous failure.
@@ -1413,29 +1440,32 @@ function initToolsPage() {
       },
     );
   });
-  bindOnce("btnGitPullAction", () => getUpdate(pullAction.dataset.downloadOnly === "1"));
+  bindOnce("btnGitPullAction", () => {
+    if (pullAction.dataset.rebootOnly === "1") return document.getElementById("btnToolsPower").click();
+    return getUpdate(pullAction.dataset.downloadOnly === "1", pullAction.dataset.applyTarget);
+  });
 
-  async function getUpdate(downloadOnly) {
+  async function getUpdate(downloadOnly, savedTarget) {
     if (pullAction.disabled) return;
-    let action = downloadOnly ? "git_download" : "git_pull";
+    let action = downloadOnly || savedTarget ? "git_download" : "git_pull";
     pullAction.dataset.pulling = "1";
     pullAction.disabled = true;
     try {
-      if (downloadOnly) {
-        const result = await runTool(action, {});
-        const target = result.downloaded_head;
-        if (!/^[0-9a-f]{40}$/.test(target) || !Number.isInteger(result.behind) || result.behind < 0) {
+      if (downloadOnly || savedTarget) {
+        const result = savedTarget ? null : await downloadUpdate();
+        const target = savedTarget || result.downloaded_head;
+        if (!/^[0-9a-f]{40}$/.test(target) || (result && (!Number.isInteger(result.behind) || result.behind < 0))) {
           throw new Error(getUIText("tools_update_error", "Update check failed"));
         }
-        if (!result.behind) {
+        if (result && !result.behind) {
           await appAlert(result.prebuilt_pending
             ? getUIText("tools_prebuilt_pending", "The latest commit's prebuilt runtime is still building. Please retry after the build completes.")
             : getUIText("tools_update_current", "Up to date"));
           return;
         }
-        const count = getUIText("git_update_commit_count", "{count} commits", { count: result.behind });
+        const count = result && getUIText("git_update_commit_count", "{count} commits", { count: result.behind });
         const confirm = await appConfirm(getUIText("tools_park_to_apply", "Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?"), {
-          title: [getActionLabel(action).done, count, target.slice(0, 10)].join(" · "),
+          title: [getActionLabel(action).done, count, target.slice(0, 10)].filter(Boolean).join(" · "),
           confirmLabel: getUIText("tools_apply_reboot", "Apply and reboot"),
           cancelLabel: getUIText("tools_preview_later", "Later"),
           danger: true,

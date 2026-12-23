@@ -104,6 +104,40 @@ pub(super) async fn run(
     run_program(context, argv, timeout).await
 }
 
+pub(super) async fn downloaded_base(
+    context: &Context<'_>,
+    target: &str,
+    base: &str,
+) -> Result<Option<(String, bool)>, Failure> {
+    let root = &context.service.repository.directory;
+    if !root
+        .parent()
+        .is_some_and(|dir| dir.join(".ssikssik-git-download/ready").is_file())
+    {
+        return Ok(None);
+    }
+    let argv = [
+        "bash",
+        "scripts/ssikssik_git_download.sh",
+        "status",
+        target,
+        base,
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    let output = match run_program(context, argv, super::GIT_TIMEOUT).await {
+        Ok((0, output)) => output,
+        Err(Failure::Cancelled) => return Err(Failure::Cancelled),
+        _ => return Ok(None),
+    };
+    let Some((selected, tip)) = output.trim().split_once(' ') else {
+        return Ok(None);
+    };
+    let valid = |sha: &str| sha.len() == 40 && sha.bytes().all(|c| c.is_ascii_hexdigit());
+    Ok((valid(selected) && valid(tip)).then(|| (selected.to_owned(), tip == target)))
+}
+
 pub(super) async fn stage_update(
     context: &Context<'_>,
     target: &str,

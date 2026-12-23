@@ -126,8 +126,15 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         return;
       }
       if (!data.behind) {
-        status.textContent = getUIText("tools_update_current", "Up to date");
         more.hidden = true;
+        if (applyReboot && /^[0-9a-f]{40}$/.test(data.downloaded_head)) {
+          showDownloaded(data.downloaded_head);
+        } else {
+          status.textContent = data.reboot_pending ? getUIText("tools_power_pending", "Restart needed")
+            : getUIText("tools_update_current", "Up to date");
+          pull.hidden = true;
+          cancel.textContent = getUIText("tools_preview_close", "Close");
+        }
         return;
       }
       if (!data.commits?.length) throw new Error("Missing commit list");
@@ -174,6 +181,19 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   list.parentElement.scrollTop = 0;
   load();
 
+  function showDownloaded(target, behind) {
+    const count = behind && getUIText("git_update_commit_count", "{count} commits", { count: behind });
+    status.textContent = "";
+    update.hidden = detail.hidden = false;
+    progress.hidden = true;
+    message.textContent = [getActionLabel("git_download").done, count, target.slice(0, 10)].filter(Boolean).join(" · ");
+    detail.textContent = getUIText("tools_park_to_apply", "Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?");
+    cancel.textContent = getUIText("tools_preview_later", "Later");
+    pull.textContent = getUIText("tools_apply_reboot", "Apply and reboot");
+    pull.onclick = () => run("git_apply_reboot", target);
+    pull.disabled = false;
+  }
+
   async function run(action, target) {
     if (busy || pull.disabled) return;
     busy = true;
@@ -208,14 +228,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
           cancel.textContent = getUIText("tools_preview_close", "Close");
           pull.hidden = true;
         } else {
-          const count = getUIText("git_update_commit_count", "{count} commits", { count: result.behind });
-          message.textContent = [labels.done, count, downloaded.slice(0, 10)].join(" · ");
-          detail.textContent = getUIText("tools_park_to_apply", "Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?");
-          detail.hidden = false;
-          cancel.textContent = getUIText("tools_preview_later", "Later");
-          pull.textContent = getUIText("tools_apply_reboot", "Apply and reboot");
-          pull.onclick = () => run("git_apply_reboot", downloaded);
-          pull.disabled = false;
+          showDownloaded(downloaded, result.behind);
         }
       } else if (applying) {
         await applyReboot(target, report);
