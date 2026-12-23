@@ -119,6 +119,10 @@ const FALLBACK_STRINGS = {
   noo_step_download: "Downloading model",
   noo_step_build: "Building engine",
   noo_step_check: "Checking inference",
+  model_preparing: "Preparing model",
+  model_step_download: "Downloading model",
+  model_step_upload: "Sending model",
+  model_step_build: "Building engine",
   noo_keep: "Keep the ignition off and both devices powered.",
   host_ip: "Host IP",
   host_last_ip: "Last confirmed IP",
@@ -167,14 +171,24 @@ function elapsedText(startedAt) {
 // Servers from 0.9.4b report the current step and its percentage. Older ones
 // report neither, so show only that preparation is running.
 const NOO_STEPS = ["download", "build", "check"];
+// Any other model. A step already done earlier is skipped.
+const MODEL_STEPS = ["download", "upload", "build"];
 
-function nooPreparation(host) {
+function progressText(steps, name, value, prefix) {
+  const step = steps.indexOf(name);
+  if (step < 0 || !Number.isFinite(value)) return { fraction: null, current: "" };
+  const fraction = Math.min(1, Math.max(0, value));
+  return { fraction, current: `${step + 1}/${steps.length} ${t(`${prefix}_step_${name}`)} ${Math.floor(fraction * 100)}%` };
+}
+
+function modelPreparation(host) {
   const item = host?.state === "loading" ? host.preparation : null;
-  if (item?.stage !== "noo-v8") return null;
-  const step = NOO_STEPS.indexOf(item.step);
-  const fraction = step >= 0 && Number.isFinite(item.fraction) ? Math.min(1, Math.max(0, item.fraction)) : null;
-  const current = fraction === null ? ""
-    : `${step + 1}/${NOO_STEPS.length} ${t(`noo_step_${item.step}`)} ${Math.floor(fraction * 100)}%`;
+  if (item?.stage !== "noo-v8") {
+    // Server updates name their own step and have their own row.
+    const { fraction, current } = item?.step ? {} : progressText(MODEL_STEPS, item?.stage, item?.fraction, "model");
+    return current ? { title: t("model_preparing"), detail: `${current} · ${t("version_keep")}`, fraction } : null;
+  }
+  const { fraction, current } = progressText(NOO_STEPS, item.step, item.fraction, "noo");
   return {
     title: t("noo_preparing"),
     detail: [current, t(current ? "noo_keep" : "noo_steps")].filter(Boolean).join(" · "),
@@ -303,7 +317,7 @@ function renderStatus(status) {
   const stats = document.getElementById("jetlinkStats");
   const host = status.jetlink;
   renderServerVersion(host && status.library?.orin_server, serverUpdate(host));
-  const noo = nooPreparation(host);
+  const preparing = modelPreparation(host);
   const usbBlocked = String(host?.reason || "").includes("[adb-handoff:");
   const fresh = host && host.fresh !== false && !usbBlocked;
   hostEl.hidden = !host;
@@ -319,7 +333,7 @@ function renderStatus(status) {
   }
   if (host) {
     const severity = ["ok", "warning", "error", "unknown"].includes(host.severity) ? host.severity : "unknown";
-    const connection = usbBlocked ? t("host_usb_error") : noo ? noo.title : t(`host_${severity}`);
+    const connection = usbBlocked ? t("host_usb_error") : preparing ? preparing.title : t(`host_${severity}`);
     const name = host.state === "ready" && severity !== "error" && !usbBlocked
       ? hostModelName(status.library, host) : "";
     const title = name ? `${host.label} ${name}` : host.label;
@@ -330,7 +344,7 @@ function renderStatus(status) {
     hostEl.textContent = [
       !status.available ? "" : title,
       !status.available ? "" : connection,
-      !status.available ? "" : noo?.detail,
+      !status.available ? "" : preparing?.detail,
       ip,
       host.reason ? hostReason(host.reason) : "",
     ].filter(Boolean).join(" · ");
@@ -340,12 +354,12 @@ function renderStatus(status) {
   if (!status.available) {
     card.hidden = false;
     card.dataset.state = host.severity === "error" ? "error" : "compiled";
-    if (noo && !usbBlocked) card.classList.add("is-running");
+    if (preparing && !usbBlocked) card.classList.add("is-running");
     else card.classList.remove("is-running");
-    stateEl.textContent = usbBlocked ? t("host_usb_error") : noo ? noo.title : t(`host_${host.severity || "unknown"}`);
-    detailEl.textContent = usbBlocked ? "" : noo?.detail || "";
-    progressEl.hidden = usbBlocked || !Number.isFinite(noo?.fraction);
-    progressBar.style.width = progressEl.hidden ? "0%" : `${noo.fraction * 100}%`;
+    stateEl.textContent = usbBlocked ? t("host_usb_error") : preparing ? preparing.title : t(`host_${host.severity || "unknown"}`);
+    detailEl.textContent = usbBlocked ? "" : preparing?.detail || "";
+    progressEl.hidden = usbBlocked || !Number.isFinite(preparing?.fraction);
+    progressBar.style.width = progressEl.hidden ? "0%" : `${preparing.fraction * 100}%`;
     amountEl.textContent = "";
     action.hidden = true;
     return;

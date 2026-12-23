@@ -128,6 +128,18 @@ struct AppSelection {
     /// while parked reconnects so the App hears it.
     pick_at: Option<f64>,
 }
+/// The host's own part of preparing a model. Reading the ONNX is a few seconds
+/// before the build; loading a finished engine has no useful fraction.
+fn model_progress(payload: &[u8]) -> Option<(&'static str, f64)> {
+    let value: Value = serde_json::from_slice(payload).ok()?;
+    let fraction = value["frac"].as_f64().filter(|v| (0. ..=1.).contains(v))?;
+    match value["stage"].as_str()? {
+        "download" => Some(("download", fraction)),
+        "patch" | "parse" => Some(("build", 0.)),
+        "build" => Some(("build", fraction)),
+        _ => None,
+    }
+}
 fn parked() -> bool {
     let read = |name: &str| std::fs::read_to_string(format!("/data/params/d/{name}"));
     read("IsOffroad").is_ok_and(|value| value.trim() == "1")
@@ -638,7 +650,25 @@ impl<T: Transport> Client<T> {
             match self.transport.receive(poll) {
                 Err(Error::Deadline) => continue,
                 Ok(message) if self.deliver_aux(&message) => continue,
+                Ok(message) => {
+                    if message.header.kind == 7 {
+                        self.observe_model_progress(&message.payload);
+                    }
+                    return Ok(message);
+                }
                 result => return result,
+            }
+        }
+    }
+    /// Display only. A NOO v8 preparation or server update reports its own steps.
+    fn observe_model_progress(&self, payload: &[u8]) {
+        let Some((stage, fraction)) = model_progress(payload) else {
+            return;
+        };
+        if let Ok(mut value) = self.status.lock() {
+            let item = &value["preparation"];
+            if value["state"] == "loading" && item["stage"] != "noo-v8" && item["step"].is_null() {
+                value["preparation"] = json!({"stage":stage,"fraction":fraction});
             }
         }
     }
@@ -3013,6 +3043,55 @@ mod tests {
             crate::selection::approved(cache.path()).unwrap().unwrap(),
             client.session_contract().spec
         );
+    }
+    #[test]
+    fn model_progress_from_the_host_is_shown_unless_another_step_owns_the_status() {
+        let cache = tempfile::tempdir().unwrap();
+        let progress =
+            |stage: &str, frac: f64| json_reply(7, 0, json!({"stage":stage,"frac":frac,"msg":"x"}));
+        let mut client = Client::app(
+            AppWire {
+                version: wire::Version::V3,
+                replies: [].into(),
+                sent: vec![],
+                closed: false,
+            },
+            cache.path().to_owned(),
+        );
+        let mut show = |before: Value, reply: Message| {
+            client.transport.replies = [reply, json_reply(4, 9, json!({}))].into();
+            *client.status.lock().unwrap() = before;
+            client
+                .expect_setup(4, 9, Deadline::after(Duration::from_secs(1)).unwrap())
+                .unwrap();
+            let value = client.status.lock().unwrap()["preparation"].clone();
+            value
+        };
+        let loading = json!({"state":"loading","preparation":{"stage":"hello"}});
+        for (stage, frac, expected) in [
+            (
+                "download",
+                0.42,
+                json!({"stage":"download","fraction":0.42}),
+            ),
+            ("parse", 1., json!({"stage":"build","fraction":0.0})),
+            ("build", 0.35, json!({"stage":"build","fraction":0.35})),
+            ("load", 1., json!({"stage":"hello"})),
+            ("build", 1.5, json!({"stage":"hello"})),
+        ] {
+            assert_eq!(show(loading.clone(), progress(stage, frac)), expected);
+        }
+        for kept in [
+            json!({"state":"loading","preparation":{"stage":"noo-v8"}}),
+            json!({"state":"loading","preparation":{"stage":"upload","step":"server-upload"}}),
+            json!({"state":"ready","preparation":{"stage":"ready"}}),
+        ] {
+            assert_eq!(
+                show(kept.clone(), progress("build", 0.35)),
+                kept["preparation"]
+            );
+        }
+        assert_eq!(model_progress(b"not json"), None);
     }
     #[test]
     fn app_model_selection_onroad_validates_and_persists_new_session() {

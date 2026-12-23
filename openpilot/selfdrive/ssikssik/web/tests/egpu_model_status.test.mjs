@@ -453,6 +453,22 @@ for (const language of ["ko", "en", "zh"]) {
     }
     SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "download", elapsed_s: 5 } } });
     assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
+    // Every other model shows the same bar once a step reports its percentage.
+    for (const [index, stage] of ["download", "upload", "build"].entries()) {
+      const preparation = { stage, fraction: 0.429 };
+      const line = `${index + 1}/3 ${strings[`egpu_model_model_step_${stage}`]} 42%`;
+      SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation } });
+      assert.equal(text("egpuModelState"), strings.egpu_model_model_preparing);
+      assert.equal(text("egpuModelDetail"), `${line} · ${strings.egpu_model_version_keep}`);
+      assert.equal(elements.get("egpuModelProgress").hidden, false);
+      assert.equal(elements.get("egpuModelProgressBar").style.width, "42.9%");
+      SsikssikEgpuModel.render({ available: true, state: "compiled", jetlink: { ...jetlink, preparation } });
+      assert.ok(text("jetlinkHealth").includes(line));
+    }
+    // A server update has its own row.
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "upload", step: "server-upload", fraction: 0.5 } } });
+    assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
+    assert.equal(elements.get("egpuModelProgress").hidden, true);
   });
 }
 
