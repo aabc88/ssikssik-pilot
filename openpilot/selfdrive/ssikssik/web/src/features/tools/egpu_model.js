@@ -111,6 +111,10 @@ const FALLBACK_STRINGS = {
   host_update_ip: "Update the Jetson server",
   host_no_lan: "No Wi-Fi or Ethernet IPv4 address",
   host_wait: "Waiting for readings",
+  noo_preparing: "Preparing NOO v8",
+  noo_steps: "Model download, engine build and inference check. Keep the ignition off and both devices powered.",
+  noo_elapsed: "Elapsed",
+  noo_limit: "limit",
   host_ip: "Host IP",
   host_last_ip: "Last confirmed IP",
   host_no_ip: "Waiting for IP address",
@@ -153,6 +157,23 @@ function elapsedText(startedAt) {
   const elapsed = Math.max(0, Math.floor(Date.now() / 1000 - (Number(startedAt) || Date.now() / 1000)));
   const minutes = Math.floor(elapsed / 60);
   return `${String(minutes).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
+}
+
+function clock(seconds) {
+  const pad = value => String(value).padStart(2, "0");
+  return `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
+}
+
+// The Jetson reports neither its current step nor a percentage. Show only that
+// preparation is running and for how long.
+function nooPreparation(host) {
+  const item = host?.state === "loading" ? host.preparation : null;
+  if (item?.stage !== "noo-v8") return null;
+  const elapsed = Number.isInteger(item.elapsed_s) && item.elapsed_s >= 0
+    ? `${t("noo_elapsed")} ${clock(item.elapsed_s)}`
+      + (Number.isInteger(item.limit_s) ? ` / ${t("noo_limit")} ${clock(item.limit_s)}` : "")
+    : "";
+  return { title: t("noo_preparing"), detail: [elapsed, t("noo_steps")].filter(Boolean).join(" · ") };
 }
 
 function modelDisplayName(status) {
@@ -263,6 +284,7 @@ function renderStatus(status) {
   const stats = document.getElementById("jetlinkStats");
   const host = status.jetlink;
   renderServerVersion(host && status.library?.orin_server);
+  const noo = nooPreparation(host);
   const usbBlocked = String(host?.reason || "").includes("[adb-handoff:");
   const fresh = host && host.fresh !== false && !usbBlocked;
   hostEl.hidden = !host;
@@ -278,7 +300,7 @@ function renderStatus(status) {
   }
   if (host) {
     const severity = ["ok", "warning", "error", "unknown"].includes(host.severity) ? host.severity : "unknown";
-    const connection = usbBlocked ? t("host_usb_error") : t(`host_${severity}`);
+    const connection = usbBlocked ? t("host_usb_error") : noo ? noo.title : t(`host_${severity}`);
     const name = host.state === "ready" && severity !== "error" && !usbBlocked
       ? hostModelName(status.library, host) : "";
     const title = name ? `${host.label} ${name}` : host.label;
@@ -289,6 +311,7 @@ function renderStatus(status) {
     hostEl.textContent = [
       !status.available ? "" : title,
       !status.available ? "" : connection,
+      !status.available ? "" : noo?.detail,
       ip,
       host.reason ? hostReason(host.reason) : "",
     ].filter(Boolean).join(" · ");
@@ -298,9 +321,10 @@ function renderStatus(status) {
   if (!status.available) {
     card.hidden = false;
     card.dataset.state = host.severity === "error" ? "error" : "compiled";
-    card.classList.remove("is-running");
-    stateEl.textContent = usbBlocked ? t("host_usb_error") : t(`host_${host.severity || "unknown"}`);
-    detailEl.textContent = "";
+    if (noo && !usbBlocked) card.classList.add("is-running");
+    else card.classList.remove("is-running");
+    stateEl.textContent = usbBlocked ? t("host_usb_error") : noo ? noo.title : t(`host_${host.severity || "unknown"}`);
+    detailEl.textContent = usbBlocked ? "" : noo?.detail || "";
     progressEl.hidden = true;
     amountEl.textContent = "";
     action.hidden = true;

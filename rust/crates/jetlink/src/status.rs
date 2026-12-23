@@ -271,6 +271,8 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
                 "stage": item["stage"].as_str().map(|v| v.chars().take(40).collect::<String>()),
                 "fraction": item["fraction"].as_f64().filter(|v| (0. ..=1.).contains(v)),
                 "message": item["message"].as_str().map(|v| v.chars().take(200).collect::<String>()),
+                "elapsed_s": item["started"].as_f64().map(|v| now - v).filter(|v| *v >= 0.).map(|v| v as u64),
+                "limit_s": item["limit_s"].as_u64(),
             })
         } else {
             Value::Null
@@ -469,6 +471,28 @@ mod freshness_tests {
             model_name("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"),
             "App model abcdef012345"
         );
+    }
+
+    #[test]
+    fn diagnostics_reports_noo_preparation_time_only_while_loading() {
+        let mut link = json!({
+            "state": "loading",
+            "transport": "usb",
+            "peer": {"protocol": 3, "backend": "trt", "device": "Orin-sm87"},
+            "preparation": {"stage": "noo-v8", "started": 100.0, "limit_s": 2400}
+        });
+        let show = |link: &serde_json::Value, now| {
+            diagnostics(link, link, &json!({}), now)
+                .unwrap()
+                .preparation
+        };
+        assert_eq!(show(&link, 292.9)["elapsed_s"], 192);
+        assert_eq!(show(&link, 292.9)["limit_s"], 2400);
+        assert_eq!(show(&link, 99.)["elapsed_s"], json!(null));
+        link["preparation"] = json!({"stage": "noo-v8"});
+        assert_eq!(show(&link, 292.9)["elapsed_s"], json!(null));
+        link["state"] = json!("ready");
+        assert!(show(&link, 292.9).is_null());
     }
 
     #[test]

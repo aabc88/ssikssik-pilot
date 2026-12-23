@@ -73,6 +73,7 @@ pub(super) fn supports_noo(hello: &Value, require_integrated: bool) -> bool {
 }
 
 const CHECK_RETRY: Duration = Duration::from_secs(60);
+const NOO_LIMIT: Duration = Duration::from_secs(2400);
 
 fn remaining(path: &Path, version: &str) -> std::io::Result<Duration> {
     let file = match File::open(path) {
@@ -463,10 +464,14 @@ impl<T: Transport> Client<T> {
         self.report("loading", "noo-v8", None, None);
         if let Ok(mut status) = self.status.lock() {
             status["preparation"]["message"] = json!("NOO v8 통합 모델 준비 및 추론 검사 중");
+            // Same monotonic clock as "updated". The Jetson only answers "pending",
+            // so elapsed time is the progress the comma can honestly report.
+            status["preparation"]["started"] = json!(crate::now_ns() as f64 / 1e9);
+            status["preparation"]["limit_s"] = json!(NOO_LIMIT.as_secs());
         }
         loop {
             self.require_noo(params)?;
-            if start.elapsed() >= Duration::from_secs(2400) {
+            if start.elapsed() >= NOO_LIMIT {
                 return self.restore_v3(params, "timeout");
             }
             let reply = self.update_packet(line)?;
@@ -897,6 +902,13 @@ mod tests {
             crate::parallax::PARALLAX_SHA
         );
         assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
+        {
+            let status = c.status.lock().unwrap();
+            let started = status["preparation"]["started"].as_f64().unwrap();
+            let now = crate::now_ns() as f64 / 1e9;
+            assert!((0. ..60.).contains(&(now - started)));
+            assert_eq!(status["preparation"]["limit_s"], 2400);
+        }
         assert_eq!(c.transport.sent.len(), 5);
         for (packet, expected) in
             c.transport.sent[1..4]

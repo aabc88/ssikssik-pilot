@@ -368,3 +368,53 @@ test("Jetson version shows the last reported release and keeps queued installs u
   SsikssikEgpuModel.render({ available: true });
   assert.equal(elements.get("jetlinkVersion").hidden, true);
 });
+
+for (const language of ["ko", "en", "zh"]) {
+  test(`NOO v8 preparation shows its stage and elapsed time (${language})`, (t) => {
+    const savedDocument = globalThis.document;
+    const savedTranslator = globalThis.getUIText;
+    t.after(() => {
+      globalThis.document = savedDocument;
+      if (savedTranslator === undefined) delete globalThis.getUIText;
+      else globalThis.getUIText = savedTranslator;
+    });
+    let strings;
+    vm.runInNewContext(readFileSync(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8"), {
+      window: { SsikssikTranslations: { register(_language, translation) { strings = translation.strings; } } },
+    });
+    const elements = new Map();
+    const running = [];
+    globalThis.document = { getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { dataset: {}, style: {},
+        classList: { toggle() {}, add() { running.push(true); }, remove() { running.push(false); } } });
+      return elements.get(id);
+    } };
+    globalThis.getUIText = (key, fallback) => strings[key] || fallback;
+    const preparation = { stage: "noo-v8", fraction: null, message: "raw", elapsed_s: 192, limit_s: 2400 };
+    const jetlink = { label: "jetSON", state: "loading", severity: "unknown", reason: "", fresh: false, active: false, preparation };
+    const text = id => elements.get(id).textContent;
+    SsikssikEgpuModel.render({ available: false, jetlink });
+    assert.equal(text("egpuModelState"), strings.egpu_model_noo_preparing);
+    assert.ok(text("egpuModelDetail").includes(`${strings.egpu_model_noo_elapsed} 03:12`));
+    assert.ok(text("egpuModelDetail").includes("40:00"));
+    assert.ok(text("egpuModelDetail").includes(strings.egpu_model_noo_steps));
+    assert.doesNotMatch(text("egpuModelDetail"), /%/);
+    assert.equal(running.at(-1), true);
+    // An older USB owner has no start time. Never invent one.
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "noo-v8", elapsed_s: null } } });
+    assert.equal(text("egpuModelDetail"), strings.egpu_model_noo_steps);
+    // With an eGPU attached the model card belongs to it, so the Jetson line carries the progress.
+    SsikssikEgpuModel.render({ available: true, state: "compiled", jetlink });
+    assert.ok(text("jetlinkHealth").includes(strings.egpu_model_noo_preparing));
+    assert.ok(text("jetlinkHealth").includes("03:12"));
+    // Stale or finished sessions must not keep showing progress.
+    for (const state of ["disconnected", "retrying", "ready"]) {
+      SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, state } });
+      assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
+      assert.equal(text("egpuModelDetail"), "");
+      assert.equal(running.at(-1), false);
+    }
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "download", elapsed_s: 5 } } });
+    assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
+  });
+}
