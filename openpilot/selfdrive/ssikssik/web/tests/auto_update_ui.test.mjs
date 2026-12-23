@@ -702,3 +702,29 @@ test("direct Get reports a server reply without a staged build as pending", asyn
     if (expected) assert.match(alerts[0], /still being built/);
   }
 });
+
+test("outside tap during Apply and reboot closes the preview while the update continues", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const target = "a".repeat(40);
+  for (const failure of [null, new Error("apply failed")]) {
+    const get = previewElements(t);
+    globalThis.getJson = async () => ({ downloaded_head: target, behind: 1, commits: [{ hash: "a1", subject: "Update" }] });
+    const dialog = get("gitPreview");
+    dialog.getBoundingClientRect = () => ({ left: 20, right: 180, top: 20, bottom: 180 });
+    let settle;
+    const calls = [], errors = [];
+    openGitPreview(assert.fail, assert.fail, (...error) => errors.push(error), assert.fail,
+      applied => { calls.push(applied); return new Promise((resolve, reject) => { settle = failure ? reject : resolve; }); },
+      undefined, () => false, { downloaded_head: target, behind: 1 }, assert.fail);
+    await new Promise(resolve => setImmediate(resolve));
+    const job = get("gitPreviewPull").onclick();
+    const outside = { target: dialog, clientX: 10, clientY: 10 };
+    dialog.onpointerdown(outside);
+    dialog.onclick(outside);
+    assert.equal(dialog.open, false);
+    settle(failure);
+    await job;
+    assert.deepEqual(calls, [target]);
+    assert.deepEqual(errors, failure ? [["git_apply_reboot", failure]] : []);
+  }
+});

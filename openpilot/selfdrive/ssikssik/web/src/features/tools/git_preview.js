@@ -307,7 +307,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     const pulling = action === "git_pull";
     const downloading = action === "git_download";
     const applying = action === "git_apply_reboot";
-    backgroundable = Boolean(onBackgroundGet && (pulling || downloading));
+    backgroundable = Boolean(onBackgroundGet && (pulling || downloading || applying));
     const labels = getActionLabel(action);
     cancel.disabled = pull.disabled = true;
     detail.hidden = true;
@@ -337,6 +337,8 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         }
       } else if (applying) {
         await applyReboot(target, report);
+        // The tool card keeps showing progress and the device reboots by itself.
+        if (dismissed) return;
         more.hidden = true;
         more.onclick = null;
         message.textContent = labels.done;
