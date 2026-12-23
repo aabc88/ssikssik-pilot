@@ -47,6 +47,7 @@ pub fn initialize(
     crate::parameters::configure_monitoring(params)?;
     crate::parameters::migrate_atc(params)?;
     crate::parameters::migrate_lateral_geometry(params)?;
+    crate::parameters::migrate_steer_actuator_delay(params)?;
     crate::parameters::migrate_new_ui(params)?;
     std::env::remove_var("CARROT_DM_MODE");
     set_defaults(params, false)?;

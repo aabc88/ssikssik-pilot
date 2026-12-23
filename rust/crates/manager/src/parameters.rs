@@ -163,6 +163,19 @@ pub fn migrate_lateral_geometry(params: &impl Parameters) -> Result<(), Error> {
     Ok(())
 }
 
+/// Switch the legacy fixed 0.30s default to auto LiveDelay (0) once.
+/// Preserves custom values and never overrides a manual 30 set after migration.
+pub fn migrate_steer_actuator_delay(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "SteerActuatorDelayAutoMigrated";
+    if params.get(MARKER)?.is_none() {
+        if parse_int_param(params.get("SteerActuatorDelay")?.as_deref()) == Some(30) {
+            params.put("SteerActuatorDelay", b"0")?;
+        }
+        params.put_bool(MARKER, true)?;
+    }
+    Ok(())
+}
+
 pub const DEFAULT_MEMORY_PARAMS_ROOT: &str = "/dev/shm/params";
 
 /// Remove session-scoped `NavDestinationTemporary` from memory-backed Params
@@ -423,6 +436,37 @@ mod tests {
     }
 
     #[test]
+    fn steer_actuator_delay_migrates_legacy_30_once_and_keeps_custom_values() {
+        let legacy = Store::with(&[("SteerActuatorDelay", b"30")]);
+        migrate_steer_actuator_delay(&legacy).unwrap();
+        assert_eq!(legacy.value("SteerActuatorDelay").as_deref(), Some(&b"0"[..]));
+        assert_eq!(
+            legacy.value("SteerActuatorDelayAutoMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+        // Setting 30 manually after migration must stay 30.
+        legacy.put("SteerActuatorDelay", b"30").unwrap();
+        migrate_steer_actuator_delay(&legacy).unwrap();
+        assert_eq!(legacy.value("SteerActuatorDelay").as_deref(), Some(&b"30"[..]));
+
+        let custom = Store::with(&[("SteerActuatorDelay", b"18")]);
+        migrate_steer_actuator_delay(&custom).unwrap();
+        assert_eq!(custom.value("SteerActuatorDelay").as_deref(), Some(&b"18"[..]));
+        assert_eq!(
+            custom.value("SteerActuatorDelayAutoMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+
+        let unset = Store::with(&[]);
+        migrate_steer_actuator_delay(&unset).unwrap();
+        assert_eq!(unset.value("SteerActuatorDelay"), None);
+        assert_eq!(
+            unset.value("SteerActuatorDelayAutoMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+    }
+
+    #[test]
     fn jetlink_join_defaults_off_and_preserves_explicit_opt_in() {
         let new = Store::with(&[]);
         set_defaults(&new, false).unwrap();
@@ -553,6 +597,7 @@ fn ev4_isolated_profile_preserves_opaque_learning_and_operating_copy() {
         configure_monitoring(&trial).unwrap();
         migrate_atc(&trial).unwrap();
         migrate_lateral_geometry(&trial).unwrap();
+        migrate_steer_actuator_delay(&trial).unwrap();
         set_defaults(&trial, false).unwrap();
         assert_eq!(trial.get("AutoTurnControl").unwrap().unwrap(), b"1");
         assert_eq!(trial.get("JetlinkJoinDriving").unwrap().unwrap(), b"0");

@@ -80,7 +80,7 @@ test("web value labels, units and raw bounds stay distinct for all settings", ()
   }
   assert.equal(byName.get("CenterToFrontRatio").nonzero_min, 31);
   assert.equal(byName.get("CenterToFrontRatio").metric_default, "0 · 차량 기본");
-  assert.equal(byName.get("SteerActuatorDelay").metric_default, "0.30초");
+  assert.equal(byName.get("SteerActuatorDelay").metric_default, "자동 학습");
   assert.equal(byName.get("AutoTurnControlRightLaneChange").imperial_unit, "mi");
   assert.equal(byName.get("AutoRoadSpeedLimitOffset").unit_sentinels, "-1");
 });

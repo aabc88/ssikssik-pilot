@@ -107,7 +107,7 @@ pub fn stopping_speed(params: &Params) -> Result<f64, Error> {
 
 pub fn settings(params: &Params) -> Result<Settings, Error> {
     Ok(Settings {
-        custom_lateral_delay: float_or_default(params, "SteerActuatorDelay", 30.0)? * 0.01,
+        custom_lateral_delay: float_or_default(params, "SteerActuatorDelay", 0.0)? * 0.01,
         lateral_smooth: float_or_default(params, "LatSmoothSec", 13.0)? * 0.01,
         longitudinal_delay: float_or_default(params, "LongActuatorDelay", 20.0)? * 0.01,
         v_ego_stopping: stopping_speed(params)?,
@@ -272,7 +272,7 @@ mod tests {
         let params = Params::open(tmp.path(), "defaults").unwrap();
 
         let s = settings(&params).unwrap();
-        assert!((s.custom_lateral_delay - 0.30).abs() < 1e-9);
+        assert!((s.custom_lateral_delay - 0.0).abs() < 1e-9);
         assert!((s.lateral_smooth - 0.13).abs() < 1e-9);
         assert!((s.longitudinal_delay - 0.20).abs() < 1e-9);
         assert!((s.v_ego_stopping - 0.50).abs() < 1e-9);

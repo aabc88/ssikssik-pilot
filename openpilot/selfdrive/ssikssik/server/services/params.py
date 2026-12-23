@@ -387,6 +387,7 @@ BACKUP_EXCLUDED_PARAMS = frozenset({
   "DriverMonitoringEnabled", "ModelVSignalDecel", "CarrotResearchMode",
   # Older backups and native Params builds may still contain the retired ej controls.
   "LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode", "LatEntryLead",
+  "SteerActuatorDelayAutoMigrated",
 }) | SECRET_PARAMS
 
 

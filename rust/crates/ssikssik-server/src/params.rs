@@ -49,6 +49,7 @@ pub fn backup_excluded(name: &str) -> bool {
                 | "LaneCenterGain"
                 | "LaneAvoidanceMode"
                 | "LatEntryLead"
+                | "SteerActuatorDelayAutoMigrated"
         )
 }
 
