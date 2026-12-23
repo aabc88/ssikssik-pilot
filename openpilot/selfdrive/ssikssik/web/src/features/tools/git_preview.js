@@ -57,7 +57,7 @@ export function resumeGitPreview() {
   return resume?.();
 }
 
-export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus) {
+export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus, isPulling = () => false) {
   const dialog = document.getElementById("gitPreview");
   if (dialog.open) return;
   const status = document.getElementById("gitPreviewStatus");
@@ -92,7 +92,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         if (data.download_only === true && downloadOnly) {
           isDownloadOnly = true;
           status.textContent = getUIText("tools_download_only", "Manual update available while driving");
-          pull.disabled = false;
+          pull.disabled = Boolean(isPulling());
         } else {
           status.textContent = getUIText("tools_update_onroad", "Turn off the ignition to update");
         }
@@ -122,7 +122,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         status.textContent = [data.branch, data.target_head.slice(0, 10),
           getUIText("tools_remote_preview", "Select Get to download and apply this version.")].filter(Boolean).join(" · ");
         more.hidden = true;
-        pull.disabled = false;
+        pull.disabled = Boolean(isPulling());
         return;
       }
       if (!data.behind) {
@@ -149,7 +149,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       more.textContent = getUIText("tools_preview_more", "Show more");
       more.hidden = list.childElementCount >= data.behind;
       more.disabled = false;
-      pull.disabled = false;
+      pull.disabled = Boolean(isPulling());
     } catch {
       if (!dialog.open || more.onclick !== load) return;
       retry = true;
@@ -191,11 +191,11 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     cancel.textContent = getUIText("tools_preview_later", "Later");
     pull.textContent = getUIText("tools_apply_reboot", "Apply and reboot");
     pull.onclick = () => run("git_apply_reboot", target);
-    pull.disabled = false;
+    pull.disabled = Boolean(isPulling());
   }
 
   async function run(action, target) {
-    if (busy || pull.disabled) return;
+    if (busy || pull.disabled || isPulling()) return;
     busy = true;
     const pulling = action === "git_pull";
     const downloading = action === "git_download";
@@ -244,7 +244,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
           cancel.textContent = getUIText("tools_preview_later", "Later");
           pull.textContent = getUIText("reboot", "Reboot");
           pull.onclick = () => run("reboot");
-          pull.disabled = false;
+          pull.disabled = Boolean(isPulling());
         } else {
           message.textContent = pulling ? getUIText("tools_update_current", "Up to date") : labels.done;
           cancel.textContent = getUIText("tools_preview_close", "Close");

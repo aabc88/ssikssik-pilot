@@ -1425,7 +1425,7 @@ function initToolsPage() {
 
   const pullAction = document.getElementById("btnGitPullAction");
   bindOnce("btnGitPull", () => {
-    if (!pullAction.disabled) openGitPreview(
+    if (!pullAction.disabled || pullAction.dataset.pulling === "1") openGitPreview(
       pullUpdate,
       progress => runTool("reboot", { after_git_pull: true }, progress),
       showError,
@@ -1438,6 +1438,7 @@ function initToolsPage() {
         gitPullStatusLoadedAt = Date.now();
         renderGitPullStatus(status);
       },
+      () => pullAction.dataset.pulling === "1",
     );
   });
   bindOnce("btnGitPullAction", () => {

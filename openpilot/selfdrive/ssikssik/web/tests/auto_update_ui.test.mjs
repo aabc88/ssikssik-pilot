@@ -170,6 +170,27 @@ test("only the commit label previews updates, and both Get actions run the same 
   action.click = () => calls.push("power menu");
   await buttons.get("btnGitPullAction")();
   assert.deepEqual(calls, ["git_pull", "preview", "git_pull", "power menu"]);
+
+  // While a download/pull is running, the commit row still opens the preview
+  // dialog, but keeps its action disabled.
+  let previewArgs = null;
+  const bindPulling = new Function("document", "bindOnce", "openGitPreview", "runTool", "refreshToolsMetaInfo",
+    "refreshGitPullStatus", "didGitPullUpdate", "showError", "renderPowerNotice", "getUIText", toolsRuntimeSource.slice(start, end));
+  const pullingButtons = new Map();
+  const pullingAction = { disabled: true, dataset: { pulling: "1" } };
+  bindPulling({ getElementById: () => pullingAction }, (id, fn) => pullingButtons.set(id, fn),
+    (...args) => { previewArgs = args; },
+    () => {}, () => {}, () => Promise.resolve(), () => false,
+    undefined, () => {}, (_, fallback) => fallback);
+  await pullingButtons.get("btnGitPull")();
+  assert.ok(previewArgs, "preview should open while pulling");
+  assert.equal(previewArgs[6](), true);
+
+  // When disabled for another reason (e.g. onroad), preview stays blocked.
+  previewArgs = null;
+  pullingAction.dataset.pulling = "";
+  await pullingButtons.get("btnGitPull")();
+  assert.equal(previewArgs, null);
 });
 
 function previewElements(t) {
@@ -443,4 +464,25 @@ test("reopening a completed download after Later restores the warning and applie
   assert.deepEqual(applied, []);
   await get("gitPreviewPull").onclick();
   assert.deepEqual(applied, [target]);
+});
+
+test("preview opened during an active download shows commits with Get disabled", async t => {
+  const { openGitPreview } = await import("../src/features/tools/git_preview.js");
+  const get = previewElements(t);
+  let calls = 0;
+  openGitPreview(
+    () => { calls++; return Promise.resolve(false); },
+    () => { calls++; return Promise.resolve(); },
+    assert.fail,
+    () => { calls++; return Promise.resolve({}); },
+    () => { calls++; return Promise.resolve(); },
+    undefined,
+    () => true,
+  );
+  await Promise.resolve();
+  assert.ok(get("gitPreview").open);
+  assert.match(get("gitPreviewStatus").textContent, /commits/);
+  assert.equal(get("gitPreviewPull").disabled, true);
+  await get("gitPreviewPull").onclick();
+  assert.equal(calls, 0);
 });
