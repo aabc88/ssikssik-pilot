@@ -134,6 +134,8 @@ window.SsikssikTranslations.register("en", {
     tools_preview_body: "View message",
     tools_preview_more: "Show more",
     tools_preview_retry: "Retry",
+    tools_preview_commits_loading: "Loading commits…",
+    tools_preview_commits_error: "Couldn't load downloaded commits",
     tools_preview_check: "Check for updates",
     tools_new_commits: "New commits",
     tools_nav_map: "Map search",

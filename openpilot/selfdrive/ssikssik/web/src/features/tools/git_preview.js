@@ -57,9 +57,9 @@ export function resumeGitPreview() {
   return resume?.();
 }
 
-export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus, isPulling = () => false) {
+export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, applyReboot, onRetryStatus, isPulling = () => false, downloaded) {
   const dialog = document.getElementById("gitPreview");
-  if (dialog.open) return;
+  if (dialog.open && !downloaded) return;
   const status = document.getElementById("gitPreviewStatus");
   const list = document.getElementById("gitPreviewList");
   const more = document.getElementById("gitPreviewMore");
@@ -68,6 +68,16 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   let revision;
   let isDownloadOnly = false;
   let retry = false;
+
+  function appendPage(data) {
+    if (!data.commits?.length) throw new Error("Missing commit list");
+    const entries = data.commits.map(commitRow);
+    list.append(...entries.map(entry => entry.row));
+    more.textContent = getUIText("tools_preview_more", "Show more");
+    more.hidden = list.childElementCount >= data.behind;
+    more.disabled = false;
+    return entries;
+  }
 
   async function load() {
     if (more.disabled) return;
@@ -135,7 +145,7 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
       if (!data.behind) {
         more.hidden = true;
         if (applyReboot && /^[0-9a-f]{40}$/.test(data.downloaded_head)) {
-          showDownloaded(data.downloaded_head);
+          return showDownloaded(data.downloaded_head);
         } else {
           status.textContent = data.reboot_pending ? getUIText("tools_power_pending", "Restart needed")
             : getUIText("tools_update_current", "Up to date");
@@ -147,18 +157,13 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
         }
         return;
       }
-      if (!data.commits?.length) throw new Error("Missing commit list");
-      const entries = data.commits.map(commitRow);
-      list.append(...entries.map(entry => entry.row));
+      const entries = appendPage(data);
       if (typeof LANG !== "undefined" && LANG === "ko") {
         const active = () => dialog.open && more.onclick === load && revision === next && LANG === "ko";
         void translatePreview(data, offset, active, (i, field, value) => entries[i].translate(field, value));
       }
       const count = getUIText("git_update_commit_count", "{count} commits", { count: data.behind });
       status.textContent = [data.branch, count].filter(Boolean).join(" · ");
-      more.textContent = getUIText("tools_preview_more", "Show more");
-      more.hidden = list.childElementCount >= data.behind;
-      more.disabled = false;
       cancel.textContent = getUIText("cancel", "Cancel");
       pull.hidden = false;
       pull.textContent = getUIText("tools_pull_action", "Get");
@@ -199,21 +204,49 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
   pull.hidden = false;
   pull.textContent = getUIText("tools_pull_action", "Get");
   pull.onclick = defaultPull;
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
   list.parentElement.scrollTop = 0;
-  load();
+  if (downloaded) showDownloaded(downloaded.downloaded_head, downloaded.behind);
+  else load();
 
   function showDownloaded(target, behind) {
     const count = behind && getUIText("git_update_commit_count", "{count} commits", { count: behind });
+    list.replaceChildren();
     status.textContent = "";
+    update.classList.remove("is-error");
     update.hidden = detail.hidden = false;
     progress.hidden = true;
     message.textContent = [getActionLabel("git_download").done, count, target.slice(0, 10)].filter(Boolean).join(" · ");
     detail.textContent = getUIText("tools_park_to_apply", "Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?");
     cancel.textContent = getUIText("tools_preview_later", "Later");
+    pull.hidden = false;
     pull.textContent = getUIText("tools_apply_reboot", "Apply and reboot");
     pull.onclick = () => run("git_apply_reboot", target);
     pull.disabled = Boolean(isPulling());
+
+    async function loadDownloaded() {
+      if (more.disabled) return;
+      more.disabled = true;
+      const offset = list.childElementCount;
+      const active = () => dialog.open && more.onclick === loadDownloaded;
+      status.textContent = getUIText("tools_preview_commits_loading", "Loading commits…");
+      try {
+        const data = await getJson(`/api/tools/git_status?preview=downloaded&target=${target}&offset=${offset}`);
+        if (!active()) return;
+        if (data.downloaded_head !== target) throw new Error("Downloaded version changed");
+        appendPage(data);
+        status.textContent = "";
+      } catch {
+        if (!active()) return;
+        status.textContent = getUIText("tools_preview_commits_error", "Couldn't load downloaded commits");
+        more.textContent = getUIText("tools_preview_retry", "Retry");
+        more.disabled = more.hidden = false;
+      }
+    }
+    more.hidden = true;
+    more.disabled = false;
+    more.onclick = loadDownloaded;
+    return loadDownloaded();
   }
 
   async function run(action, target) {
@@ -224,7 +257,8 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
     const applying = action === "git_apply_reboot";
     const labels = getActionLabel(action);
     cancel.disabled = pull.disabled = true;
-    more.hidden = detail.hidden = true;
+    detail.hidden = true;
+    if (!applying) more.hidden = true;
     update.hidden = progress.hidden = false;
     update.classList.remove("is-error");
     const report = (snapshot = {}) => {
@@ -250,10 +284,12 @@ export function openGitPreview(pullUpdate, reboot, showError, downloadOnly, appl
           cancel.textContent = getUIText("tools_preview_close", "Close");
           pull.hidden = true;
         } else {
-          showDownloaded(downloaded, result.behind);
+          void showDownloaded(downloaded, result.behind);
         }
       } else if (applying) {
         await applyReboot(target, report);
+        more.hidden = true;
+        more.onclick = null;
         message.textContent = labels.done;
         cancel.textContent = getUIText("tools_preview_close", "Close");
         pull.hidden = true;

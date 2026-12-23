@@ -554,7 +554,14 @@ mod tests {
         let base = git(&["rev-parse", "HEAD"]);
         let url = format!("file://{}", source.display());
         run_git(temp.path(), &["clone", "--depth=1", &url, "device"]);
-        git(&["commit", "--allow-empty", "-m", "ready"]);
+        git(&[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "ready",
+            "-m",
+            "Ready changes",
+        ]);
         let ready = git(&["rev-parse", "HEAD"]);
         git(&["commit", "--allow-empty", "-m", "building"]);
         let tip = git(&["rev-parse", "HEAD"]);
@@ -660,6 +667,27 @@ mod tests {
         assert_eq!(dl_reply.value.get("downloaded_head"), &Value::text(&ready));
         assert_eq!(dl_reply.value.get("behind"), &Value::integer(1));
         assert_eq!(dl_reply.value.get("prebuilt_pending"), &Value::Bool(true));
+
+        let offline = temp.path().join("offline");
+        fs::rename(&source, &offline).unwrap();
+        let request = hyper::Request::get(format!(
+            "/api/tools/git_status?preview=downloaded&target={ready}"
+        ))
+        .body(())
+        .unwrap();
+        let store = crate::git_state::Store::new(temp.path().into());
+        let response = crate::tools_git_status::handle(&request, &service, &store).await;
+        assert_eq!(response.status(), hyper::StatusCode::OK);
+        let (count, commits) = service
+            .downloaded_commits(&ready, 0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(commits[0].subject, "ready");
+        assert_eq!(commits[0].body, "Ready changes");
+        assert!(service.downloaded_commits(&tip, 0).await.unwrap().is_none());
+        fs::rename(&offline, &source).unwrap();
 
         // Only the actual prebuilt was offered, not the downloaded raw tip.
         let status = service.get(true).await.unwrap();

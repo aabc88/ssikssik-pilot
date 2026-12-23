@@ -47,6 +47,54 @@ fn parse(log: &str) -> Vec<Commit> {
 }
 
 impl Service {
+    pub(crate) async fn downloaded_commits(
+        self: &Arc<Self>,
+        target: &str,
+        offset: u64,
+    ) -> Result<Option<(u64, Vec<Commit>)>, Failure> {
+        if target.len() != 40
+            || !target
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || offset > 9_999_999_999
+        {
+            return Ok(None);
+        }
+        let argv = [
+            "bash",
+            "scripts/ssikssik_git_download.sh",
+            "preview",
+            target,
+            &offset.to_string(),
+        ]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+        let (sender, stopped) = watch::channel(false);
+        let cancellation = Cancellation(sender);
+        let service = Arc::clone(self);
+        let task = tokio::spawn(async move {
+            let context = read::Context {
+                service: &service,
+                lock: None,
+                stopped,
+            };
+            let (code, output) = super::commands::run_program(&context, argv, GIT_TIMEOUT).await?;
+            if code != 0 {
+                return Ok(None);
+            }
+            let (count, log) = output.split_once('\n').unwrap_or((&output, ""));
+            Ok(count
+                .parse::<u64>()
+                .ok()
+                .filter(|count| *count > 0)
+                .map(|count| (count, parse(log))))
+        });
+        let result = task.await?;
+        drop(cancellation);
+        result
+    }
+
     pub async fn pending_commits(
         self: &Arc<Self>,
         status: &Status,

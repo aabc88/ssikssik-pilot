@@ -5,7 +5,7 @@ import uuid
 from aiohttp import web
 
 from ...services.git_state import git_reboot_pending, read_auto_update_state
-from ...services.git_status import get_git_status, history_commit, pending_commits
+from ...services.git_status import downloaded_commits, get_git_status, history_commit, pending_commits
 from ...services.device_info import get_tools_device_info
 from . import jobs
 from .actions import validate_action
@@ -119,6 +119,16 @@ async def api_tools(request: web.Request) -> web.Response:
 
 
 async def api_tools_git_status(request: web.Request) -> web.Response:
+  if request.query.get("preview") == "downloaded":
+    try:
+      offset = int(request.query.get("offset", "0"))
+    except ValueError:
+      return web.json_response({"ok": False, "error": "Invalid offset"}, status=400)
+    page = await downloaded_commits(request.query.get("target", ""), offset)
+    if page is None:
+      return web.json_response({"ok": False, "error": "Downloaded commits unavailable"}, status=404)
+    return web.json_response({"ok": True, **page}, headers={"Cache-Control": "no-store"})
+
   force = any(
     (request.query.get(name) or "").strip().lower() in ("1", "true", "yes")
     for name in ("force", "refresh")

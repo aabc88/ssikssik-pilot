@@ -178,7 +178,7 @@ pub(super) async fn resolve_prebuilt(
     run_program(context, argv, timeout).await
 }
 
-async fn run_program(
+pub(super) async fn run_program(
     context: &Context<'_>,
     argv: Vec<std::ffi::OsString>,
     timeout: Duration,

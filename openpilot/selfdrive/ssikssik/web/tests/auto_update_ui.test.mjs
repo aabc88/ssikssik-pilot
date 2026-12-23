@@ -198,7 +198,12 @@ function previewElements(t) {
   const node = () => ({
     classList: { toggle() {}, remove() {}, add() {} },
     parentElement: {}, firstElementChild: { style: {} },
-    append() {}, replaceChildren() {}, focus() {},
+    children: [],
+    get childElementCount() { return this.children.length; },
+    set childElementCount(count) { this.children.length = count; },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren() { this.children = []; },
+    focus() {},
     showModal() { this.open = true; }, close() { this.open = false; },
   });
   const get = name => {
@@ -357,7 +362,9 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   let downloaded = 0;
   const applied = [];
   let failApply = true;
-  globalThis.getJson = async () => ({ state: "ok", download_only: true, behind: 1, commits: [{ hash: "abcd123", subject: "Update" }] });
+  globalThis.getJson = async url => url.includes("preview=downloaded")
+    ? { downloaded_head: target, behind: 1, commits: [{ hash: "abcd123", subject: "Downloaded update", body: "Changed a setting" }] }
+    : { state: "ok", download_only: true, behind: 1, commits: [{ hash: "fedc123", subject: "Previous preview" }] };
   openGitPreview(
     () => { pulls++; return Promise.resolve(false); },
     async () => {},
@@ -382,6 +389,8 @@ test("preview keeps progress, errors and reboot consent in the original dialog",
   assert.equal(pull.textContent, "Apply and reboot");
   assert.equal(cancel.textContent, "Later");
   assert.match(get("gitPreviewDetail").textContent, /immediately disengage/);
+  assert.deepEqual(get("gitPreviewList").children[0].children.slice(0, 2).map(node => node.textContent),
+    ["Downloaded update", "Changed a setting"]);
   await pull.onclick();
   assert.deepEqual(applied, [target]);
   assert.deepEqual(errors, ["reboot", "git_apply_reboot"]);
@@ -413,20 +422,20 @@ test("onroad Get only downloads, and a separate confirmation pins apply and rebo
   const buttons = new Map();
   const start = toolsRuntimeSource.indexOf("async function pullUpdate(");
   const end = toolsRuntimeSource.indexOf('bindOnce("btnGitSync"', start);
-  const bind = new Function("document", "bindOnce", "runTool", "getUIText", "getActionLabel", "appConfirm",
+  const bind = new Function("document", "bindOnce", "runTool", "getUIText", "openGitPreview",
     "appAlert", "showError", "renderGitPullStatus", "refreshGitPullStatus",
     "let lastGitStatus, gitPullStatusPromise; " + toolsRuntimeSource.slice(start, end));
   const target = "a".repeat(40);
   const calls = [];
-  let accept = false, behind = 3, alerts = 0;
+  let preview, behind = 3, alerts = 0;
   bind({ getElementById: () => action }, (id, fn) => buttons.set(id, fn),
     async (name, data) => {
       calls.push([name, data]);
       return { downloaded_head: target, behind };
-    }, (_, fallback) => fallback, () => ({ done: "downloaded" }), async (_message, options) => {
-      assert.match(options.title, /aaaaaaaaaa/);
-      assert.equal(options.danger, true);
-      return accept;
+    }, (_, fallback) => fallback, (...args) => {
+      preview = args;
+      assert.equal(args[6](), false);
+      assert.equal(args[7].downloaded_head, target);
     }, () => { alerts++; }, (_action, error) => { throw error; }, status => {
       assert.equal(status.behind, 0);
       assert.equal(status.downloaded_head, target);
@@ -436,8 +445,8 @@ test("onroad Get only downloads, and a separate confirmation pins apply and rebo
   await Promise.all([press(), press()]);
   assert.deepEqual(calls, [["git_download", {}]]);
   assert.equal(action.disabled, false);
-  accept = true;
   await press();
+  await preview[4](preview[7].downloaded_head);
   assert.deepEqual(calls.slice(1), [["git_apply_reboot", { target }]]);
   action.dataset.applyTarget = "";
   behind = 0;
@@ -451,10 +460,19 @@ test("reopening a completed download after Later restores the warning and applie
   const { openGitPreview } = await import("../src/features/tools/git_preview.js");
   const get = previewElements(t);
   const target = "d".repeat(40), applied = [];
-  globalThis.getJson = async () => ({ state: "ok", downloaded_head: target, behind: 0, counts_known: true });
+  const pageUrl = `/api/tools/git_status?preview=downloaded&target=${target}&offset=`;
+  let pageFails = true;
+  globalThis.getJson = async url => {
+    if (url === pageUrl + "0") return { downloaded_head: target, behind: 2, commits: [{ hash: "def1234", subject: "Newest" }] };
+    if (url === pageUrl + "1") {
+      if (pageFails) throw new Error("busy");
+      return { downloaded_head: target, behind: 2, commits: [{ hash: "abc1234", subject: "Earlier" }] };
+    }
+    return { state: "ok", downloaded_head: target, behind: 0, counts_known: true };
+  };
   const open = async () => {
     openGitPreview(assert.fail, assert.fail, assert.fail, assert.fail, async sha => applied.push(sha));
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
   };
   await open();
   assert.equal(get("gitPreviewPull").textContent, "Apply and reboot");
@@ -463,6 +481,16 @@ test("reopening a completed download after Later restores the warning and applie
   get("gitPreviewCancel").onclick();
   await open();
   assert.deepEqual(applied, []);
+  const list = get("gitPreviewList"), more = get("gitPreviewMore");
+  assert.equal(list.children[0].children[0].textContent, "Newest");
+  await more.onclick();
+  assert.match(get("gitPreviewStatus").textContent, /Couldn't load downloaded commits/);
+  assert.equal(list.childElementCount, 1);
+  assert.equal(more.textContent, "Retry");
+  pageFails = false;
+  await more.onclick();
+  assert.deepEqual(list.children.map(row => row.children[0].textContent), ["Newest", "Earlier"]);
+  assert.equal(more.hidden, true);
   await get("gitPreviewPull").onclick();
   assert.deepEqual(applied, [target]);
 });

@@ -232,12 +232,27 @@ async def history_commit(short_hash: str) -> dict[str, str] | None:
   return next((entry for entry in entries if entry["hash"] == short_hash), None)
 
 
+async def downloaded_commits(target: str, offset: int) -> dict[str, Any] | None:
+  if not re.fullmatch(r"[0-9a-f]{40}", target) or not 0 <= offset <= 9_999_999_999:
+    return None
+  try:
+    rc, output = await run_process(["bash", "scripts/ssikssik_git_download.sh", "preview", target, str(offset)],
+                                   cwd=REPO_DIR, timeout=GIT_TIMEOUT)
+  except (OSError, TimeoutError):
+    return None
+  count, _, log = output.partition("\n")
+  if rc or not re.fullmatch(r"[1-9][0-9]*", count):
+    return None
+  return {"downloaded_head": target, "behind": int(count), "commits": _parse_commit_messages(log)}
+
+
 async def _commit_messages(revisions: str, count: int, offset: int = 0) -> list[dict[str, str]]:
   rc, log = await _git(["log", "--no-color", "--no-show-signature", "-z", "--format=%h%x00%cs%x00%s%x00%b",
                         f"--max-count={count}", f"--skip={offset}", revisions, "--"])
-  if rc:
-    return []
+  return [] if rc else _parse_commit_messages(log)
 
+
+def _parse_commit_messages(log: str) -> list[dict[str, str]]:
   # NUL separators keep multiline messages and tabs intact.
   fields = log.split("\0")
   commits = []

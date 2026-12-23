@@ -134,6 +134,8 @@ window.SsikssikTranslations.register("zh", {
     tools_preview_body: "查看正文",
     tools_preview_more: "查看更多",
     tools_preview_retry: "重试",
+    tools_preview_commits_loading: "正在加载提交记录…",
+    tools_preview_commits_error: "无法加载已下载的提交记录",
     tools_preview_check: "检查更新",
     tools_new_commits: "新提交",
     tools_nav_map: "地图搜索",

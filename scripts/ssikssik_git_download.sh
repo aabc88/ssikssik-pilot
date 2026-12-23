@@ -35,6 +35,16 @@ read_ready() {
   cached merge-base --is-ancestor "$base" "$tip"
 }
 
+read_selected() {
+  read_ready
+  selected=$tip
+  if [[ -f rust/runtime-manifest.json && -f rust/bin/openpilot-runtime-install ]]; then
+    selected=$(cached rev-parse --verify 'refs/heads/applicable^{commit}')
+    cached merge-base --is-ancestor "$base" "$selected"
+    cached merge-base --is-ancestor "$selected" "$tip"
+  fi
+}
+
 case "$1" in
   get)
     # Keep a single private cache. Shallow clones need the same boundary, so
@@ -79,14 +89,24 @@ case "$1" in
     cached merge-base --is-ancestor "$3" "$tip"
     cached update-ref refs/heads/applicable "$3"
     ;;
-  status)
+  status|preview)
     # Read-only. The source key binds the receipt to HEAD, branch, URL and ref.
-    read_ready
     [[ "$2" =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid revision'
-    selected=$tip
-    if [[ -f rust/runtime-manifest.json && -f rust/bin/openpilot-runtime-install ]]; then
-      selected=$(cached rev-parse --verify 'refs/heads/applicable^{commit}')
-      cached merge-base --is-ancestor "$selected" "$tip"
+    read_selected
+    if [[ "$1" == preview ]]; then
+      [[ "$2" == "$selected" && "$3" =~ ^[0-9]{1,10}$ && "$selected" != "$base" ]] || fail 'Download again'
+      selected_count=$count
+      if [[ "$selected" != "$tip" ]]; then
+        selected_count=$(cached rev-list --count "$base..$selected")
+      fi
+      printf '%s\n' "$selected_count"
+      cached log --no-color --no-show-signature -z --format='%h%x00%cs%x00%s%x00%b' \
+        --max-count=30 --skip="$3" "$base..$selected" --
+      # Preview can run alongside a status poll or download. Discard output
+      # if Apply or a replacement download invalidated this receipt.
+      read_selected
+      [[ "$2" == "$selected" && $(git_local rev-parse --verify HEAD) == "$base" ]]
+      exit
     fi
     # Never count backwards past a staged version or suppress a known rewrite.
     previous=${3:-$base}

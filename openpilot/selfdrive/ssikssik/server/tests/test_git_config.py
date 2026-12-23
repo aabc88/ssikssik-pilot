@@ -1078,6 +1078,37 @@ def test_downloaded_status_tracks_only_newer_commits_and_rejects_stale_cache(web
   assert not reboots
 
 
+def test_downloaded_preview_reads_pinned_local_commits_without_remote(web_dispatcher, tmp_path, monkeypatch):
+  from openpilot.selfdrive.ssikssik.server.features.tools import routes
+
+  dispatcher, device, reboots = onroad_checkout(web_dispatcher, tmp_path, monkeypatch)
+  seed, remote = tmp_path / "seed", tmp_path / "origin.git"
+  git(seed, "commit", "--allow-empty", "-m", "Pinned title", "-m", "First detail\n\nSecond detail")
+  git(seed, "push", str(remote), "carrot-wip")
+  tip = dispatch(dispatcher, "job", "git_download")["downloaded_head"]
+  push_commit(seed, remote, "Not downloaded")
+  newer = git(seed, "rev-parse", "HEAD")
+  remote.rename(tmp_path / "offline.git")
+  before = git(device, "show-ref")
+
+  def preview(target, offset="0"):
+    return asyncio.run(routes.api_tools_git_status(
+      types.SimpleNamespace(query={"preview": "downloaded", "target": target, "offset": offset})))
+
+  response = preview(tip)
+  assert response.status == 200
+  data = json.loads(response.body)
+  assert data["downloaded_head"] == tip and data["behind"] == 2
+  assert data["commits"][0]["subject"] == "Pinned title"
+  assert data["commits"][0]["body"] == "First detail\n\nSecond detail"
+  assert json.loads(preview(tip, "1").body)["commits"] == data["commits"][1:]
+  assert preview(newer).status == 404
+  assert preview("HEAD").status == 404
+  (tmp_path / ".ssikssik-git-download/incomplete").touch()
+  assert preview(tip).status == 404
+  assert git(device, "show-ref") == before and not reboots
+
+
 @pytest.mark.parametrize("api", ["job", "sync"])
 @pytest.mark.parametrize("when", ["moving", "gear_changed", "parked", "changed_target", "bad_target", "unknown"])
 def test_explicit_download_apply_and_reboot_guards(web_dispatcher, tmp_path, monkeypatch, api, when):

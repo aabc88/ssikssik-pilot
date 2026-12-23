@@ -1424,8 +1424,8 @@ function initToolsPage() {
   }
 
   const pullAction = document.getElementById("btnGitPullAction");
-  bindOnce("btnGitPull", () => {
-    if (!pullAction.disabled || pullAction.dataset.pulling === "1") openGitPreview(
+  function showUpdatePreview(downloaded) {
+    openGitPreview(
       pullUpdate,
       progress => runTool("reboot", { after_git_pull: true }, progress),
       showError,
@@ -1439,7 +1439,14 @@ function initToolsPage() {
         renderGitPullStatus(status);
       },
       () => pullAction.dataset.pulling === "1",
+      downloaded,
     );
+  }
+  bindOnce("btnGitPull", () => {
+    if (!pullAction.disabled || pullAction.dataset.pulling === "1") {
+      const target = pullAction.dataset.applyTarget;
+      showUpdatePreview(/^[0-9a-f]{40}$/.test(target) ? { downloaded_head: target } : undefined);
+    }
   });
   bindOnce("btnGitPullAction", () => {
     if (pullAction.dataset.rebootOnly === "1") return document.getElementById("btnToolsPower").click();
@@ -1448,33 +1455,24 @@ function initToolsPage() {
 
   async function getUpdate(downloadOnly, savedTarget) {
     if (pullAction.disabled) return;
-    let action = downloadOnly || savedTarget ? "git_download" : "git_pull";
+    if (/^[0-9a-f]{40}$/.test(savedTarget)) return showUpdatePreview({ downloaded_head: savedTarget });
+    const action = downloadOnly ? "git_download" : "git_pull";
+    let downloaded;
     pullAction.dataset.pulling = "1";
     pullAction.disabled = true;
     try {
-      if (downloadOnly || savedTarget) {
-        const result = savedTarget ? null : await downloadUpdate();
-        const target = savedTarget || result.downloaded_head;
-        if (!/^[0-9a-f]{40}$/.test(target) || (result && (!Number.isInteger(result.behind) || result.behind < 0))) {
+      if (downloadOnly) {
+        const result = await downloadUpdate();
+        if (!/^[0-9a-f]{40}$/.test(result.downloaded_head) || !Number.isInteger(result.behind) || result.behind < 0) {
           throw new Error(getUIText("tools_update_error", "Update check failed"));
         }
-        if (result && !result.behind) {
+        if (!result.behind) {
           await appAlert(result.prebuilt_pending
             ? getUIText("tools_prebuilt_pending", "The latest commit's prebuilt runtime is still building. Please retry after the build completes.")
             : getUIText("tools_update_current", "Up to date"));
           return;
         }
-        const count = result && getUIText("git_update_commit_count", "{count} commits", { count: result.behind });
-        const confirm = await appConfirm(getUIText("tools_park_to_apply", "Applying and rebooting while driving will immediately disengage steering and longitudinal assistance. Apply and reboot now?"), {
-          title: [getActionLabel(action).done, count, target.slice(0, 10)].filter(Boolean).join(" · "),
-          confirmLabel: getUIText("tools_apply_reboot", "Apply and reboot"),
-          cancelLabel: getUIText("tools_preview_later", "Later"),
-          danger: true,
-        });
-        if (confirm) {
-          action = "git_apply_reboot";
-          await runTool(action, { target });
-        }
+        downloaded = result;
         return;
       }
       if (!await pullUpdate()) return;
@@ -1488,6 +1486,7 @@ function initToolsPage() {
     } finally {
       delete pullAction.dataset.pulling;
       pullAction.disabled = document.getElementById("gitPullBadge")?.dataset.state === "onroad";
+      if (downloaded) showUpdatePreview(downloaded);
     }
   }
 

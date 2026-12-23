@@ -23,7 +23,7 @@
   padding: 0 16px;
 }
 
-.git-preview li { padding: 16px 0; line-height: 1.45; }
+.git-preview li { padding: 16px 0; line-height: 1.45; overflow-wrap: anywhere; }
 .git-preview li + li { border-top: 1px solid var(--tl-line); }
 .git-preview strong { font-size: 16px; font-weight: 650; }
 .git-preview summary {

@@ -155,6 +155,9 @@ pub async fn handle<T>(
             .insert(header::ALLOW, header::HeaderValue::from_static("GET,HEAD"));
         return response;
     }
+    if first(request, "preview").as_deref() == Some("downloaded") {
+        return downloaded_preview(request, service, head).await;
+    }
     let preview = preview(request);
     let result =
         if matches!(preview, Preview::Page(_)) && first(request, "retry").as_deref() == Some("1") {
@@ -197,6 +200,56 @@ pub async fn handle<T>(
         eprintln!("Git status response: {error}");
         unavailable(head)
     })
+}
+
+async fn downloaded_preview<T>(
+    request: &Request<T>,
+    service: &Arc<Service>,
+    head: bool,
+) -> Response<Body> {
+    let offset = first(request, "offset").unwrap_or_else(|| "0".into());
+    let Ok(offset) = Value::text(&offset).int() else {
+        return json_response(StatusCode::BAD_REQUEST, invalid_offset(), head, "")
+            .unwrap_or_else(|_| unavailable(head));
+    };
+    let target = first(request, "target").unwrap_or_default();
+    let page = match u64::try_from(offset) {
+        Ok(offset) => match service.downloaded_commits(&target, offset).await {
+            Ok(page) => page,
+            Err(error) => {
+                eprintln!("Downloaded Git preview: {error}");
+                return unavailable(head);
+            }
+        },
+        Err(_) => None,
+    };
+    let (code, body) = match page {
+        Some((count, commits)) => (
+            StatusCode::OK,
+            Value::object([
+                ("ok", Value::Bool(true)),
+                ("downloaded_head", Value::text(&target)),
+                ("behind", Value::integer(count)),
+                (
+                    "commits",
+                    Value::Array(commits.into_iter().map(commit).collect()),
+                ),
+            ]),
+        ),
+        None => (
+            StatusCode::NOT_FOUND,
+            Value::object([
+                ("ok", Value::Bool(false)),
+                ("error", Value::text("Downloaded commits unavailable")),
+            ]),
+        ),
+    };
+    let mut response = json_response(code, body, head, "").unwrap_or_else(|_| unavailable(head));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    response
 }
 
 fn invalid_offset() -> Value {

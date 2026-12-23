@@ -136,6 +136,8 @@ window.SsikssikTranslations.register("ko", {
     tools_preview_body: "본문 보기",
     tools_preview_more: "더 보기",
     tools_preview_retry: "다시 시도",
+    tools_preview_commits_loading: "커밋 목록을 불러오는 중…",
+    tools_preview_commits_error: "다운로드한 커밋 목록을 불러오지 못했어요",
     tools_preview_check: "업데이트 확인",
     tools_new_commits: "새 커밋",
     tools_nav_map: "지도 검색",
