@@ -90,6 +90,12 @@ def trusted_release():
 
 
 def parse_release(text):
+  # New-prefix releases use next_prefix_* so pre-0.9.4 receivers keep reading latest_version.
+  if re.search(r"^readonly next_prefix_(?:version|sha256)=", text, re.M):
+    version, = re.findall(r"^readonly next_prefix_version=(\S+)$", text, re.M)
+    digest, = re.findall(r"^readonly next_prefix_sha256=([0-9a-f]{64})$", text, re.M)
+    revision(version)
+    return version, digest
   # Keep the old version/sha256 pair frozen for receivers before 0.9.
   # Keep latest_* numeric for 0.9/0.9.1. A future letter release uses its own pair.
   if re.search(r"^readonly letter_(?:version|sha256)=", text, re.M):

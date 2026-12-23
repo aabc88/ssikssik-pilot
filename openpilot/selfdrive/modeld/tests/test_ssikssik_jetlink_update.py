@@ -12,7 +12,7 @@ from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
 PATCH_BRIDGE = "0.10.4-ssikssik-0.9"
-NEW = "0.11.2-ssikssik-0.9.3a"
+NEW = "0.11.2-ssikssik-0.9.4a"
 R1 = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
 INTEGRATED = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030"
 
@@ -101,8 +101,8 @@ def test_four_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "c24be39a4449f4894a06f06a4efeb3f8292cda4d27a3a39bcb9ef2ae0766b33c"
-  assert u.PREFIX_BRIDGE_SHA256 == "2991bd216a1ebb72678f58305d99fe5bb55526ab6bbfe43734b359473c47ccbe"
+  assert u.SHA256 == "94f11e3c4982bb328fbc49b4a992bfb4be43a103e1c430be1719de25b9ab890b"
+  assert u.PREFIX_BRIDGE_SHA256 == "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c"
   assert u.LETTER_BRIDGE_SHA256 == "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
   assert u.PATCH_BRIDGE_SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
   for minor in ("5", "6", "7", "8"):
@@ -214,7 +214,7 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
 
 @pytest.mark.parametrize("version, state", [(None, "unknown"), ([], "unknown"), ("10.6", "unknown"), (NEW, "installed"),
                                            (OLD, "pending"), (u.BRIDGE, "pending"), (u.PREFIX + "10", "newer"),
-                                           (PATCH_BRIDGE + ".3b", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
+                                           (PATCH_BRIDGE + ".4b", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
                                            (NEW + ".2", "unknown"), (OLD + ".1", "unknown"),
                                            ("0.10.4-ssikssik-n16.3", "unsupported")])
 def test_version_from_usb_provisioning_only(setup, version, state):
@@ -364,7 +364,7 @@ def test_bridge_keeps_verified_graph_without_requesting_r2(helper, deferred, mon
   helper.op.put.assert_not_called()
 
 
-@pytest.mark.parametrize("version", [NEW, "0.11.2-ssikssik-0.9.3b"])
+@pytest.mark.parametrize("version", [NEW, "0.11.2-ssikssik-0.9.4b"])
 def test_helper_provisioning_rechecks_version_and_noo_capability(helper, version):
   helper.hello["ssikssik_update_v1"] = version
   helper.replies = ["busy", "pending", "pending", "ready"]
@@ -462,9 +462,9 @@ def test_noo_toggle_wakes_owner_even_if_camera_model_does_not_change(tmp_path):
 def test_letter_release_hop():
   for current in (PATCH_BRIDGE, PATCH_BRIDGE + ".1"):
     assert u.next_release(current) == (u.LETTER_BRIDGE, u.LETTER_BRIDGE_SHA256)
-  for current in (u.LETTER_BRIDGE, PATCH_BRIDGE + ".2a", PATCH_BRIDGE + ".2b"):
+  for current in (u.LETTER_BRIDGE, PATCH_BRIDGE + ".2a", PATCH_BRIDGE + ".2b", PATCH_BRIDGE + ".3"):
     assert u.next_release(current) == (u.PREFIX_BRIDGE, u.PREFIX_BRIDGE_SHA256)
   assert u.next_release(u.PREFIX_BRIDGE) == (NEW, u.SHA256)
-  for v in ("9.3a", "9.3b", "9.4", "10", "9a", "9.2aa", "9.2A", "9.02a"):
+  for v in ("9.4a", "9.4b", "9.5", "10", "9a", "9.2aa", "9.2A", "9.02a"):
     assert u.next_release(u.PREFIX + v) is None
-  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".3b")
+  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".4b")
