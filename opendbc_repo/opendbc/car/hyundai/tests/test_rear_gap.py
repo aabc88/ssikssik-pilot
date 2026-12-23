@@ -157,6 +157,8 @@ def test_front_corner_1e5_bsd_blocks_when_1ba_indicators_are_zero(field, expecte
 
 
 def test_ev4_0x1ba_stage2_and_three_signals_decode_recorded_bytes():
+  # CANParser loads the native Params build, which the Jetson contract job does not have.
+  pytest.importorskip("openpilot.common.params_pyx")
   from opendbc.can import CANParser
   from opendbc.car.hyundai.hyundaicanfd import hkg_can_fd_checksum
   from opendbc.car.hyundai.rear_gap import tbt_bsd_inputs
