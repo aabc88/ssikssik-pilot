@@ -231,6 +231,17 @@ pub fn messages(
         } else {
             0
         };
+        let latest = state
+            .inputs
+            .pt
+            .last_update
+            .max(state.inputs.cam.last_update);
+        let ev4_side_display = config.candidate == "KIA_EV4";
+        let ev4_rear_display = if ev4_side_display {
+            state.rear_objects.display_targets(latest)
+        } else {
+            [None, None]
+        };
         let cluster = ClusterInput {
             bus: config.bus,
             flags: config.flags,
@@ -263,6 +274,8 @@ pub fn messages(
             tunnel: cs.get_navi_tunnel(),
             lane_change_double,
             hazard_mode,
+            ev4_side_display,
+            ev4_rear_display,
         };
         let source = ClusterMessages {
             lfahda: captures.get("lfahda_cluster"),

@@ -74,6 +74,9 @@ pub struct ClusterInput<'a> {
     pub lane_change_double: bool,
     /// `CanfdHazardTest`: 1 held / 2 fast flash -> 0x1ea bit 104.
     pub hazard_mode: i32,
+    /// EV4 display-only fallback: fill empty `ADRV_0x1ea` LF/RF/LR/RR slots when stock HDA is off.
+    pub ev4_side_display: bool,
+    pub(super) ev4_rear_display: [Option<super::ev4_rear_objects::RearDisplay>; 2],
 }
 
 /// The camera's SCC output is replaced only with openpilot longitudinal control.
@@ -228,6 +231,29 @@ pub fn messages(
                 (i.hud.steering_angle, i.hud.active, i.hud.desire),
             );
             cluster_fields::normalize_corner(&mut data, false)?;
+            if i.ev4_side_display {
+                state
+                    .side_radar
+                    .apply_adrv1ea(&mut data, i.side_leads, i.speed)?;
+                for (slot, target) in ["LR", "RR"].into_iter().zip(i.ev4_rear_display) {
+                    let Some(target) = target else {
+                        continue;
+                    };
+                    let detect = format!("{slot}_DETECT");
+                    let distance = format!("{slot}_DETECT_DISTANCE");
+                    if get(&data, &detect)? != 0. || get(&data, &distance)? != 0. {
+                        continue;
+                    }
+                    set(
+                        &mut data,
+                        &[
+                            (&detect, target.detect),
+                            (&distance, target.distance),
+                            (&format!("{slot}_DETECT_LATERAL"), target.lateral),
+                        ],
+                    );
+                }
+            }
             if i.lane_change_double {
                 data.insert("AUTOLANECHANGE_MSG".into(), 3.);
             }
@@ -485,6 +511,8 @@ mod tests {
             tunnel: false,
             lane_change_double: true,
             hazard_mode: 1,
+            ev4_side_display: false,
+            ev4_rear_display: [None, None],
         };
 
         let frames = messages(&mut writer, &mut state, &input, &source).unwrap();
@@ -511,5 +539,131 @@ mod tests {
             0.
         );
         assert_eq!(off[0].data[HAZARD_REQUEST_BIT / 8] & 1, 0);
+    }
+
+    #[test]
+    fn ev4_adrv_1ea_fills_empty_side_slots_and_preserves_stock_slots() {
+        use crate::brands::hyundai::{ev4_rear_objects::RearDisplay, side_radar::SideLead};
+        let mut writer = writer();
+        let mut state = ClusterState::default();
+        let mut adrv1ea = zero_msg(&writer, "ADRV_0x1ea");
+        // Stock RF slot populated (e.g., HDA active) must never be overwritten.
+        adrv1ea.insert("RF_DETECT".into(), 1.);
+        adrv1ea.insert("RF_DETECT_DISTANCE".into(), 22.5);
+        adrv1ea.insert("RF_DETECT_LATERAL".into(), 2.9);
+        let extras = ExtrasInput {
+            display: false,
+            probe: None,
+            nav: None,
+            v_ego_kph: 80.,
+            set_kph: 80.,
+            cruise: true,
+            fcw: false,
+            lane_y: None,
+            lane_probs: None,
+            lane_change: false,
+            second_lead: None,
+        };
+        let source = ClusterMessages {
+            adrv1ea: Some(&adrv1ea),
+            ..Default::default()
+        };
+        let left = Some(SideLead {
+            d_rel: 18.0,
+            d_path: 3.2,
+            v_lead: 22.0,
+        });
+        let right = Some(SideLead {
+            d_rel: 11.0,
+            d_path: -3.1,
+            v_lead: 21.0,
+        });
+        let input = ClusterInput {
+            bus: CanBus {
+                ecan: 0,
+                acan: 1,
+                cam: 2,
+            },
+            flags: f::CANFD | f::CAMERA_SCC,
+            hud: HudInput {
+                frame: 5,
+                ..Default::default()
+            },
+            main_mode: true,
+            acc_mode: 1.,
+            speed: 22.,
+            stopping: false,
+            interlock: false,
+            button_name: "CRUISE_BUTTONS",
+            lane_changing: 0,
+            corner_radar: 2,
+            debug: 0,
+            leads: &[],
+            path: (&[], &[]),
+            hud_lateral: None,
+            lane_warnings: [false; 2],
+            scc_main_ready: true,
+            set_kph: 80.,
+            v_ego_cluster: 22.,
+            metric: true,
+            front_radar_side: 0,
+            side_leads: [left, right],
+            extras: &extras,
+            tunnel: false,
+            lane_change_double: false,
+            hazard_mode: 0,
+            ev4_side_display: true,
+            ev4_rear_display: [
+                Some(RearDisplay {
+                    distance: 12.5,
+                    lateral: 3.5,
+                    detect: 1.0,
+                }),
+                Some(RearDisplay {
+                    distance: 8.0,
+                    lateral: 3.2,
+                    detect: 2.0,
+                }),
+            ],
+        };
+        // First 2 frames warm up SideRadar hysteresis for LF; LR/RR show immediately.
+        let mut last = None;
+        for _ in 0..3 {
+            last = messages(&mut writer, &mut state, &input, &source)
+                .unwrap()
+                .into_iter()
+                .next();
+        }
+        let frame = last.unwrap();
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "LF_DETECT"), 1.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LF_DETECT_DISTANCE") - 18.0).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LF_DETECT_LATERAL") - 3.2).abs() < 0.11
+        );
+        // Stock RF stays intact.
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "RF_DETECT"), 1.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RF_DETECT_DISTANCE") - 22.5).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RF_DETECT_LATERAL") - 2.9).abs() < 0.11
+        );
+        // Rear slots filled from EV4_RX_1DB..1DE + 0x1BA stage.
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "LR_DETECT"), 1.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LR_DETECT_DISTANCE") - 12.5).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LR_DETECT_LATERAL") - 3.5).abs() < 0.11
+        );
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "RR_DETECT"), 2.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RR_DETECT_DISTANCE") - 8.0).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RR_DETECT_LATERAL") - 3.2).abs() < 0.11
+        );
     }
 }

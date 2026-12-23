@@ -43,8 +43,10 @@ pub const SLOW_EGO_SPEED: f64 = 5.;
 /// Counted in 0x162 frames (20 Hz): 0.15 s to show, 0.5 s held after a drop.
 const SHOW_FRAMES: u32 = 3;
 const HOLD_FRAMES: u32 = 10;
-/// Grey car (1 / 2 are boxes, 4 a white car).
+/// Grey car on CCNC 0x162 (1 / 2 are boxes, 4 a white car).
 const GREY_CAR: f64 = 3.;
+/// Side car on EV4 ADRV_0x1ea (matches stock HDA2 frames in rlog 00000494--55/68/73).
+const ADRV_SIDE_CAR: f64 = 1.;
 const TEST_CARS: [(f64, f64); 2] = [(15., 3.), (30., 3.5)];
 const SLOTS: [&str; 2] = ["LF", "RF"];
 
@@ -94,6 +96,7 @@ impl Slot {
 #[derive(Default)]
 pub struct SideRadar {
     slots: [Slot; 2],
+    adrv_slots: [Slot; 2],
 }
 
 impl SideRadar {
@@ -106,7 +109,7 @@ impl SideRadar {
         v_ego: f64,
     ) -> Result<(), Error> {
         if mode == 0 {
-            *self = Self::default();
+            self.slots = Default::default();
             return Ok(());
         }
         for (index, slot) in SLOTS.iter().enumerate() {
@@ -128,6 +131,34 @@ impl SideRadar {
                 format!("{slot}_DETECT_DISTANCE").as_str().into(),
                 clip(distance, 0.1, 204.5),
             );
+            data.insert(
+                format!("{slot}_DETECT_LATERAL").as_str().into(),
+                clip(lateral, 0., 12.7),
+            );
+        }
+        Ok(())
+    }
+
+    /// Fill empty LF / RF slots of EV4 `ADRV_0x1ea` when stock HDA leaves them zero.
+    pub fn apply_adrv1ea(
+        &mut self,
+        data: &mut Values,
+        sides: [Option<SideLead>; 2],
+        v_ego: f64,
+    ) -> Result<(), Error> {
+        for (index, slot) in SLOTS.iter().enumerate() {
+            let sample = sides[index].and_then(|lead| usable(&lead, v_ego));
+            let target = self.adrv_slots[index].update(sample);
+            let detect = format!("{slot}_DETECT");
+            let distance_key = format!("{slot}_DETECT_DISTANCE");
+            if get(data, &detect)? != 0. || get(data, &distance_key)? != 0. {
+                continue;
+            }
+            let Some((distance, lateral)) = target else {
+                continue;
+            };
+            data.insert(detect.as_str().into(), ADRV_SIDE_CAR);
+            data.insert(distance_key.as_str().into(), clip(distance, 0.1, 204.5));
             data.insert(
                 format!("{slot}_DETECT_LATERAL").as_str().into(),
                 clip(lateral, 0., 12.7),
