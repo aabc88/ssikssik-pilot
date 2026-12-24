@@ -14,21 +14,25 @@ const source = functions.map(name => {
   return page.slice(start, page.indexOf("\n}", start) + 2);
 }).join("\n");
 
-function setup({ name = "CustomSR", start = 137, metric = true, reduced = false, fail = false } = {}) {
+function setup({ pointerType = "touch", name = "CustomSR", start = 137, metric = true, reduced = false, fail = false } = {}) {
   const item = catalog.params.find(p => p.name === name);
   const units = settingUnits(item, metric, "ko");
   const element = () => Object.assign(new EventTarget(), {
-    classList: { add() {}, remove() {} }, style: {}, appendChild() {},
+    classList: { add() {}, remove() {} }, style: {}, appendChild() {}, remove() {},
   });
   const ticks = Object.assign(element(), { replaceChildren() {} });
   const ruler = Object.assign(element(), { clientWidth: 390, querySelector: () => ticks, contains: node => node === ruler });
   const state = { item, ruler, sheet: element(), row: {}, backdrop: element(), restore() {}, onKey() {} };
   const value = { dataset: { rawValue: String(start), committedValue: String(start) } };
   let now = 0, id = 0;
-  const frames = new Map(), writes = [];
+  const frames = new Map(), timers = new Map(), writes = [];
   const context = vm.createContext({
     SETTING_RULER_PX: 11, settingSheetState: state, getSettingUnits: () => units,
-    window: { matchMedia: () => ({ matches: reduced }), setTimeout() {} },
+    window: {
+      matchMedia: () => ({ matches: reduced }),
+      setTimeout(fn) { timers.set(++id, fn); return id; },
+      clearTimeout(key) { timers.delete(key); },
+    },
     document: Object.assign(element(), { createElement: element, createDocumentFragment: element }),
     performance: { now: () => now }, stopSettingSoundSample() {},
     requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
@@ -46,7 +50,7 @@ function setup({ name = "CustomSR", start = 137, metric = true, reduced = false,
   });
   const pointer = (type, x, t, pointerId = 1) => {
     now = t;
-    const event = Object.assign(new Event(type), { pointerId, clientX: x, button: 0 });
+    const event = Object.assign(new Event(type), { pointerId, pointerType, clientX: x, button: 0 });
     Object.defineProperty(event, "timeStamp", { value: now });
     ruler.dispatchEvent(event);
   };
@@ -65,7 +69,17 @@ function setup({ name = "CustomSR", start = 137, metric = true, reduced = false,
     pointer("pointermove", 200 - dx, 44);
     pointer("pointerup", 200 - dx, 48);
   }
-  return { pointer, frame, settle, flick, writes, frames, state, ticks, raw: () => Number(value.dataset.rawValue),
+  function wheel(deltaX, deltaY = 0, options = {}) {
+    const event = Object.assign(new Event("wheel", { cancelable: true }), { deltaX, deltaY, deltaMode: 0, ...options });
+    ruler.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  function settleWheel() {
+    const callbacks = [...timers.values()];
+    timers.clear();
+    callbacks.forEach(fn => fn());
+  }
+  return { pointer, frame, settle, flick, wheel, settleWheel, writes, frames, state, ticks, raw: () => Number(value.dataset.rawValue),
     close: () => context.closeSettingSheet() };
 }
 
@@ -194,4 +208,40 @@ test("limits, nonzero minimum and failed saves use the original raw-value rules"
   failed.settle();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(failed.raw(), 137);
+});
+
+test("a fast desktop mouse drag starts the same 20-tick glide", () => {
+  const ui = setup({ pointerType: "mouse" });
+  ui.flick();
+  const released = ui.raw();
+  assert.equal(ui.writes.length, 0);
+  ui.settle();
+  assert.equal(ui.raw() - released, 20);
+  assert.deepEqual(ui.writes, [ui.raw()]);
+});
+
+test("desktop horizontal wheel momentum and Shift+wheel save once, ignoring vertical scroll and zoom", () => {
+  const ui = setup();
+  assert.equal(ui.wheel(1, 90), false);
+  assert.equal(ui.wheel(55, 0, { ctrlKey: true }), false);
+  assert.equal(ui.raw(), 137);
+  assert.equal(ui.wheel(22), true);
+  assert.equal(ui.wheel(11), true);
+  assert.equal(ui.wheel(0, 1, { shiftKey: true, deltaMode: 1 }), true);
+  assert.equal(ui.raw(), 141);
+  assert.deepEqual(ui.writes, []);
+  ui.settleWheel();
+  assert.deepEqual(ui.writes, [141]);
+});
+
+test("desktop wheel can reverse away from a limit and closing cancels its pending save", () => {
+  const ui = setup({ start: 298 });
+  ui.wheel(330);
+  assert.equal(ui.raw(), 300);
+  ui.wheel(-11);
+  assert.equal(ui.raw(), 299);
+  ui.close();
+  ui.settleWheel();
+  assert.deepEqual(ui.writes, []);
+  assert.equal(ui.raw(), 298);
 });

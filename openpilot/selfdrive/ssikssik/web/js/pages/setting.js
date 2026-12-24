@@ -1383,15 +1383,22 @@ function bindSettingSheetRuler(state, valueNode, commitValue) {
   const max = units.toDisplay(item.max);
   let drag = null;
   let frame = null;
+  let wheelTimer = null;
 
   function stopFrame() {
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
   }
 
+  function stopWheel() {
+    if (wheelTimer !== null) window.clearTimeout(wheelTimer);
+    wheelTimer = null;
+  }
+
   async function finish(cancelled) {
     if (!drag) return;
     stopFrame();
+    stopWheel();
     const { start, preview } = drag;
     drag = null;
     state.rulerPosition = null;
@@ -1481,7 +1488,9 @@ function bindSettingSheetRuler(state, valueNode, commitValue) {
     if (event.button !== 0 || event.isPrimary === false || drag?.id != null || settingSheetState !== state) return;
     const anchor = Number(valueNode?.dataset.rawValue ?? item.default);
     if (!Number.isFinite(anchor)) return;
+    event.preventDefault();
     stopFrame();
+    stopWheel();
     const x = event.clientX;
     drag = {
       id: event.pointerId, x, start: drag?.start ?? anchor, anchor, preview: anchor,
@@ -1494,6 +1503,31 @@ function bindSettingSheetRuler(state, valueNode, commitValue) {
     if (drag?.id === event.pointerId) move(event);
   });
   ruler.addEventListener("pointerup", release);
+  ruler.addEventListener("wheel", event => {
+    // The OS already supplies trackpad momentum as wheel events. Leave normal
+    // vertical scrolling and browser zoom alone.
+    if (settingSheetState !== state || drag?.id != null || event.ctrlKey || event.metaKey) return;
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    const delta = horizontal ? event.deltaX : event.shiftKey ? event.deltaX || event.deltaY : 0;
+    if (!Number.isFinite(delta) || delta === 0) return;
+    if (wheelTimer === null) {
+      const anchor = Number(valueNode?.dataset.rawValue ?? item.default);
+      if (!Number.isFinite(anchor)) return;
+      stopFrame();
+      drag = { id: null, start: drag?.start ?? anchor, anchor, preview: anchor, wheelPx: 0 };
+    }
+    event.preventDefault();
+    const pixelsPerUnit = event.deltaMode === 1 ? SETTING_RULER_PX
+      : event.deltaMode === 2 ? ruler.clientWidth : 1;
+    // Reversing at a limit must move right away, even after a long scroll.
+    const origin = units.toDisplay(drag.anchor);
+    const lower = (min - origin) / step * SETTING_RULER_PX;
+    const upper = (max - origin) / step * SETTING_RULER_PX;
+    drag.wheelPx = Math.min(upper, Math.max(lower, drag.wheelPx + delta * pixelsPerUnit));
+    previewAt(drag.wheelPx);
+    stopWheel();
+    wheelTimer = window.setTimeout(() => finish(false), 180);
+  }, { passive: false });
   for (const type of ["pointercancel", "lostpointercapture"]) {
     ruler.addEventListener(type, (event) => {
       if (drag?.id === event.pointerId) finish(true);
