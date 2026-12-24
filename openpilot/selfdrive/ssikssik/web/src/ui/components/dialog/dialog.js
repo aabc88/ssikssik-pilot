@@ -3,6 +3,7 @@ import {
   createAppProgressView,
   normalizeAppProgressState,
 } from "../progress/progress.js";
+import { createTopLayerMount } from "../top_layer.js";
 
 export { normalizeAppProgressState };
 
@@ -126,6 +127,15 @@ export function createDialogController(environment = {}) {
   const appDialogDefault = element("appDialogDefault");
   const appDialogCancel = element("appDialogCancel");
   const appDialogConfirm = element("appDialogConfirm");
+  const topLayer = createTopLayerMount(appDialog, documentRoot, {
+    // Android Back asks the host dialog to close. Dismiss the popup above it instead.
+    onCancel(event) {
+      if (!activeDialog || event.target !== event.currentTarget) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      dismissAppDialog();
+    },
+  });
   let activeDialog = null;
   let dialogSerial = 0;
   let pendingRestoreFocus = null;
@@ -167,8 +177,7 @@ export function createDialogController(environment = {}) {
     }
     dialogHistoryActive = false;
     event.stopImmediatePropagation();
-    if (activeDialog?.mode === "alert") resolveDialogState(activeDialog, true);
-    else cancelAppDialog();
+    dismissAppDialog();
     // Submitting forms and asynchronous progress cancellation keep their
     // dialog open, so they still need a guard for the next Back press.
     pushDialogHistory();
@@ -226,6 +235,7 @@ export function createDialogController(environment = {}) {
     }
 
     appDialog.hidden = true;
+    topLayer.restore();
     syncModalBodyLock();
     resetPresentation();
     if (appDialogChoices) {
@@ -280,6 +290,11 @@ export function createDialogController(environment = {}) {
 
   function resolveAppDialog(result) {
     resolveDialogState(activeDialog, result);
+  }
+
+  function dismissAppDialog() {
+    if (activeDialog?.mode === "alert") resolveDialogState(activeDialog, true);
+    else cancelAppDialog();
   }
 
   async function cancelAppDialog() {
@@ -543,6 +558,7 @@ export function createDialogController(environment = {}) {
       };
       activeDialog = state;
       pushDialogHistory();
+      topLayer.raise();
       appDialog.hidden = false;
       syncModalBodyLock();
 
@@ -704,8 +720,7 @@ export function createDialogController(environment = {}) {
     if (!activeDialog) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      if (activeDialog.mode === "alert") resolveDialogState(activeDialog, true);
-      else cancelAppDialog();
+      dismissAppDialog();
       return;
     }
     if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.defaultPrevented) return;
@@ -717,6 +732,8 @@ export function createDialogController(environment = {}) {
       || (targetTag === "INPUT" && event.target !== appDialogInput)
       || event.target?.isContentEditable;
     if (nativeInteractive) return;
+    // Another modal dialog may have opened on top. Its Enter key must not approve this popup.
+    if (event.target?.closest?.("dialog") && !appDialog.contains(event.target)) return;
     event.preventDefault();
     confirmAppDialog();
   }

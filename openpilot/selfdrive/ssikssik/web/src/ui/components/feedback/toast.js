@@ -1,3 +1,5 @@
+import { createTopLayerMount } from "../top_layer.js";
+
 export const TOAST_TONE_GLYPH = Object.freeze({
   default: "i",
   info: "i",
@@ -58,6 +60,7 @@ export function createToastController(options = {}, injectedEnvironment = {}) {
   const defaultDuration = normalizedDelay(options.defaultDuration, DEFAULT_TOAST_DURATION);
   const removeDelay = normalizedDelay(options.removeDelay, DEFAULT_TOAST_REMOVE_DELAY);
 
+  const topLayer = createTopLayerMount(host, documentRoot);
   let serial = 0;
   let activeToast = null;
   let hideTimer = null;
@@ -78,6 +81,7 @@ export function createToastController(options = {}, injectedEnvironment = {}) {
   function removeActive(token, toast) {
     if (destroyed || token !== serial || toast !== activeToast) return;
     removeElement(toast);
+    topLayer.restore();
     activeToast = null;
     removeTimer = null;
     current = null;
@@ -130,6 +134,7 @@ export function createToastController(options = {}, injectedEnvironment = {}) {
     if (destroyed || message == null || String(message).length === 0) return snapshot();
     const toast = ensureToast();
     if (!toast) return snapshot();
+    topLayer.raise();
 
     clearSchedules();
     const token = ++serial;
@@ -176,6 +181,7 @@ export function createToastController(options = {}, injectedEnvironment = {}) {
     clearSchedules();
     serial += 1;
     removeElement(activeToast);
+    topLayer.restore();
     activeToast = null;
     current = null;
     destroyed = true;
