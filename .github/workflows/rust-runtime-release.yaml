@@ -29,7 +29,11 @@ jobs:
     if: github.repository == 'aabc88/ssikssik-pilot' && github.ref == 'refs/heads/ssikK8-rust'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: source
     env:
+      PYTHONDONTWRITEBYTECODE: '1'
       OPENPILOT_BUILD_STORE: /tmp/ssikssik-store
       CARGO_TARGET_DIR: /tmp/ssikssik-target
       RELEASE_OUT: /tmp/ssikssik-release-out
@@ -38,6 +42,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          path: source
+          persist-credentials: false
 
       - name: Install ARM64 build, media, UI, and Panda firmware dependencies
         run: |
@@ -56,8 +62,11 @@ jobs:
           python3 -c "from Crypto.PublicKey import RSA; print('Crypto.PublicKey OK')"
           dpkg-query -W -f='${Package}=${Version}\n' gcc-13 g++-13 libc6-dev binutils libx264-164 gcc-arm-none-eabi scons
 
-      - name: Cache Rust SDK, upstream companion assets, Adreno local models and Scarab
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      # Match the verification checkout path, SDK, Cargo fingerprints and archive paths.
+      # Only the main verification workflow writes to the shared cache namespace.
+      - name: 검증용 Rust SDK와 모델 캐시 복원
+        id: sdk
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             /tmp/ssikssik-store/sdk
@@ -65,23 +74,48 @@ jobs:
             /tmp/ssikssik-store/egpu-test
             /tmp/ssikssik-store/ssikssik-models
             /tmp/ssikssik-store/ssikssik-scarab
-          key: ssikssik-rust-sdk-v1-${{ hashFiles('rust/ci/runtime/ssikssik-assets.sha256', 'rust/ci/runtime/ssikssik-local-models.sha256', 'rust/ci/runtime/ssikssik-scarab.sha256', 'rust/ci/runtime/ssikssik-k-model.sha256', 'rust/ci/runtime/egpu-test.sha256', 'rust/tools/ssikssik_build.sh') }}
+          key: k8-verify-sdk-v1-${{ hashFiles('source/rust/ci/runtime/*.sha256', 'source/rust/tools/ssikssik_toolchain.sh') }}
 
-      - name: Cache Cargo ARM64 release target and host build scripts
+      - name: 배포 소스와 검증 캐시 키 확인
+        id: code
+        env:
+          TOOLS: ${{ hashFiles('source/rust/Cargo.lock', 'source/rust/tools/ssikssik_build.sh', 'source/rust/tools/ssikssik_toolchain.sh') }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$TOOLS"
+          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+          echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
+
+      # Do not put partial fallback keys here. A branch-local prefix could shadow
+      # the exact verified entry on main when both branches have the same tree.
+      - name: 동일 소스의 검증 Cargo 캐시 복원
+        id: verified
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /tmp/ssikssik-target/release
+            /tmp/ssikssik-target/aarch64-unknown-linux-gnu/release
+            /tmp/ssikssik-target/.source-mtimes.json
+          key: k8-verify-cargo-v1-${{ steps.code.outputs.tools }}-${{ steps.code.outputs.tree }}
+
+      - name: 검증 캐시 미일치 시 배포 전용 캐시 사용
+        if: steps.verified.outputs.cache-hit != 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             /tmp/ssikssik-target/release
             /tmp/ssikssik-target/aarch64-unknown-linux-gnu/release
             /tmp/ssikssik-target/.source-mtimes.json
-          key: ssikssik-rust-target-v2-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
+          key: k8-release-cargo-v1-${{ steps.code.outputs.tools }}-${{ steps.code.outputs.tree }}
           restore-keys: |
-            ssikssik-rust-target-v2-${{ hashFiles('rust/Cargo.lock') }}-
-            ssikssik-rust-target-v2-
+            k8-release-cargo-v1-${{ steps.code.outputs.tools }}-
 
       - name: Restore unchanged source mtimes for incremental Cargo cache
         run: |
           set -euo pipefail
+          echo "검증 캐시 일치 · SDK ${{ steps.sdk.outputs.cache-hit == 'true' }} / Cargo ${{ steps.verified.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "소스 트리 ${{ steps.code.outputs.tree }}" >> "$GITHUB_STEP_SUMMARY"
           mkdir -p "$CARGO_TARGET_DIR"
           python3 rust/tools/ci_restore_git_mtime.py restore \
             --repo . \
@@ -108,6 +142,7 @@ jobs:
           export CARGO_BUILD_JOBS=$(nproc)
           MODEL="${{ inputs.model || 'scarab' }}"
           DL_BASE="https://github.com/${{ github.repository }}/releases/download"
+          start=$SECONDS
           bash rust/tools/ssikssik_build.sh release-pack \
             --schema 3 \
             --output "$RELEASE_OUT" \
@@ -115,7 +150,10 @@ jobs:
             --reuse-companions-url-base "$DL_BASE" \
             --reuse-metadata-url-base "$DL_BASE" \
             --reuse-bins-pools-json "$BINS_POOLS_JSON" \
-            --verify
+            --verify 2>&1 | tee "$RUNNER_TEMP/k8-release-build.log"
+          count=$(awk '$1=="Compiling" {n++} END {print n+0}' "$RUNNER_TEMP/k8-release-build.log")
+          echo "배포용 패키지 생성 및 검증 $((SECONDS-start))초 · Cargo 컴파일 $count건" >> "$GITHUB_STEP_SUMMARY"
+          jq -es --arg sha "$GITHUB_SHA" 'length == 2 and all(.[]; .source_commit == $sha)' "$RELEASE_OUT/runtime-manifest.json" "$RELEASE_OUT/runtime-release.json" >/dev/null
           python3 rust/tools/ci_restore_git_mtime.py save \
             --repo . \
             --state "$CARGO_TARGET_DIR/.source-mtimes.json"

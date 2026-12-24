@@ -70,7 +70,8 @@ cleanup_x264() {
     x264_stage=""
   fi
 }
-if [[ $mode == offline || $mode == offline-test || $mode == release-pack ]]; then
+# Keep target Rust flags identical when verifying and packaging on the ARM64 runner.
+if [[ $mode == offline || $mode == offline-test || $mode == verify || $mode == release-pack ]]; then
   x264_required=1
   if [[ $mode == offline && -n ${SSIKSSIK_UPDATE_OUT:-} ]]; then
     if ! ssikssik_offline_needs_x264 "${SSIKSSIK_UPDATE_BINS:-}"; then
