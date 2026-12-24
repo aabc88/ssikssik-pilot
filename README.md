@@ -2,9 +2,9 @@
 
 [GitHub Actions에서 실행하기](https://github.com/aabc88/ssikssik-pilot/actions/workflows/k8-verify.yml)
 
-**Run workflow**를 누르고 브랜치를 **main**으로 둔 채 실행합니다. 패치 브랜치를 선택할 필요가 없습니다. 실행 버튼용 파일 자체를 main에서 변경할 때도 확인을 위해 한 번 실행합니다.
+**Run workflow**를 누르고 브랜치를 **main**으로 둔 채 실행합니다. 기본값은 최신 원본입니다. 같은 코드로 빌드 시간을 비교할 때만 **패치의 기준 원본 사용**을 선택하세요. 실행 버튼 파일을 main에서 변경하면 기준 원본으로 한 번 자동 검증합니다.
 
-GitHub의 임시 ARM64 환경에서 매번 [ssikssik-rust](https://github.com/ssikssik/ssikssik-pilot/tree/ssikssik-rust) 최신 커밋을 가져옵니다. **기존 ssikK8-rust 브랜치, GitHub Releases, 콤마에는 변경을 보내지 않습니다.** 워크플로의 저장소 권한은 읽기 전용입니다.
+GitHub의 임시 ARM64 환경에서 [ssikssik-rust](https://github.com/ssikssik/ssikssik-pilot/tree/ssikssik-rust)를 가져옵니다. **검증 워크플로는 기존 ssikK8-rust 브랜치, GitHub Releases, 콤마에 변경을 보내지 않습니다.** 저장소 권한은 읽기 전용입니다.
 
 ## 적용하는 기능
 
