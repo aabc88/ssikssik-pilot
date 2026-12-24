@@ -12,7 +12,7 @@
       "file": "02-turn-atc.patch",
       "title": "직접 조향 방향지시등 분리와 순정 내비 ATC 롱컨 조건",
       "source": "7c245ef7788617759a20ecce67aa96292c59c1e2",
-      "sha256": "655f7b84964a30edabcf121ad87760b118e17bb5c2080c6343f7140039190f4b"
+      "sha256": "f69464e245d856ae8fbe7f2f8a2bd669258f74f6d3828be1c0dfe3a53d82dccf"
     },
     {
       "file": "03-cluster.patch",
@@ -30,8 +30,8 @@
       "file": "05-fork-runtime.patch",
       "title": "포크용 ARM64 빌드와 설치 경로",
       "source": "0c2a70a7548214392660b2a2b43d4d13432e2931",
-      "sha256": "9422efe81474fdda50248ffb9f0d086f3b795496cefb2c0578c29c8dfde31e22"
+      "sha256": "34d0543182ac984bf61ff9f25082c67f0f2503d408d66535ed8027806395b86a"
     }
   ],
-  "base_result_tree": "ac07a9de190b15e0690cbc4d688b15b91c5a2670"
+  "base_result_tree": "ac00f6cb33e852b53b935c5e1b092d854c4d9b18"
 }

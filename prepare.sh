@@ -12,6 +12,7 @@ upstream=$(git rev-parse HEAD)
 kit=$(git -C "$tools" rev-parse HEAD)
 printf '업스트림 %s  \n패치 %s\n' "$upstream" "$kit" >> "$GITHUB_STEP_SUMMARY"
 python3 "$tools/apply_series.py" . --apply --report "$out/applied.json"
+python3 "$tools/radar_assets.py"
 python3 rust/tools/ssikssik_catalog.py --check
 web=openpilot/selfdrive/ssikssik/web
 (

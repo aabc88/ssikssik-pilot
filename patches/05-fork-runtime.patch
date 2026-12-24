@@ -110,7 +110,7 @@ index 1e40307e8029b29ccec1d1b829980d678eac5df9..5f583c975fdb2b06532a4ee317706e16
  #[derive(Debug, Clone, PartialEq, Eq)]
  pub enum Probe {
 diff --git a/rust/crates/runtime-installer/src/transaction.rs b/rust/crates/runtime-installer/src/transaction.rs
-index fed04f24190d58716e618c9096734388ea0bab88..1d7e49491498695d0a8cbf789a1f0ec35dc94873 100644
+index fed04f24190d58716e618c9096734388ea0bab88..be2f316508eff63a77cd3dc8cce724efcd8b7ab5 100644
 --- a/rust/crates/runtime-installer/src/transaction.rs
 +++ b/rust/crates/runtime-installer/src/transaction.rs
 @@ -2464,7 +2464,7 @@ mod tests {
@@ -176,6 +176,33 @@ index fed04f24190d58716e618c9096734388ea0bab88..1d7e49491498695d0a8cbf789a1f0ec3
          let lib = valid_aarch64_elf(b"libfoo-v3");
          let mut dl = MapDownload::new();
          publish_v3_release(
+@@ -3630,7 +3630,7 @@ mod tests {
+     fn replace_v3_binary(dl: &mut MapDownload, sha: &str, name: &str, data: &[u8]) -> String {
+         use sha2::{Digest, Sha256};
+         let base = format!(
+-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}"
++            "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{sha}"
+         );
+         let release = format!("{base}/runtime-release.json");
+         let manifest_url = format!("{base}/runtime-manifest.json");
+@@ -3663,7 +3663,7 @@ mod tests {
+         dl.put(release, serde_json::to_vec(&descriptor).unwrap());
+         dl.put(
+             format!(
+-                "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-bins-v1/{asset}"
++                "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-bins-v1/{asset}"
+             ),
+             gz,
+         );
+@@ -3758,7 +3758,7 @@ mod tests {
+                 }],
+             });
+             let base = format!(
+-                "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{v2}"
++                "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{v2}"
+             );
+             if case == "damaged" {
+                 part[10] ^= 1;
 diff --git a/rust/crates/runtime-installer/src/transport.rs b/rust/crates/runtime-installer/src/transport.rs
 index d09c15e77e4f22ae706c4aedd1e052b828febc7d..375ea8425cb13abb76d6be128f143418617610e2 100644
 --- a/rust/crates/runtime-installer/src/transport.rs
