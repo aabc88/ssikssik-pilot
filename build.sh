@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+out="$PWD/result"
+cd source
+test "$(uname -m)" = aarch64
+test "$(git rev-parse HEAD)" = "$(cat "$out/candidate.txt")"
+mkdir -p "$OPENPILOT_BUILD_STORE" "$CARGO_TARGET_DIR" "$RELEASE_OUT"
+export CARGO_BUILD_JOBS=$(nproc)
+case "$1" in
+  tests)
+    bash rust/tools/ssikssik_build.sh verify
+    ;;
+  package)
+    git diff --exit-code HEAD
+    bash rust/tools/ssikssik_build.sh release-pack --schema 3 --model scarab \
+      --output "$RELEASE_OUT" --verify
+    python3 - "$RELEASE_OUT" "$out" <<'PY'
+import json, sys
+from pathlib import Path
+release, out = map(Path, sys.argv[1:])
+candidate = (out / 'candidate.txt').read_text().strip()
+for name in ('runtime-release.json', 'runtime-manifest.json'):
+    data = (release / name).read_bytes()
+    if json.loads(data)['source_commit'] != candidate:
+        raise SystemExit(f'{name} 빌드 커밋 불일치')
+    (out / name).write_bytes(data)
+PY
+    test -d "$RELEASE_OUT/bins-upload"
+    cp -r "$RELEASE_OUT/bins-upload" "$out/"
+    echo 'ARM64 검증 빌드 완료. 기기 설치 및 배포 없음.' >> "$GITHUB_STEP_SUMMARY"
+    ;;
+  *) exit 2 ;;
+esac

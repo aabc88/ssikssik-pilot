@@ -1,0 +1,217 @@
+diff --git a/.github/workflows/rust-runtime-release.yaml b/.github/workflows/rust-runtime-release.yaml
+index 5fe8e5fdd3c389ab8b354eebbf75a217e9b193b0..5e75edf6c60a4ca88156067fc3fd7151dce185c7 100644
+--- a/.github/workflows/rust-runtime-release.yaml
++++ b/.github/workflows/rust-runtime-release.yaml
+@@ -3,7 +3,7 @@ name: Rust 100% ARM64 Runtime Release
+ on:
+   push:
+     branches:
+-      - ssikssik-rust
++      - ssikK8-rust
+   workflow_dispatch:
+     inputs:
+       model:
+@@ -16,10 +16,6 @@ on:
+           - dtr6
+           - scarab
+           - k-model
+-      keep_commits:
+-        description: "Number of recent per-commit runtime-* releases to retain"
+-        type: string
+-        default: "8"
+ 
+ permissions:
+   contents: write
+@@ -30,6 +26,7 @@ concurrency:
+ 
+ jobs:
+   build-and-publish:
++    if: github.repository == 'aabc88/ssikssik-pilot' && github.ref == 'refs/heads/ssikK8-rust'
+     runs-on: ubuntu-24.04-arm
+     timeout-minutes: 60
+     env:
+@@ -331,17 +328,3 @@ jobs:
+             --clobber \
+             --repo "${{ github.repository }}"
+           echo "Published ${TAG} successfully."
+-
+-      - name: Prune expired runtime releases and unreferenced pool assets
+-        env:
+-          GH_TOKEN: ${{ github.token }}
+-        run: |
+-          set -euo pipefail
+-          KEEP_COMMITS="${{ inputs.keep_commits || '8' }}"
+-          BINS_TAG="$(cat "$RELEASE_OUT/bins-pool-tag.txt")"
+-          python3 rust/tools/ssikssik_release_prune.py prune \
+-            --repo "${{ github.repository }}" \
+-            --keep-commits "$KEEP_COMMITS" \
+-            --keep-tag "runtime-${{ github.sha }}" \
+-            --keep-descriptor "$RELEASE_OUT/runtime-release.json" \
+-            --active-bins-pool "$BINS_TAG"
+diff --git a/launch_openpilot.sh b/launch_openpilot.sh
+index 319b5f31c533ae985b03b57fedae318048a249c3..53c9d122da7e5fa0c7fb0c4900ec8d4fec7a9a7f 100755
+--- a/launch_openpilot.sh
++++ b/launch_openpilot.sh
+@@ -174,7 +174,7 @@ bootstrap_rust_runtime() {
+     echo "Cannot bootstrap 100% Rust runtime: invalid Git HEAD at $DIR" >&2
+     return 1
+   fi
+-  dl_root="https://github.com/ssikssik/ssikssik-pilot/releases/download"
++  dl_root="https://github.com/aabc88/ssikssik-pilot/releases/download"
+   base="${dl_root}/runtime-${head}"
+   tmp="$(mktemp -d /tmp/ssikssik-rust-bootstrap.XXXXXXXX)" || return 1
+ 
+diff --git a/rust/crates/runtime-installer/src/identity.rs b/rust/crates/runtime-installer/src/identity.rs
+index 76199c7dab145fe04aa4e21c7d27d0ce34c8b467..4018bff6971dfbf486f88d5c050615602c2d5650 100644
+--- a/rust/crates/runtime-installer/src/identity.rs
++++ b/rust/crates/runtime-installer/src/identity.rs
+@@ -260,7 +260,7 @@ impl DeltaAssetV3 {
+     pub fn url(&self, default_base: &str) -> String {
+         match &self.release_tag {
+             Some(tag) => format!(
+-                "https://github.com/ssikssik/ssikssik-pilot/releases/download/{tag}/{}",
++                "https://github.com/aabc88/ssikssik-pilot/releases/download/{tag}/{}",
+                 self.asset
+             ),
+             None => format!("{default_base}/{}", self.asset),
+@@ -333,7 +333,7 @@ impl BundleArchive {
+ 
+     pub fn url(&self) -> String {
+         format!(
+-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/{}/{}",
++            "https://github.com/aabc88/ssikssik-pilot/releases/download/{}/{}",
+             self.release_tag, self.name
+         )
+     }
+diff --git a/rust/crates/runtime-installer/src/lib.rs b/rust/crates/runtime-installer/src/lib.rs
+index 3a50f1514c24c01c0864df8d2dffbf337ccfaa7b..008611e8b67734260b1a7a57b21916cf04355d74 100644
+--- a/rust/crates/runtime-installer/src/lib.rs
++++ b/rust/crates/runtime-installer/src/lib.rs
+@@ -136,7 +136,7 @@ fn run_with_cache(options: &Options, download: &impl Download, persistent: Optio
+         .tempdir_in(&packages)?;
+     let descriptor_path = staging.path().join(".runtime-release.json");
+     let base =
+-        format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}");
++        format!("https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{sha}");
+     match &options.offline {
+         Some((_, descriptor)) => copy_bounded(descriptor, &descriptor_path, MAX_JSON_BYTES)?,
+         None => download.download(
+diff --git a/rust/crates/runtime-installer/src/prebuilt.rs b/rust/crates/runtime-installer/src/prebuilt.rs
+index 1e40307e8029b29ccec1d1b829980d678eac5df9..5f583c975fdb2b06532a4ee317706e1691499266 100644
+--- a/rust/crates/runtime-installer/src/prebuilt.rs
++++ b/rust/crates/runtime-installer/src/prebuilt.rs
+@@ -12,7 +12,7 @@ use std::{
+ 
+ pub const MAX_CANDIDATES: usize = 16;
+ const RELEASE_BASE: &str =
+-    "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-";
++    "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-";
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum Probe {
+diff --git a/rust/crates/runtime-installer/src/transaction.rs b/rust/crates/runtime-installer/src/transaction.rs
+index fed04f24190d58716e618c9096734388ea0bab88..1d7e49491498695d0a8cbf789a1f0ec35dc94873 100644
+--- a/rust/crates/runtime-installer/src/transaction.rs
++++ b/rust/crates/runtime-installer/src/transaction.rs
+@@ -2464,7 +2464,7 @@ mod tests {
+         let mut bin_regulars = Vec::new();
+         let mut delta_files = std::collections::BTreeMap::new();
+         let base = format!(
+-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}"
++            "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{sha}"
+         );
+         for name in identity::REQUIRED {
+             let rel = format!("rust/bin/{name}");
+@@ -2568,7 +2568,7 @@ mod tests {
+             delta_files,
+         });
+         dl.put(
+-            format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
++            format!("https://github.com/aabc88/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
+             comp_gz,
+         );
+         dl.put(format!("{base}/{bins_name}"), bins_gz);
+@@ -2816,7 +2816,7 @@ mod tests {
+             &lib_elf,
+         );
+         let tampered_url = format!(
+-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{v2}/bin-openpilot-ssikssik-server.gz"
++            "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{v2}/bin-openpilot-ssikssik-server.gz"
+         );
+         let orig = dl.assets.get(&tampered_url).unwrap().clone();
+         let mut bad = orig;
+@@ -3273,7 +3273,7 @@ mod tests {
+             let asset = format!("bin-{name}-{}.gz", &sha256[..16]);
+             dl.put(
+                 format!(
+-                    "https://github.com/ssikssik/ssikssik-pilot/releases/download/{pool_tag}/{asset}"
++                    "https://github.com/aabc88/ssikssik-pilot/releases/download/{pool_tag}/{asset}"
+                 ),
+                 gz.clone(),
+             );
+@@ -3360,14 +3360,14 @@ mod tests {
+             delta_files,
+         });
+         let base = format!(
+-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}"
++            "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{sha}"
+         );
+         dl.put(
+-            format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
++            format!("https://github.com/aabc88/ssikssik-pilot/releases/download/{companions_tag}/{comp_name}"),
+             comp_gz,
+         );
+         dl.put(
+-            format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/{metadata_tag}/{meta_name}"),
++            format!("https://github.com/aabc88/ssikssik-pilot/releases/download/{metadata_tag}/{meta_name}"),
+             meta_gz,
+         );
+         dl.put(format!("{base}/runtime-manifest.json"), manifest_bytes);
+@@ -3384,7 +3384,7 @@ mod tests {
+         let root = temp.path().join("openpilot");
+         let sha = init_repo(&root);
+         let tag = "runtime-companions-1111222233334444";
+-        let base = "https://github.com/ssikssik/ssikssik-pilot/releases/download";
++        let base = "https://github.com/aabc88/ssikssik-pilot/releases/download";
+         let lib = valid_aarch64_elf(b"libfoo-v3");
+         let mut dl = MapDownload::new();
+         publish_v3_release(
+diff --git a/rust/crates/runtime-installer/src/transport.rs b/rust/crates/runtime-installer/src/transport.rs
+index d09c15e77e4f22ae706c4aedd1e052b828febc7d..375ea8425cb13abb76d6be128f143418617610e2 100644
+--- a/rust/crates/runtime-installer/src/transport.rs
++++ b/rust/crates/runtime-installer/src/transport.rs
+@@ -49,7 +49,7 @@ impl Download for CurlDownload {
+         max_bytes: u64,
+         cancel: &AtomicBool,
+     ) -> Result<()> {
+-        if !url.starts_with("https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-")
++        if !url.starts_with("https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-")
+         {
+             return Err(invalid(
+                 "download origin is outside runtime release repository",
+diff --git a/rust/tools/ssikssik_runtime.py b/rust/tools/ssikssik_runtime.py
+index 4c581592abee15afe147d6e2c179e015343ac7e1..6a5d99a1e411c86d70612b3798ce1777c4fd7d9f 100644
+--- a/rust/tools/ssikssik_runtime.py
++++ b/rust/tools/ssikssik_runtime.py
+@@ -339,7 +339,7 @@ def metadata(root, commit):
+   version = (root / "openpilot/common/version.h").read_text().split('"')[1]
+   notes = (root / "RELEASES.md").read_text().split("\n\n", 1)[0]
+   details = {"version": version, "git_commit": commit, "git_commit_date": git("show", "-s", "--format=%cI", commit),
+-             "git_origin": "https://github.com/ssikssik/ssikssik-pilot", "build_style": "ssikssik-rust", "release_notes": notes}
++             "git_origin": "https://github.com/aabc88/ssikssik-pilot", "build_style": "ssikssik-rust", "release_notes": notes}
+   (root / "build.json").write_text(json.dumps({"channel": git("branch", "--show-current") or "detached", "openpilot": details}) + "\n")
+ 
+ 
+diff --git a/rust/tools/ssikssik_update.py b/rust/tools/ssikssik_update.py
+index 4a5abc1cc56bcd10156b32805d62b9255bb5c2ad..5722214a1516db6eafba3eea0cbac5243c4dd020 100644
+--- a/rust/tools/ssikssik_update.py
++++ b/rust/tools/ssikssik_update.py
+@@ -316,7 +316,7 @@ def fetch_prebuilt_archive(entry):
+       return cached
+     cached.unlink(missing_ok=True)
+ 
+-  base_url = getattr(rt, "PULL_PREBUILT_BASE_URL", "https://github.com/ssikssik/ssikssik-pilot/releases/download").rstrip("/")
++  base_url = getattr(rt, "PULL_PREBUILT_BASE_URL", "https://github.com/aabc88/ssikssik-pilot/releases/download").rstrip("/")
+   require(base_url.startswith("https://"), "prebuilt download requires HTTPS")
+   url = f"{base_url}/{release_tag}/{asset_name}"
+   part = prebuilt_dir / f".{archive_sha256}.part.{os.getpid()}"

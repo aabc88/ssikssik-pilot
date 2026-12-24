@@ -1,0 +1,286 @@
+diff --git a/rust/crates/cluster/src/autorun/controller.rs b/rust/crates/cluster/src/autorun/controller.rs
+index 1dc8ef0181e764c9164d8ee2f18517cbe5ff9a84..2292f8ad9034ba59998b07eccca1e237a8e25e82 100644
+--- a/rust/crates/cluster/src/autorun/controller.rs
++++ b/rust/crates/cluster/src/autorun/controller.rs
+@@ -48,7 +48,7 @@ pub fn run(
+             return Err(Error::Interrupted);
+         }
+         platform.offroad()?;
+-        let settings = params.settings();
++        let mut settings = params.settings();
+         let Some(mut expected) = product_id(settings.hud_mode) else {
+             println!(
+                 "[cluster_autorun] ClusterHud={}; stopping cluster HUD",
+@@ -92,6 +92,11 @@ pub fn run(
+             let Some(found) = super::wait::supported_device(params, platform, expected) else {
+                 continue;
+             };
++            // The panel and encoder selection may have changed while unplugged.
++            settings = params.settings();
++            if product_id(settings.hud_mode) != Some(found) || !params.output_allowed() {
++                continue;
++            }
+             expected = found;
+         }
+         println!(
+@@ -166,6 +171,7 @@ mod tests {
+         find_results: VecDeque<Option<u16>>,
+         find_calls: Vec<u16>,
+         event_rx: Option<UnixDatagram>,
++        change_encoder_on_wait: Option<Params>,
+     }
+ 
+     impl Platform for FakePlatform {
+@@ -192,6 +198,9 @@ mod tests {
+         }
+ 
+         fn events(&mut self) -> Events {
++            if let Some(params) = self.change_encoder_on_wait.take() {
++                params.put("ClusterHudEncoder", b"1").unwrap();
++            }
+             self.event_rx
+                 .take()
+                 .map_or_else(Events::default, |socket| Events::from_socket(socket.into()))
+@@ -239,6 +248,7 @@ mod tests {
+                     find_results: VecDeque::from([Some(0x0092)]),
+                     find_calls: Vec::new(),
+                     event_rx: None,
++                    change_encoder_on_wait: None,
+                 };
+                 let mut entrypoint = RecordingEntrypoint {
+                     params,
+@@ -293,6 +303,7 @@ mod tests {
+                     find_results: VecDeque::from([None, Some(0x0092)]),
+                     find_calls: Vec::new(),
+                     event_rx: Some(rx),
++                    change_encoder_on_wait: None,
+                 };
+                 let mut entrypoint = RecordingEntrypoint {
+                     params,
+@@ -309,4 +320,36 @@ mod tests {
+             });
+         }
+     }
++
++    #[test]
++    fn late_usb_node_starts_once_with_the_current_encoder() {
++        let dir = tempfile::tempdir().unwrap();
++        let params = Params::open(dir.path(), "d").unwrap();
++        params.put("ClusterHud", b"1").unwrap();
++        params.put("ClusterHudDebug", b"1").unwrap();
++        params.put("ClusterHudEncoder", b"0").unwrap();
++        let reader = Reader::new(params.clone());
++        let (tx, rx) = UnixDatagram::pair().unwrap();
++        rx.set_nonblocking(true).unwrap();
++        tx.send(b"add@/devices/usb\0SUBSYSTEM=usb\0PRODUCT=1cbe/92/100\0")
++            .unwrap();
++        let mut platform = FakePlatform {
++            board: true,
++            startup_calls: 0,
++            find_results: VecDeque::from([None, None, Some(0x0092)]),
++            find_calls: vec![],
++            event_rx: Some(rx),
++            change_encoder_on_wait: Some(params.clone()),
++        };
++        let mut entrypoint = RecordingEntrypoint {
++            params,
++            requests: vec![],
++        };
++        run(&reader, &mut platform, &mut entrypoint).unwrap();
++        assert_eq!(platform.find_calls, vec![0x0092; 3]);
++        assert_eq!(entrypoint.requests.len(), 1);
++        let request = entrypoint.requests[0];
++        assert!(matches!(request.output, Output::Usb));
++        assert!(matches!(request.active_encoder, Encoder::Jpeg));
++    }
+ }
+diff --git a/rust/crates/cluster/src/autorun/usb.rs b/rust/crates/cluster/src/autorun/usb.rs
+index 7f98f1b3062c142702349670d7f560eaa2ca0aae..45b5236dc950145b99f77dfeef2cf02d959be974 100644
+--- a/rust/crates/cluster/src/autorun/usb.rs
++++ b/rust/crates/cluster/src/autorun/usb.rs
+@@ -2,13 +2,14 @@ use crate::{
+     usb::{Display, Options, ParamsRuntime},
+     Error,
+ };
+-use openpilot_usbgpu::{bus_lock::BusLock, native_usb::Scanner};
++use openpilot_usbgpu::{bus_lock::BusLock, hardware::SYSFS, native_usb::Scanner};
+ use std::path::{Path, PathBuf};
+ 
++mod discovery;
++
+ pub struct Usb {
+     lock: PathBuf,
+     bus: Option<BusLock>,
+-    scanner: Option<Scanner>,
+ }
+ 
+ #[must_use]
+@@ -26,7 +27,6 @@ impl Usb {
+         Self {
+             lock: lock.to_owned(),
+             bus: None,
+-            scanner: None,
+         }
+     }
+ 
+@@ -39,15 +39,11 @@ impl Usb {
+             .as_ref()
+             .ok_or(Error::Contract("USB bus lock missing"))?;
+         let _guard = bus.enter()?;
+-        if self.scanner.is_none() {
+-            self.scanner = Some(Scanner::new()?);
+-        }
+-        let found = self
+-            .scanner
+-            .as_ref()
+-            .ok_or(Error::Contract("USB scanner missing"))?
+-            .find(0x1cbe, expected)?;
+-        Ok(found.map(|device| device.product))
++        // AGNOS can deliver kernel uevents without running udevd. A libusb
++        // context created before plug-in can then keep an obsolete device list.
++        discovery::probe(Path::new(SYSFS), expected, |vendor, product| {
++            Ok(Scanner::new()?.find(vendor, product)?.map(|d| d.product))
++        })
+     }
+ 
+     #[must_use]
+diff --git a/rust/crates/cluster/src/autorun/usb/discovery.rs b/rust/crates/cluster/src/autorun/usb/discovery.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f44dcead5a407484aabcb0ebb6aaa4ef86efa9de
+--- /dev/null
++++ b/rust/crates/cluster/src/autorun/usb/discovery.rs
+@@ -0,0 +1,103 @@
++use std::{fs, path::Path};
++
++const VENDOR: u16 = 0x1cbe;
++
++fn read_id(path: &Path) -> Option<u16> {
++    u16::from_str_radix(fs::read_to_string(path).ok()?.trim(), 16).ok()
++}
++
++// A definite miss saves a libusb context and event thread on every idle poll.
++// On inaccessible or changing sysfs, let libusb decide. Never claim a panel
++// or mark it connected based on sysfs alone.
++fn kernel_present(root: &Path, product: u16) -> Option<bool> {
++    let mut saw_device = false;
++    for entry in fs::read_dir(root).ok()? {
++        let entry = entry.ok()?;
++        if entry.file_name().as_encoded_bytes().contains(&b':') {
++            continue; // Interface, not a device.
++        }
++        let path = entry.path();
++        if read_id(&path.join("idVendor"))? == VENDOR
++            && read_id(&path.join("idProduct"))? == product
++        {
++            return Some(true);
++        }
++        saw_device = true;
++    }
++    saw_device.then_some(false)
++}
++
++pub(super) fn probe<E>(
++    root: &Path,
++    product: u16,
++    fresh_scan: impl FnOnce(u16, u16) -> Result<Option<u16>, E>,
++) -> Result<Option<u16>, E> {
++    if kernel_present(root, product) == Some(false) {
++        return Ok(None);
++    }
++    fresh_scan(VENDOR, product)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn device(root: &Path, name: &str, vendor: &str, product: &str) {
++        let path = root.join(name);
++        fs::create_dir_all(&path).unwrap();
++        fs::write(path.join("idVendor"), vendor).unwrap();
++        fs::write(path.join("idProduct"), product).unwrap();
++    }
++
++    #[test]
++    fn late_attach_unplug_and_reattach_use_current_devices() {
++        let dir = tempfile::tempdir().unwrap();
++        let root = dir.path();
++        device(root, "usb1", "1d6b", "0002");
++        device(root, "1-1", "2c7c", "6007");
++        #[cfg(unix)]
++        fs::create_dir(root.join("1-1:1.0")).unwrap();
++        let mut scans = 0;
++        let mut poll = || {
++            probe(root, 0x92, |vendor, product| {
++                assert_eq!((vendor, product), (0x1cbe, 0x92));
++                scans += 1;
++                Ok::<_, ()>(Some(product))
++            })
++            .unwrap()
++        };
++        assert_eq!(poll(), None);
++        device(root, "3-1", "1CBE\n", "0092\n");
++        assert_eq!(poll(), Some(0x92));
++        fs::remove_dir_all(root.join("3-1")).unwrap();
++        assert_eq!(poll(), None);
++        device(root, "5-1", "1cbe", "0092");
++        assert_eq!(poll(), Some(0x92));
++        assert_eq!(scans, 2);
++    }
++
++    #[test]
++    fn wrong_panel_and_unrelated_devices_do_not_start_output() {
++        let dir = tempfile::tempdir().unwrap();
++        device(dir.path(), "3-1", "1cbe", "0123");
++        device(dir.path(), "3-2", "abcd", "0092");
++        assert_eq!(
++            probe::<()>(dir.path(), 0x92, |_, _| unreachable!()),
++            Ok(None)
++        );
++    }
++
++    #[test]
++    fn incomplete_sysfs_and_racing_removal_defer_to_native_scan() {
++        let dir = tempfile::tempdir().unwrap();
++        let root = dir.path();
++        let scan = |_, product| Ok::<_, ()>(Some(product));
++        assert_eq!(probe(&root.join("missing"), 0x92, scan), Ok(Some(0x92)));
++        device(root, "3-1", "1cbe", "");
++        assert_eq!(probe(root, 0x92, scan), Ok(Some(0x92)));
++        device(root, "3-1", "1cbe", "0092");
++        assert_eq!(probe::<()>(root, 0x92, |_, _| Ok(None)), Ok(None));
++        assert_eq!(probe(root, 0x92, |_, _| Err("gone")), Err("gone"));
++        assert_eq!(probe(root, 0x92, scan), Ok(Some(0x92)));
++    }
++}
+diff --git a/rust/crates/cluster/src/autorun/wait.rs b/rust/crates/cluster/src/autorun/wait.rs
+index 06fc9e15bd6b9805db01c4ab86506a295cb7d03f..b041c815ed7954b5a33dde4a335283902d0b67c6 100644
+--- a/rust/crates/cluster/src/autorun/wait.rs
++++ b/rust/crates/cluster/src/autorun/wait.rs
+@@ -2,6 +2,7 @@ use super::{controller::Platform, params::Reader, product_id, usb::label};
+ use std::time::{Duration, Instant};
+ 
+ const HUD_CHECK: Duration = Duration::from_millis(100);
++const USB_SETTLE: Duration = Duration::from_millis(300);
+ const FALLBACK_SCAN: Duration = Duration::from_secs(5);
+ const OFF_DIM: Duration = Duration::from_secs(30);
+ 
+@@ -60,7 +61,8 @@ pub(super) fn supported_device(
+         println!("[cluster_autorun] falling back to USB scan every 5s");
+     }
+     let mut next_check = Instant::now();
+-    let mut next_scan = Instant::now() + FALLBACK_SCAN;
++    // Also cover plug-in between the first probe and binding the event socket.
++    let mut next_scan = Instant::now() + USB_SETTLE;
+     loop {
+         if platform.interrupted() {
+             return None;
+@@ -99,6 +101,8 @@ pub(super) fn supported_device(
+             if let Some(found) = platform.find(expected) {
+                 return Some(found);
+             }
++            // A kernel add can arrive before the usbfs device node is ready.
++            next_scan = next_scan.min(Instant::now() + USB_SETTLE);
+         }
+     }
+ }

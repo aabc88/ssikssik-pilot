@@ -1,0 +1,37 @@
+{
+  "base": "616f7588063ccbea65833b3faa2575ddab0348e1",
+  "source": "7743e1e1cd6377680eb5c739882fe98c34c80022",
+  "patches": [
+    {
+      "file": "01-can-display.patch",
+      "title": "K8 PE 차로와 분기 표시용 CAN 수신",
+      "source": "84df8ab435644a93c11bc57d81d63cb49989379c",
+      "sha256": "5d0ccd3b6772a1e52a3715d17df730a33a92afca18b91541f88d17dcec550af4"
+    },
+    {
+      "file": "02-turn-atc.patch",
+      "title": "직접 조향 방향지시등 분리와 순정 내비 ATC 롱컨 조건",
+      "source": "7c245ef7788617759a20ecce67aa96292c59c1e2",
+      "sha256": "655f7b84964a30edabcf121ad87760b118e17bb5c2080c6343f7140039190f4b"
+    },
+    {
+      "file": "03-cluster.patch",
+      "title": "K8 서라운드 화면과 외부 모니터 밝기·프레임 설정",
+      "source": "4bee63e65d465d3e82646f2b28dd46d5755d5344",
+      "sha256": "4d1bec3fc0b633e793d9911a7c4d14938143b5517c01406b719abb98a7505484"
+    },
+    {
+      "file": "04-usb-hotplug.patch",
+      "title": "부팅 후 USB 모니터 재연결",
+      "source": "7743e1e1cd6377680eb5c739882fe98c34c80022",
+      "sha256": "f60d4dac433694f0e872c099745b1c43982df95a443145c88509c16cc533ad5c"
+    },
+    {
+      "file": "05-fork-runtime.patch",
+      "title": "포크용 ARM64 빌드와 설치 경로",
+      "source": "0c2a70a7548214392660b2a2b43d4d13432e2931",
+      "sha256": "9422efe81474fdda50248ffb9f0d086f3b795496cefb2c0578c29c8dfde31e22"
+    }
+  ],
+  "base_result_tree": "bcf01a1d0617925d86ddf817dd808e1625013fbc"
+}

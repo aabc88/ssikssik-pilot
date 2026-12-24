@@ -1,0 +1,2140 @@
+diff --git a/opendbc_repo/opendbc/car/hyundai/carcontroller.py b/opendbc_repo/opendbc/car/hyundai/carcontroller.py
+index 608dbbcdf1d874d3c57ff520fe8822ec8e259633..ea646cf60cae3aea63e0840dd3c7de306ebe8832 100644
+--- a/opendbc_repo/opendbc/car/hyundai/carcontroller.py
++++ b/opendbc_repo/opendbc/car/hyundai/carcontroller.py
+@@ -425,6 +425,8 @@ class CarController(CarControllerBase):
+     self.soft_hold_mode = 2
+     self.depart_jerk = False
+     self.blinker_control = False
++    self.driver_crossing_signal = False
++    self.driver_crossing_pulse = False
+     self.city_request = self.city_last_request = 0
+     self.blinker_kick_mode = 1  # CanfdBlinkerKickMode: 0 only after an ack, 1 panda piggyback, 2 direct 25 Hz, 3 direct 100 Hz
+     self.spas2_only = 0  # CanfdBlinkerSpas2Only: 0 SPAS1+SPAS2, 1 ECU left on + SPAS2 only, 2 ECU silenced + SPAS2 only, 3/4 = 1 in bursts
+@@ -619,8 +621,8 @@ class CarController(CarControllerBase):
+   def kick_pulse(self, CS):
+     """CanfdBlinkerKick trigger, any CAN: starts a pulse (BLINKER_PULSE_FRAMES at least) toward blinker_side (3 left, 4 right) with
+     the lamp off, in D, outside a tunnel / roundabout. True while a pulse runs.
+-    - the driver crossing a lane line (lane_crossing), not across a yellow line and not during a model lane change:
+-      nothing owns that lamp, so it must not light up a change DesireHelper is running.
++    - the driver crossing a lane line (lane_crossing), not across a yellow line or during a model lane change.
++      CAN-FD is opt-in. card identifies its actual SPAS output as indication only, including the lamp tail.
+     - CanfdBlinkerKickModelMode (not 1): modelV2 laneChangeState rising to laneChangeStarting (remote, app, voice, navigation), only
+       when that side's indicatorIsolationMask bit rides in the same modelV2: DesireHelper owned the lamp on that frame, so
+       the kicked lamp cannot read back as the driver's blinker (EV4 10-26: a lamp held through the change never went off,
+@@ -632,7 +634,7 @@ class CarController(CarControllerBase):
+       one-touch; a cancelled change still cuts them.
+     - Modes 2/3/4 also count the driver-crossing pulse on classic CAN (cgw_kick) only: there carState reads the stock CGW1,
+       which never shows our forged lamp (Palisade, K5 P tests). CAN-FD reads the real lamp back as the driver's blinker, so a
+-      longer unowned pulse there could start a second change: it stays BLINKER_PULSE_FRAMES."""
++      driver-crossing pulses there stay BLINKER_PULSE_FRAMES regardless of the model flash setting."""
+     # carrot-wip 00d9cae3 gates, kept without its KickOutput lease: no Kick during a cruise CANCEL latch, while the driver
+     # works the lever, or with a trailer
+     drive = (CS.out.gearShifter == structs.CarState.GearShifter.drive and
+@@ -645,13 +647,17 @@ class CarController(CarControllerBase):
+     meta = md.meta if md is not None else None
+     state = str(meta.laneChangeState) if meta is not None else None  # None: no fresh modelV2, not a transition
+     changing = state in ("laneChangeStarting", "laneChangeFinishing")
++    crossing_enabled = self.cgw_kick or self.driver_crossing_signal
++    if self.driver_crossing_pulse and (not crossing_enabled or self.frame >= self.blinker_pulse_end):
++      self.driver_crossing_pulse = False
++      self.blinker_pulse_end = min(self.blinker_pulse_end, self.frame)
+     side = self.lane_crossing.update(md, self.frame * DT_CTRL,
+-                                     self.blinker_control and drive and not lamp and not tunnel and not changing,
++                                     crossing_enabled and self.blinker_control and drive and not lamp and not tunnel and not changing,
+                                      CS.out.steeringTorque, torque_min=self.params.STEER_THRESHOLD)  # 250 CAN-FD, 150 classic
+     for i, line in enumerate((CS.out.leftLaneLine, CS.out.rightLaneLine)):
+       if line // 10 == 2:  # camera color: 0 none, 1 white, 2 yellow, 3 blue
+         self.yellow_until[i] = self.frame + YELLOW_HOLD_FRAMES
+-    if getattr(self, "city_request", 0):
++    if getattr(self, "city_request", 0) or (not self.cgw_kick and self.frame < self.blinker_pulse_end):
+       side = 0
+     if side and self.frame < self.yellow_until[side - 3]:
+       side = 0
+@@ -717,12 +723,14 @@ class CarController(CarControllerBase):
+         length = REMOTE_FLASHES * MODEL_FLASH_FRAMES
+       self.blinker_side, self.blinker_pulse_end, self.model_pulse = side, self.frame + length, model
+       self.tbt_turn_pulse = bool(tbt_turn_start and not remote)
++      self.driver_crossing_pulse = not (self.cgw_kick or model or tbt_turn_start or remote)
+       self.blinker_pulse_start, self.model_hold, self.remote_pulse = self.frame, {}, bool(remote)
+     if not drive and not self.remote_pulse:
+       self.blinker_pulse_end, self.model_pulse, self.tbt_turn_pulse = min(self.blinker_pulse_end, self.frame), False, False
+     if self.frame >= self.blinker_pulse_end:
+       self.remote_pulse = False
+       self.tbt_turn_pulse = False
++      self.driver_crossing_pulse = False
+     return self.frame < self.blinker_pulse_end
+ 
+   def restart_pulse(self):
+@@ -795,6 +803,7 @@ class CarController(CarControllerBase):
+         self.city_request = request
+         self.city_start = self.blinker_pulse_start = self.frame
+         self.blinker_side, self.blinker_pulse_end = bit + 2, self.frame + 2
++        self.driver_crossing_pulse = False
+         self.remote_pulse = self.tbt_turn_pulse = self.model_pulse = False
+         self.model_hold = {}
+     pulse = self.kick_pulse(CS)
+@@ -811,6 +820,7 @@ class CarController(CarControllerBase):
+     remote = self.remote_pulse and pulse
+     if not (kick or remote):
+       self.blinker_pulse_end, self.model_pulse, self.tbt_turn_pulse = min(self.blinker_pulse_end, self.frame), False, False
++      self.driver_crossing_pulse = False
+     # CanfdHazardTest on a car whose camera sends no 0x1ea (HDA1 Tucson): bit 104 has no carrier, so SPAS2 BLINKER_CONTROL 1
+     # (DBC "hazards") asks for them instead, any gear, while the test is on. A car with 0x1ea keeps bit 104 (hyundaicanfd).
+     haz_mode = self.hazard_test if getattr(CS, "adrv_0x1ea", None) is None else 0
+@@ -1060,6 +1070,7 @@ class CarController(CarControllerBase):
+       self.city_enabled = (self.CP.carFingerprint == CAR.KIA_EV4 and params.get_int("AutoBlinkerControl") == 2
+                            and not params.get_bool("CanfdBlinkerControl"))
+       self.blinker_control = params.get_bool("CanfdBlinkerKick")
++      self.driver_crossing_signal = params.get_bool("CanfdDriverCrossingSignal")
+       self.blinker_kick_mode = params.get_int("CanfdBlinkerKickMode")
+       self.spas2_only = params.get_int("CanfdBlinkerSpas2Only")
+       model_mode = params.get_int("CanfdBlinkerKickModelMode")  # 0 hold, 1 off, 2/3/4: 3/5/7 flashes
+diff --git a/opendbc_repo/opendbc/car/hyundai/tests/test_aprk_blinkers.py b/opendbc_repo/opendbc/car/hyundai/tests/test_aprk_blinkers.py
+index f5ba29f8b170b84d4f28e0f8c9aa449a5f983d27..bb1c39cd65deb5f391ca05f3e32551feee533825 100644
+--- a/opendbc_repo/opendbc/car/hyundai/tests/test_aprk_blinkers.py
++++ b/opendbc_repo/opendbc/car/hyundai/tests/test_aprk_blinkers.py
+@@ -45,7 +45,8 @@ class Ecu:
+ def make_cc(control=True, test=0, spas=0, ecu=None, mode=1, model=True, spas2_only=0):
+   # kick_output_ready as on this branch's cars (CANFD_BLINKER_KICK = 0): carrot-wip's probe cache stays cleared
+   cc = SimpleNamespace(blinker_control=control, blinker_test=test, blinker_kick_mode=mode, spas2_only=spas2_only, aprk_spas2_only=0, spas2_sent=-100, aprk_state=0, aprk_frame=0, aprk_nanos=0, aprk_acked=False,
+-                         lane_crossing=Crossing(), blinker_side=0, blinker_pulse_end=0, frame=0, yellow_until=[0, 0],
++                         lane_crossing=Crossing(), driver_crossing_signal=True, driver_crossing_pulse=False,
++                         blinker_side=0, blinker_pulse_end=0, frame=0, yellow_until=[0, 0],
+                          blinker_kick_model=model, lane_change_prev="off", model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, cgw_kick=False, cgw_trial=0, cgw_last_tx=-carcontroller.CGW_REARM_FRAMES,
+                          remote_blinker=0, remote_pulse=False, hazard_test=False, hazard_shot_sent=False, hazard_shot_frame=0,
+                          CP=SimpleNamespace(carFingerprint=carcontroller.CAR.KIA_EV4),
+@@ -424,6 +425,40 @@ def model_step(cc, frames, md, gear=D, lamp=False, cancel=False, tunnel=False, c
+     naviRoundabout=False, leftLaneLine=left_line, rightLaneLine=10, cruiseCancelState=cancel)))
+ 
+ 
++def test_disabled_driver_signal_only_blocks_crossing():
++  cc = make_cc()
++  cc.driver_crossing_signal = False
++  assert model_step(cc, 50, OFF, cross=3) == []
++  assert not cc.driver_crossing_pulse and cc.aprk_state == carcontroller.APRK_IDLE
++  assert set(spas2(cc, model_step(cc, 30, RIGHT))) == {4}
++  assert cc.model_pulse and not cc.driver_crossing_pulse
++
++
++def test_crossing_toggle_never_cancels_a_tbt_or_remote_request():
++  cc = make_cc()
++  assert set(spas2(cc, model_step(cc, 30, OFF, cross=3))) == {3}
++  assert cc.driver_crossing_pulse
++  cc.driver_crossing_signal = False
++  assert not spas2(cc, model_step(cc, 5, OFF))
++  assert not cc.driver_crossing_pulse
++  assert set(spas2(cc, model_step(cc, 30, tbt_md("right", mask=2)))) == {4}
++  assert cc.tbt_turn_pulse and not cc.driver_crossing_pulse
++  cc = make_cc()
++  cc.remote_blinker = 4
++  assert set(spas2(cc, model_step(cc, 30, OFF, cross=3))) == {4}
++  cc.driver_crossing_signal = False
++  assert set(spas2(cc, model_step(cc, 30, OFF))) == {4}
++  assert cc.remote_pulse and not cc.driver_crossing_pulse
++
++
++def test_classic_crossing_ignores_canfd_setting():
++  cc = make_cc()
++  cc.cgw_kick = True
++  cc.driver_crossing_signal = False
++  assert cgw_step(cc, 50, cross=3)
++  assert not cc.driver_crossing_pulse
++
++
+ def test_model_lane_change_start_kicks_with_the_mask():
+   for md, side in ((LEFT, 3), (RIGHT, 4)):
+     cc = make_cc()
+diff --git a/openpilot/cereal/custom.capnp b/openpilot/cereal/custom.capnp
+index b0d72c88a3dd08be6a10c327829f6c1598b94b43..5bbd75c80e139fc836f6b3abcd29a3d8b3dad8a4 100644
+--- a/openpilot/cereal/custom.capnp
++++ b/openpilot/cereal/custom.capnp
+@@ -72,6 +72,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
+ 	decelProvider @55 : Text;
+ 	decelReason @56 : Text;
+ 	atcLanes @57 :Text;
++	vehicleNaviAtcRequiresLong @58 :Bool; # stock navigation maneuvers require active longitudinal control
+ 
+ 	struct DecelerationCandidate {
+ 		source @0 : Text;
+diff --git a/openpilot/common/params_keys.h b/openpilot/common/params_keys.h
+index be9eee5240bec24e977ab3a481b990c124f01acc..5225ecc8622521671ac4bb6e405dc4ff3cfc924c 100644
+--- a/openpilot/common/params_keys.h
++++ b/openpilot/common/params_keys.h
+@@ -297,6 +297,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
+     {"VehicleNaviCurveSpeedFactor", {PERSISTENT, INT, "100"}},
+     {"VehicleNaviCurveCtrlEnd", {PERSISTENT, INT, "3"}},
+     {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},
++    {"VehicleNaviAtcRequireLongActive", {PERSISTENT, BOOL, "0"}},
+     {"VehicleNaviRouteDrive", {PERSISTENT, BOOL, "0"}},
+     {"ComfortBrake", {PERSISTENT, INT, "24"}},
+     {"VehicleNaviCanControl", {PERSISTENT, INT, "0"}},
+@@ -390,6 +391,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
+     {"HyundaiCameraSCC", {PERSISTENT, INT, "0"}},
+     {"HyundaiCanfdClusterDirectTx", {PERSISTENT, BOOL, "0"}},
+     {"CanfdBlinkerKick", {PERSISTENT, BOOL, "0"}},
++    {"CanfdDriverCrossingSignal", {PERSISTENT, BOOL, "0"}},
+     {"CanfdBlinkerKickMode", {PERSISTENT, INT, "1"}},
+     {"CanfdBlinkerKickModelMode", {PERSISTENT, INT, "0"}},
+     {"CanfdBlinkerSpas2Only", {PERSISTENT, INT, "0"}},
+diff --git a/openpilot/selfdrive/car/card.py b/openpilot/selfdrive/car/card.py
+index 7cb28aa31b780173a81ec8c39ce89d7e00d19f9a..3a17b9c3f9bfb3b83d3bcb14c2d2cdc7fb75b77e 100644
+--- a/openpilot/selfdrive/car/card.py
++++ b/openpilot/selfdrive/car/card.py
+@@ -34,6 +34,7 @@ from openpilot.selfdrive.car.tesla_lane_signals import TeslaLaneSignals
+ from openpilot.selfdrive.car.aprk_diag import AprkDiag, RESERVED as APRK_DIAG_RESERVED
+ from openpilot.system.hardware import HARDWARE
+ from openpilot.selfdrive.car.hyundai_kick import KickOutput
++from openpilot.selfdrive.car.driver_crossing import DriverCrossingLamp
+ from openpilot.selfdrive.ssikssik.bluetooth.model import CommandReader
+ from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate
+ from openpilot.selfdrive.controls.lib.desire_lib.tesla_turn import turn_signal_context
+@@ -189,6 +190,7 @@ class Car:
+     stock_signal = native_indicator(self.CP)
+     self.native_voice_indicator = NativeVoiceIndicator(stock_signal) if stock_signal else None
+     self.kick_output = KickOutput(self.CP, self.params, event=cloudlog.event)
++    self.crossing_lamp = DriverCrossingLamp() if hasattr(self.CI.CC, "driver_crossing_pulse") else None
+     # Bluetooth remote blinkerLeft/Right: Hyundai blinks it natively (carcontroller Kick path, any gear). The Jetson
+     # USB2CAN path (tools/jetlink/blink_source.py) reads the same journal on its own; readers do not consume events.
+     self.remote_blinker = CommandReader('blinker') if hasattr(self.CI.CC, 'remote_blinker') else None
+@@ -317,6 +319,8 @@ class Car:
+ 
+     self.sm.update(0)
+     sm_done_ns = time.monotonic_ns()
++    if self.crossing_lamp is not None:
++      self.crossing_lamp.observe(CS, sm_done_ns)
+     if self.CP.carFingerprint == "KIA_EV4":
+       self.CI.CS.ev4_departure_plan = restart_plan(self.sm, sm_done_ns * 1e-9) if CS.standstill and self.sm['carControl'].longActive else None
+       stamp, request = getattr(self, "_city_signal_sent", (0, 0))
+@@ -564,6 +568,8 @@ class Car:
+       self.apply_timing.mark('apply_signals')
+       self.pm.send('sendcan', can_list_to_can_capnp(can_sends, msgtype='sendcan', valid=CS.canValid, apply_mono_time=now_nanos))
+       sendcan_done_ns = time.monotonic_ns()
++      if self.crossing_lamp is not None:
++        self.crossing_lamp.sent(CS, self.CI.CC, can_sends, sendcan_done_ns)
+       self.apply_timing.mark('apply_sendcan')
+       request = getattr(self.CI.CC, "city_request", 0)
+       if request and CS.canValid and CC.latActive:
+diff --git a/openpilot/selfdrive/car/driver_crossing.py b/openpilot/selfdrive/car/driver_crossing.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5621273fc39b1f831ed4fae93f0c3749819f25a1
+--- /dev/null
++++ b/openpilot/selfdrive/car/driver_crossing.py
+@@ -0,0 +1,53 @@
++"""Keep native CAN-FD steering-triggered indicators out of driver lane-change requests."""
++
++DRIVER_CROSSING = "driver_crossing"
++# Bridge the dark phase of a flash and delayed lamp feedback after the final SPAS packet.
++LAMP_TAIL_NS = 1_000_000_000
++
++
++class DriverCrossingLamp:
++  def __init__(self):
++    self.direction = 0
++    self.stalk_count = 0
++    self.last_ns = 0
++
++  def _count(self, cs):
++    return cs.leftBlinkerStalkCount if self.direction == 1 else cs.rightBlinkerStalkCount
++
++  def sent(self, cs, controller, packets, now_ns):
++    # A pending handshake or a filtered packet is not a lamp request. Model,
++    # TBT, Bluetooth and driver pulses share SPAS2, so matching just the bus is insufficient.
++    if not controller.driver_crossing_pulse:
++      return
++    side = controller.blinker_side
++    if side in (3, 4) and any(addr == 0x16A and bus == controller.CAN.ECAN and len(data) == 32 and
++                              data[16] >> 5 == side for addr, data, bus in packets):
++      self.direction = side - 2
++      self.stalk_count = self._count(cs)
++      self.last_ns = now_ns
++
++  def observe(self, cs, now_ns):
++    if not self.direction:
++      return
++    # A real same-side press hands control back immediately, even during a
++    # dark phase. The opposite lever must not release our still-lit side.
++    if self._count(cs) != self.stalk_count:
++      self.direction = 0
++      return
++    lit = cs.leftBlinker if self.direction == 1 else cs.rightBlinker
++    if lit:
++      self.last_ns = now_ns
++    elif cs.canValid and now_ns - self.last_ns > LAMP_TAIL_NS:
++      self.direction = 0
++      return
++    cs.autoTurnSignalDirection = self.direction
++    cs.autoTurnSignalStatus = DRIVER_CROSSING
++
++
++def split_driver_lamps(cs):
++  """Return (normal lamp input, steering-only lamp) without changing carState or splitting hazards."""
++  lamps = int(cs.leftBlinker) | (int(cs.rightBlinker) << 1)
++  if (lamps in (1, 2) and lamps == getattr(cs, "autoTurnSignalDirection", 0)
++      and getattr(cs, "autoTurnSignalStatus", "") == DRIVER_CROSSING):
++    return 0, lamps
++  return lamps, 0
+diff --git a/openpilot/selfdrive/controls/lib/desire_helper.py b/openpilot/selfdrive/controls/lib/desire_helper.py
+index 7783648e0b6776762be317c1f3c61f395c5964cd..5b0d106c88fe50a3ea61488144ea975a5efcb0be 100644
+--- a/openpilot/selfdrive/controls/lib/desire_helper.py
++++ b/openpilot/selfdrive/controls/lib/desire_helper.py
+@@ -9,6 +9,7 @@ from openpilot.common.constants import CV
+ from openpilot.common.realtime import DT_MDL
+ from openpilot.common.params import Params
+ from openpilot.common.tbt_signal import lane_request, bluetooth_lane_direction
++from openpilot.selfdrive.car.driver_crossing import split_driver_lamps
+ from openpilot.selfdrive.ssikssik.ssikssik_man_input import curve_speed_kph
+ from openpilot.selfdrive.ssikssik.bluetooth.model import CommandReader, RUNTIME, read_json
+ from openpilot.selfdrive.ssikssik.bluetooth.physical import HOLD_PATH
+@@ -285,6 +286,7 @@ class DesireHelper:
+     # blinker/ATC state (원본 변수들 유지)
+     self.blinker_ignore = False
+     self.driver_blinker_state = BLINKER_NONE
++    self.crossing_lamp = BLINKER_NONE
+     self.ssikssik_blinker_state = BLINKER_NONE
+     self.ssikssik_lane_change_count = 0
+     self.ssikssik_cmd_index_last = 0
+@@ -560,7 +562,7 @@ class DesireHelper:
+ 
+   def _update_driver_blinker(self, carstate, *, valid=True, allow_tbt_lane=True):
+     self.tbt_lane_input = False
+-    lamps = carstate.leftBlinker * 1 + carstate.rightBlinker * 2
++    lamps, self.crossing_lamp = split_driver_lamps(carstate)
+     st = self.boundary_indicator.filter_lamp(lamps)
+     if self.tesla_auto_signals or self.kick_supported and self.boundary_indicator.blocked:
+       driver_lamps = lamps if self.kick_supported else st
+@@ -2076,8 +2078,8 @@ class DesireHelper:
+       return BLINKER_NONE
+     return direction
+ 
+-  def _update_atc_blinker(self, carrotMan, driver_blinker_state, remote=None, pre_lane_direction=BLINKER_NONE):
+-    atc_type = carrotMan.atcType
++  def _update_atc_blinker(self, carrotMan, driver_blinker_state, remote=None, pre_lane_direction=BLINKER_NONE, *, nav_allowed=True):
++    atc_type = carrotMan.atcType if nav_allowed else "none"
+     atc_blinker_state = BLINKER_NONE
+ 
+     # Consume rejected app commands so a fresh BSD frame cannot replay them. Keep turn guidance.
+@@ -2334,7 +2336,7 @@ class DesireHelper:
+ 
+   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *,
+              indicator_valid=False, indicator_curvature=None, assistant_valid=False, turn_hold_allowed=False, turn_pose=None,
+-             indicator_yaw_rate=None, atc_valid=False, commanded_lamps=0):
++             indicator_yaw_rate=None, atc_valid=False, commanded_lamps=0, long_active=False):
+     self.frame += 1
+     self._update_params_periodic()
+     # A transient BSD loss inhibits new requests, without interrupting an ongoing crossing.
+@@ -2407,10 +2409,12 @@ class DesireHelper:
+ 
+     # blinkers
+     driver_input_valid = not self.kick_supported or indicator_valid and carstate.canValid
++    # carControl updates faster than carrotMan. Recheck a held turn on each frame.
++    nav_allowed = not getattr(carrotMan, 'vehicleNaviAtcRequiresLong', False) or (indicator_valid and long_active)
+     highway_distance, city_distance = self._pre_lane_distances()
+     freeway = self._controlled_access_road(carstate)
+     prep_limit = highway_distance if freeway else city_distance
+-    pre_lane_enabled = prep_limit > 0
++    pre_lane_enabled = nav_allowed and prep_limit > 0
+     position = self.lane_position
+     # Native CAN receipts use the system boot clock, including suspend time.
+     opening_ns = getattr(carstate, 'vehicleNaviForkLaneOpeningMonoTime', 0) if self.ev4_lane_checks else 0
+@@ -2420,7 +2424,7 @@ class DesireHelper:
+     stock_now_ns = time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)) if stock_fork else 0
+     lane_satisfied = False
+     keep_pending_prep = False
+-    if atc_valid and prev_lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
++    if nav_allowed and atc_valid and prev_lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):
+       lane_satisfied = atc_lane_change_unneeded(carstate, carrotMan, sensor_lane=position.current_lane,
+                                                 sensor_count=position.total_lanes, stock_now_ns=stock_now_ns,
+                                                 confidence_percent=position.confidence * 100 if position.source == 'sensor' else 0)
+@@ -2436,10 +2440,10 @@ class DesireHelper:
+                              self.prev_desire_enabled and self.atc_type == carrotMan.atcType and
+                              not (self.next_lane_change and self.atc_repeat_crossed))
+     stock_city_side = (city_signal_direction(carstate, carrotMan, city_distance > 0, city_distance)
+-                       if self.city_lane_signal_enabled else BLINKER_NONE)
+-    driver_st, driver_changed, driver_enabled = self._update_driver_blinker(
+-      carstate, valid=driver_input_valid, allow_tbt_lane=not (lane_satisfied or stock_city_side or self.city_lane_signal.request_ns or
+-                                                             self.city_lane_signal.blocked_direction))
++                       if nav_allowed and self.city_lane_signal_enabled else BLINKER_NONE)
++    allow_tbt_lane = nav_allowed and not (lane_satisfied or stock_city_side or self.city_lane_signal.request_ns or
++                                          self.city_lane_signal.blocked_direction)
++    driver_st, driver_changed, driver_enabled = self._update_driver_blinker(carstate, valid=driver_input_valid, allow_tbt_lane=allow_tbt_lane)
+     physical_stalk_press = self._update_stalk(carstate, valid=driver_input_valid)
+     stalk_press = (physical_stalk_press if self.kick_supported and getattr(carstate, 'turnSignalDriverValid', False)
+                    else self.boundary_indicator.filter_lamp(physical_stalk_press))
+@@ -2510,7 +2514,7 @@ class DesireHelper:
+         'indicator_driver_busy': signal_driver_busy,
+         'driver_override': bool(stalk_press or opposite_torque or (owned_signal and signal_driver_busy)),
+         'other_request': bool(remote or self.desire_disable_count or self.turn_desire_state or self.turn_direction != TurnDirection.none or
+-                              carrotMan.atcType not in ('', 'none', 'none prepare', 'straight', 'straight prepare') or
++                              (nav_allowed and carrotMan.atcType not in ('', 'none', 'none prepare', 'straight', 'straight prepare')) or
+                               (carrotMan.carrotCmd == 'LANECHANGE' and carrotMan.carrotCmdIndex != self.ssikssik_cmd_index_last)),
+       }
+       for side_name, side_value in (('left', self.left), ('right', self.right)):
+@@ -2557,9 +2561,11 @@ class DesireHelper:
+     self._update_centerline_return_guard(carstate, lateral_active, below_lane_change_speed, trailer_maneuver_blocked,
+                                          carrotMan, driver_enabled, stalk_press, remote)
+     pre_lane_direction = self._atc_pre_lane_direction(carstate, carrotMan, lateral_active, pre_lane_enabled, highway_distance)
++    # A steering-only flash still occupies the lamps but never confirms a driver's lane change.
++    lamp_busy_for_atc = driver_enabled or bool(self.crossing_lamp)
+     city_direction = self._city_pre_lane_direction(
+       carstate, carrotMan, radarState, pre_lane_enabled and atc_valid and lateral_active and
+-      not below_lane_change_speed and not trailer_maneuver_blocked and not driver_enabled, max_distance=city_distance)
++      not below_lane_change_speed and not trailer_maneuver_blocked and not lamp_busy_for_atc, max_distance=city_distance)
+     if city_direction != BLINKER_NONE:
+       pre_lane_direction = city_direction
+     # Keep the city turn handoff. A cancelled request must still reach the
+@@ -2567,13 +2573,14 @@ class DesireHelper:
+     if lane_satisfied and not keep_pending_prep and self.atc_active != 2 and carrotMan.atcType not in ('turn left', 'turn right'):
+       pre_lane_direction = BLINKER_NONE
+     earlier_exit = self._earlier_exit(carstate, carrotMan)
+-    if not self.auto_lane_allowed or earlier_exit or not atc_valid or trailer_maneuver_blocked or driver_enabled:
++    if not self.auto_lane_allowed or earlier_exit or not atc_valid or trailer_maneuver_blocked or lamp_busy_for_atc:
+       pre_lane_direction = BLINKER_NONE
+     now = time.monotonic()
+     for direction, side_state in ((BLINKER_LEFT, self.left), (BLINKER_RIGHT, self.right)):
+       if side_state.lane_line_info_mod == 1:
+         self.atc_solid_time[direction] = now
+-    atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st, remote, pre_lane_direction)
++    atc_st, atc_enabled = self._update_atc_blinker(carrotMan, driver_st or self.crossing_lamp, remote, pre_lane_direction,
++                                                   nav_allowed=nav_allowed)
+     # An unconfirmed lamp opposite to ATC cancels ATC but still needs driver torque to change lanes.
+     # Only lever input toward the lamp's own side confirms it (the lever position itself carries no side).
+     reported_side = (getattr(carstate, "turnSignalDriverDirection", 0)
+@@ -3377,7 +3384,7 @@ class DesireHelper:
+     self.lever_turn = lever_decided_turn and self.turn_direction != TurnDirection.none
+     if self.tesla_auto_signals:
+       self._update_auto_signal(carstate, carrotMan, lateral_active, atc_enabled, atc_st, driver_st, prev_lane_change_state,
+-                               turn_hold_allowed, turn_pose)
++                               turn_hold_allowed, turn_pose, nav_allowed)
+     if self.tesla_auto_signals and (self.lane_change_state == LaneChangeState.off or self._auto_lane_completed):
+       self._auto_app_direction = BLINKER_NONE
+ 
+@@ -3428,7 +3435,7 @@ class DesireHelper:
+       )
+     city_waiting = signal.request_ns and self.lane_change_state == LaneChangeState.preLaneChange
+     continuing = (changing or city_waiting) if self.auto_turn_signal_lane_change else turning
+-    if not continuing or self.lane_change_direction != self.auto_turn_signal:
++    if not nav_allowed or not continuing or self.lane_change_direction != self.auto_turn_signal:
+       self.auto_turn_signal = LaneChangeDirection.none
+     if self.auto_turn_signal == LaneChangeDirection.none and atc_enabled and not driver_enabled and self.atc_active == 1:
+       if turning and self.atc_type in ("turn left", "turn right"):
+@@ -3439,7 +3446,7 @@ class DesireHelper:
+         self.auto_turn_signal_lane_change = True
+ 
+     self._update_kick_tbt_turn_blinker(
+-      carstate, carrotMan, v_ego, lateral_active, turn_hold_allowed, driver_enabled, trailer_maneuver_blocked
++      carstate, carrotMan, v_ego, lateral_active, turn_hold_allowed, driver_enabled, trailer_maneuver_blocked, nav_allowed
+     )
+ 
+     lc_active_states = (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+@@ -3503,7 +3510,7 @@ class DesireHelper:
+     return self.desire
+ 
+   def _update_kick_tbt_turn_blinker(self, carstate, carrotMan, v_ego, lateral_active, turn_hold_allowed,
+-                                    driver_enabled, trailer_maneuver_blocked):
++                                    driver_enabled, trailer_maneuver_blocked, nav_allowed):
+     # CanfdBlinkerKick (EV4 etc.): keep the physical blinker lit before a TBT turn (including red-light standstill /
+     # queue rolling) and continuously through the entire turn until steering straightens out, even after
+     # turn_disable_count clears the model turn desire at ~80 deg or ATC advances past the apex.
+@@ -3577,7 +3584,7 @@ class DesireHelper:
+       not trailer_maneuver_blocked and
+       not (getattr(carstate, "naviTunnel", False) or getattr(carstate, "naviRoundabout", False))
+     )
+-    if (not self.kick_model or in_lc or self.desire_disable_count != 0 or
++    if (not nav_allowed or not self.kick_model or in_lc or self.desire_disable_count != 0 or
+         not tbt_lat_ok or not tbt_drive_ok or driver_enabled or self.blinker_ignore or
+         self.atc_active == 2 or hazard):
+       if lever_active and self.tbt_turn_blinker_side != BLINKER_NONE:
+@@ -3654,7 +3661,7 @@ class DesireHelper:
+     suppress_done_signal()
+ 
+   def _update_auto_signal(self, carstate, ssikssik_man, lateral_active, atc_enabled, atc_st, driver_st, previous,
+-                          turn_hold_allowed, turn_pose):
++                          turn_hold_allowed, turn_pose, nav_allowed):
+     direction = LaneChangeDirection.none
+     if self.atc_type != self._auto_atc_type:
+       self._auto_lane_completed = False
+@@ -3676,8 +3683,8 @@ class DesireHelper:
+                     getattr(carstate, "autoTurnSignalReadyRequestId", 0) == self.auto_signal_request_id)
+     turn_desire = (1 if self.desire == log.Desire.turnLeft else 2 if self.desire == log.Desire.turnRight else 0) if atc_enabled else 0
+     direction = self.auto_turn_journey.update(time.monotonic(), carstate, turn_pose, self.atc_type,
+-      getattr(ssikssik_man, "xDistToTurn", None), turn_desire, common and (lateral_active or stopped_hold), lateral_active)
+-    permitted = common and lateral_active
++      getattr(ssikssik_man, "xDistToTurn", None), turn_desire, nav_allowed and common and (lateral_active or stopped_hold), lateral_active)
++    permitted = common and lateral_active and (nav_allowed or self._auto_app_direction or self.ssikssik_lane_change_count)
+     if not permitted or self.lane_change_state == LaneChangeState.off or self._auto_lane_completed:
+       if not permitted and self._auto_lane_direction != LaneChangeDirection.none:
+         self._auto_lane_completed = True
+diff --git a/openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py b/openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py
+index d9abee9fd8d379fcf32a6bc42ede15e99e6b7cad..ac56056cacb6e948fb4fed5e66201ca166ab8172 100644
+--- a/openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py
++++ b/openpilot/selfdrive/controls/tests/test_atc_dashed_lane.py
+@@ -39,7 +39,8 @@ def drive(monkeypatch):
+         cs.laneLineInfoMonoTime = int((state.now - (1.0 if state.stale_line else 0.01)) * 1e9)
+       if state.stock_tbt_age is not None:
+         cs.vehicleNaviStockTbtMonoTime = int((state.now - state.stock_tbt_age) * 1e9)
+-      helper.update(cs, md, state.lateral, probability, nav, radar, atc_valid=state.valid, indicator_valid=state.indicator_valid)
++      helper.update(cs, md, state.lateral, probability, nav, radar, atc_valid=state.valid, indicator_valid=state.indicator_valid,
++                    long_active=getattr(state, "long_active", False))
+     return helper.lane_change_state
+ 
+   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.time.monotonic', lambda: state.now)
+@@ -505,8 +506,10 @@ def city_light(d, side, request):
+ 
+ @pytest.mark.parametrize(('speed', 'wait_ticks'), [(20., 39), (10., 59)])
+ @pytest.mark.parametrize(('atc_type', 'side'), [('atc right', 2), ('turn left prepare', 1)])
+-def test_city_waits_for_its_actual_lamp_time_and_distance(city_drive, speed, wait_ticks, atc_type, side):
++@pytest.mark.parametrize('require_long', [False, True])
++def test_city_waits_for_its_actual_lamp_time_and_distance(city_drive, speed, wait_ticks, atc_type, side, require_long):
+   d = city_drive
++  d.nav.vehicleNaviAtcRequiresLong = d.long_active = require_long
+   d.cs.vEgo = speed
+   d.nav.atcType, d.nav.xTurnInfo = atc_type, side
+   request = city_request(d, side)
+@@ -521,6 +524,37 @@ def test_city_waits_for_its_actual_lamp_time_and_distance(city_drive, speed, wai
+   assert d.h.auto_turn_signal_lane_change
+ 
+ 
++def test_stock_prepare_requires_long_control_even_with_earlier_atc_message(city_drive):
++  d = city_drive
++  d.nav.vehicleNaviAtcRequiresLong = True
++  assert d.step(30) == LCS.off and not d.h.city_lane_signal.request_ns
++  d.long_active = True
++  req = city_request(d, 2)
++  city_light(d, 2, req)
++  d.long_active = False
++  assert d.step(10) == LCS.off and not d.h.city_lane_signal.request_ns
++  assert d.h.auto_turn_signal == 0
++  d.cs.blinkerLever = d.cs.turnSignalDriverDirection = 2
++  assert d.step() == LCS.preLaneChange and d.h.driver_blinker_state == 2
++
++
++@pytest.mark.parametrize('cue', ['fork right prepare', 'fork right', 'atc right', 'turn right'])
++@pytest.mark.parametrize('long_active,fresh', [(False, True), (True, False)])
++def test_stock_navigation_cannot_start_with_inactive_or_stale_long_control(drive, cue, long_active, fresh):
++  d = drive
++  d.h.atcPreLaneChange = d.nav.vehicleNaviAtcRequiresLong = d.nav.vehicleNaviAtcActive = True
++  d.nav.atcType, d.nav.xTurnInfo, d.nav.xDistToTurn = cue, 2, 100.
++  d.cs.vehicleNaviControlledAccessRoad = cue.startswith('fork')
++  d.cs.vehicleNaviCurrentLane, d.cs.vehicleNaviLaneCount, d.cs.rightLaneLine = 2, 4, 15
++  d.long_active, d.indicator_valid = long_active, fresh
++  for _ in range(35):
++    assert d.step() == LCS.off
++    assert d.h.desire == log.Desire.none and not d.h.auto_turn_signal and not d.h.atc_pre_lane_move
++  d.long_active = d.indicator_valid = True
++  d.step(3)
++  assert d.h.atc_type == cue and d.h.atc_active == 1
++
++
+ def test_city_can_indicate_while_waiting_for_front_gap(city_drive):
+   d = city_drive
+   d.radar.leadsRight = [{'status': True, 'dRel': 3., 'vRel': 0.}]
+diff --git a/openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py b/openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py
+index ff86f50dd6558cec40ac17b68f8a44ec2c3496ba..0ff1c976e5ef3dc00c7ad87dfbc705449b91a21c 100644
+--- a/openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py
++++ b/openpilot/selfdrive/controls/tests/test_desire_helper_stalk.py
+@@ -4,8 +4,9 @@ from unittest.mock import patch
+ 
+ import pytest
+ 
+-from openpilot.cereal import log
++from openpilot.cereal import car, log
+ from openpilot.common.realtime import DT_MDL
++from openpilot.selfdrive.car.driver_crossing import DRIVER_CROSSING, DriverCrossingLamp, split_driver_lamps
+ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper, STALK_QUEUE_GUARD_S
+ from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S
+ from openpilot.selfdrive.controls.lib.desire_lib.constants import TurnDirection
+@@ -15,8 +16,6 @@ LCD = log.LaneChangeDirection
+ 
+ 
+ def test_manual_turn_signal_remains_isolated_during_acceleration_with_atc_off():
+-  from openpilot.cereal import car
+-
+   for lateral_active in (False, True):
+     harness = TestDesireHelperStalkRequest()
+     harness.setup_method()
+@@ -47,6 +46,93 @@ def test_manual_turn_signal_remains_isolated_during_acceleration_with_atc_off():
+     assert saw_request and helper.model_indicator.active.source == 'manual_turn'
+ 
+ 
++def signal_packet(side, bus=0):
++  return (0x16A, bytes(16) + bytes([side << 5]) + bytes(15), bus)
++
++
++def test_crossing_requires_own_packet_and_preserves_other_lamps():
++  owner = DriverCrossingLamp()
++  cc = SimpleNamespace(driver_crossing_pulse=True, blinker_side=4, CAN=SimpleNamespace(ECAN=0))
++  cs = car.CarState.new_message(canValid=True, rightBlinker=True, rightBlinkerStalkCount=255)
++  owner.sent(cs, cc, [signal_packet(3), signal_packet(4, bus=1)], 0)
++  cc.driver_crossing_pulse = False
++  owner.sent(cs, cc, [signal_packet(4)], 0)
++  assert not owner.direction
++  cc.driver_crossing_pulse = True
++  owner.sent(cs, cc, [signal_packet(4)], 0)
++  owner.observe(cs, 100_000_000)
++  assert cs.rightBlinker and split_driver_lamps(cs) == (0, 2)
++  cs.leftBlinker = True
++  assert split_driver_lamps(cs) == (3, 0)  # hazards must never turn into a one-sided request
++  cs.rightBlinker = False
++  assert split_driver_lamps(cs) == (1, 0)
++  cs = car.CarState.new_message(canValid=True, rightBlinker=True, rightBlinkerStalkCount=0)
++  owner.observe(cs, 200_000_000)
++  assert not owner.direction and split_driver_lamps(cs) == (2, 0)  # same-side lever, including counter wrap
++  cs.autoTurnSignalDirection = 2
++  cs.autoTurnSignalStatus = "other_source"
++  assert split_driver_lamps(cs) == (2, 0)
++
++
++@pytest.mark.parametrize("side", [3, 4])
++def test_driver_crossing_is_lamp_only_until_the_real_lever_is_pressed(side):
++  harness = TestDesireHelperStalkRequest()
++  harness.setup_method()
++  h = harness.helper
++  h.kick_model = True
++  cc = SimpleNamespace(driver_crossing_pulse=True, blinker_side=side, CAN=SimpleNamespace(ECAN=0))
++  owner = DriverCrossingLamp()
++  for frame in range(62):
++    # Include the lamp's off phase, the last flash after TX stops and a same-side lever press.
++    lamp = 3 <= frame < 12 or 19 <= frame < 39 or frame >= 43
++    cs = car.CarState.new_message(canValid=True, gearShifter='drive', vEgo=18.5,
++                                  leftBlinker=lamp and side == 3, rightBlinker=lamp and side == 4)
++    if frame >= 48:
++      cs.leftBlinkerStalkCount = int(side == 3)
++      cs.rightBlinkerStalkCount = int(side == 4)
++      cs.blinkerLever = 1 if frame == 48 else 0
++    now = frame * 50_000_000
++    owner.observe(cs, now)
++    h.update(cs, SimpleNamespace(), True, .5, harness.ssikssik_man, SimpleNamespace())
++    if frame == 1:
++      owner.sent(cs, cc, [signal_packet(side)], now)
++      cc.driver_crossing_pulse = False
++    if frame < 48:
++      assert h.lane_change_state == LCS.off and h.desire == log.Desire.none
++      assert h.driver_blinker_state == 0
++    if frame == 48:
++      assert h.lane_change_state == LCS.preLaneChange
++  assert h.lane_change_state == LCS.laneChangeStarting
++  assert h.lane_change_direction == (LCD.left if side == 3 else LCD.right)
++
++
++@pytest.mark.parametrize("direction", [1, 2])
++def test_crossing_preserves_atc_conflict_and_never_confirms_a_lane_change(direction):
++  harness = TestDesireHelperStalkRequest()
++  harness.setup_method()
++  h = harness.helper
++  harness.ssikssik_man.atcType = "atc right"
++  cs = car.CarState.new_message(canValid=True, gearShifter='drive', vEgo=18.5, leftBlinker=direction == 1,
++                                rightBlinker=direction == 2, autoTurnSignalDirection=direction, autoTurnSignalStatus=DRIVER_CROSSING)
++  for _ in range(30):
++    h.update(cs, SimpleNamespace(), True, .5, harness.ssikssik_man, SimpleNamespace())
++    assert h.driver_blinker_state == 0
++    assert h.lane_change_state not in (LCS.laneChangeStarting, LCS.laneChangeFinishing)
++    if direction == 1:
++      assert h.atc_active == 2 and h.lane_change_state == LCS.off
++  if direction == 2:
++    assert h.atc_active == 1 and h.lane_change_state == LCS.preLaneChange
++
++
++def test_crossing_tail_expires_after_quiet():
++  owner = DriverCrossingLamp()
++  cc = SimpleNamespace(driver_crossing_pulse=True, blinker_side=3, CAN=SimpleNamespace(ECAN=0))
++  cs = car.CarState.new_message(canValid=True)
++  owner.sent(cs, cc, [signal_packet(3)], 1)
++  owner.observe(cs, 1_200_000_000)
++  assert not owner.direction
++
++
+ class TestDesireHelperStalkRequest:
+   """Turn-signal lever presses (carState.*BlinkerStalkCount) as explicit next-lane-change requests."""
+ 
+@@ -649,6 +735,7 @@ class TestKickModelOwnership:
+     from opendbc.car.hyundai.lane_crossing import LaneCrossing
+     cc = self.cc = self.cc or SimpleNamespace(
+       blinker_control=True, blinker_kick_model=True, lane_crossing=LaneCrossing(), blinker_side=0, blinker_pulse_end=0,
++      driver_crossing_signal=False, driver_crossing_pulse=False,
+       frame=0, yellow_until=[0, 0], lane_change_prev='off', model_pulse=False, blinker_pulse_start=0, model_hold={}, model_flashes=0, remote_blinker=0, remote_pulse=False, cgw_kick=False, params=SimpleNamespace(STEER_THRESHOLD=250))
+     md, kicks, start = self.md, [], cc.frame
+     for j in range(start, start + frames):
+@@ -716,7 +803,8 @@ class TestKickTbtTurnStandstillHold:
+   def _step(self, *, atc_type="turn left", x_turn_info=1, x_dist=25.0, v_kph=0.0, standstill=True,
+             lateral_active=True, lat_enabled=True, left_blinker=False, right_blinker=False,
+             blinker_lever=0, cruise_cancel=False, gear="drive",
+-            steer_deg=0.0, steer_pressed=False, steer_torque=0.0, hold_allowed=False, can_valid=True, fault=False):
++            steer_deg=0.0, steer_pressed=False, steer_torque=0.0, hold_allowed=False, can_valid=True, fault=False,
++            long_active=False, indicator_valid=False):
+     self.ssikssik_man.atcType = atc_type
+     self.ssikssik_man.xTurnInfo = x_turn_info
+     self.ssikssik_man.xDistToTurn = x_dist
+@@ -740,7 +828,8 @@ class TestKickTbtTurnStandstillHold:
+       laneLineProbs=[0.9, 0.9, 0.9, 0.9],
+       roadEdges=[SimpleNamespace(y=[-5.4] * 33), SimpleNamespace(y=[5.4] * 33)],
+     )
+-    self.helper.update(cs, md, lateral_active, 0.0, self.ssikssik_man, SimpleNamespace(), turn_hold_allowed=hold_allowed)
++    self.helper.update(cs, md, lateral_active, 0.0, self.ssikssik_man, SimpleNamespace(), turn_hold_allowed=hold_allowed,
++                       indicator_valid=indicator_valid, long_active=long_active)
+ 
+   @pytest.mark.parametrize('phase,direction,distance', [('turn', 1, 39), ('turn', 2, 39), ('atc', 1, 58), ('atc', 2, 84)])
+   def test_kick_keeps_owned_turn_across_stop_and_restart(self, phase, direction, distance):
+@@ -776,6 +865,21 @@ class TestKickTbtTurnStandstillHold:
+     assert self.helper.auto_turn_signal == LCD.none
+     assert not self.helper.tbt_turn_blinker_side
+ 
++  @pytest.mark.parametrize('cue', ['turn left', 'atc left'])
++  @pytest.mark.parametrize('long_active,fresh', [(False, True), (True, False)])
++  def test_stock_control_loss_releases_a_held_kick_without_replaying_its_lamp(self, cue, long_active, fresh):
++    self.helper.kick_model = True
++    self.ssikssik_man.vehicleNaviAtcRequiresLong = True
++    self._step(atc_type=cue, long_active=True, indicator_valid=True)
++    assert self.helper.auto_turn_signal == LCD.left and self.helper.tbt_turn_blinker_side == 1
++    for _ in range(10):
++      self._step(atc_type=cue, long_active=long_active, indicator_valid=fresh, left_blinker=True)
++      assert not self.helper.tbt_turn_blinker_side and self.helper.auto_turn_signal == LCD.none
++      assert self.helper.desire == log.Desire.none and self.helper.lane_change_state == LCS.off
++    self.ssikssik_man.vehicleNaviAtcRequiresLong = False
++    self._step(atc_type=cue, long_active=False, indicator_valid=True)
++    assert self.helper.auto_turn_signal == LCD.left
++
+   def test_holds_blinker_through_red_light_standstill_and_brake_hold(self):
+     self.helper.kick_model = True
+     # 1) Stopped at red light right before left turn with lateral active
+diff --git a/openpilot/selfdrive/modeld/modeld.py b/openpilot/selfdrive/modeld/modeld.py
+index 0aeb3cb5411f0263a9e2022cb9139b3da6b85078..47c82b212b6d9836056b2341b7fec5967cd8bf6a 100755
+--- a/openpilot/selfdrive/modeld/modeld.py
++++ b/openpilot/selfdrive/modeld/modeld.py
+@@ -759,6 +759,7 @@ def main(demo=False):
+                                  for k in ('selfdriveState', 'carrotMan')) and
+                              (sm['selfdriveState'].active or params.get_bool("AlwaysLateral")))
+       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
++                long_active=sm['carControl'].longActive,
+                 commanded_lamps=int(sm['carControl'].leftBlinker) | (int(sm['carControl'].rightBlinker) << 1),
+                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
+                 indicator_yaw_rate=indicator_yaw_rate,
+diff --git a/openpilot/selfdrive/ssikssik/server/tests/test_settings_schema.py b/openpilot/selfdrive/ssikssik/server/tests/test_settings_schema.py
+index 50731d23c9f78fca5a0b8fc27ed744549888fdb2..e98f5e8a3404933f8a30f41e4498318ec4e08bf6 100644
+--- a/openpilot/selfdrive/ssikssik/server/tests/test_settings_schema.py
++++ b/openpilot/selfdrive/ssikssik/server/tests/test_settings_schema.py
+@@ -910,7 +910,7 @@ def test_shared_indicators_are_only_in_vehicle_settings(settings):
+   assert {s["id"]: s["items"] for s in card["sections"]} == {
+     "INDICATOR_AUTO": ["AutoBlinkerControl", "ManualLaneChangeIndicator", "ManualTurnIndicator",
+                        "ModelDesireIndicator", "ModelPathIndicator"],
+-    "INDICATOR_OUTPUT": ["CanfdBlinkerKick", "CanfdBlinkerKickMode", "CanfdBlinkerKickModelMode", "CanfdBlinkerSpas2Only"],
++    "INDICATOR_OUTPUT": ["CanfdBlinkerKick", "CanfdDriverCrossingSignal", "CanfdBlinkerKickMode", "CanfdBlinkerKickModelMode", "CanfdBlinkerSpas2Only"],
+     "LAB_BLINKER_HOLD": ["TunnelLaneChangeHold", "RoundaboutLaneChangeHold"],
+     "INDICATOR_LEVER": ["BlinkerLatchedTurn", "LaneChangeLeverWait"],
+   }
+@@ -935,9 +935,9 @@ def test_atc_has_one_shared_control_group_and_stock_route_switches(settings):
+   shared, tbt, curve, junction, nav_model = general["sections"]
+   assert len(curve["items"]) == 5
+   assert junction["items"] == ["VehicleNaviJunctionAssist"]
+-  assert not any(key.startswith("VehicleNaviAtc") for key in by_name)
++  assert {key for key in by_name if key.startswith("VehicleNaviAtc")} == {"VehicleNaviAtcRequireLongActive"}
+   registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+-  assert '"VehicleNaviAtc' not in registry
++  assert registry.count('"VehicleNaviAtc') == 1
+   for key in shared["items"] + tbt["items"]:
+     assert f'"{key}"' in registry
+   for key in ("AtcPreLaneChange", "VehicleNaviForkShadow"):
+@@ -959,9 +959,9 @@ def test_atc_has_one_shared_control_group_and_stock_route_switches(settings):
+   }
+   assert by_name["AutoTurnControlRightLaneChange"]["detail_parent"] == "AutoTurnControl"
+   assert nav_model["items"] == ["MapCarHeading", "NavModelCommand", "NooLaneLineGuard", "NooSignalStop", "AtcLaneChangeTime", "AtcGapSeek"]
+-  assert general["count"] == 22
++  assert general["count"] == 23
+   assert [by_name[k]["default"] for k in ("NooLaneLineGuard", "NooSignalStop", "AtcLaneChangeTime", "AtcGapSeek")] == [0, 0, 8, 0]
+-  assert tbt["items"] == ["VehicleNaviRouteDrive", "UseHiPass"]
++  assert tbt["items"] == ["VehicleNaviRouteDrive", "VehicleNaviAtcRequireLongActive", "UseHiPass"]
+   assert "UseHiPass" not in lane_change["items"]
+   assert by_name["UseHiPass"]["default"] == 0
+   assert by_name["UseHiPass"]["control"] == "toggle"
+@@ -969,6 +969,39 @@ def test_atc_has_one_shared_control_group_and_stock_route_switches(settings):
+   assert placements["AutoTurnControlRightLaneChange"] == ("DRIVING", "ATC_GENERAL", "ATC_SHARED")
+ 
+ 
++@pytest.mark.asyncio
++async def test_stock_atc_long_control_switch_is_independent_on_hyundai_kia(monkeypatch):
++  from openpilot.selfdrive.ssikssik.server.features import params as params_api, settings as settings_api
++  from openpilot.selfdrive.ssikssik.server.services import params as param_service, settings as settings_service
++
++  key = "VehicleNaviAtcRequireLongActive"
++  existing = {"CanfdDriverCrossingSignal": "1", "AutoTurnControl": "2", "VehicleNaviRouteDrive": "1"}
++  monkeypatch.setattr(settings_service, "settings_cache", {**settings_service.settings_cache, "path": str(SETTINGS_PATH), "data": None})
++  monkeypatch.setattr(settings_api, "settings_cache", settings_service.settings_cache)
++  monkeypatch.setattr(settings_api, "HAS_PARAMS", False)
++  monkeypatch.setattr(settings_api, "current_vehicle_settings_context", lambda: VehicleSettingsContext("hyundai", False, fingerprint="KIA_K8_HEV_PE"))
++  monkeypatch.setattr(param_service, "HAS_PARAMS", False)
++  monkeypatch.setattr(param_service, "_mem_store", existing.copy())
++  monkeypatch.setattr(params_api, "append_param_change", lambda *args, **kwargs: None)
++  monkeypatch.setattr(params_api, "is_drive_engaged", lambda request: False)
++
++  catalog = settings_api._settings_catalog_payload()
++  assert any(key in section["items"] for category in catalog["categories"] for group in category["groups"]
++             for section in group["sections"] if section["id"] == "VNAVI_TBT")
++
++  class Request:
++    def __init__(self, value):
++      self.value = value
++
++    async def json(self):
++      return {"name": key, "value": self.value}
++
++  for value in (1, 0):
++    response = await params_api.api_param_set(Request(value))
++    assert response.status == 200
++    assert param_service._mem_store == {**existing, key: str(value)}
++
++
+ def test_shared_indicator_settings_are_listed_under_vehicle(settings):
+   _, by_name, _ = group_index(settings)
+   categories = build_menu_categories(settings, by_name)
+diff --git a/openpilot/selfdrive/ssikssik/ssikssik_serv.py b/openpilot/selfdrive/ssikssik/ssikssik_serv.py
+index 9e0868ce57fd744ec588a497ab6d0493c7c837fe..a9e232f887ed665ec1243915ae4ace3b1a294d75 100644
+--- a/openpilot/selfdrive/ssikssik/ssikssik_serv.py
++++ b/openpilot/selfdrive/ssikssik/ssikssik_serv.py
+@@ -204,6 +204,7 @@ class SsikssikServ:
+ 
+     self.active_kisa_count = 0
+     self.external_navigation_active = False
++    self.mapbox_nav_active = False
+ 
+     self.nSdiType = -1
+     self.nSdiSpeedLimit = 0
+@@ -281,6 +282,7 @@ class SsikssikServ:
+     self.xDistToTurnNext = 0
+     self.vehicleNaviRouteDrive = False
+     self.vehicle_navi_tbt_active = False
++    self.last_atc_from_stock = False
+     self.vehicle_navi_guidance = None
+     self.vehicle_navi_tbt_display_type = 0
+     self.vehicle_navi_tbt_distance_unconfirmed = False
+@@ -396,6 +398,7 @@ class SsikssikServ:
+     self.vehicleNaviCurveControlEnd = max(0.0, float(self._get_int_param("VehicleNaviCurveCtrlEnd", 3)))
+     self.vehicleNaviJunctionAssist = self._get_bool_param("VehicleNaviJunctionAssist", False)
+     self.vehicleNaviRouteDrive = self._get_bool_param("VehicleNaviRouteDrive", False)
++    self.vehicleNaviAtcRequireLongActive = self._get_bool_param("VehicleNaviAtcRequireLongActive", False)
+     self.vehicleSpeedCameraControlMode = min(3, max(0, self.params.get_int("VehicleSpeedCameraControlMode")))
+     self.autoNaviSpeedSafetyFactor = float(self.params.get_int("AutoNaviSpeedSafetyFactor")) * 0.01
+     # GpsSpeedCalib on: camera/section targets mean true speed (k learned by speed_calib); 0 = unchanged
+@@ -2396,10 +2399,18 @@ class SsikssikServ:
+       pass
+ 
+     atc_mode = self.autoTurnControl
++    # Lamp holds can outlive the last stock TBT packet. Preserve the route source
++    # during TBT gaps and speed-only Waze alerts until another route takes over.
++    if self.vehicle_navi_tbt_active or self.xTurnInfo >= 0 or self._external_route_connected() or self.mapbox_nav_active:
++      self.last_atc_from_stock = self.vehicle_navi_tbt_active
++    requires_long = self.vehicleNaviAtcRequireLongActive and self.last_atc_from_stock
++    nav_steering_allowed = not requires_long or (
++      sm.valid.get('carControl', False) and sm.alive.get('carControl', False) and
++      0 <= time.monotonic() - sm.recv_time['carControl'] < .35 and sm['carControl'].longActive)
+     if atc_mode not in [2, 3]:    # auto turn speed control
+       atc_desired = atc_desired_next = 250
+ 
+-    if atc_mode not in [1, 2]:    # auto turn control
++    if atc_mode not in [1, 2] or not nav_steering_allowed:    # auto turn control
+       self.atcType = "none"
+ 
+     post_exit_speed = self._update_atc_post_exit_hold(
+@@ -2527,6 +2538,7 @@ class SsikssikServ:
+     msg.carrotMan.xTurnCountDown = int(left_tbt_sec)
+     msg.carrotMan.atcType = self.atcType
+     msg.carrotMan.vehicleNaviAtcActive = self.vehicle_navi_tbt_active
++    msg.carrotMan.vehicleNaviAtcRequiresLong = requires_long
+     if ssikssik_navi_active and not self.vehicle_navi_tbt_active:
+       msg.carrotMan.atcLaneCount, msg.carrotMan.atcRecommendedLaneMask = atc_recommended_lanes(
+         sm, now, self.ssikssik_navi_control, self.nTBTTurnType, self.xTurnInfo, self.xDistToTurn)
+diff --git a/openpilot/selfdrive/ssikssik/tests/test_waze_mapbox_navigation.py b/openpilot/selfdrive/ssikssik/tests/test_waze_mapbox_navigation.py
+index 7cd2209b68d9836d6d47c9590a17b8b876d79e53..2c422fa832dd2d92e11801aa3f27d6ec20ab5760 100644
+--- a/openpilot/selfdrive/ssikssik/tests/test_waze_mapbox_navigation.py
++++ b/openpilot/selfdrive/ssikssik/tests/test_waze_mapbox_navigation.py
+@@ -272,6 +272,62 @@ def test_stock_and_external_use_common_atc_despite_legacy_overrides(navigation,
+     assert not (result.carrotCmd == "DISPLAY" and result.carrotArg == "MAP")
+ 
+ 
++@pytest.mark.parametrize("turn,display,distance,action", [
++  (1, 0x41, 35, "turn left"), (2, 0x43, 35, "turn right"),
++  (3, 0x41, 125, "fork left"), (4, 0x93, 125, "fork right"),
++])
++def test_stock_maneuver_requires_live_long_control_without_losing_guidance(navigation, monkeypatch, turn, display, distance, action):
++  _, sm, values, update = navigation
++  monkeypatch.setattr(ssikssik_serv.time, "monotonic", lambda: 100.)
++  values.update(VehicleNaviRouteDrive=1)
++  sm.alive["navInstruction"] = sm.valid["navInstruction"] = False
++  cs = sm["carState"]
++  cs.vehicleNaviControlledAccessRoad = turn in (3, 4)
++  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDisplayType, cs.vehicleNaviTurnDistance = turn, display, distance
++  baseline, _ = update()
++  assert not baseline.vehicleNaviAtcRequiresLong and baseline.atcType == action
++
++  values["VehicleNaviAtcRequireLongActive"] = 1
++  assert update()[0].atcType == "none"  # no carControl received
++  sm["carControl"] = car.CarControl.new_message(latActive=True)
++  sm.alive["carControl"] = sm.valid["carControl"] = True
++  sm.recv_time = {"carControl": 100.}
++  blocked, guide = update()
++  assert blocked.vehicleNaviAtcRequiresLong and blocked.vehicleNaviAtcActive and blocked.atcType == "none"
++  assert (blocked.xTurnInfo, blocked.xDistToTurn) == (turn, distance) and guide.valid
++  assert (blocked.desiredSource, blocked.desiredSpeed) == ("hda_atc", baseline.desiredSpeed)
++  sm["carControl"].longActive = True
++  for age, expected in ((.34, action), (.36, "none"), (-1., "none")):
++    sm.recv_time["carControl"] = 100. - age
++    assert update()[0].atcType == expected
++  sm.recv_time["carControl"] = 100.
++  for flags in (sm.valid, sm.alive):
++    flags["carControl"] = False
++    assert update()[0].atcType == "none"
++    flags["carControl"] = True
++  sm["carControl"].longActive = False
++  sm.alive["navInstruction"] = sm.valid["navInstruction"] = True
++  external, _ = update()
++  assert not external.vehicleNaviAtcRequiresLong and external.atcType != "none"
++
++
++def test_stock_atc_long_gate_survives_lost_tbt_until_another_route_takes_over(navigation):
++  serv, sm, values, update = navigation
++  values.update(VehicleNaviRouteDrive=1, VehicleNaviAtcRequireLongActive=1)
++  sm.alive["navInstruction"] = sm.valid["navInstruction"] = False
++  cs = sm["carState"]
++  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDisplayType, cs.vehicleNaviTurnDistance = 2, 0x43, 80
++  assert update()[0].vehicleNaviAtcRequiresLong
++  cs.vehicleNaviTurnInfo, cs.vehicleNaviTurnDisplayType = -1, 0
++  tail, _ = update()
++  assert not tail.vehicleNaviAtcActive and tail.vehicleNaviAtcRequiresLong
++  serv.active_kisa_count = 10
++  assert update()[0].vehicleNaviAtcRequiresLong  # Waze supplies speed only
++  sm.alive["navInstruction"] = sm.valid["navInstruction"] = True
++  sm["navInstruction"].maneuverType = "arrive"
++  assert not update()[0].vehicleNaviAtcRequiresLong
++
++
+ @pytest.mark.parametrize("separate,stock_highway,stock_speed,expected", [
+   (True, True, 70, 65),
+   (True, True, 0, 57.6), # no fixed highway speed: adaptive, 80% of the 72 km/h approach (floor 50)
+diff --git a/openpilot/selfdrive/ssikssik_settings.json b/openpilot/selfdrive/ssikssik_settings.json
+index 8caafbad36376cfeba60b33b1017faf1b46a58ff..0416849dc29437fdcf5d988c3a08dbcfe855780c 100644
+--- a/openpilot/selfdrive/ssikssik_settings.json
++++ b/openpilot/selfdrive/ssikssik_settings.json
+@@ -431,6 +431,7 @@
+               "zh": "原车导航",
+               "params": [
+                 "VehicleNaviRouteDrive",
++                "VehicleNaviAtcRequireLongActive",
+                 "UseHiPass"
+               ]
+             },
+@@ -530,6 +531,7 @@
+               "zh": "变道转向灯输出",
+               "params": [
+                 "CanfdBlinkerKick",
++                "CanfdDriverCrossingSignal",
+                 "CanfdBlinkerKickMode",
+                 "CanfdBlinkerKickModelMode",
+                 "CanfdBlinkerSpas2Only"
+@@ -2366,6 +2368,23 @@
+       "unit": 1,
+       "control": "toggle"
+     },
++    {
++      "group": "순정 내비 (vNAVI)",
++      "name": "VehicleNaviAtcRequireLongActive",
++      "title": "롱컨 사용 중에만 순정 내비 자동 차선변경·턴",
++      "descr": "켜면 가속·제동 제어가 실제로 작동할 때만 순정 내비가 방향지시등·차선변경·회전을 요청할 수 있음. 조향 보조만 켰거나 롱컨 상태를 확인할 수 없으면 요청을 차단함. 길안내와 속도 계획, 레버 조작, 직접 조향에 따른 점멸은 유지함. 끄면 기존 ATC 설정을 따름.",
++      "egroup": "Stock Navi (vNAVI)",
++      "etitle": "Require active longitudinal control for stock navigation maneuvers",
++      "edescr": "When enabled, stock navigation can request indicators, lane changes and turns only while ssikssik controls acceleration and braking. Steering assistance alone or an unconfirmed control state blocks these requests. Guidance, speed planning, manual lever input and steering-triggered signals are unchanged. Disable to use the existing ATC settings.",
++      "cgroup": "原车导航 (vNAVI)",
++      "ctitle": "仅在纵向控制开启时按原车导航变道和转弯",
++      "cdescr": "开启后，仅在 ssikssik 实际控制加速和制动时，原车导航才能请求打灯、变道或转弯。仅使用转向辅助或无法确认纵向控制状态时，系统会阻止这些请求。导航提示、速度规划、手动拨杆和手动转向接近车道线时自动打灯均不受影响。关闭时沿用现有 ATC 设置。",
++      "min": 0,
++      "max": 1,
++      "default": 0,
++      "unit": 1,
++      "control": "toggle"
++    },
+     {
+       "group": "조향일반",
+       "name": "AutoTurnMapChange",
+@@ -2905,6 +2924,24 @@
+       "control": "toggle",
+       "risk": "high"
+     },
++    {
++      "group": "시작",
++      "name": "CanfdDriverCrossingSignal",
++      "title": "직접 조향 시 차선 접근 깜빡이",
++      "descr": "현대·기아 CAN-FD 지원 차량에서 Panda/SPAS 방향지시등 출력이 켜져 있을 때 사용. 직접 핸들을 돌려 차선에 접근하면 해당 방향의 깜빡이를 켬. 롱컨을 꺼도 작동하며 이 신호로 자동 차선변경을 시작하지 않음. 끄면 직접 조향에 따른 점멸만 중단하고 레버와 ATC는 유지함.",
++      "egroup": "START",
++      "etitle": "Lane approach signal when steering manually",
++      "edescr": "Requires Panda/SPAS Indicator Output on a supported Hyundai or Kia CAN-FD vehicle. Signals on the side you steer toward as you approach a lane line, even with longitudinal control off.\nThis signal cannot initiate an automatic lane change. Turning it off disables only this indication. Lever and ATC requests are unchanged. Off by default.",
++      "cgroup": "启动设置",
++      "ctitle": "手动转向接近车道线时自动打灯",
++      "cdescr": "适用于支持此功能且已开启 Panda/SPAS 转向灯输出的现代和起亚 CAN-FD 车辆。驾驶员手动转向并接近车道线时，自动点亮该侧转向灯。关闭纵向控制时也可工作。\n此次闪烁不会触发自动变道。关闭本项只停用手动转向时的自动打灯，拨杆和 ATC 请求保持不变。默认关闭。",
++      "min": 0,
++      "max": 1,
++      "default": 0,
++      "unit": 1,
++      "control": "toggle",
++      "risk": "high"
++    },
+     {
+       "group": "방향지시등",
+       "name": "CanfdBlinkerKickMode",
+diff --git a/rust/crates/blink/src/source.rs b/rust/crates/blink/src/source.rs
+index 332c985ece9e426d3c588b1c85a63997f6ff0d9e..aa10c99e5966071d0e81b606ea71765893e117f1 100644
+--- a/rust/crates/blink/src/source.rs
++++ b/rust/crates/blink/src/source.rs
+@@ -354,6 +354,11 @@ impl Worker {
+             event::Which::CarrotMan(v) => v.ok(),
+             _ => None,
+         });
++        // A held turn and the TBT right-lane helper can outlive the last cue.
++        // Keep manual, voice and observation permissions independent.
++        let nav_allowed = !carrot.is_some_and(|cm| cm.get_vehicle_navi_atc_requires_long())
++            || (ok && control.is_some_and(|cc| cc.get_long_active()));
++        let nav_valid = auto_valid && nav_allowed;
+         let snapshot = model_reader.map(snapshot::model).transpose()?;
+         let heading = topic("livePose")
+             .filter(|t| fresh_topic(t, now, 0.35))
+@@ -383,7 +388,7 @@ impl Worker {
+             auto = self.automatic.update(AutomaticInput {
+                 now,
+                 mode,
+-                valid: auto_valid,
++                valid: nav_valid,
+                 cue: ss.get_atc_turn_start_mono_time() as f64 / 1e9,
+                 direction: side(ss.get_atc_turn_direction()?),
+                 atc_type: &atc_type,
+@@ -437,7 +442,8 @@ impl Worker {
+             crate::setting_int(settings, "AutoTurnControlRightLaneChange"),
+             highway,
+         );
+-        let tbt_enabled = !spas
++        let tbt_enabled = nav_allowed
++            && !spas
+             && mode == 2
+             && matches!(crate::setting_int(settings, "AutoTurnControl"), 1 | 2)
+             && tbt_distance > 0;
+@@ -490,7 +496,7 @@ impl Worker {
+         let tbt_auto = self.tbt.update(TbtInput {
+             now,
+             enabled: tbt_enabled,
+-            valid: auto_valid
++            valid: nav_valid
+                 && carrot_short
+                 && lat_active
+                 && crate::setting_int(settings, "LaneChangeNeedTorque") == 0,
+@@ -725,7 +731,7 @@ impl Worker {
+                 self.activated_id.as_deref(),
+                 acknowledged && !peer_override,
+                 (left, right),
+-                auto_valid && self.automatic.direction.is_some() && feedback.state == "ready",
++                nav_valid && self.automatic.direction.is_some() && feedback.state == "ready",
+             )
+         {
+             hold.clone_from(&self.policy.hold);
+@@ -783,7 +789,7 @@ impl Worker {
+             tbt_enabled: tbt_enabled && auto_fresh,
+             front_clear,
+             observed_source: &observed_source,
+-            auto_valid,
++            auto_valid: nav_valid,
+             atc_type: if auto_fresh {
+                 nav.as_ref().map_or("", |n| n.atc_type.as_str())
+             } else {
+diff --git a/rust/crates/card/src/brands/hyundai/aprk_blinkers.rs b/rust/crates/card/src/brands/hyundai/aprk_blinkers.rs
+index 73563ea6c32b3b6c193af5af3ccbbe39fba9c62d..96964fb80053ad16acb43345cb8c4ea20a2db599 100644
+--- a/rust/crates/card/src/brands/hyundai/aprk_blinkers.rs
++++ b/rust/crates/card/src/brands/hyundai/aprk_blinkers.rs
+@@ -497,6 +497,8 @@ pub struct AprkBlinkers {
+     aprk_no_reply_at: u64,
+     spas2_sent: i64,
+     lane_crossing: LaneCrossing,
++    driver_crossing_signal: bool,
++    driver_crossing_pulse: bool,
+     yellow_until: [i64; 2],
+     lane_change_prev: Option<LaneChangeState>,
+     blinker_side: u8,
+@@ -543,6 +545,8 @@ impl Default for AprkBlinkers {
+             aprk_no_reply_at: 0,
+             spas2_sent: -SPAS2_BURST_OFF - 1,
+             lane_crossing: LaneCrossing::default(),
++            driver_crossing_signal: false,
++            driver_crossing_pulse: false,
+             yellow_until: [0, 0],
+             lane_change_prev: Some(LaneChangeState::Off),
+             blinker_side: 0,
+@@ -687,6 +691,10 @@ impl AprkBlinkers {
+         self.city_request
+     }
+ 
++    pub fn driver_crossing_pulse(&self) -> bool {
++        self.driver_crossing_pulse
++    }
++
+     pub fn blinker_side(&self) -> u8 {
+         self.blinker_side
+     }
+@@ -727,6 +735,7 @@ impl AprkBlinkers {
+                 && setting_int(params, "AutoBlinkerControl")? == 2
+                 && !params.get_bool("CanfdBlinkerControl")?;
+             self.blinker_control = params.get_bool("CanfdBlinkerKick")?;
++            self.driver_crossing_signal = params.get_bool("CanfdDriverCrossingSignal")?;
+             self.blinker_kick_mode = setting_int_or(params, "CanfdBlinkerKickMode", 1)?;
+             self.spas2_only = setting_int(params, "CanfdBlinkerSpas2Only")?;
+             let model_mode = setting_int(params, "CanfdBlinkerKickModelMode")?;
+@@ -923,6 +932,7 @@ impl AprkBlinkers {
+                 self.blinker_pulse_start = frame;
+                 self.blinker_side = bit + 2;
+                 self.blinker_pulse_end = frame + 2;
++                self.driver_crossing_pulse = false;
+                 self.remote_pulse = false;
+                 self.tbt_turn_pulse = false;
+                 self.model_pulse = false;
+@@ -946,6 +956,7 @@ impl AprkBlinkers {
+         let kick = self.blinker_control && drive && pulse && !opposite;
+         let remote = self.remote_pulse && pulse;
+         if !(kick || remote) {
++            self.driver_crossing_pulse = false;
+             self.blinker_pulse_end = self.blinker_pulse_end.min(frame);
+             self.model_pulse = false;
+             self.tbt_turn_pulse = false;
+@@ -1251,10 +1262,18 @@ impl AprkBlinkers {
+             lc_state,
+             Some(LaneChangeState::LaneChangeStarting | LaneChangeState::LaneChangeFinishing)
+         );
++        // This is the CAN-FD APRK path. Classic CGW and model/TBT/remote
++        // requests keep their original switches and pulse lengths.
++        if self.driver_crossing_pulse
++            && (!self.driver_crossing_signal || frame >= self.blinker_pulse_end)
++        {
++            self.driver_crossing_pulse = false;
++            self.blinker_pulse_end = self.blinker_pulse_end.min(frame);
++        }
+         let mut side = self.lane_crossing.update(
+             md,
+             frame as f64 * 0.01,
+-            self.blinker_control && drive && !lamp && !tunnel && !changing,
++            self.driver_crossing_signal && self.blinker_control && drive && !lamp && !tunnel && !changing,
+             f64::from(cs.get_steering_torque()),
+             steer_threshold,
+         );
+@@ -1266,7 +1285,7 @@ impl AprkBlinkers {
+                 self.yellow_until[i] = frame + YELLOW_HOLD_FRAMES;
+             }
+         }
+-        if self.city_request != 0 {
++        if self.city_request != 0 || frame < self.blinker_pulse_end {
+             side = 0;
+         }
+         if side != 0 && frame < self.yellow_until[usize::from(side - 3)] {
+@@ -1374,6 +1393,7 @@ impl AprkBlinkers {
+             self.blinker_pulse_end = frame + length;
+             self.model_pulse = model;
+             self.tbt_turn_pulse = tbt_turn_start && remote == 0;
++            self.driver_crossing_pulse = !model && !tbt_turn_start && remote == 0;
+             self.model_hold.reset();
+             self.remote_pulse = remote != 0;
+         }
+@@ -1383,6 +1403,7 @@ impl AprkBlinkers {
+             self.tbt_turn_pulse = false;
+         }
+         if frame >= self.blinker_pulse_end {
++            self.driver_crossing_pulse = false;
+             self.remote_pulse = false;
+             self.tbt_turn_pulse = false;
+         }
+@@ -1396,6 +1417,43 @@ mod tests {
+     use capnp::message::Builder;
+     use std::path::Path;
+ 
++    #[test]
++    fn driver_crossing_is_opt_in_and_never_labels_a_remote_or_tbt_pulse() {
++        let mut msg = Builder::new_default();
++        let mut cs = msg.init_root::<car_state::Builder>();
++        cs.set_gear_shifter(GearShifter::Drive);
++        cs.set_steering_torque(300.);
++        let cs = cs.into_reader();
++        for enabled in [false, true] {
++            let mut aprk = AprkBlinkers {
++                blinker_control: true,
++                blinker_kick_model: true,
++                driver_crossing_signal: enabled,
++                ..Default::default()
++            };
++            for i in 0..=7 {
++                let d = f64::from(i) * 0.1;
++                let md = ModelSample {
++                    frame_id: i,
++                    lanes: Some([-1.55 + d, 1.55 + d]),
++                    probs: Some([0.95; 2]),
++                    ..Default::default()
++                };
++                aprk.kick_pulse(i64::from(i) * 5, cs, Some(&md), 250.).unwrap();
++            }
++            assert_eq!(aprk.driver_crossing_pulse(), enabled);
++            aprk.driver_crossing_signal = false;
++            assert!(!aprk.kick_pulse(36, cs, None, 250.).unwrap());
++            assert!(!aprk.driver_crossing_pulse());
++            let turn = ModelSample { auto_turn_bit: 2, iso_mask: 2, ..Default::default() };
++            assert!(aprk.kick_pulse(37, cs, Some(&turn), 250.).unwrap());
++            assert!(!aprk.driver_crossing_pulse());
++            aprk.set_remote_blinker(3);
++            assert!(aprk.kick_pulse(38, cs, None, 250.).unwrap());
++            assert!(!aprk.driver_crossing_pulse());
++        }
++    }
++
+     fn test_bus() -> CanBus {
+         CanBus {
+             ecan: 0,
+diff --git a/rust/crates/card/src/brands/hyundai/runtime.rs b/rust/crates/card/src/brands/hyundai/runtime.rs
+index 2f91dfe6d5e0349ff63c359a6f7999b97d5fecb3..dac37d8e8c7899238e1c4991338ccf886d3eaa1d 100644
+--- a/rust/crates/card/src/brands/hyundai/runtime.rs
++++ b/rust/crates/card/src/brands/hyundai/runtime.rs
+@@ -36,6 +36,7 @@ pub struct Hyundai {
+     cgw_logged: (&'static str, u8),
+     /// Recent matching EV4 SPAS2 city pre-signal `(send_ns, request)` (`card._city_signal_sent`).
+     city_signal_sent: (u64, u64),
++    crossing_lamp: CrossingLamp,
+     /// Bluetooth `'blinker'` journal reader (`card.py`: `remote_blinker`).
+     remote_blinker: RemoteBlinkerSource,
+ }
+@@ -87,6 +88,7 @@ impl Hyundai {
+             cgw,
+             cgw_logged: ("idle", 0),
+             city_signal_sent: (0, 0),
++            crossing_lamp: CrossingLamp::default(),
+             remote_blinker: RemoteBlinkerSource::LiveDefault(setup.now_ns as f64 * 1e-9),
+         })
+     }
+@@ -128,6 +130,9 @@ impl Hyundai {
+             self.cgw.refresh(&self.state.settings, now);
+             self.cgw.observe(packets, now);
+         }
++        if self.crossing_lamp.direction != 0 {
++            self.crossing_lamp.observe(message.get_root::<car_state::Builder<'_>>()?, now_ns);
++        }
+         Ok(message)
+     }
+     pub fn apply(&mut self, input: super::ApplyInput<'_>) -> Result<super::ApplyOutput, Error> {
+@@ -257,6 +262,7 @@ impl Hyundai {
+         let engaged = input.control.get_enabled();
+         let lat_active = input.control.get_lat_active();
+         let send_ns = input.monotonic_ns;
++        let crossing_ns = input.now_ns; // Same clock as update(), including replay.
+         if self.state.config.candidate == "KIA_EV4" {
+             if let Some(subscribers) = input.subscribers {
+                 let cs = self
+@@ -304,6 +310,14 @@ impl Hyundai {
+             output.can.extend(frames);
+             self.log_cgw();
+         }
++        let side = self.controller.blinker_side();
++        if self.controller.aprk.driver_crossing_pulse()
++            && matches!(side, 3 | 4)
++            && matching_city_spas2_sent(&output.can, self.state.config.bus.ecan, side)
++        {
++            let cs = self.state.out.get_root_as_reader::<car_state::Reader<'_>>()?;
++            self.crossing_lamp.sent(side - 2, cs, crossing_ns);
++        }
+         let request = self.controller.city_request();
+         if request != 0 && lat_active {
+             let cs = self
+@@ -686,6 +700,48 @@ fn topic_fresh(
+     })
+ }
+ 
++/// Only tag final, matching steering-triggered SPAS2 frames. The physical
++/// lever is authoritative; its counter also catches a press during a dark phase.
++#[derive(Default)]
++struct CrossingLamp {
++    direction: u8,
++    count: u8,
++    last_ns: u64,
++}
++
++impl CrossingLamp {
++    fn count(&self, cs: car_state::Reader<'_>) -> u8 {
++        if self.direction == 1 {
++            cs.get_left_blinker_stalk_count()
++        } else {
++            cs.get_right_blinker_stalk_count()
++        }
++    }
++
++    fn sent(&mut self, direction: u8, cs: car_state::Reader<'_>, now_ns: u64) {
++        self.direction = direction;
++        self.count = self.count(cs);
++        self.last_ns = now_ns;
++    }
++
++    fn observe(&mut self, mut cs: car_state::Builder<'_>, now_ns: u64) {
++        let car = cs.reborrow_as_reader();
++        if self.count(car) != self.count {
++            self.direction = 0;
++            return;
++        }
++        let lit = if self.direction == 1 { car.get_left_blinker() } else { car.get_right_blinker() };
++        if lit {
++            self.last_ns = now_ns;
++        } else if car.get_can_valid() && now_ns.saturating_sub(self.last_ns) > 1_000_000_000 {
++            self.direction = 0;
++            return;
++        }
++        cs.set_auto_turn_signal_direction(self.direction);
++        cs.set_auto_turn_signal_status("driver_crossing");
++    }
++}
++
+ fn matching_city_spas2_sent(frames: &[openpilot_can::Frame], ecan: u8, blinker_side: u8) -> bool {
+     frames.iter().any(|frame| {
+         frame.address == 0x16A
+@@ -740,6 +796,33 @@ mod tests {
+         assert!(!topic_fresh(Some(&state), "carControl", 100.25, 0.2));
+     }
+ 
++    #[test]
++    fn steering_lamp_tail_honours_only_same_side_stalk_and_valid_dark_interval() {
++        let mut msg = Builder::new_default();
++        let mut cs = msg.init_root::<car_state::Builder>();
++        let mut tag = CrossingLamp::default();
++        tag.sent(2, cs.reborrow_as_reader(), 0);
++        cs.set_right_blinker(true);
++        tag.observe(cs.reborrow(), 300_000_000);
++        assert_eq!(cs.reborrow_as_reader().get_auto_turn_signal_direction(), 2);
++        assert_eq!(cs.reborrow_as_reader().get_auto_turn_signal_status().unwrap().to_str().unwrap(), "driver_crossing");
++        cs.set_right_blinker(false);
++        cs.set_left_blinker_stalk_count(1);
++        cs.set_can_valid(true);
++        tag.observe(cs.reborrow(), 1_300_000_000);
++        assert_eq!(tag.direction, 2);
++        cs.set_can_valid(false);
++        tag.observe(cs.reborrow(), 1_400_000_000);
++        assert_eq!(tag.direction, 2);
++        cs.set_can_valid(true);
++        tag.observe(cs.reborrow(), 1_500_000_000);
++        assert_eq!(tag.direction, 0);
++        tag.sent(2, cs.reborrow_as_reader(), 2_000_000_000);
++        cs.set_right_blinker_stalk_count(1);
++        tag.observe(cs.reborrow(), 2_010_000_000);
++        assert_eq!(tag.direction, 0);
++    }
++
+     #[test]
+     fn city_signal_sent_matches_final_spas2_packet_and_freshness_window() {
+         let mut data = vec![0u8; 32];
+diff --git a/rust/crates/desire/src/helper.rs b/rust/crates/desire/src/helper.rs
+index 780fec97ca5866023786f5d75113066ae75916cb..a0a10ec42397483d85b4b80ab554dc15b1f25adb 100644
+--- a/rust/crates/desire/src/helper.rs
++++ b/rust/crates/desire/src/helper.rs
+@@ -541,10 +541,14 @@ impl DesireHelper {
+                 nav: &self.atc_type,
+                 distance: Some(nav.x_dist_to_turn),
+                 desire: turn_desire,
+-                permitted: common && (input.lateral_active || stopped_hold),
++                permitted: !input.indicator.stock_nav_blocked && common && (input.lateral_active || stopped_hold),
+                 lateral_active: input.lateral_active,
+             });
+-        let permitted = common && input.lateral_active;
++        let permitted = common
++            && input.lateral_active
++            && (!input.indicator.stock_nav_blocked
++                || self.tesla.app_direction != 0
++                || self.carrot_lane_change_count > 0);
+         if !permitted || self.lane_change_state == State::Off || self.tesla.lane_completed {
+             if !permitted && self.tesla.lane_direction != 0 {
+                 self.tesla.lane_completed = true;
+@@ -1161,7 +1165,16 @@ impl DesireHelper {
+         } else {
+             self.turn_disable_count = self.turn_disable_count.saturating_sub(1);
+         }
+-        let raw_lamps = u8::from(car.left_blinker) + 2 * u8::from(car.right_blinker);
++        let lamps = u8::from(car.left_blinker) + 2 * u8::from(car.right_blinker);
++        // Do not split hazards. A same-side lever press releases the card's tag.
++        let (raw_lamps, crossing_lamp) = if matches!(lamps, 1 | 2)
++            && input.indicator.crossing_lamp == lamps
++        {
++            (0, lamps)
++        } else {
++            (lamps, 0)
++        };
++        let nav_allowed = !input.indicator.stock_nav_blocked;
+         let physical_press = self.driver_lever_press(car);
+         let press_side =
+             self.driver_press
+@@ -1207,7 +1220,7 @@ impl DesireHelper {
+                 self.carrot_cmd_index_last = input.navigation.command_index;
+             }
+         }
+-        let (highway_distance, city_distance) = if !blocked && self.config.ev4.pre_lane {
++        let (highway_distance, city_distance) = if nav_allowed && !blocked && self.config.ev4.pre_lane {
+             (
+                 f64::from(self.config.ev4.pre_lane_distance.clamp(0, 3500)),
+                 f64::from(self.config.ev4.city_pre_lane_distance.clamp(0, 1000)),
+@@ -1229,7 +1242,7 @@ impl DesireHelper {
+             .unwrap_or(self.ev4_enabled && self.config.ev4.kick_model);
+         let city_side = self.ev4.city.cue(
+             input,
+-            city_signal_enabled && !blocked,
++            nav_allowed && city_signal_enabled && !blocked,
+             city_distance > 0.0,
+             city_distance,
+         );
+@@ -1272,7 +1285,7 @@ impl DesireHelper {
+             && self.atc_type == input.navigation.atc_type
+             && !(self.next_lane_change && self.atc_repeat_crossed);
+         let lane_satisfied = lane_satisfied || prep_hold.is_some();
+-        let allow_tbt_lane = !(lane_satisfied
++        let allow_tbt_lane = nav_allowed && !(lane_satisfied
+             || city_side != 0
+             || self.ev4.city.pending()
+             || self.ev4.city.blocked_direction() != 0);
+@@ -1511,12 +1524,15 @@ impl DesireHelper {
+                 && input.navigation.command_index != self.carrot_cmd_index_last);
+         // Run disabled policies to discard accumulated pass/return/merge timers.
+         let mut disabled;
+-        let lane_config = if blocked {
++        let lane_config = if blocked || !nav_allowed || crossing_lamp != 0 {
+             disabled = self.config.clone();
+-            disabled.ev4.pass = false;
+-            disabled.ev4.keep_right_time = 0;
+-            disabled.ev4.junction_assist = false;
++            if blocked {
++                disabled.ev4.pass = false;
++                disabled.ev4.keep_right_time = 0;
++                disabled.ev4.junction_assist = false;
++            }
+             disabled.ev4.pre_lane = false;
++            disabled.ev4.stock_pre_lane = false;
+             &disabled
+         } else {
+             &self.config
+@@ -1570,6 +1586,7 @@ impl DesireHelper {
+         } else {
+             0
+         };
++        let lamp_busy = driver_enabled || crossing_lamp != 0;
+         let mut city_direction = self.city_pre_lane_direction(
+             input,
+             pre_lane_enabled
+@@ -1577,7 +1594,7 @@ impl DesireHelper {
+                 && input.lateral_active
+                 && !below_speed
+                 && !trailer
+-                && !driver_enabled,
++                && !lamp_busy,
+             city_distance,
+         );
+         let mut pre_lane_direction = if city_direction != 0 {
+@@ -1606,7 +1623,7 @@ impl DesireHelper {
+         if pre_lane_earlier_exit
+             || !input.indicator.navigation_valid
+             || trailer
+-            || driver_enabled
++            || lamp_busy
+         {
+             pre_lane_direction = 0;
+             city_direction = 0;
+@@ -1623,7 +1640,7 @@ impl DesireHelper {
+         } else {
+             self.atc_blinker(
+                 &input.navigation,
+-                driver,
++                if driver != 0 { driver } else { crossing_lamp },
+                 remote.as_deref(),
+                 ev4,
+                 pre_lane_direction,
+@@ -2653,7 +2670,7 @@ impl DesireHelper {
+         } else {
+             turning
+         };
+-        if !continuing || self.lane_change_direction != self.auto_turn_signal {
++        if !nav_allowed || !continuing || self.lane_change_direction != self.auto_turn_signal {
+             self.auto_turn_signal = 0;
+         }
+         if self.auto_turn_signal == 0 && atc_enabled && !driver_enabled && self.atc_active == 1 {
+@@ -2672,7 +2689,8 @@ impl DesireHelper {
+             }
+         }
+         {
+-            let allowed = self.config.ev4.kick_model
++            let allowed = nav_allowed
++                && self.config.ev4.kick_model
+                 && !changing
+                 && self.desire_disable_count == 0
+                 && !driver_enabled
+@@ -5002,6 +5020,22 @@ mod domain3_parity_tests {
+         input
+     }
+ 
++    #[test]
++    fn steering_crossing_feedback_is_not_a_lane_change_request() {
++        for side in [1, 2] {
++            let mut helper = DesireHelper::new(true, None).with_oem_bsm(true, false);
++            for frame in 0..60 {
++                let mut input = open_road_input(10. + f64::from(frame) * DT);
++                input.car.left_blinker = frame >= 20 && side == 1;
++                input.car.right_blinker = frame >= 20 && side == 2;
++                input.indicator.crossing_lamp = side;
++                helper.update(&input, Config::default, |_| None).unwrap();
++                assert_eq!(helper.lane_change_state, State::Off);
++                assert_eq!(helper.desire, 0);
++            }
++        }
++    }
++
+     #[test]
+     fn non_ev4_kick_model_owns_lamp_and_drives_tbt_turn_blinker() {
+         let mut helper = DesireHelper::new(true, None).with_oem_bsm(true, false).with_kick(true);
+@@ -5033,6 +5067,17 @@ mod domain3_parity_tests {
+         assert!(!helper.auto_turn_signal_lane_change);
+         assert_ne!(helper.boundary_indicator.blocked & 2, 0);
+ 
++        // Live longitudinal loss must release a held stock turn before a new TBT cue.
++        turn_input.indicator.stock_nav_blocked = true;
++        turn_input.navigation.atc_type = "none".into();
++        turn_input.car.right_blinker = true;
++        for _ in 0..10 {
++            turn_input.indicator.now += DT;
++            helper.update(&turn_input, cfg, |_| None).unwrap();
++            assert_eq!(helper.auto_turn_signal, 0);
++            assert_eq!(helper.lane_change_state, State::Off);
++        }
++
+         // Non-EV4 lane-change start owns the kicked lamp via boundary_indicator.own.
+         let mut lc_helper = DesireHelper::new(true, None).with_oem_bsm(true, false).with_kick(true);
+         lc_helper.frame = 99;
+diff --git a/rust/crates/desire/src/types.rs b/rust/crates/desire/src/types.rs
+index 0fe75ebcfdf7bf423d865e311de7bab99b23d48c..2a63538b0e2d5cd2d752ee92017501b737c2436b 100644
+--- a/rust/crates/desire/src/types.rs
++++ b/rust/crates/desire/src/types.rs
+@@ -306,6 +306,11 @@ pub struct LaneObservation {
+ #[serde(default)]
+ pub struct Indicator {
+     pub navigation_valid: bool,
++    /// Re-evaluate the stock maneuver gate on each model frame, between navigation updates.
++    pub long_active: bool,
++    pub stock_nav_blocked: bool,
++    /// Matching CAN-FD steering-only feedback. Never a driver request.
++    pub crossing_lamp: u8,
+     /// `time.monotonic()` seconds.
+     pub now: f64,
+     /// modelV2 valid and carState/carControl fresh.
+diff --git a/rust/crates/drivingd/examples/desire_replay.rs b/rust/crates/drivingd/examples/desire_replay.rs
+index 1a71769767c4ad4615ff65d60f7ea82450dcca49..f54cc783f63d7b4bc6fa5d751380aedf2ca5cc99 100644
+--- a/rust/crates/drivingd/examples/desire_replay.rs
++++ b/rust/crates/drivingd/examples/desire_replay.rs
+@@ -198,6 +198,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
+                         ctl.get_lat_active(),
+                         Indicator {
+                             valid,
++                            long_active: ctl.get_long_active(),
+                             assistant_valid: valid && fresh(r)?,
+                             navigation_valid: valid && fresh(r)? && fresh(m)?,
+                             now: now as f64 * 1e-9,
+diff --git a/rust/crates/drivingd/src/indicator.rs b/rust/crates/drivingd/src/indicator.rs
+index d882117c5fbbfdd8b96eaa58feb49b7f21b531b5..1df9e7c3bec90894e8c841711795351df998ba50 100644
+--- a/rust/crates/drivingd/src/indicator.rs
++++ b/rust/crates/drivingd/src/indicator.rs
+@@ -307,6 +307,9 @@ pub fn inputs(
+         u8::from(control.get_left_blinker()) | (u8::from(control.get_right_blinker()) << 1);
+     Ok(Indicator {
+         navigation_valid,
++        long_active: control.get_long_active(),
++        stock_nav_blocked: false,
++        crossing_lamp: 0,
+         now,
+         valid,
+         curvature: Some(f64::from(control.get_actuators()?.get_curvature())),
+diff --git a/rust/crates/drivingd/src/wire.rs b/rust/crates/drivingd/src/wire.rs
+index c6f4930d7e6cb1ff4deec7a265959312e68b320f..d5c573cc9845af03b5bdaef260c439be10c3d25e 100644
+--- a/rust/crates/drivingd/src/wire.rs
++++ b/rust/crates/drivingd/src/wire.rs
+@@ -34,8 +34,17 @@ pub fn desire_input(
+     lane: Option<&crate::bus::NavLane>,
+     radar: radar_state::Reader<'_>,
+     lateral_active: bool,
+-    indicator: Indicator,
++    mut indicator: Indicator,
+ ) -> Result<Input, Error> {
++    // Navigation is slower than control. Suppress a held stock cue immediately
++    // on stale/inactive long control while retaining TBT data for the display.
++    indicator.stock_nav_blocked = navigation.get_vehicle_navi_atc_requires_long()
++        && !(indicator.valid && indicator.long_active);
++    indicator.crossing_lamp = if car.get_auto_turn_signal_status()?.to_str()? == "driver_crossing" {
++        car.get_auto_turn_signal_direction()
++    } else {
++        0
++    };
+     let lanes = model.get_lane_lines()?;
+     let edges = model.get_road_edges()?;
+     let probs = model.get_lane_line_probs()?;
+@@ -127,7 +136,11 @@ pub fn desire_input(
+             desire_prediction: floats(meta.get_desire_prediction()?),
+         },
+         navigation: Navigation {
+-            atc_type: navigation.get_atc_type()?.to_str()?.to_owned(),
++            atc_type: if indicator.stock_nav_blocked {
++                "none".into()
++            } else {
++                navigation.get_atc_type()?.to_str()?.to_owned()
++            },
+             command_index: navigation.get_carrot_cmd_index().into(),
+             command: navigation.get_carrot_cmd()?.to_str()?.to_owned(),
+             argument: navigation.get_carrot_arg()?.to_str()?.to_owned(),
+@@ -541,6 +554,57 @@ mod tests {
+         Ok(())
+     }
+ 
++    #[test]
++    fn stock_long_gate_rechecks_each_model_frame_and_preserves_manual_inputs() -> Result<(), Error> {
++        use capnp::message::Builder;
++        let mut model = Builder::new_default();
++        let mut md = model.init_root::<model_data_v2::Builder>();
++        md.reborrow().init_lane_lines(4);
++        md.reborrow().init_lane_line_probs(4);
++        md.reborrow().init_road_edges(2);
++        md.init_meta().init_desire_state(8);
++        let mut radar = Builder::new_default();
++        radar.init_root::<radar_state::Builder>();
++        let mut car = Builder::new_default();
++        let mut cs = car.init_root::<car_state::Builder>();
++        cs.set_right_blinker(true);
++        cs.set_right_blinker_stalk_count(5);
++        let mut nav = Builder::new_default();
++        let mut cm = nav.init_root::<carrot_man::Builder>();
++        cm.set_x_turn_info(4);
++        cm.set_x_dist_to_turn(125);
++        cm.set_atc_type("fork right");
++        cm.set_carrot_cmd("LANECHANGE");
++        for (requires, long_active, valid, blocked) in [
++            (false, false, true, false),
++            (true, true, true, false),
++            (true, false, true, true),
++            (true, true, false, true),
++            (true, false, false, true),
++        ] {
++            cm.set_vehicle_navi_atc_requires_long(requires);
++            let input = desire_input(
++                false,
++                car.get_root_as_reader()?,
++                model.get_root_as_reader()?,
++                cm.reborrow_as_reader(),
++                None,
++                radar.get_root_as_reader()?,
++                true,
++                Indicator { valid, long_active, ..Default::default() },
++            )?;
++            assert_eq!(input.indicator.stock_nav_blocked, blocked);
++            assert_eq!(input.navigation.atc_type, if blocked { "none" } else { "fork right" });
++            assert_eq!(input.navigation.x_dist_to_turn, 125.);
++            assert_eq!(input.navigation.x_turn_info, 4);
++            assert_eq!(input.navigation.command, "LANECHANGE");
++            assert!(input.car.right_blinker);
++            assert_eq!(input.car.stalk_counts[1], 5);
++            assert_eq!(input.indicator.crossing_lamp, 0);
++        }
++        Ok(())
++    }
++
+     #[test]
+     fn non_ev4_right_oem_blindspot_blocks_automatic_right_atc_end_to_end() -> Result<(), Error> {
+         use capnp::message::Builder;
+diff --git a/rust/crates/ssikssik-man/examples/ssikssik_carrot_man_replay.rs b/rust/crates/ssikssik-man/examples/ssikssik_carrot_man_replay.rs
+index 753c1cdd668fbf97967c6a5b8cb36a4459c2ae1d..e8683be64d1c21410bce5a2e663ac37070cac4ed 100644
+--- a/rust/crates/ssikssik-man/examples/ssikssik_carrot_man_replay.rs
++++ b/rust/crates/ssikssik-man/examples/ssikssik_carrot_man_replay.rs
+@@ -315,6 +315,7 @@ impl ReplayRuntime {
+             now: mono,
+             car: inputs.car.clone(),
+             selfdrive_alive: inputs.selfdrive_alive,
++            long_active_at: inputs.long_active_at,
+             distance_traveled: inputs.distance_traveled,
+             vision_speed: vturn,
+             route_speed: preview.speed,
+diff --git a/rust/crates/ssikssik-man/src/native/actor_tick.rs b/rust/crates/ssikssik-man/src/native/actor_tick.rs
+index 2b3aeab73f257e33d318f1235839f4f64cc6a60c..89a2b2885c8d75585f7fabe62c8b54ef04adf343 100644
+--- a/rust/crates/ssikssik-man/src/native/actor_tick.rs
++++ b/rust/crates/ssikssik-man/src/native/actor_tick.rs
+@@ -219,6 +219,7 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
+         now: mono,
+         car: inputs.car.clone(),
+         selfdrive_alive: inputs.selfdrive_alive,
++        long_active_at: inputs.long_active_at,
+         distance_traveled: inputs.distance_traveled,
+         vision_speed: vturn,
+         route_speed: preview.speed,
+diff --git a/rust/crates/ssikssik-man/src/native/bus.rs b/rust/crates/ssikssik-man/src/native/bus.rs
+index b3bc2fa54e930f7b8af1e09063b50dc71519a0e6..9db3dcbc5c6ddf9844629cbcd889260dec4cb31e 100644
+--- a/rust/crates/ssikssik-man/src/native/bus.rs
++++ b/rust/crates/ssikssik-man/src/native/bus.rs
+@@ -17,6 +17,7 @@ mod navi;
+ pub struct Inputs {
+     pub car: Option<CarState>,
+     pub selfdrive_alive: bool,
++    pub long_active_at: Option<f64>,
+     pub distance_traveled: f64,
+     pub selfdrive_active: bool,
+     pub model: ModelPath,
+@@ -259,7 +260,12 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
+         gps_speed: f64::from(gps_reader.get_speed()),
+         gps_v_ned_down,
+     };
++    let control = state.topic("carControl")?;
++    let long_active_at = (control.valid && control.alive
++        && topic!(state, "carControl", CarControl).get_long_active())
++        .then_some(control.receive_time);
+     Ok(Inputs {
++        long_active_at,
+         car,
+         selfdrive_alive,
+         distance_traveled: f64::from(selfdrive.get_distance_traveled()),
+diff --git a/rust/crates/ssikssik-man/src/serv/mod.rs b/rust/crates/ssikssik-man/src/serv/mod.rs
+index 4ae0ac409127174597f25be96bb0914b90941552..365119f95b84e0bf1b8f4f2faed851a1b684ad3d 100644
+--- a/rust/crates/ssikssik-man/src/serv/mod.rs
++++ b/rust/crates/ssikssik-man/src/serv/mod.rs
+@@ -63,6 +63,7 @@ pub struct CarrotServ {
+     pub mapbox_nav_active: bool,
+     #[serde(skip)]
+     pub vehicle_navi_tbt_active: bool,
++    last_atc_from_stock: bool,
+     #[serde(skip)]
+     pub vehicle_navi_tbt_display_type: u8,
+     #[serde(skip)]
+@@ -131,6 +132,7 @@ impl CarrotServ {
+             turn_floor_until: 0.,
+             mapbox_nav_active: false,
+             vehicle_navi_tbt_active: false,
++            last_atc_from_stock: false,
+             vehicle_navi_tbt_display_type: 0,
+             vehicle_navi_tbt_distance_unconfirmed: false,
+             vehicle_navi_guidance: None,
+diff --git a/rust/crates/ssikssik-man/src/serv/settings.rs b/rust/crates/ssikssik-man/src/serv/settings.rs
+index 4f8b2e1ab9a97513372e3ecc70a8e9971bd7f41d..d03f0bd57ebe7a7ad0e315c0282b968eadfb1027 100644
+--- a/rust/crates/ssikssik-man/src/serv/settings.rs
++++ b/rust/crates/ssikssik-man/src/serv/settings.rs
+@@ -41,6 +41,8 @@ pub struct Settings {
+     pub vehicle_junction_assist: bool,
+     #[serde(default)]
+     pub vehicle_navi_route_drive: bool,
++    #[serde(default)]
++    pub vehicle_navi_atc_require_long_active: bool,
+     pub camera_control_mode: i64,
+     pub safety_factor: f64,
+     pub deceleration: f64,
+@@ -205,6 +207,7 @@ impl Settings {
+             vehicle_curve_control_end: value_or("VehicleNaviCurveCtrlEnd", 3)?.max(0.),
+             vehicle_junction_assist: bool_or("VehicleNaviJunctionAssist", false)?,
+             vehicle_navi_route_drive: opt_bool("VehicleNaviRouteDrive"),
++            vehicle_navi_atc_require_long_active: opt_bool("VehicleNaviAtcRequireLongActive"),
+             camera_control_mode: integer_or("VehicleSpeedCameraControlMode", 1)?.clamp(0, 3),
+             safety_factor: value_or("AutoNaviSpeedSafetyFactor", 105)? * 0.01,
+             deceleration: value_or("AutoNaviSpeedDecelRate", 120)? * 0.01,
+diff --git a/rust/crates/ssikssik-man/src/serv/speed.rs b/rust/crates/ssikssik-man/src/serv/speed.rs
+index 238690bdcf63ac6e2ea97b54270a853a46285d05..5dfa22c9bf8e893e09db9068a93b8af8c68650d9 100644
+--- a/rust/crates/ssikssik-man/src/serv/speed.rs
++++ b/rust/crates/ssikssik-man/src/serv/speed.rs
+@@ -398,6 +398,7 @@ mod vehicle_curve_tests {
+             now: 1. + f64::from(tick) * 0.05,
+             car: Some(car),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+@@ -660,6 +661,7 @@ mod vehicle_curve_tests {
+             now,
+             car: Some(cs.clone()),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+diff --git a/rust/crates/ssikssik-man/src/serv/tick.rs b/rust/crates/ssikssik-man/src/serv/tick.rs
+index 7900519e5899399ff4f70da4bccce804cc5bf4b2..6cebe3980e02c2a8f7d5deaba135582e3c8af249 100644
+--- a/rust/crates/ssikssik-man/src/serv/tick.rs
++++ b/rust/crates/ssikssik-man/src/serv/tick.rs
+@@ -33,6 +33,7 @@ pub struct Decision {
+     pub position_speed: f64,
+     pub deceleration_candidates: Vec<DecelerationCandidate>,
+     pub vehicle_navi_atc_active: bool,
++    pub vehicle_navi_atc_requires_long: bool,
+     pub atc_lane_count: u8,
+     pub atc_recommended_lane_mask: u16,
+ }
+@@ -322,7 +323,20 @@ impl CarrotServ {
+             atc.desired = 250.;
+             next_atc.desired = 250.;
+         }
+-        if !matches!(atc_mode, 1 | 2) {
++        // A turn signal can outlive its guidance packet. Keep the last owner across
++        // short gaps and speed-only Waze alerts, until a different route takes over.
++        if self.vehicle_navi_tbt_active
++            || self.nav.turn_info >= 0
++            || crate::wire::external_route_connected(self)
++            || self.mapbox_nav_active
++        {
++            self.last_atc_from_stock = self.vehicle_navi_tbt_active;
++        }
++        let requires_long = self.settings.vehicle_navi_atc_require_long_active && self.last_atc_from_stock;
++        let long_active = input
++            .long_active_at
++            .is_some_and(|stamp| (0. ..0.35).contains(&(input.now - stamp)));
++        if !matches!(atc_mode, 1 | 2) || (requires_long && !long_active) {
+             atc.kind = "none".into();
+         }
+         let post_exit_speed = self.update_atc_post_exit_hold(
+@@ -604,6 +618,7 @@ impl CarrotServ {
+             position_speed: v_ego * 3.6,
+             deceleration_candidates,
+             vehicle_navi_atc_active: self.vehicle_navi_tbt_active,
++            vehicle_navi_atc_requires_long: requires_long,
+             atc_lane_count: 0,
+             atc_recommended_lane_mask: 0,
+         }
+@@ -755,6 +770,7 @@ mod tick_tests {
+                 now: 100. + i as f64 * 0.1,
+                 car: Some(car),
+                 selfdrive_alive: true,
++                long_active_at: None,
+                 distance_traveled: i as f64,
+                 vision_speed: 23.,
+                 route_speed: 25.,
+@@ -813,6 +829,7 @@ mod tick_tests {
+             now: 200.,
+             car: Some(car),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             route_speed: 250.,
+             vision_speed: 250.,
+@@ -938,11 +955,12 @@ mod tick_tests {
+             now: 100.,
+             car: Some(stock_car.clone()),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+             gps: Default::default(),
+-            nav_instruction: Some(arrival),
++            nav_instruction: Some(arrival.clone()),
+             lane_change_wait: 0,
+             v2_motorway: None,
+         });
+@@ -950,10 +968,11 @@ mod tick_tests {
+         assert!(s.mapbox_nav_active);
+ 
+         // Once Mapbox instruction drops, stock vNAVI activates with hda_atc and hda provider.
+-        let d2 = s.tick(TickInput {
++        let mut stock_input = TickInput {
+             now: 100.1,
+             car: Some(stock_car),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 1.,
+             vision_speed: 250.,
+             route_speed: 250.,
+@@ -961,11 +980,31 @@ mod tick_tests {
+             nav_instruction: None,
+             lane_change_wait: 0,
+             v2_motorway: None,
+-        });
++        };
++        let d2 = s.tick(stock_input.clone());
+         assert!(d2.vehicle_navi_atc_active);
++        assert!(!d2.vehicle_navi_atc_requires_long);
++        assert_ne!(d2.atc_type, "none");
+         assert_eq!(d2.source, "hda_atc");
+         assert_eq!(d2.decel_provider, "hda");
+         assert!(d2.deceleration_candidates.iter().any(|c| c.source == "hda_atc"));
++
++        // Only stock maneuvers are gated. Guidance and speed control survive.
++        s.settings.vehicle_navi_atc_require_long_active = true;
++        for (age, allowed) in [(None, false), (Some(0.34), true), (Some(0.36), false), (Some(-1.), false)] {
++            stock_input.now += 0.05;
++            stock_input.long_active_at = age.map(|a| stock_input.now - a);
++            let gated = s.tick(stock_input.clone());
++            assert!(gated.vehicle_navi_atc_active && gated.vehicle_navi_atc_requires_long);
++            assert_eq!(gated.atc_type != "none", allowed);
++            assert_eq!(gated.desired_speed, d2.desired_speed);
++            assert_eq!(gated.source, d2.source);
++        }
++        stock_input.car = Some(CarState::default());
++        s.nav.active_kisa_count = 10;
++        assert!(s.tick(stock_input.clone()).vehicle_navi_atc_requires_long);
++        stock_input.nav_instruction = Some(arrival);
++        assert!(!s.tick(stock_input).vehicle_navi_atc_requires_long);
+     }
+ 
+     #[test]
+@@ -1002,6 +1041,7 @@ mod tick_tests {
+             now: 100.,
+             car: Some(car.clone()),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+@@ -1025,6 +1065,7 @@ mod tick_tests {
+             now: 101.,
+             car: Some(car.clone()),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+@@ -1040,6 +1081,7 @@ mod tick_tests {
+             now: 112.,
+             car: Some(car.clone()),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+@@ -1059,6 +1101,7 @@ mod tick_tests {
+             now: 113.,
+             car: Some(car.clone()),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+@@ -1072,6 +1115,7 @@ mod tick_tests {
+             now: 113.1,
+             car: Some(car),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: 0.,
+             vision_speed: 250.,
+             route_speed: 250.,
+diff --git a/rust/crates/ssikssik-man/src/serv/types.rs b/rust/crates/ssikssik-man/src/serv/types.rs
+index a8ad9ee41cc27260119e4c8b5a0a9895bdba6611..83f5bfb481dca8c44c9dbb66e5be4b94926e78e1 100644
+--- a/rust/crates/ssikssik-man/src/serv/types.rs
++++ b/rust/crates/ssikssik-man/src/serv/types.rs
+@@ -416,6 +416,9 @@ pub struct TickInput {
+     pub now: f64,
+     pub car: Option<CarState>,
+     pub selfdrive_alive: bool,
++    /// Receive time of a valid, live carControl with longActive, if any.
++    #[serde(default)]
++    pub long_active_at: Option<f64>,
+     pub distance_traveled: f64,
+     pub vision_speed: f64,
+     pub route_speed: f64,
+diff --git a/rust/crates/ssikssik-man/src/serv/vehicle_tbt.rs b/rust/crates/ssikssik-man/src/serv/vehicle_tbt.rs
+index 0ac92c15b714e10417270adbef569d5a0e574393..783422aab66e3a9fcc41fc3ae94cb38a4372af77 100644
+--- a/rust/crates/ssikssik-man/src/serv/vehicle_tbt.rs
++++ b/rust/crates/ssikssik-man/src/serv/vehicle_tbt.rs
+@@ -1543,6 +1543,7 @@ mod tests {
+             now: *now,
+             car: Some(car.clone()),
+             selfdrive_alive: true,
++            long_active_at: None,
+             distance_traveled: *odo,
+             vision_speed: 250.,
+             route_speed: 250.,
+diff --git a/rust/crates/ssikssik-man/src/wire.rs b/rust/crates/ssikssik-man/src/wire.rs
+index 3c5ff4786256a84a9c5b0ebcc5b52534f1c2d06a..e49d3ecad7e8dd58bd4035332e663a95a79894db 100644
+--- a/rust/crates/ssikssik-man/src/wire.rs
++++ b/rust/crates/ssikssik-man/src/wire.rs
+@@ -80,6 +80,7 @@ pub fn carrot(
+     );
+     carrot.set_atc_type(decision.atc_type.as_str());
+     carrot.set_vehicle_navi_atc_active(decision.vehicle_navi_atc_active);
++    carrot.set_vehicle_navi_atc_requires_long(decision.vehicle_navi_atc_requires_long);
+     carrot.set_atc_lane_count(decision.atc_lane_count);
+     carrot.set_atc_recommended_lane_mask(decision.atc_recommended_lane_mask);
+     carrot.set_v_turn_speed(integer(decision.vturn_speed)?);
+@@ -389,6 +390,7 @@ mod tests {
+             position_speed: 0.,
+             deceleration_candidates: Vec::new(),
+             vehicle_navi_atc_active: false,
++            vehicle_navi_atc_requires_long: false,
+             atc_lane_count: 0,
+             atc_recommended_lane_mask: 0,
+         };
+@@ -469,6 +471,7 @@ mod tests {
+                 },
+             ],
+             vehicle_navi_atc_active: false,
++            vehicle_navi_atc_requires_long: false,
+             atc_lane_count: 0,
+             atc_recommended_lane_mask: 0,
+         };
+@@ -524,6 +527,7 @@ mod tests {
+             position_speed: 60.,
+             deceleration_candidates: Vec::new(),
+             vehicle_navi_atc_active: true,
++            vehicle_navi_atc_requires_long: true,
+             atc_lane_count: 4,
+             atc_recommended_lane_mask: 0b1100,
+         };
+@@ -538,6 +542,7 @@ mod tests {
+             panic!("expected carrotMan");
+         };
+         assert!(cm.get_vehicle_navi_atc_active());
++        assert!(cm.get_vehicle_navi_atc_requires_long());
+         assert_eq!(cm.get_atc_lane_count(), 4);
+         assert_eq!(cm.get_atc_recommended_lane_mask(), 0b1100);
+ 
+diff --git a/tools/jetlink/blink_source.py b/tools/jetlink/blink_source.py
+index 3e258a3c8440db5e646aef6cd0d587ba23caf950..1a499c0258e49f22cdcd2a680b81833901d33560 100644
+--- a/tools/jetlink/blink_source.py
++++ b/tools/jetlink/blink_source.py
+@@ -177,11 +177,17 @@ def main(fd, ble=False, kick=False):
+     auto_valid = not auto_paused and auto_fresh and ok and automatic_control_allowed(
+       cs, sm['carControl'], sm['selfdriveState'], params.get_bool('AlwaysLateral'), automatic.direction is not None)
+     auto_valid = auto_valid and not navigation_cancelled(sm, now)
++    # Stock TBT distances and turn cues outlive atcType. Recheck live longitudinal
++    # control here to release held/queued navigation signals before the next cue.
++    # vehicle_ready already checks carControl validity, liveness and age (<350 ms).
++    requires_long = 'carrotMan' in sm.services and getattr(sm['carrotMan'], 'vehicleNaviAtcRequiresLong', False)
++    nav_allowed = not requires_long or (ok and sm['carControl'].longActive)
++    nav_valid = auto_valid and nav_allowed
+     auto = None
+     if auto_fresh:
+       meta, ss = sm['modelV2'].meta, sm['selfdriveState']
+       position, target = turn_observations(sm, now)
+-      auto = automatic.update(now, mode, auto_valid,
++      auto = automatic.update(now, mode, nav_valid,
+                               ss.atcTurnStartMonoTime / 1e9, str(ss.atcTurnDirection), sm['carrotMan'].atcType,
+                               str(meta.desire), str(meta.autoTurnSignal) if meta.autoTurnSignalLaneChange and sm['carControl'].latActive else None,
+                               speed=cs.vEgo, angle=cs.steeringAngleDeg, heading=turn_heading(sm, now),
+@@ -196,13 +202,13 @@ def main(fd, ble=False, kick=False):
+     # category. Missing road class or lane count alone never extends the window.
+     atc_mode = params.get_int('AutoTurnControl')
+     tbt_distance = right_lane_change_distance(params, highway=confirmed_highway(sm, now))
+-    tbt_enabled = mode == 2 and atc_mode in (1, 2) and tbt_distance > 0
++    tbt_enabled = nav_allowed and mode == 2 and atc_mode in (1, 2) and tbt_distance > 0
+     front_clear = (tbt_enabled and front_radar_available and 'radarState' in sm.services and sm.valid['radarState'] and
+                    sm.alive['radarState'] and fresh(sm.recv_time['radarState'], now, .35) and
+                    right_front_clear(sm['radarState']))
+     tbt_auto = tbt.update(now, enabled=tbt_enabled, distance_limit=tbt_distance,
+                           front_clear=front_clear,
+-                          valid=(auto_valid and fresh(sm.recv_time['carrotMan'], now, .35) and
++                          valid=(nav_valid and fresh(sm.recv_time['carrotMan'], now, .35) and
+                                  sm['carControl'].latActive and params.get_int('LaneChangeNeedTorque') == 0),
+                           cs=cs, model=sm['modelV2'] if auto_fresh else None, nav=sm['carrotMan'] if auto_fresh else None,
+                           manual=bool(commands) or (fresh(feedback.get('stamp'), now, .35) and feedback.get('state') == 'driver_override'),
+@@ -281,7 +287,7 @@ def main(fd, ble=False, kick=False):
+       automatic.journey.active = None
+       automatic.journey.cancelled_until = now+3.
+     if policy.relight(now, activated_id, acknowledged and not receiver_override, cs.leftBlinker, cs.rightBlinker,
+-                                  retry_unlit=auto_valid and automatic.direction is not None and feedback.get('state') == 'ready'):
++                                  retry_unlit=nav_valid and automatic.direction is not None and feedback.get('state') == 'ready'):
+       hold, activated_id = policy.hold, None
+     model_fresh = ('modelV2' in sm.services and sm.valid['modelV2'] and sm.alive['modelV2'] and fresh(sm.recv_time['modelV2'], now, .35))
+     meta = sm['modelV2'].meta if model_fresh else None
+@@ -300,7 +306,7 @@ def main(fd, ble=False, kick=False):
+       activated=hold is not None and activated_id == hold['id'],
+       peer=feedback.get('state') if fresh(feedback.get('stamp'), now, .35) else 'missing',
+       automatic=automatic, tbt=tbt, tbt_enabled=tbt_enabled and auto_fresh, front_clear=front_clear,
+-      observed_source=observed_source, auto_valid=auto_valid, atc_type=sm['carrotMan'].atcType if auto_fresh else '')
++      observed_source=observed_source, auto_valid=nav_valid, atc_type=sm['carrotMan'].atcType if auto_fresh else '')
+     devices = [mac for mac in status.get('grabbed', []) if fresh(status.get('time'), now) and
+                settings.get('devices', {}).get(mac, {}).get('enabled') is True and
+                not (learning.get('address') == mac and learning.get('until', 0) > now)]
+diff --git a/tools/jetlink/test_blinker_auto.py b/tools/jetlink/test_blinker_auto.py
+index 1620e17447a0fc1ba4272d4b16b14419ffc8855a..17b09b68689d5da89ae4255e6ec266e0caf20352 100644
+--- a/tools/jetlink/test_blinker_auto.py
++++ b/tools/jetlink/test_blinker_auto.py
+@@ -286,7 +286,8 @@ def test_audio_cue_schema_roundtrip():
+ 
+ 
+ @pytest.mark.parametrize('stopped_speed', [0., -.003020115/3.6])
+-def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch, stopped_speed):
++@pytest.mark.parametrize('long_check', ['off', 'active', 'release', 'stale'])
++def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch, stopped_speed, long_check):
+   import blink_source as source
+   from opendbc.car.hyundai.values import HyundaiSafetyFlags
+   import json
+@@ -298,7 +299,7 @@ def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch,
+   clock,sent=[10.],[]
+   sm=Vehicle()
+   sm['modelV2']=NS(meta=NS(desire='none',autoTurnSignal='none',autoTurnSignalLaneChange=False))
+-  sm['carrotMan']=NS(atcType='none',xDistToTurn=0)
++  sm['carrotMan']=NS(atcType='none',xDistToTurn=0,vehicleNaviAtcRequiresLong=long_check!='off')
+   sm['livePose']=NS(inputsOK=True,sensorsOK=True,posenetOK=True,orientationNED=NS(valid=True,z=0.))
+   sm.services=list(sm);sm.valid=dict.fromkeys(sm,True);sm.alive=dict.fromkeys(sm,True)
+   def tick(_):
+@@ -307,6 +308,16 @@ def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch,
+     sm['selfdriveState'].atcTurnStartMonoTime=10100000000 if i else 0
+     sm['selfdriveState'].atcTurnDirection='left' if i else 'none'
+     sm['carrotMan'].atcType='turn left' if i else 'none'
++    sm['carControl'].longActive = long_check != 'off' and not (long_check == 'release' and i == 3)
++    if i == 3 and long_check == 'stale':
++      sm.recv_time['carControl'] -= .36
++    if i >= 2 and long_check in ('release', 'stale'):
++      # Queue a second turn before losing long control. The old cue must not
++      # initiate a second hold when controls return one sample later.
++      sm['selfdriveState'].atcTurnStartMonoTime = 10200000000
++      sm['selfdriveState'].atcTurnDirection = 'right'
++      sm['carrotMan'].atcType = 'turn right'
++      sm['carrotMan'].xDistToTurn = 50
+     sm['modelV2'].meta.desire='turnLeft' if i==2 else 'none'
+     sm['carState'].vEgo=stopped_speed if 3<=i<=5 else 5.
+     sm['carState'].standstill=3<=i<=5
+@@ -335,6 +346,9 @@ def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch,
+   assert sent[0]['hold'] is None
+   assert sent[1]['hold']['source']=='turn' and sent[1]['hold']['direction']=='left'
+   assert sent[2]['hold']['id']==sent[1]['hold']['id']
++  if long_check in ('release', 'stale'):
++    assert all(s['hold'] is None for s in sent[3:])
++    return
+   assert all(s['hold']['id']==sent[1]['hold']['id'] for s in sent[2:7])
+   # Stopped approach survives, but measured turn + wheel return ends at i=7.
+   assert all(s['hold'] is None for s in sent[7:])
+diff --git a/tools/jetlink/test_blinker_tbt.py b/tools/jetlink/test_blinker_tbt.py
+index 5f85d10b2409d44074b19429d83f6c66e138380f..d1321c6678fad177cfd5392813d7da308dd1cfbc 100644
+--- a/tools/jetlink/test_blinker_tbt.py
++++ b/tools/jetlink/test_blinker_tbt.py
+@@ -225,7 +225,8 @@ def test_real_lamp_feedback_uses_unchanged_desire_path(monkeypatch, native, faul
+   (1, True, 1, False, False), (2, True, 0, True, False),
+ ])
+ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addon, torque, blocked, expected, ordinary, front,
+-                                                        road=None, distance=230., native=False, speed=20., mask=0):
++                                                        road=None, distance=230., native=False, speed=20., mask=0,
++                                                        require_long=False, long_drop=None):
+   import json
+   import sys
+   from contextlib import nullcontext
+@@ -239,6 +240,7 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
+   sm['carState'].tbtRightRearBlocked = blocked
+   sm['modelV2'], sm['carrotMan'] = s['model'], s['nav']
+   s['nav'].xDistToTurn = distance
++  s['nav'].vehicleNaviAtcRequiresLong = require_long
+   if road is not None:
+     sm['carrotNavi'] = road
+   sm.seen = dict.fromkeys(sm, True)
+@@ -260,6 +262,7 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
+   def tick(_):
+     clock[0] = 10. + len(sent) * .05
+     sm.recv_time = dict.fromkeys(sm, clock[0])
++    sm['carControl'].longActive = long_drop is None or len(sent) < long_drop
+     if front == 'stale':
+       sm.recv_time['radarState'] -= .36
+     sm.valid['radarState'] = front != 'invalid'
+@@ -304,13 +307,22 @@ def test_actual_source_loop_only_emits_physical_indicator(monkeypatch, atc, addo
+     assert row['tbt_lane_request'] == (row['hold']['id'] if row['hold'] and native and speed >= 30/3.6 else None)
+   assert s['nav'].carrotCmd == '' and s['nav'].carrotCmdIndex == 0
+ 
+-  if ordinary != 'none':
++  if require_long and long_drop is not None:
++    assert all(row['hold'] is None and row['tbt_lane_request'] is None for row in sent[long_drop:])
++  elif ordinary != 'none':
+     # The add-on may already own a right indicator; existing ATC must replace it.
+     later = [row['hold'] for row in sent[24:]]
+     assert all(h and h['source'] == ordinary and h['direction'] == 'left' for h in later)
+     assert all(row['tbt_lane_request'] is None for row in sent[24:])
+ 
+ 
++@pytest.mark.parametrize('ordinary', ['none', 'turn', 'lane'])
++@pytest.mark.parametrize('require_long,long_drop,expected', [(True, 0, False), (True, 24, True), (False, 0, True)])
++def test_stock_tbt_requires_live_long_even_when_direction_and_distance_remain(monkeypatch, ordinary, require_long, long_drop, expected):
++  test_actual_source_loop_only_emits_physical_indicator(monkeypatch, 1, 400, 0, False, expected, ordinary, 'clear',
++                                                       require_long=require_long, long_drop=long_drop)
++
++
+ @pytest.mark.parametrize('speed,mask,expected', [(20.,0,True),(20.,2,False),(6.,0,True)])
+ def test_native_source_distinguishes_steering_and_display(monkeypatch, speed, mask, expected):
+   from opendbc.car.hyundai.values import HyundaiSafetyFlags
