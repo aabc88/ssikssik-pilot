@@ -27,8 +27,8 @@ const LETTER_BRIDGE_SHA256: &str =
     "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
 const PREFIX_BRIDGE_SHA256: &str =
     "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
-const TARGET_SHA256: &str = "9e0d97c8d5c4f80329d3656214c8765249d683e087c76c90dbf5c17cdd8d7c6d";
-const TRT11_SHA256: &str = "11bb5f54152986d07f65a3a3f349050b6203d813ea0f38596954003a32d22506";
+const TARGET_SHA256: &str = "0149d4416c7810ce2efcf00fe4203e917e397b1b894e4cba0882e45d5d51f980";
+const TRT11_SHA256: &str = "d5bb67d7cb462e56b271018ad65281481925548e239d234eed97c58c5341002e";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -721,21 +721,17 @@ mod tests {
             bridge.digest,
             "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
         );
-        let patch = release(bridge.version, false).unwrap();
-        assert_eq!(patch.version, "0.10.4-ssikssik-0.9.2");
-        assert_eq!(patch.digest, LETTER_BRIDGE_SHA256);
-        let prefix = release(patch.version, false).unwrap();
+        let prefix = release(bridge.version, false).unwrap();
         assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.4");
         assert_eq!(prefix.digest, PREFIX_BRIDGE_SHA256);
         let letter = release(prefix.version, false).unwrap();
-        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.4e");
+        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.5");
         assert_eq!(letter.digest, TARGET_SHA256);
-        assert_ne!(patch.digest, prefix.digest);
         assert_ne!(prefix.digest, letter.digest);
-        assert_eq!(release("0.10.4-ssikssik-0.9.1", false), Some(patch));
+        assert_eq!(release("0.10.4-ssikssik-0.9.1", false), Some(prefix));
         assert_eq!(release("0.10.4-ssikssik-0.9.2a", false), Some(prefix));
         assert_eq!(release("0.10.4-ssikssik-0.9.3", false), Some(prefix));
-        assert_ne!(patch.digest, bridge.digest);
+        assert_ne!(prefix.digest, bridge.digest);
         assert_eq!(
             release("0.10.4-ssikssik-n16.4", false).unwrap().version,
             BRIDGE
@@ -751,7 +747,7 @@ mod tests {
         }
         for current in [
             TARGET,
-            "0.11.2-ssikssik-0.9.4g",
+            "0.11.2-ssikssik-0.9.5b",
             "0.10.4-ssikssik-0.9.5",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
@@ -869,7 +865,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.11.2-ssikssik-0.9.4e" => "tls dGxz",
+                    "start 0.11.2-ssikssik-0.9.5" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -878,7 +874,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.11.2-ssikssik-0.9.4e" => {
+                    "apply 0.11.2-ssikssik-0.9.5" => {
                         apply = true;
                         "queued"
                     }
@@ -1034,7 +1030,7 @@ mod tests {
         let old = json!({"version": "0.11.2-ssikssik-0.9.4a"});
         assert!(update_due(&json!({}), &marker));
         assert!(update_due(&old, &marker));
-        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.4g"), Value::Null] {
+        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.5b"), Value::Null] {
             assert!(!update_due(&json!({ "version": version }), &marker));
         }
         for attempt in [TARGET.to_owned(), format!("check {TARGET}")] {

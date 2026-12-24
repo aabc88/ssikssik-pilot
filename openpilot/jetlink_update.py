@@ -24,9 +24,9 @@ PREFIX = "0.10.4-ssikssik-0."
 PATCH_BRIDGE = PREFIX + "9"
 LETTER_BRIDGE = PATCH_BRIDGE + ".2"
 PREFIX_BRIDGE = PATCH_BRIDGE + ".4"
-TARGET = "0.11.2-ssikssik-0.9.4e"
-TRT11_TARGET = "0.11.2-ssikssik-0.9.4f"
-TRT11_SHA256 = "11bb5f54152986d07f65a3a3f349050b6203d813ea0f38596954003a32d22506"
+TARGET = "0.11.2-ssikssik-0.9.5"
+TRT11_TARGET = "0.11.2-ssikssik-0.9.5a"
+TRT11_SHA256 = "d5bb67d7cb462e56b271018ad65281481925548e239d234eed97c58c5341002e"
 NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
 PARK_RETRY = 600.
@@ -37,7 +37,7 @@ NOO_STAGES = {"download": "모델 다운로드", "build": "엔진 생성", "chec
 PATCH_BRIDGE_SHA256 = "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
 LETTER_BRIDGE_SHA256 = "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
 PREFIX_BRIDGE_SHA256 = "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c"
-SHA256 = "9e0d97c8d5c4f80329d3656214c8765249d683e087c76c90dbf5c17cdd8d7c6d"
+SHA256 = "0149d4416c7810ce2efcf00fe4203e917e397b1b894e4cba0882e45d5d51f980"
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
@@ -66,10 +66,11 @@ def next_release(current, trt11=False):
   if current == BRIDGE or (revision and (5, 0, "") <= revision < _revision(PATCH_BRIDGE)):
     return PATCH_BRIDGE, PATCH_BRIDGE_SHA256
   if revision and _revision(PATCH_BRIDGE) <= revision < _revision(TARGET):
-    if _revision(TARGET)[2] and revision < _revision(LETTER_BRIDGE):
-      return LETTER_BRIDGE, LETTER_BRIDGE_SHA256
+    # These receivers only accept latest_version, which stays at PREFIX_BRIDGE.
     if not TARGET.startswith(PREFIX) and current.startswith(PREFIX) and revision < _revision(PREFIX_BRIDGE):
       return PREFIX_BRIDGE, PREFIX_BRIDGE_SHA256
+    if _revision(TARGET)[2] and revision < _revision(LETTER_BRIDGE):
+      return LETTER_BRIDGE, LETTER_BRIDGE_SHA256
     return TARGET, SHA256
   return None
 

@@ -4,8 +4,8 @@
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
 pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.4";
-pub const TARGET: &str = "0.11.2-ssikssik-0.9.4e";
-const TRT11_TARGET: &str = "0.11.2-ssikssik-0.9.4f";
+pub const TARGET: &str = "0.11.2-ssikssik-0.9.5";
+const TRT11_TARGET: &str = "0.11.2-ssikssik-0.9.5a";
 
 pub fn target(trt11: bool) -> &'static str {
     if trt11 {
@@ -94,15 +94,15 @@ fn next_for(version: &str, target: &'static str) -> Option<&'static str> {
                 None
             } else if current < bridge {
                 Some(PATCH_BRIDGE)
-            } else if wanted.2 != 0 && current < letters {
-                // 0.9 and 0.9.1 accept only numeric patch versions.
-                (letters < wanted).then_some(LETTER_BRIDGE)
             } else if !target.starts_with("0.10.4-ssikssik-0.")
                 && version.starts_with("0.10.4-ssikssik-0.")
                 && current < prefixes
             {
-                // Pre-0.9.4 receivers accept only the 0.10.4-ssikssik-0.* prefix.
+                // These receivers only accept latest_version, which stays at PREFIX_BRIDGE.
                 Some(PREFIX_BRIDGE)
+            } else if wanted.2 != 0 && current < letters {
+                // 0.9 and 0.9.1 accept only numeric patch versions.
+                (letters < wanted).then_some(LETTER_BRIDGE)
             } else {
                 Some(target)
             }
@@ -154,15 +154,15 @@ mod tests {
         assert_eq!(next_for(TARGET, TARGET), None);
         assert_eq!(next_for("0.11.2-ssikssik-0.9.4a", TARGET), Some(TARGET));
         assert_eq!(next_for("0.11.2-ssikssik-0.9.4b", TARGET), Some(TARGET));
-        assert_eq!(next_for("0.11.2-ssikssik-0.9.4g", TARGET), None);
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.5b", TARGET), None);
         assert!(known(TARGET) && integrated_noo(TARGET));
-        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.4g") && next(TARGET).is_none());
+        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.5b") && next(TARGET).is_none());
     }
 
     #[test]
     fn trt11_skips_legacy_bridges_and_keeps_its_own_target() {
         assert_eq!(next_for_runtime(PREFIX_BRIDGE, true), None);
-        for old in ["0.11.2-ssikssik-0.9.4c", "0.11.2-ssikssik-0.9.4d", TARGET] {
+        for old in ["0.11.2-ssikssik-0.9.4c", "0.11.2-ssikssik-0.9.4f", TARGET] {
             assert_eq!(next_for_runtime(old, true), Some(TRT11_TARGET));
         }
         assert_eq!(next_for_runtime(TRT11_TARGET, true), None);
@@ -175,7 +175,7 @@ mod tests {
         for old in [PREFIX_BRIDGE, "0.11.2-ssikssik-0.9.4d", "0.9.4e", ""] {
             assert!(!jetpack(old), "{old}");
         }
-        for new in [TARGET, TRT11_TARGET, "0.11.2-ssikssik-0.10"] {
+        for new in [JETPACK, TARGET, TRT11_TARGET, "0.11.2-ssikssik-0.10"] {
             assert!(jetpack(new), "{new}");
         }
     }
@@ -206,8 +206,11 @@ mod tests {
         assert_eq!(next_for(PATCH_BRIDGE, FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.2", FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.11", FIX), None);
-        assert_eq!(next(PATCH_BRIDGE), Some(LETTER_BRIDGE));
-        assert_eq!(next(LETTER_BRIDGE), Some(PREFIX_BRIDGE));
+        for target in [TARGET, "0.11.2-ssikssik-0.9.5b"] {
+            for old in [PATCH_BRIDGE, "0.10.4-ssikssik-0.9.1", LETTER_BRIDGE] {
+                assert_eq!(next_for(old, target), Some(PREFIX_BRIDGE));
+            }
+        }
         assert_eq!(next(PREFIX_BRIDGE), Some(TARGET));
         assert_eq!(next(TARGET), None);
         assert!(!integrated_noo(PATCH_BRIDGE));

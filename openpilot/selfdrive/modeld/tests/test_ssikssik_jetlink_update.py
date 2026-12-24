@@ -12,7 +12,7 @@ from jetlink.openpilot.provision import ProvisioningRun
 
 OLD = "0.10.4-ssikssik-n16.4"
 PATCH_BRIDGE = "0.10.4-ssikssik-0.9"
-NEW = "0.11.2-ssikssik-0.9.4e"
+NEW = "0.11.2-ssikssik-0.9.5"
 R1 = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97"
 INTEGRATED = "0e42a00ec008efcce119cbafecf3f4924102316671b2625ca919a4bf8f5ba030"
 
@@ -92,8 +92,7 @@ def test_four_automatic_hops_with_separate_hashes(setup, monkeypatch):
   monkeypatch.setattr(u, "transfer", transfer)
   for current, wanted, sha in [
     (OLD, u.BRIDGE, u.BRIDGE_SHA256), (u.BRIDGE, PATCH_BRIDGE, u.PATCH_BRIDGE_SHA256),
-    (PATCH_BRIDGE, u.LETTER_BRIDGE, u.LETTER_BRIDGE_SHA256),
-    (u.LETTER_BRIDGE, u.PREFIX_BRIDGE, u.PREFIX_BRIDGE_SHA256),
+    (PATCH_BRIDGE, u.PREFIX_BRIDGE, u.PREFIX_BRIDGE_SHA256),
     (u.PREFIX_BRIDGE, NEW, u.SHA256),
   ]:
     assert u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
@@ -101,7 +100,7 @@ def test_four_automatic_hops_with_separate_hashes(setup, monkeypatch):
     assert transfer.call_args.args[-1] == wanted
     assert not u.update(op, client, {"ssikssik_update_v1": current}, lambda: False, Mock())
   assert u.TARGET == NEW
-  assert u.SHA256 == "9e0d97c8d5c4f80329d3656214c8765249d683e087c76c90dbf5c17cdd8d7c6d"
+  assert u.SHA256 == "0149d4416c7810ce2efcf00fe4203e917e397b1b894e4cba0882e45d5d51f980"
   assert u.PREFIX_BRIDGE_SHA256 == "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c"
   assert u.LETTER_BRIDGE_SHA256 == "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
   assert u.PATCH_BRIDGE_SHA256 == "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
@@ -232,7 +231,7 @@ def test_due_update_requests_the_link_in_park(parked):
 @pytest.mark.parametrize("case", ["current", "newer", "cooldown", "pending", "detached", "usb_off", "unsupported"])
 def test_no_link_request_without_a_due_update(parked, monkeypatch, case):
   op, _, service = parked
-  u.observe_version(op, {"current": NEW, "newer": PATCH_BRIDGE + ".4f", "unsupported": None}.get(case, "0.11.2-ssikssik-0.9.4a"))
+  u.observe_version(op, {"current": NEW, "newer": PATCH_BRIDGE + ".5b", "unsupported": None}.get(case, "0.11.2-ssikssik-0.9.4a"))
   if case == "cooldown":
     u._mark_attempt(NEW)
   elif case == "pending":
@@ -271,10 +270,6 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
     assert u.server_status(fresh)["state"] == "pending"
     assert u.update(op, client, {"ssikssik_update_v1": PATCH_BRIDGE}, lambda: False, Mock())
     assert u.server_status(fresh)["state"] == "confirming"
-  u.observe_version(fresh, u.LETTER_BRIDGE)
-  assert u.server_status(fresh)["state"] == "pending"
-  assert u.update(op, client, {"ssikssik_update_v1": u.LETTER_BRIDGE}, lambda: False, Mock())
-  assert u.server_status(fresh)["state"] == "confirming"
   u.observe_version(fresh, u.PREFIX_BRIDGE)
   assert u.server_status(fresh)["state"] == "pending"
   assert u.update(op, client, {"ssikssik_update_v1": u.PREFIX_BRIDGE}, lambda: False, Mock())
@@ -289,7 +284,7 @@ def test_only_a_new_usb_hello_confirms_installation(setup, monkeypatch, previous
 
 @pytest.mark.parametrize("version, state", [(None, "unknown"), ([], "unknown"), ("10.6", "unknown"), (NEW, "installed"),
                                            (OLD, "pending"), (u.BRIDGE, "pending"), (u.PREFIX + "10", "newer"),
-                                           (PATCH_BRIDGE + ".4f", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
+                                           (PATCH_BRIDGE + ".5b", "newer"), (PATCH_BRIDGE + ".01", "unknown"), (PATCH_BRIDGE + ".0", "unknown"),
                                            (NEW + ".2", "unknown"), (OLD + ".1", "unknown"),
                                            ("0.10.4-ssikssik-n16.3", "unsupported")])
 def test_version_from_usb_provisioning_only(setup, version, state):
@@ -430,7 +425,7 @@ def test_bridge_keeps_verified_graph_without_requesting_r2(helper, deferred, mon
   if deferred == "building":
     helper.hello["engine_state"] = "building"
   elif deferred == "throttled":
-    u._mark_attempt(u.LETTER_BRIDGE)
+    u._mark_attempt(u.PREFIX_BRIDGE)
   else:
     monkeypatch.setattr(u, "download", Mock(side_effect=OSError("offline")))
   assert helper.worker.provision()
@@ -556,17 +551,17 @@ def test_noo_toggle_wakes_owner_even_if_camera_model_does_not_change(tmp_path):
   (tmp_path / "JetlinkOrinNooV8").write_bytes(b"1")
   assert before["JetlinkOrinNooV8"] != settings.marks()["JetlinkOrinNooV8"]
 
-def test_letter_release_hop():
-  for current in (PATCH_BRIDGE, PATCH_BRIDGE + ".1"):
-    assert u.next_release(current) == (u.LETTER_BRIDGE, u.LETTER_BRIDGE_SHA256)
-  for current in (u.LETTER_BRIDGE, PATCH_BRIDGE + ".2a", PATCH_BRIDGE + ".2b", PATCH_BRIDGE + ".3"):
+@pytest.mark.parametrize("target", [NEW, NEW + "b"])
+def test_old_receivers_only_hop_to_the_published_bridge(monkeypatch, target):
+  monkeypatch.setattr(u, "TARGET", target)
+  for current in (PATCH_BRIDGE, PATCH_BRIDGE + ".1", u.LETTER_BRIDGE, PATCH_BRIDGE + ".2a", PATCH_BRIDGE + ".2b", PATCH_BRIDGE + ".3"):
     assert u.next_release(current) == (u.PREFIX_BRIDGE, u.PREFIX_BRIDGE_SHA256)
-  assert u.next_release(u.PREFIX_BRIDGE) == (NEW, u.SHA256)
-  assert u.next_release("0.11.2-ssikssik-0.9.4a") == (NEW, u.SHA256)
-  assert u.next_release("0.11.2-ssikssik-0.9.4b") == (NEW, u.SHA256)
-  for v in ("9.4e", "9.4f", "9.5", "10", "9a", "9.2aa", "9.2A", "9.02a"):
+  assert u.next_release(u.PREFIX_BRIDGE) == (target, u.SHA256)
+  assert u.next_release("0.11.2-ssikssik-0.9.4a") == (target, u.SHA256)
+  assert u.next_release("0.11.2-ssikssik-0.9.4b") == (target, u.SHA256)
+  for v in ("9.5c", "9.6", "10", "9a", "9.2aa", "9.2A", "9.02a"):
     assert u.next_release(u.PREFIX + v) is None
-  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".4f")
+  assert u._revision(u.LETTER_BRIDGE) < u._revision(PATCH_BRIDGE + ".2a") < u._revision(u.PREFIX_BRIDGE) < u._revision(NEW) < u._revision(PATCH_BRIDGE + ".5c")
 
 
 def test_jetpack_722_selects_only_the_trt11_bundle(tmp_path, monkeypatch):
