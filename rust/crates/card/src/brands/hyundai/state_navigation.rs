@@ -53,7 +53,6 @@ pub struct NavigationData {
     position_4de_size: usize,
     proshort_4b7_size: usize,
     ramp_4b0_size: usize,
-    blinkers: [bool; 2],
     v_ego: f64,
     steering_angle_deg: f64,
     last_update: u64,
@@ -105,7 +104,6 @@ impl NavigationData {
             position_4de_size: self.position_4de_size,
             proshort_4b7_size: self.proshort_4b7_size,
             ramp_4b0_size: self.ramp_4b0_size,
-            blinkers: self.blinkers,
             v_ego: self.v_ego,
             steering_angle_deg: self.steering_angle_deg,
             last_update: self.last_update,
@@ -292,7 +290,6 @@ pub fn data(state: &State) -> Result<NavigationData, Error> {
         position_4de_size: state.inputs.pt.raw.get(&0x4DE).map_or(0, Vec::len),
         proshort_4b7_size: state.inputs.pt.raw.get(&0x4B7).map_or(0, Vec::len),
         ramp_4b0_size: state.inputs.pt.raw.get(&0x4B0).map_or(0, Vec::len),
-        blinkers: [false, false],
         v_ego: 0.0,
         steering_angle_deg: 0.0,
         last_update: state.inputs.pt.last_update,
@@ -556,7 +553,6 @@ pub fn update(
         )
     };
     let mut data = data(state)?;
-    data.blinkers = blinkers;
     data.v_ego = v_ego;
     data.steering_angle_deg = steering_angle_deg;
     let (ev4_tbt_pending, ev4_tbt_available) = if canfd && state.navigation.ev4 {
@@ -766,20 +762,6 @@ pub fn update(
             ret.set_vehicle_navi_curve_target_speed(float32(output.curve.target_speed)?);
             ret.set_vehicle_navi_curve_is_ramp(output.curve.is_ramp);
         } else {
-            ret.set_vehicle_navi_curve_distance(float32(output.curve.distance)?);
-            ret.set_vehicle_navi_curve_speed(float32(output.curve.speed)?);
-            ret.set_vehicle_navi_curve_curvature(float32(output.curve.curvature)?);
-            ret.set_vehicle_navi_curve_route_active(output.curve.route_active);
-            ret.set_vehicle_navi_curve_route_state(output.curve.route_state);
-            ret.set_vehicle_navi_curve_target_speed(float32(output.curve.target_speed)?);
-            ret.set_vehicle_navi_curve_is_ramp(output.curve.is_ramp);
-            ret.set_vehicle_navi_curve_road_allowed(output.curve.road_allowed);
-            ret.set_vehicle_navi_junction_type(output.curve.junction_type);
-            ret.set_vehicle_navi_junction_side(output.curve.junction_side);
-            ret.set_vehicle_navi_junction_distance(float32(output.curve.junction_distance)?);
-            ret.set_vehicle_navi_junction_lane(output.curve.junction_lane);
-            ret.set_vehicle_navi_frw_info(output.curve.frw_info);
-
             if state.navigation.params_counter == 0 {
                 state.navigation.non_ev4.roundabout_hold =
                     state.settings.get_bool("RoundaboutLaneChangeHold")?;
@@ -882,14 +864,14 @@ pub fn update(
                     && non_ev4.roundabout_frames > 0
                     && ret.reborrow_as_reader().get_v_ego() < 60. / 3.6,
             );
-            if let Some(tbt_parser) = state.inputs.navi_tbt.as_ref() {
+            let tbt_pending = if let Some(tbt_parser) = state.inputs.navi_tbt.as_ref() {
                 non_ev4.turn.update_tbt_from_parser(
                     tbt_parser,
                     false,
                     link,
                     odometer,
                     ret.reborrow(),
-                )?;
+                )?
             } else if state.inputs.captures.contains_key("navi_tbt") {
                 non_ev4.turn.update_tbt_from_parser(
                     &state.inputs.pt,
@@ -897,7 +879,7 @@ pub fn update(
                     link,
                     odometer,
                     ret.reborrow(),
-                )?;
+                )?
             } else {
                 ret.set_vehicle_navi_turn_info(-1);
                 ret.set_vehicle_navi_turn_distance(0.);
@@ -906,7 +888,8 @@ pub fn update(
                 ret.set_vehicle_navi_turn_source(0);
                 ret.set_vehicle_navi_stock_tbt_mono_time(0);
                 ret.set_vehicle_navi_turn_distance_unconfirmed(false);
-            }
+                false
+            };
             let explicit_turn = {
                 let reader = ret.reborrow_as_reader();
                 reader.get_vehicle_navi_turn_info() >= 0
@@ -929,6 +912,42 @@ pub fn update(
                 }
                 ret.set_vehicle_navi_available(true);
             }
+            // The exit ramp profile is admitted by the turn published above.
+            let (tbt_turn_info, tbt_turn_distance) = {
+                let reader = ret.reborrow_as_reader();
+                (
+                    reader.get_vehicle_navi_turn_info(),
+                    f64::from(reader.get_vehicle_navi_turn_distance()),
+                )
+            };
+            output.curve = state.navigation.curve.update_outputs_with_context(
+                odometer,
+                input.hda,
+                input.hda_timestamp,
+                input.last_update,
+                RampContext {
+                    is_ev4: false,
+                    blinkers,
+                    yaw_rate,
+                    tbt_turn_info,
+                    tbt_turn_distance,
+                    tbt_pending,
+                    tbt_anchor: state.navigation.non_ev4.turn.tbt_anchor(),
+                },
+            );
+            ret.set_vehicle_navi_curve_distance(float32(output.curve.distance)?);
+            ret.set_vehicle_navi_curve_speed(float32(output.curve.speed)?);
+            ret.set_vehicle_navi_curve_curvature(float32(output.curve.curvature)?);
+            ret.set_vehicle_navi_curve_route_active(output.curve.route_active);
+            ret.set_vehicle_navi_curve_route_state(output.curve.route_state);
+            ret.set_vehicle_navi_curve_target_speed(float32(output.curve.target_speed)?);
+            ret.set_vehicle_navi_curve_is_ramp(output.curve.is_ramp);
+            ret.set_vehicle_navi_curve_road_allowed(output.curve.road_allowed);
+            ret.set_vehicle_navi_junction_type(output.curve.junction_type);
+            ret.set_vehicle_navi_junction_side(output.curve.junction_side);
+            ret.set_vehicle_navi_junction_distance(float32(output.curve.junction_distance)?);
+            ret.set_vehicle_navi_junction_lane(output.curve.junction_lane);
+            ret.set_vehicle_navi_frw_info(output.curve.frw_info);
             let wrapped = state.navigation.wrapped;
             state.navigation.non_ev4.turn.update_adasis_fallback(
                 &state.inputs,
@@ -1562,6 +1581,97 @@ mod tests {
         assert_eq!(r.get_vehicle_navi_turn_info(), 1);
         assert_eq!(r.get_vehicle_navi_turn_source(), 1);
         assert!((f64::from(r.get_vehicle_navi_turn_distance()) - 180.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn gv80_confirmed_fork_admits_its_exit_ramp_speed() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "d").unwrap();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
+        let cfg = CarConfig {
+            candidate: "GENESIS_GV80".into(),
+            flags: f::CANFD,
+            ext_flags: 0,
+            bsm: true,
+            longitudinal: true,
+            pcm: false,
+            wheel_speed_factor: 1.,
+            wheelbase: 2.955,
+            steer_ratio: 16.,
+            bus: CanBus {
+                ecan: 0,
+                acan: 1,
+                cam: 2,
+            },
+            kick: false,
+            kick_no_lever: false,
+            kick_alt_stalk: false,
+            kick_no_stock: false,
+            classic_cgw: false,
+        };
+        let setup = CanSetup {
+            path: &path,
+            fingerprints: &[],
+            now_ns: 0,
+        };
+        let mut state = State::new(cfg, params, setup).unwrap();
+        for (key, message) in [
+            ("hda_info_4a3", "HDA_INFO_4A3"),
+            ("navi_segment_4b5", "NEW_MSG_4B5"),
+            ("navi_ramp_4b0", "NEW_MSG_4B0"),
+        ] {
+            state.inputs.captures.insert(key, (Channel::Pt, message));
+        }
+        let mut packer =
+            openpilot_can::packer::Packer::new(std::sync::Arc::clone(&state.inputs.pt.dbc));
+        let hda = [("LinkClass", 1.0), ("Frwinfo", 2.0)];
+        let ramp = [
+            ("PROSHORT_OFFSET", 260.),
+            ("PROSHORT_PATH_INDEX", 9.),
+            ("PROSHORT_DISTANCE", 50.),
+            ("PROSHORT_VALUE_0", 700.),
+            ("PROSHORT_VALUE_1", 700.),
+            ("PROSHORT_PROFILE_TYPE", 1.),
+        ];
+        // Selected path into a ramp on the right, then the mainline branch it leaves.
+        let segment = |offset: u32, kind: u8, sub: u32, angle: i8, fow: u8| {
+            let h = (offset | (8 << 13) | (sub << 21)).to_le_bytes();
+            vec![h[0], h[1], h[2], kind, 0x09, angle as u8, fow, 0]
+        };
+        let frame = |address, data| Frame {
+            address,
+            bus: 0,
+            data,
+        };
+        let hda = packer.pack("HDA_INFO_4A3", &hda, None).unwrap();
+        let ramp = packer.pack("NEW_MSG_4B0", &ramp, None).unwrap();
+        for (step, frames) in [
+            vec![
+                frame(0x4a3, hda.clone()),
+                frame(0x4b5, segment(254, 0xa9, 0, 11, 0x15)),
+            ],
+            vec![frame(0x4a3, hda), frame(0x4b5, segment(250, 0x49, 1, -3, 0x42)), frame(0x4b0, ramp)],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mono_time = 1_000_000_000 + step as u64 * 10_000_000;
+            state
+                .inputs
+                .update(&[Packet { mono_time, frames }])
+                .unwrap();
+            let mut msg = Builder::new_default();
+            let mut ret = msg.init_root::<car_state::Builder>();
+            update(&mut state, ret.reborrow(), false, true, false).unwrap();
+            let r = ret.into_reader();
+            if step == 1 {
+                assert_eq!(r.get_vehicle_navi_turn_info(), 4);
+                assert_eq!(r.get_vehicle_navi_junction_side(), 2);
+                assert!(r.get_vehicle_navi_curve_is_ramp());
+                assert!(r.get_vehicle_navi_curve_target_speed() > 0.);
+            }
+        }
     }
 
     #[test]

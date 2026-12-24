@@ -99,6 +99,9 @@ impl Turn {
         self.anchor
     }
 
+    pub(in crate::brands::hyundai) fn tbt_anchor(&self) -> Option<((i8, u8, u32, bool), f64)> {
+        self.anchor.map(|key| (key, self.odometer))
+    }
     pub(super) fn anchor_odometer(&self) -> f64 {
         self.odometer
     }

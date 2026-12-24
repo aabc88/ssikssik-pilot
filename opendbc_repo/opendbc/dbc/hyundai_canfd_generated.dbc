@@ -2228,7 +2228,7 @@ VAL_ 1240 DISTANCE_UNIT 1 "Miles" 0 "Kilometers";
 
 CM_ BO_ 1200 "Alternate 8-byte PROSHORT ramp curvature stream (path_index=9 side/parallel ramp, e.g., 2022 GV80).";
 CM_ BO_ 1204 "Legacy CAN FD navi POSITION/horizon stream. In 0x4B5/0x4B8/0x4DE navi architectures (e.g., 2022 GV80), byte 3 bits 0..2 carry ahead road class (FRC: 1=highway, 2=expressway, 5/6=ramp/local) and POS_PATH_INDEX=0 marks a horizon reset.";
-CM_ BO_ 1205 "Alternate 8-byte navi SEGMENT/route-active stream (0x4B5/0x4B8/0x4DE family): BYTE_5 bit 3 = route guidance active, BYTE_5 bits 0..2 = road class (FRC).";
+CM_ BO_ 1205 "Alternate 8-byte navi SEGMENT/STUB stream (0x4B5/0x4B8/0x4DE family): bits 0..12 offset(m), bits 13..18 path_index, bits 21..23 sub_path (0=selected main path with BYTE_4=0xA9, 1=non-selected branch stub with BYTE_4=0x49 diverge / 0x01 merge), BYTE_5 bit 3 = guidance active, BYTE_5 bits 0..2 = FRC, BYTE_6 = signed turn angle (1.40625 deg/LSB), BYTE_7 = (lane_count<<4)|FOW (2=mainline, 5=ramp/slip-road).";
 CM_ BO_ 1207 "Alternate 8-byte PROSHORT curvature/junction stream (path_index=8 main/branch, e.g., 2022 GV80; profile_type=1 curvature, 4 junction/turn angle).";
 CM_ SG_ 867 MAP_LANE_COUNT "Raw map road lane count, not ego lane index; zero/unknown codes are not valid lane-change evidence.";
 

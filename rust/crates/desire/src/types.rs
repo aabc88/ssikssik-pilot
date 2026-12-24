@@ -295,6 +295,8 @@ pub struct LaneObservation {
     pub count: u8,
     pub mapped: u8,
     pub ev4_controlled: bool,
+    /// Freeway or controlled-access road on any car.
+    pub controlled: bool,
     pub radar_extent: [f64; 2],
 }
 

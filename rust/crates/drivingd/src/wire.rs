@@ -54,7 +54,8 @@ pub fn desire_input(
     let position = model.get_position()?;
     let road = ev4_wire::road(ev4, car, model, navigation, radar)?;
     let radar_extent = road.radar_lane_extent;
-    let ev4_controlled = ev4 && road.controlled;
+    let controlled = road.controlled;
+    let ev4_controlled = ev4 && controlled;
     Ok(Input {
         lane_observation: openpilot_desire::types::LaneObservation {
             lane: if car.get_can_valid() {
@@ -65,6 +66,7 @@ pub fn desire_input(
             count: car.get_vehicle_navi_lane_count(),
             mapped: car.get_vehicle_navi_mapped_lane_count(),
             ev4_controlled,
+            controlled,
             radar_extent,
         },
         ev4: Some(road),

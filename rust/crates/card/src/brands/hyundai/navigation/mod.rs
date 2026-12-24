@@ -45,6 +45,29 @@ pub struct Gv80TbtTurn {
     pub invalid: bool,
 }
 
+/// Exit or on-ramp confirmed by a selected-path / untaken-branch `0x4B5` pair.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Gv80Fork {
+    target: f64,
+    /// 3 = left, 4 = right.
+    fork_type: i8,
+    min_offset: f64,
+    /// Queued on a city road: ends once the car is on the freeway.
+    city_onramp: bool,
+}
+
+/// A recent `0x4B5` sub-path 0 (selected path) frame.
+#[derive(Clone, Copy, Debug)]
+struct Gv80MainStub {
+    ts: u64,
+    path: u8,
+    offset: f64,
+    target: f64,
+    angle: f64,
+    ramp: bool,
+    city: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Ev4Section {
     pub start: f64,
@@ -114,7 +137,6 @@ pub struct Input<'a> {
     pub position_4de_size: usize,
     pub proshort_4b7_size: usize,
     pub ramp_4b0_size: usize,
-    pub blinkers: [bool; 2],
     pub v_ego: f64,
     pub steering_angle_deg: f64,
     pub last_update: u64,
@@ -149,6 +171,8 @@ pub struct Navigation {
     pub gv80_tollgate_target: Option<f64>,
     pub gv80_toll_cooldown_until: Option<f64>,
     pub gv80_tbt_turns: Vec<Gv80TbtTurn>,
+    gv80_forks: Vec<Gv80Fork>,
+    gv80_main_stubs: VecDeque<Gv80MainStub>,
     pub gv80_lane_horizon: Vec<(f64, u8)>,
     pub segment_road_horizon: Vec<(f64, u8)>,
     pub ev4_deferred_bumps: Vec<(u8, f64, u64)>,
@@ -261,6 +285,8 @@ impl Navigation {
             gv80_tollgate_target: None,
             gv80_toll_cooldown_until: None,
             gv80_tbt_turns: Vec::new(),
+            gv80_forks: Vec::new(),
+            gv80_main_stubs: VecDeque::new(),
             gv80_lane_horizon: Vec::new(),
             segment_road_horizon: Vec::new(),
             ev4_deferred_bumps: Vec::new(),
@@ -347,6 +373,8 @@ impl Navigation {
         }
         self.ev4_next_section = None;
         self.gv80_tbt_turns.clear();
+        self.gv80_forks.clear();
+        self.gv80_main_stubs.clear();
         self.gv80_tollgate_target = None;
     }
     pub fn clear_school(&mut self) {

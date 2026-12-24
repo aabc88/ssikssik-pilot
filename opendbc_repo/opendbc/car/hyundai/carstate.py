@@ -216,14 +216,15 @@ VEHICLE_NAVI_RAMP_PROMOTED_TIMEOUT_NS = 12_000_000_000
 VEHICLE_NAVI_HDA_TIMEOUT_NS = 2_000_000_000
 VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE = 0x49
 VEHICLE_NAVI_STUB_MERGE_BRANCH_TYPE = 0x01
-VEHICLE_NAVI_GV80_TBT_TURN_TYPE = 0xa9        # 0x4B5 단독 TBT 교차로 회전 프레임
+VEHICLE_NAVI_GV80_TBT_TURN_TYPE = 0xa9        # 0x4B5 sub=0 선택 경로(Main Path) TBT/STUB 프레임
 VEHICLE_NAVI_GV80_TBT_TURN_MIN_ANGLE = 45.0   # 일반 교차로 좌/우회전 하한(완만 커브 28~32° 오감지 차단)
 VEHICLE_NAVI_GV80_TBT_TURN_MAX_ANGLE = 135.0  # 유턴·복합교차로 상한(표준 NaviTurn과 동일)
-VEHICLE_NAVI_GV80_FORK_MAX_DISTANCE = 2000.0  # 고속도로 분기 NOO 예고 최대 거리(m)
-VEHICLE_NAVI_GV80_FORK_CURVE_MAX_SPEED = 75.0 # 선택 경로(0x4B7) 램프 커브 판정 최대 속도(km/h)
-VEHICLE_NAVI_GV80_FORK_CURVE_MIN_GAP = -25.0  # 분기점 대비 램프 커브 최소 오프셋(m)
-VEHICLE_NAVI_GV80_FORK_CURVE_MAX_GAP = 140.0  # 분기점 대비 램프 커브 최대 오프셋(m, 앞쪽 타 진출로 제외)
-VEHICLE_NAVI_GV80_FORK_FRC_DROP_MAX_GAP = 140.0  # 완만 직선형 IC 판정: 분기 직후 일반도로(FRC 5·6)·차로 급감 최대 간격(m)
+VEHICLE_NAVI_GV80_FORK_MAX_DISTANCE = 2000.0  # 고속도로 분기 예고 최대 거리(m)
+VEHICLE_NAVI_GV80_RAMP_FOW_VALUES = (5, 10, 11)        # 0x4B5 BYTE_7 하위 4비트 진출입 램프/연결로 FOW
+VEHICLE_NAVI_GV80_FORK_MIN_DELTA_ANGLE = 5.0           # sub=0(선택 경로) vs sub=1(비선택 경로) 최소 분기 각도차(°)
+VEHICLE_NAVI_GV80_FORK_PAIR_MAX_GAP_NS = 1_500_000_000  # 0x4B5 sub=0·sub=1 쌍 최대 허용 시간차(1.5s)
+VEHICLE_NAVI_GV80_FORK_PAIR_MAX_OFFSET_DIFF = 25.0     # 0x4B5 sub=0·sub=1 쌍 최대 오프셋 차이(m)
+VEHICLE_NAVI_GV80_MAIN_STUB_SAME_NODE_M = 10.0         # 이 거리 안의 새 sub=0은 같은 지점의 이전 값을 대체한다
 VEHICLE_NAVI_GV80_TURN_REANCHOR_MAX_OFFSET = 250.0  # 교차로 근거리 재수신 시 거리 재보정(Anchor) 상한(m)
 VEHICLE_NAVI_GV80_TURN_REANCHOR_MIN_GAIN = 30.0     # 최초 원거리 대비 이 이상 가까워졌을 때 재보정(m)
 VEHICLE_NAVI_GV80_TURN_REANCHOR_TOLERANCE = 35.0    # 2km 적분 오차 허용 매칭 반경(m)
@@ -586,6 +587,8 @@ class CarState(CarStateBase):
     self.vehicleNaviRoadHorizon = []  # (시작 거리, 도로등급) 목록: 0x4B4/0x4B5 호라이즌 현재 도로등급 추적용
     self.vehicleNaviLaneHorizon = []  # (시작 거리, 차로 수) 목록: 0x4B4 본선 차로 수 추적용
     self.vehicleNaviTbtTurnEvents = []  # 0x4B5 단독 TBT 회전(1/2) 큐
+    self.vehicleNaviGv80ForkEvents = []  # 0x4B5 sub=0·sub=1 쌍 정식 매치 분기(3/4) 큐
+    self.vehicleNaviGv80MainStubBuffer = []  # 최근 0x4B5 sub=0(선택 경로) 프레임 버퍼
     self.vehicleNaviGv80TollgateTarget = None  # 톨게이트 예고 목표 거리
     self.vehicleNaviGv80TollCooldownUntil = None  # 0x4A3 TollExist 재무장 금지 종료 거리
     self.vehicleNaviGv80BumpHistory = []  # FRC 4·5 과밀 연발 판정용 방지턱 목표 이력
@@ -1420,6 +1423,10 @@ class CarState(CarStateBase):
       self.vehicleNaviGv80FarBumpTargets.clear()
     if hasattr(self, "vehicleNaviTbtTurnEvents"):
       self.vehicleNaviTbtTurnEvents = []
+    if hasattr(self, "vehicleNaviGv80ForkEvents"):
+      self.vehicleNaviGv80ForkEvents = []
+    if hasattr(self, "vehicleNaviGv80MainStubBuffer"):
+      self.vehicleNaviGv80MainStubBuffer = []
     if hasattr(self, "vehicleNaviGv80TollgateTarget"):
       self.vehicleNaviGv80TollgateTarget = None
 
@@ -1824,7 +1831,7 @@ class CarState(CarStateBase):
           bool(raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK) != guidance or (raw[4] & 7) == 7):
         frames.clear()
       elif raw[3] in (VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE, VEHICLE_NAVI_STUB_MERGE_BRANCH_TYPE):
-        frames.append(raw)
+        frames.append((ts, raw))
     return frames
 
   def _gv80_add_tbt_turn(self, turn_type, offset_m, turn_angle):
@@ -1866,13 +1873,70 @@ class CarState(CarStateBase):
     self.vehicleNaviTbtTurnEvents.sort(key=lambda item: item["target"])
     del self.vehicleNaviTbtTurnEvents[VEHICLE_NAVI_MAX_JUNCTIONS:]
 
-  def _gv80_consume_tbt_turn_frames(self, cp, previous_ts, latest_ts, path):
-    # 0x4B5 단독 TBT 회전(0xA9)만 큐에 등록한다. 분기(0x49/0x01)는 기존
-    # junction 경로가 담당하며 회전 안내로 승격하지 않는다. 등록 조건의
-    # calc 비트(BYTE_5 bit3)가 이중 잠금의 첫 번째 잠금이다.
+  def _gv80_match_main_stub(self, ts, path, offset_m):
+    buf = getattr(self, "vehicleNaviGv80MainStubBuffer", None)
+    if not buf:
+      return None
+    target = self.totalDistance + float(offset_m)
+    matches = [
+      m for m in buf
+      if m["path"] == path and m["ts"] > self.vehicleNaviRouteResetTimestamp and
+      0 <= ts - m["ts"] <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_GAP_NS and
+      (abs(m["offset"] - offset_m) <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_OFFSET_DIFF or
+       abs(m["target"] - target) <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_OFFSET_DIFF)
+    ]
+    # 재탐색으로 같은 지점이 몇 m 밀려 다시 오면 이전 선택 경로와 짝짓지 않는다.
+    matches = [
+      m for m in matches
+      if not any(n["ts"] > m["ts"] and abs(n["target"] - m["target"]) <= VEHICLE_NAVI_GV80_MAIN_STUB_SAME_NODE_M for n in matches)
+    ]
+    if not matches:
+      return None
+    return min(matches, key=lambda m: (abs(m["offset"] - offset_m), ts - m["ts"]))
+
+  def _gv80_add_fork_event(self, fork_type, offset_m, on_city_road=False):
+    if not hasattr(self, "vehicleNaviGv80ForkEvents"):
+      self.vehicleNaviGv80ForkEvents = []
+    offset = float(offset_m)
+    target = self.totalDistance + offset
+    for ev in self.vehicleNaviGv80ForkEvents:
+      if abs(ev["target"] - target) <= VEHICLE_NAVI_GV80_TURN_REANCHOR_TOLERANCE:
+        ev["type"] = int(fork_type)
+        ev["city_onramp"] = bool(on_city_road)
+        if offset <= ev.get("min_offset", offset) or offset <= VEHICLE_NAVI_GV80_TURN_REANCHOR_MAX_OFFSET:
+          ev["target"] = target
+          ev["min_offset"] = min(ev.get("min_offset", offset), offset)
+        return
+    self.vehicleNaviGv80ForkEvents.append({
+      "target": target, "type": int(fork_type), "min_offset": offset, "city_onramp": bool(on_city_road),
+    })
+    self.vehicleNaviGv80ForkEvents.sort(key=lambda item: item["target"])
+    del self.vehicleNaviGv80ForkEvents[VEHICLE_NAVI_MAX_JUNCTIONS:]
+
+  def _gv80_remove_fork_event_near(self, offset_m):
+    forks = getattr(self, "vehicleNaviGv80ForkEvents", None)
+    if not forks:
+      return
+    target = self.totalDistance + float(offset_m)
+    self.vehicleNaviGv80ForkEvents = [
+      ev for ev in forks if abs(ev["target"] - target) > VEHICLE_NAVI_GV80_TURN_REANCHOR_TOLERANCE
+    ]
+
+  def _gv80_consume_tbt_turn_frames(self, cp, previous_ts, latest_ts, path, link_class=0, hda_fresh=False):
+    # 0x4B5 프레임 처리:
+    # 1) sub=0(0xA9, 선택 경로): 교차로 회전(45°~135°)을 TBT 회전 큐에 등록하고, 분기 쌍 매칭용 버퍼에 기록한다.
+    # 2) sub=1(0x49, 비선택 분기 가지): 이미 고속도로/전용도로(link_class 1·2) 주행 중일 때 직전 같은 지점의 sub=0과
+    #    짝지어 선택 경로의 FOW가 램프(5/10/11)이면 좌/우 분기(3/4)를 확정한다 (일반도로->전용도로 진입로 잔상 차단).
+    if not hasattr(self, "vehicleNaviGv80MainStubBuffer"):
+      self.vehicleNaviGv80MainStubBuffer = []
+    if not hasattr(self, "vehicleNaviGv80ForkEvents"):
+      self.vehicleNaviGv80ForkEvents = []
     if self.vehicleNaviRoutePathIndex not in (None, path):
       self.vehicleNaviTbtTurnEvents.clear()
+      self.vehicleNaviGv80ForkEvents.clear()
+      self.vehicleNaviGv80MainStubBuffer.clear()
       self.vehicleNaviGv80TollgateTarget = None
+    on_city_road = bool(hda_fresh and link_class not in (1, 2))
     after = max(previous_ts, self.vehicleNaviRouteResetTimestamp)
     for ts, values in self._vehicle_navi_stub_batch(cp, LEGACY_NAVI_SEGMENT_4B5_MSG):
       if not after < ts <= latest_ts:
@@ -1880,14 +1944,46 @@ class CarState(CarStateBase):
       raw = bytes(int(values[f"BYTE_{n}"]) for n in range(1, 9))
       header = int.from_bytes(raw[:3], "little")
       offset = header & 0x1fff
-      if ((header >> 13) & 0x3f != path or (header >> 21) & 0x07 != 0 or
-          raw[3] != VEHICLE_NAVI_GV80_TBT_TURN_TYPE or (raw[4] & 7) == 7 or
+      sub_path = (header >> 21) & 0x07
+      if (header >> 13) & 0x3f == path and (raw[4] & 7) != 7 and not raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK:
+        # 한 묶음 안에서 안내가 꺼졌다 켜지면 그 전의 선택 경로는 새 경로와 짝이 될 수 없다.
+        self.vehicleNaviGv80MainStubBuffer.clear()
+      if ((header >> 13) & 0x3f != path or (raw[4] & 7) == 7 or
           not raw[4] & VEHICLE_NAVI_SEGMENT_4B5_ACTIVE_MASK or
           not 0 < offset <= VEHICLE_NAVI_JUNCTION_MAX_DISTANCE):
         continue
       turn_angle = int.from_bytes(raw[5:6], "little", signed=True) * 1.40625
-      if VEHICLE_NAVI_GV80_TBT_TURN_MIN_ANGLE <= abs(turn_angle) <= VEHICLE_NAVI_GV80_TBT_TURN_MAX_ANGLE:
-        self._gv80_add_tbt_turn(1 if turn_angle < 0.0 else 2, offset, turn_angle)
+      fow = raw[6] & 0x0f
+      if sub_path == 0 and raw[3] == VEHICLE_NAVI_GV80_TBT_TURN_TYPE:
+        self.vehicleNaviGv80MainStubBuffer.append({
+          "ts": ts, "path": path, "offset": float(offset),
+          "target": self.totalDistance + float(offset),
+          "angle": turn_angle, "fow": fow, "city": on_city_road,
+        })
+        self.vehicleNaviGv80MainStubBuffer = [
+          m for m in self.vehicleNaviGv80MainStubBuffer
+          if 0 <= ts - m["ts"] <= VEHICLE_NAVI_GV80_FORK_PAIR_MAX_GAP_NS
+        ][-16:]
+        if VEHICLE_NAVI_GV80_TBT_TURN_MIN_ANGLE <= abs(turn_angle) <= VEHICLE_NAVI_GV80_TBT_TURN_MAX_ANGLE:
+          self._gv80_add_tbt_turn(1 if turn_angle < 0.0 else 2, offset, turn_angle)
+      elif sub_path == 1 and raw[3] == VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE:
+        main_stub = self._gv80_match_main_stub(ts, path, offset)
+        if main_stub is None:
+          continue
+        if main_stub["fow"] in VEHICLE_NAVI_GV80_RAMP_FOW_VALUES:
+          delta_angle = main_stub["angle"] - turn_angle
+          if abs(delta_angle) >= VEHICLE_NAVI_GV80_FORK_MIN_DELTA_ANGLE:
+            # 시내에서 받은 선택 경로의 짝이 고속도로 진입 직후 와도 이미 지난 진입로다.
+            city_onramp = on_city_road or main_stub["city"]
+            if city_onramp and (VEHICLE_NAVI_GV80_TBT_TURN_MIN_ANGLE <= abs(main_stub["angle"]) <=
+                                 VEHICLE_NAVI_GV80_TBT_TURN_MAX_ANGLE):
+              # 교차로에서 꺾어 들어가는 진입로는 이미 회전 큐가 맡는다. 가지 거리가 몇 m 짧아 분기가 회전 안내를 덮지 않게 한다.
+              self._gv80_remove_fork_event_near(offset)
+              continue
+            self._gv80_add_fork_event(4 if delta_angle > 0.0 else 3, offset, on_city_road=city_onramp)
+        else:
+          # 본선 직진(선택 경로 FOW == 2 본선): 해당 지점은 지나치는 출구이므로 분기 큐에서 제외.
+          self._gv80_remove_fork_event_near(offset)
 
   def _gv80_update_lane_horizon(self, target_dist, lanes):
     # 0x4B4(본선 SEGMENT) 전방 차로 수(1..6) 호라이즌 갱신.
@@ -1916,65 +2012,27 @@ class CarState(CarStateBase):
     return int(latest_lanes)
 
   def _gv80_select_confirmed_fork(self, link_class, hda_fresh):
-    # 고속도로/전용도로(link_class 1·2)에서 목적지 안내 중일 때, 0x4B5 진출 분기(type=1, 좌/우)에 대해:
-    # (1) 바로 뒤(-25~+140m)에 내 선택 경로(path=8, 0x4B7)의 램프 커브(<=75km/h)가 일치하거나,
-    # (2) 0x4B0(path=9) 옆 램프 전용 커브 거부(Veto)에 걸리지 않으면서
-    #     - 현재 고속도로(FRC 1·2)에서 분기 뒤(-25~+500m) 0x4B4 도로등급이 일반도로(FRC 5·6)로 하강하거나,
-    #     - 현재 3차로 이상 고속도로에서 분기 뒤(-25~+500m) 0x4B4 차로 수가 2차로 이상 급감(<=2차로)하면
-    # 실제 진입할 분기(turnInfo 3=좌분기, 4=우분기)로 확정한다.
+    # 0x4B5 sub=0(선택 경로)·sub=1(비선택 가지) 정식 쌍 매치로 확정된 분기(3=좌, 4=우) 조회.
+    # 일반도로에서 등록된 고속도로 진입로(city_onramp)는 고속도로/전용도로(link_class 1·2) 진입 시 즉시 만료한다.
+    on_freeway = hda_fresh and link_class in (1, 2)
+    forks = [
+      ev for ev in getattr(self, "vehicleNaviGv80ForkEvents", ())
+      if ev["target"] >= self.totalDistance and not (on_freeway and ev.get("city_onramp"))
+    ]
+    if hasattr(self, "vehicleNaviGv80ForkEvents"):
+      self.vehicleNaviGv80ForkEvents = forks
     if not (self.vehicleNaviRouteState == 1 and getattr(self, "vehicleNaviCurveRouteActive", False) and
-            hda_fresh and link_class in (1, 2)):
+            hda_fresh and link_class in (0, 1, 2)):
       return None
-    curves = getattr(self, "vehicleNaviCurves", None) or ()
-    ramp_curves = getattr(self, "vehicleNaviRampCurves", None) or ()
-    cur_frc = self._gv80_current_road_class() if hasattr(self, "vehicleNaviRoadHorizon") else None
-    horizon = getattr(self, "vehicleNaviRoadHorizon", None) or ()
-    cur_lanes = self._gv80_current_road_lanes() if hasattr(self, "vehicleNaviLaneHorizon") else 0
-    lane_horizon = getattr(self, "vehicleNaviLaneHorizon", None) or ()
-    if not curves and not (cur_frc in (1, 2) and horizon) and not (cur_lanes >= 3 and lane_horizon):
-      return None
-    candidates = []
-    for j in getattr(self, "vehicleNaviJunctions", None) or ():
-      if j["type"] != 1 or j["side"] not in (1, 2):
-        continue
-      dist = j["start"] - self.totalDistance
-      if not 0.0 <= dist <= VEHICLE_NAVI_GV80_FORK_MAX_DISTANCE:
-        continue
-      curve_match = any(
-        c["speed"] <= VEHICLE_NAVI_GV80_FORK_CURVE_MAX_SPEED and
-        VEHICLE_NAVI_GV80_FORK_CURVE_MIN_GAP <= c["target"] - j["start"] <= VEHICLE_NAVI_GV80_FORK_CURVE_MAX_GAP
-        for c in curves
-      )
-      # 0x4B0(path=9) 옆 램프에만 급커브가 있고 내 선택 경로(0x4B7, path=8)에 커브가 없으면 본선 직진(Veto).
-      side_ramp_veto = (not curve_match) and any(
-        rc["speed"] <= VEHICLE_NAVI_GV80_FORK_CURVE_MAX_SPEED and
-        VEHICLE_NAVI_GV80_FORK_CURVE_MIN_GAP <= rc["target"] - j["start"] <= VEHICLE_NAVI_GV80_FORK_CURVE_MAX_GAP
-        for rc in ramp_curves
-      )
-      if side_ramp_veto:
-        continue
-      frc_drop_match = (
-        cur_frc in (1, 2) and any(
-          rc in (5, 6) and
-          VEHICLE_NAVI_GV80_FORK_CURVE_MIN_GAP <= h_dist - j["start"] <= VEHICLE_NAVI_GV80_FORK_FRC_DROP_MAX_GAP
-          for h_dist, rc in horizon
-        )
-      )
-      lane_drop_match = (
-        cur_lanes >= 3 and any(
-          1 <= l_cnt <= min(2, cur_lanes - 2) and
-          VEHICLE_NAVI_GV80_FORK_CURVE_MIN_GAP <= l_dist - j["start"] <= VEHICLE_NAVI_GV80_FORK_FRC_DROP_MAX_GAP
-          for l_dist, l_cnt in lane_horizon
-        )
-      )
-      if curve_match or frc_drop_match or lane_drop_match:
-        candidates.append({"target": j["start"], "type": 3 if j["side"] == 1 else 4})
-    if not candidates:
-      return None
-    return min(candidates, key=lambda item: item["target"])
+    candidates = [
+      ev for ev in forks
+      if 0.0 <= ev["target"] - self.totalDistance <= VEHICLE_NAVI_GV80_FORK_MAX_DISTANCE and
+      (on_freeway or ev.get("city_onramp"))
+    ]
+    return min(candidates, key=lambda item: item["target"]) if candidates else None
 
   def _gv80_prune_turns_on_reset(self, road_class_4b4):
-    # 0x4B4 path_index == 0 리셋 시 직진·완만 호라이즌 재동기화에서는 회전·톨게이트 큐를 보존한다.
+    # 0x4B4 path_index == 0 리셋 시 직진·완만 호라이즌 재동기화에서는 회전·분기·톨게이트 큐를 보존한다.
     # 핸들 각도뿐 아니라 실제 차체 누적 회전각(요 변화량)을 함께 확인해, 정차·서행 중 핸들만
     # 잠깐 꺾은 경우와 실제 교차로 회전 완료를 구분한다.
     steer_hist = getattr(self, "vehicleNaviGv80SteerHistory", None)
@@ -1987,6 +2045,14 @@ class CarState(CarStateBase):
       (max_abs_steer >= VEHICLE_NAVI_GV80_RESET_TURN_STEER_DEG and
        (not yaw_hist or yaw_delta_deg >= VEHICLE_NAVI_GV80_RESET_YAW_DELTA_DEG))
     )
+    if hasattr(self, "vehicleNaviGv80ForkEvents"):
+      if turned:
+        self.vehicleNaviGv80ForkEvents.clear()
+      elif major_road_entry:
+        # 고속도로/간선 진입 시 시내 진입로 잔상만 정리하고 고속도로 출구 분기는 끊김 없이 유지한다.
+        self.vehicleNaviGv80ForkEvents = [
+          ev for ev in self.vehicleNaviGv80ForkEvents if not ev.get("city_onramp")
+        ]
     if not turned and not major_road_entry:
       return
     self.vehicleNaviTbtTurnEvents.clear()
@@ -3551,25 +3617,37 @@ class CarState(CarStateBase):
             {"calculated_route": 1 if guidance_active else 0, "path_index": segment_4b5["path_index"]},
             timestamp_4b5,
           )
+          if getattr(self, "gv80_navi", False) and guidance_active:
+            self._gv80_consume_tbt_turn_frames(cp, previous_4b5_timestamp, timestamp_4b5,
+                                               segment_4b5["path_index"], link_class=link_class, hda_fresh=hda_fresh)
           # 0x4B5 also carries STUB diverge (0x49) / merge (0x01) branch type in byte 3 and turn angle in byte 5.
           if getattr(self, "gv80_navi", False):
             branch_frames = self._gv80_branch_frames(cp, previous_4b5_timestamp, timestamp_4b5,
                                                      segment_4b5["path_index"], guidance_active)
           else:
-            branch_frames = (cp.dat[0x4B5],) if timestamp_4b5 > self.vehicleNaviRouteResetTimestamp else ()
-          for dat_4b5 in branch_frames:
+            branch_frames = ((timestamp_4b5, cp.dat[0x4B5]),) if timestamp_4b5 > self.vehicleNaviRouteResetTimestamp else ()
+          for branch_ts, dat_4b5 in branch_frames:
             raw_4b5 = int.from_bytes(dat_4b5, "little")
+            offset_4b5 = raw_4b5 & 0x1fff
+            path_4b5 = (raw_4b5 >> 13) & 0x3f
+            angle_4b5 = int.from_bytes(dat_4b5[5:6], "little", signed=True) * 1.40625
+            if getattr(self, "gv80_navi", False) and dat_4b5[3] == VEHICLE_NAVI_STUB_EXIT_BRANCH_TYPE:
+              main_stub = self._gv80_match_main_stub(branch_ts, path_4b5, offset_4b5)
+              if main_stub is not None:
+                # 내가 출구 램프(FOW 5/10/11)로 진입하면 출구 상대 각도는 ang0 - ang1,
+                # 본선을 유지하면 옆 출구 상대 각도는 ang1 - ang0 이다.
+                if main_stub["fow"] in VEHICLE_NAVI_GV80_RAMP_FOW_VALUES:
+                  angle_4b5 = main_stub["angle"] - angle_4b5
+                else:
+                  angle_4b5 = angle_4b5 - main_stub["angle"]
             stub_4b5 = self._decode_vehicle_navi_stub({
-              "STUB_OFFSET": raw_4b5 & 0x1fff,
-              "STUB_PATH_INDEX": (raw_4b5 >> 13) & 0x3f,
+              "STUB_OFFSET": offset_4b5,
+              "STUB_PATH_INDEX": path_4b5,
               "STUB_BRANCH_TYPE": dat_4b5[3],
-              "STUB_TURN_ANGLE": int.from_bytes(dat_4b5[5:6], "little", signed=True) * 1.40625,
+              "STUB_TURN_ANGLE": angle_4b5,
             })
             if stub_4b5 is not None and (self.vehicleNaviCurvePathIndex is None or stub_4b5["path_index"] == self.vehicleNaviCurvePathIndex):
               self._add_vehicle_navi_junction(stub_4b5)
-          if getattr(self, "gv80_navi", False) and guidance_active:
-            self._gv80_consume_tbt_turn_frames(cp, previous_4b5_timestamp, timestamp_4b5,
-                                               segment_4b5["path_index"])
           if guidance_active:
             self.vehicleNaviSegmentTimestamp = timestamp_4b5
             previous_route_state = self.vehicleNaviRouteState
