@@ -2,6 +2,7 @@ use super::{constants::*, range::central_vision, scc, Controller, Input, Output}
 use crate::{
     association,
     lead::{self, Entry},
+    load_shed,
     math::maximum,
     path::Path,
     point::{Point, TrackId},
@@ -51,10 +52,13 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
         &self,
         scoped: &[scope::Scoped<'_>],
         estimates: &[trajectory_cutin::Estimate],
+        shed: &[Point],
     ) -> Result<[Vec<Lead>; 3], Error> {
         let protected: HashSet<_> = estimates
             .iter()
-            .map(|e| (e.point.source.as_str(), e.point.track_id))
+            .map(|e| &e.point)
+            .chain(shed)
+            .map(|point| (point.source.as_str(), point.track_id))
             .collect();
         let visible = scope::visible_scoped(scoped, None, |point| {
             !protected.is_empty() && protected.contains(&(point.source.as_str(), point.track_id))
@@ -289,6 +293,18 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                     .cloned(),
             );
         }
+        // Load shedding keeps display and lane-change inputs as they were: a shed
+        // in-scope point keeps the visibility an estimate would have given it.
+        let (cutin_points, shed_visible) = if self.cutin_load_shed {
+            let (kept, mut shed): (Vec<_>, Vec<_>) = motion
+                .iter()
+                .cloned()
+                .partition(|point| load_shed::keep(point, lead_one.as_ref(), v_ego, &matches));
+            shed.retain(|point| load_shed::in_scope(point, &path));
+            (Some(kept), shed)
+        } else {
+            (None, Vec::new())
+        };
         let scoped = scope::points(&motion, &path);
         let estimates = self
             .trajectory_cutin
@@ -296,7 +312,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 ev4_corner_ns: self.ev4_corner.then_some(*live_tracks_ns),
                 time_s: time,
                 v_ego,
-                points: &motion,
+                points: cutin_points.as_deref().unwrap_or(&motion),
                 path: &path,
                 model,
                 yaw_rate: yaw,
@@ -305,7 +321,7 @@ impl<P: crate::predictor::CutOutPredictor> Controller<P> {
                 matches: Some(&matches),
             })?
             .to_vec();
-        let [leads_left, leads_center, leads_right] = self.display_leads(&scoped, &estimates)?;
+        let [leads_left, leads_center, leads_right] = self.display_leads(&scoped, &estimates, &shed_visible)?;
         let active = self.lead_two_tracker.active_identity.clone();
         let mut candidates = Vec::new();
         let mut confirmed_leads = Vec::new();
@@ -635,7 +651,7 @@ mod tests {
                 ..Default::default()
             },
         });
-        let [left, center, right] = controller.display_leads(&scoped, &[])?;
+        let [left, center, right] = controller.display_leads(&scoped, &[], &[])?;
         assert_eq!((left.len(), center.len(), right.len()), (1, 1, 0));
         assert_eq!((left[0].d_rel, left[0].d_path), (12., 3.));
         assert_eq!((center[0].d_rel, center[0].d_path), (10., 0.));

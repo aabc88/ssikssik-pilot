@@ -599,7 +599,7 @@ class Ev4Pedals:
 
 def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopping, gas_override, set_speed, hud_control, hyundai_jerk, CS,
                             stop_controller=None, hud_lateral=None, *, ev4_pedals=None, smooth_lead_stop=False,
-                            ev4_alt2=False, ev4_keep_on_gas=True, panda_controls_allowed=None):
+                            ev4_alt2=False, ev4_keep_on_gas=True):
 
   if stop_controller is not None:
     stop_controller.stop_object_active = False
@@ -621,8 +621,7 @@ def create_acc_control_scc2(packer, CAN, enabled, accel_value_last, accel, stopp
   in_drive = str(getattr(CS.out, "gearShifter", "drive")) == "drive"
   ev4_ready = (not ev4_alt2) or (
     can_valid and not can_timeout and in_drive and not brake_pressed and
-    not regen_braking and (ev4_keep_on_gas or not gas_pressed) and
-    (panda_controls_allowed is None or bool(panda_controls_allowed))
+    not regen_braking and (ev4_keep_on_gas or not gas_pressed)
   )
   soft_hold_active = CS.softHoldActive > 0 and CS.out.cruiseState.available and not gas_pressed
   acc_control_enabled = (

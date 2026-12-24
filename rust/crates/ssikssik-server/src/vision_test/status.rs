@@ -29,7 +29,7 @@ pub(super) fn port(config: &Config) -> bool {
 
 fn device_status(config: &Config) -> Option<Value> {
     let params = config.params().ok()?;
-    let bytes = params.get("CarrotVisionEnabled").ok()?.unwrap_or_default();
+    let bytes = params.get("SsikssikVisionEnabled").ok()?.unwrap_or_default();
     let enabled = openpilot_beepd::integer(&bytes).ok()?;
     Some(Value::object([
         ("carrot_vision_enabled", Value::integer(enabled)),
@@ -190,14 +190,14 @@ mod tests {
             json!({"carrot_vision_enabled": 0, "is_offroad": true, "is_onroad": false})
         );
         params.put_bool("DisableDM", false).unwrap();
-        params.put("CarrotVisionEnabled", b"1").unwrap();
+        params.put("SsikssikVisionEnabled", b"1").unwrap();
         params.put_bool("IsOffroad", false).unwrap();
         params.put_bool("IsOnroad", true).unwrap();
         assert_eq!(
             device(),
             json!({"carrot_vision_enabled": 1, "is_offroad": false, "is_onroad": true})
         );
-        params.put("CarrotVisionEnabled", b"invalid").unwrap();
+        params.put("SsikssikVisionEnabled", b"invalid").unwrap();
         assert_eq!(
             device(),
             json!({"carrot_vision_enabled": null, "is_offroad": null, "is_onroad": null})

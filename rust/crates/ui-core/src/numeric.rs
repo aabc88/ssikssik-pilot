@@ -1,8 +1,4 @@
 //! common/params.h decimal-prefix std::stoi contract, also used by beepd.
-#[expect(
-    unsafe_code,
-    reason = "CXX borrowed byte slice parser; no retained memory"
-)]
 mod bridge;
 
 pub fn float(bytes: &[u8]) -> Option<f64> {

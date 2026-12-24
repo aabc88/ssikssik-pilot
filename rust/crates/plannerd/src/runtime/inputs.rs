@@ -144,6 +144,22 @@ impl Decoded {
                 && views.0.all_checks(&["radarState", "carState", "carControl"])?,
             smooth_lead_checks: radar_valid
                 && views.0.all_checks(&["carState", "carControl", "radarState"])?,
+            queue_checks: radar_valid
+                && long_active
+                && views.0.all_checks(&[
+                    "carControl",
+                    "carState",
+                    "radarState",
+                    "modelV2",
+                    "controlsState",
+                    "selfdriveState",
+                ])?
+                && views
+                    .0
+                    .topic("radarState")?
+                    .log_mono_time
+                    .abs_diff(views.0.topic("carState")?.log_mono_time)
+                    <= 150_000_000,
             pitch_rad,
             live_tracks,
             live_tracks_ns,

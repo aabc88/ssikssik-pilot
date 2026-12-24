@@ -88,11 +88,6 @@ pub fn integer(params: &Params, key: &str) -> Result<i32, Error> {
         .parse()
         .map_err(|_| Error::Contract("invalid integer Param"))
 }
-pub fn clock_mode(params: &Params, key: &str) -> Result<i32, Error> {
-    Ok(params
-        .get(key)?
-        .map_or(0, |bytes| openpilot_hardware_control::parse_clock_mode(&bytes)))
-}
 pub fn hardware_json(value: openpilot_hardware_info::JsonValue) -> Result<Value, Error> {
     Ok(serde_json::from_str(
         &value
@@ -370,30 +365,5 @@ mod tests {
         let actual = usage.cpu().unwrap();
         // Then 20 of 60 ticks are busy.
         assert_eq!(actual, [33.3]);
-    }
-    #[test]
-    fn clock_mode_reads_valid_levels_and_falls_back_to_stock_on_invalid() {
-        let root = tempfile::tempdir().unwrap();
-        let params = Params(openpilot_params::Params::open(root.path(), "d").unwrap());
-        assert_eq!(clock_mode(&params, "CpuClockMode").unwrap(), 0);
-        assert_eq!(clock_mode(&params, "GpuClockMode").unwrap(), 0);
-
-        for (raw, expected) in [
-            (b"0".as_slice(), 0),
-            (b"1".as_slice(), 1),
-            (b"2".as_slice(), 2),
-            (b" 2\n".as_slice(), 2),
-            (b"-1".as_slice(), 0),
-            (b"3".as_slice(), 0),
-            (b"99".as_slice(), 0),
-            (b"invalid".as_slice(), 0),
-            (b"".as_slice(), 0),
-            (b"\xff".as_slice(), 0),
-        ] {
-            params.put("CpuClockMode", raw).unwrap();
-            params.put("GpuClockMode", raw).unwrap();
-            assert_eq!(clock_mode(&params, "CpuClockMode").unwrap(), expected);
-            assert_eq!(clock_mode(&params, "GpuClockMode").unwrap(), expected);
-        }
     }
 }

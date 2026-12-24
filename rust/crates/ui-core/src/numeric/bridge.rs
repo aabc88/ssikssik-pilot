@@ -7,38 +7,12 @@ pub(super) mod ffi {
         pub valid: bool,
     }
 
-    /// This thread's errno (bionic names the accessor `__errno`).
-    unsafe fn errno() -> *mut libc::c_int {
-        #[cfg(target_os = "android")]
-        // SAFETY: bionic's per-thread errno location.
-        let location = unsafe { libc::__errno() };
-        #[cfg(not(target_os = "android"))]
-        // SAFETY: glibc/musl per-thread errno location.
-        let location = unsafe { libc::__errno_location() };
-        location
-    }
-
     pub fn params_float(bytes: &[u8]) -> FloatResult {
         if bytes.is_empty() {
             return FloatResult { value: 0.0, valid: true };
         }
-        // std::string keeps embedded NULs, but strtof stops at the first.
-        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-        let mut text = bytes[..end].to_vec();
-        text.push(0);
-        let mut rest: *mut libc::c_char = std::ptr::null_mut();
-        // SAFETY: `text` is NUL-terminated and outlives the call; errno is
-        // this thread's.
-        let value = unsafe {
-            *errno() = 0;
-            libc::strtof(text.as_ptr().cast(), &mut rest)
-        };
-        // SAFETY: as above.
-        let range = unsafe { *errno() } == libc::ERANGE;
-        if rest.cast_const() == text.as_ptr().cast() || range {
-            return FloatResult { value: 0.0, valid: false };
-        }
-        FloatResult { value, valid: true }
+        let value = openpilot_platform::number::strtof(bytes);
+        FloatResult { value: value.unwrap_or(0.0), valid: value.is_some() }
     }
 
     #[cfg(test)]

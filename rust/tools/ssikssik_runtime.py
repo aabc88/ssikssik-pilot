@@ -87,6 +87,11 @@ def inputs(base, local, cache, pins):
   return parts
 
 
+# The pinned upstream driver catalog includes a native C3X graph. Keep only
+# that resolution alongside the fork's C4 graph, never its default pointer.
+C3X_DRIVER = "6b89e09d5acbbe4a6cccdcee278da87e8d0251120d017352d7c8f9379f05e07a"
+
+
 def extract(stream, root):
   # The upstream bundle also carries its own older Panda firmware, startup
   # binaries and carrot/ assets. Only take companions under rust/bin.
@@ -95,8 +100,11 @@ def extract(stream, root):
       path = Path(member.name)
       if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"invalid archive path: {path}")
-      if (not path.is_relative_to("rust/bin") or member.isdir() or path.name.startswith("openpilot-")
-          or path.is_relative_to("rust/bin/driver-models")):
+      if not path.is_relative_to("rust/bin") or member.isdir() or path.name.startswith("openpilot-"):
+        continue
+      driver = Path("rust/bin/driver-models")
+      if path.is_relative_to(driver) and path != driver / C3X_DRIVER / "index.json" and not path.is_relative_to(
+          driver / C3X_DRIVER / "driver-1928x1208"):
         continue
       if member.issym():
         if path.parent != Path("rust/bin/lib") or Path(member.linkname).name != member.linkname or member.linkname in ("", ".."):
@@ -190,6 +198,30 @@ def scarab(bin_dir, source):
     copy(f"kernel-{i}.bin", kernel["binary_sha256"])
 
 
+def include_c3x_driver(target, generation):
+  upstream = target / C3X_DRIVER
+  current = target / generation
+  source = json.loads(checked(upstream / "index.json", C3X_DRIVER).read_bytes())
+  index = json.loads(checked(current / "index.json", generation).read_bytes())
+  entry, = [item for item in source["bundles"] if item["camera"] == [1928, 1208]]
+  if entry["directory"] != "driver-1928x1208" or entry["kind"] != "driver":
+    raise ValueError("unexpected C3X driver bundle")
+  bundle = upstream / entry["directory"]
+  checked(bundle / "graph.json", entry["graph_sha256"])
+  pipeline = json.loads(checked(bundle / "pipeline.json", entry["pipeline_sha256"]).read_bytes())
+  c4 = json.loads((current / "driver-1344x760/pipeline.json").read_bytes())
+  if pipeline["outputs"] != c4["outputs"] or pipeline["metadata"]["output_slices"] != c4["metadata"]["output_slices"]:
+    raise ValueError("incompatible C3X driver outputs")
+  bundle.rename(current / entry["directory"])
+  (upstream / "index.json").unlink()
+  upstream.rmdir()
+  index["bundles"].append(entry)
+  (current / "index.json").write_text(json.dumps(index, sort_keys=True, indent=2) + "\n")
+  merged = digest(current / "index.json")
+  current.rename(target / merged)
+  (target / "current.json").write_text(json.dumps({"generation": merged, "version": 1}) + "\n")
+
+
 def local_models(bin_dir, release, local, cache):
   for name, (kind, filename, generation) in LOCAL_CATALOGS.items():
     model = ROOT / "openpilot/selfdrive/modeld/models" / filename
@@ -205,6 +237,8 @@ def local_models(bin_dir, release, local, cache):
     (target / "current.json").write_text(json.dumps({"generation": generation, "version": 1}) + "\n")
     pipeline = json.loads((target / generation / f"{kind}-1344x760/pipeline.json").read_text())
     checked(model, pipeline["sources"]["onnx"])
+    if name == "driver-models":
+      include_c3x_driver(target, generation)
 
 
 def firmware(root, scratch):

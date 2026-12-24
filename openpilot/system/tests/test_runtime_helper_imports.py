@@ -56,6 +56,7 @@ def test_helper_survives_checkout_change(tmp_path, replacement, source, cls, met
   runner = tmp_path / 'run.py'
   runner.write_text(f'''
 import importlib
+import subprocess
 import os
 from pathlib import Path
 import sys
@@ -64,7 +65,10 @@ sys.path.insert(0, {str(tmp_path)!r})
 import caller
 assert not Path({str(marker)!r}).exists(), 'loading must not execute the helper'
 # No real tmux, hardware commands, or vehicle paths are touched.
-caller.subprocess = SimpleNamespace(run=lambda *a, **kw: SimpleNamespace(returncode=0, stdout='capture', stderr=''))
+def capture(*args, **kwargs):
+  output = 'capture' if kwargs.get('text') else b'capture'
+  return subprocess.CompletedProcess(args, 0, stdout=output, stderr=output[:0])
+caller.subprocess = SimpleNamespace(run=capture, TimeoutExpired=subprocess.TimeoutExpired)
 caller.os = os
 caller.TMUX_LOG_PATH = {str(tmp_path / 'tmux.log')!r}
 helper_path = Path({str(helper_path)!r})
@@ -75,6 +79,8 @@ else:
 importlib.invalidate_caches()
 {invoke}
 {invoke}
+if {method!r} == 'capture_tmux_log_sync':
+  assert Path(caller.TMUX_LOG_PATH).read_bytes() == b'capture'
 assert Path({str(marker)!r}).read_text().splitlines() == ['startup helper', 'startup helper']
 ''', encoding='utf-8')
   result = subprocess.run([sys.executable, '-I', '-B', str(runner)], cwd=tmp_path,

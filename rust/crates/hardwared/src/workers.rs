@@ -54,7 +54,11 @@ pub(crate) trait ModemManagerRestarter {
     fn restart_modem_manager(&mut self) -> Result<(), Error>;
 }
 
-fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Result<(), Error> {
+pub(crate) fn run_with_timeout(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(), Error> {
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -203,8 +207,18 @@ pub fn network(
     let mut restarter = NativeModemManagerRestarter {
         timeout: Duration::from_secs(5),
     };
+    let mut modem_service = crate::modem_service::ModemService::new();
     let mut count = 0_u64;
     while !stop.load(Ordering::Relaxed) {
+        if config.board && count.is_multiple_of(4) {
+            match modem_service.update() {
+                Ok(true) => log_event(&mut logger, "cellular switch applied", json!({}))?,
+                Ok(false) => {}
+                Err(error) => {
+                    log_error(&mut logger, "Error applying the cellular switch", &error)?;
+                }
+            }
+        }
         if count.is_multiple_of(20) {
             if let Some(value) = state.poll_step(hardware.as_ref(), &mut restarter, &mut logger)? {
                 match sender.try_send(value) {

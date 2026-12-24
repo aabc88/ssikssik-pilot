@@ -276,20 +276,15 @@ pub fn retryable(detail: &str, runtime: &str) -> bool {
 }
 #[must_use]
 pub fn retryable_preparation(detail: &str, runtime: &str) -> bool {
-    let line = detail.trim_end().rsplit('\n').next().unwrap_or("");
-    let line = line.strip_prefix("RuntimeError: ").unwrap_or(line);
-    let pcie = line
-        .strip_prefix("PCIe link not up (LTSSM=0x")
-        .and_then(|tail| tail.strip_suffix(')'))
-        .is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|value| value.is_ascii_hexdigit())
-        });
     retryable(detail, runtime)
         || detail == "eGPU ready wait expired"
+        || detail.strip_prefix("driving model contract: ")
+            == Some(crate::recovery_prepare::LOW_MEMORY)
         || failure::gpu_worker_busy(detail)
         || failure::gpu_bootloader_timeout(detail, "load")
         || failure::gpu_mapping_timeout(detail, "load")
-        || pcie
+        || failure::gpu_pcie_link_down(detail)
+        || failure::gpu_upload_check_failure(detail)
 }
 /// JetlinkJoinDriving: the peer may also join while driving straight and
 /// steady: fresh controls, moving, the wheel within WARM_JOIN_STEER_DEG, no
@@ -397,6 +392,43 @@ mod warm_join_tests {
             !may_join_warm(true, 10., [true; 3], [9.5; 3], 25., 1.5, false, 0),
             "stale controls"
         );
+    }
+
+    #[test]
+    fn native_recovery_distinguishes_mapping_from_transport_errors() {
+        let mapping = "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1)";
+        assert!(retryable_preparation(mapping, ""));
+        assert!(retryable_preparation(
+            "PCIe link not up (LTSSM=0x48), custom firmware not ready",
+            ""
+        ));
+        assert!(!retryable(mapping, ""));
+        for error in [
+            "F3 PCIe power failed: Operation timed out",
+            "F2 setup failed: Input/Output Error",
+            "F0 IN failed: -7",
+            "bulk IN failed: Operation timed out",
+            "bulk OUT 0x02 failed after 1 attempts (0/262144 bytes): Pipe error",
+            "bulk OUT 0x02 failed after 1 attempts (186368/262144 bytes): Input/Output Error",
+        ] {
+            assert!(retryable_preparation(error, ""));
+            assert!(retryable(error, ""));
+        }
+        for error in [
+            "bulk OUT 0x02 failed after 1 attempts (4096/4096 bytes): Pipe error",
+            "bulk OUT 0x02 failed after 11 attempts (0/4096 bytes): Pipe error",
+            "bulk OUT 0x02 failed after 1 attempts (0/0 bytes): Pipe error",
+            "F0 IN failed: 4",
+            "F0 OUT failed: -12",
+            "F2 setup failed: checksum mismatch",
+            "F3 PCIe power failed: Operation timed out\nchecksum mismatch",
+            "bulk IN failed: checksum mismatch",
+            "bulk IN failed: Operation timed out\nnon-finite model output",
+            "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1) extra",
+            "precompiled PKL checksum mismatch",
+        ] {
+            assert!(!retryable_preparation(error, ""), "{error}");
+        }
     }
 
     #[test]

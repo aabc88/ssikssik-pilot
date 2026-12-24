@@ -160,8 +160,12 @@ class ProvisioningRun:
     parts = self.parts
     parts.progress.report('connect', 0.0, 'connecting', code='connecting')
     update = getattr(type(getattr(parts, 'op', None)), 'update_server', None)
+    offroad = parts.settings.offroad()
+    service = getattr(getattr(parts.settings, 'keys', None), 'park_service', None)
+    # With the ignition on, only a fresh stationary Park sample opens the window.
     parked_update = (update is not None and self.loan is not None and not self.loan.cable
-                     and parts.settings.mode() == 'usb' and parts.settings.offroad())
+                     and parts.settings.mode() == 'usb'
+                     and (offroad or (service is not None and service() is True)))
     # A server that needs upgrading cannot acknowledge NOO v8 yet. Negotiate
     # model capabilities after the parked update and Wi-Fi HELLO exchanges.
     hello = self.hello(update_probe=parked_update)
@@ -182,7 +186,8 @@ class ProvisioningRun:
       except Exception:
         self.log.warning("jetlink: Wi-Fi sync unavailable")
     if parked_update and getattr(parts.models, 'orin_noo_v8', lambda: False)() is True:
-      helper = getattr(type(parts.op), 'provision_noo', None)
+      # Building the integrated model takes minutes. Leave it for ignition off.
+      helper = getattr(type(parts.op), 'provision_noo', None) if offroad else None
       if helper:
         hello = helper(parts.op, self.client, hello, lambda: self.stop or self.loan.closed, parts.progress, self.hello)
         if hello is None:

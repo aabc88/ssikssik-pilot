@@ -54,8 +54,10 @@ impl Schema {
         // Older codes hash the former spelling. Do not add it to new backups
         // or change their schema fingerprint.
         let mut names = self.sorted();
-        if names.contains(openpilot_ssikssik::USB) {
-            names.insert(crate::params::LEGACY_USB);
+        for (old, new) in crate::params::backup_aliases() {
+            if names.contains(new) {
+                names.insert(old);
+            }
         }
         Self::codes(names, size)
     }

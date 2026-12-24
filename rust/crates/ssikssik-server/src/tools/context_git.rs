@@ -138,7 +138,7 @@ impl Context {
         ff_only: bool,
         allow_onroad: bool,
     ) -> Result<Completed, Failure> {
-        self.progress("prepare verified native source and package", 1, 1)?;
+        self.progress("prepare verified native source and package", 0, 0)?;
         let root = &self.config.paths.repository;
         let mut args = vec![
             root.join("rust/bin/openpilot-runtime-install")
@@ -159,11 +159,7 @@ impl Context {
         if ff_only {
             args.push("--ff-only".into());
         }
-        let output = if allow_onroad {
-            self.download_manual_pull(&args, 900).await?
-        } else {
-            self.download(&args, 900).await?
-        };
+        let output = self.download_runtime_stage(&args, allow_onroad).await?;
         self.append(&output.output)?;
         Ok(output)
     }

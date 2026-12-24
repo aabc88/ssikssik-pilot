@@ -18,10 +18,12 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 import traceback
 from collections.abc import Iterator
 from typing import Any, Dict, List, Optional, Tuple
 
+import requests
 from aiohttp import web
 
 from openpilot.common.async_process import prepare_repo
@@ -29,6 +31,9 @@ from openpilot.common.egpu_diagnostics import append_report
 from openpilot.common.reboot import spawn_reboot
 from openpilot.common.rebuild_request import request_full_rebuild
 from openpilot.common.repo_update import RepoBusyError, child_lock_kwargs, repo_lock
+from openpilot.selfdrive.ssikssik.web_upload import (
+  DEFAULT_WEB_UPLOAD_URL, create_web_upload_session_sync, post_tmux_web, tmux_upload_accepted, tmux_upload_payload, tmux_web_target,
+)
 from openpilot.system.hardware import HARDWARE
 
 from ...config import PARAMS_BACKUP_PATH
@@ -50,27 +55,53 @@ GIT_UPDATE_COMMIT_LIMIT = 20
 GIT_UPDATE_DISPLAY_LIMIT = 3
 
 
-def capture_tmux_log_sync() -> Tuple[int, str]:
+def capture_tmux_log_sync(path: str | None = None) -> tuple[int, str]:
+  path = path or TMUX_LOG_PATH
   try:
-    os.remove(TMUX_LOG_PATH)
-  except FileNotFoundError:
-    pass
-  except OSError as e:
-    return 1, str(e)
+    try:
+      os.remove(path)
+    except FileNotFoundError:
+      pass
+    proc = subprocess.run(["tmux", "capture-pane", "-pq", "-S-1000"], capture_output=True, timeout=5)
+    if proc.returncode or not proc.stdout.strip():
+      return proc.returncode or 1, (proc.stderr or b"empty tmux pane").decode("utf-8", errors="replace").strip()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+      f.write(proc.stdout)
+    append_report(path)
+    return 0, ""
+  except (OSError, subprocess.TimeoutExpired) as exc:
+    return 1, str(exc)
 
-  proc = subprocess.run(
-    ["tmux", "capture-pane", "-pq", "-S-1000"],
-    capture_output=True,
-    text=True,
-  )
-  if proc.returncode != 0:
-    return proc.returncode, (proc.stderr or proc.stdout or "").strip()
 
-  os.makedirs(os.path.dirname(TMUX_LOG_PATH), exist_ok=True)
-  with open(TMUX_LOG_PATH, "w", encoding="utf-8") as f:
-    f.write(proc.stdout or "")
-  append_report(TMUX_LOG_PATH)
-  return 0, ""
+def send_tmux_log_sync() -> dict[str, Any]:
+  # Keep a manual snapshot independent of automatic captures and the exception queue.
+  failure = {"ok": False, "error_code": "TMUX_CAPTURE_FAIL", "error": "tmux 로그를 가져오지 못했습니다."}
+  try:
+    with tempfile.TemporaryDirectory(prefix="ssikssik-tmux-") as directory:
+      path = os.path.join(directory, "tmux.log")
+      rc, _ = capture_tmux_log_sync(path)
+      if rc:
+        return failure
+      failure = {"ok": False, "error_code": "TMUX_SESSION_FAILED", "error": "NAS 전송 세션을 열지 못했습니다."}
+      if Params is None:
+        return failure
+      payload = tmux_upload_payload(Params(), "tmux_send")
+      with requests.Session() as client:
+        client.trust_env = False
+        token = create_web_upload_session_sync(DEFAULT_WEB_UPLOAD_URL, payload, client.post)
+        url, headers = tmux_web_target(token)
+        failure = {"ok": False, "error_code": "TMUX_UPLOAD_FAILED", "error": "NAS에서 tmux 로그 수신을 확인하지 못했습니다."}
+        response = post_tmux_web(url, headers, payload, path, post=client.post)
+        if not tmux_upload_accepted(response):
+          return {**failure, "error": f"{failure['error']} (HTTP {response.status_code})"}
+        return {"ok": True, "out": "NAS에 tmux 로그를 전송했습니다."}
+  except requests.Timeout:
+    return {**failure, "error": "NAS 응답 시간이 초과되었습니다. 다시 시도해 주세요."}
+  except requests.ConnectionError:
+    return {**failure, "error": "NAS에 연결할 수 없습니다. 인터넷 연결을 확인해 주세요."}
+  except (OSError, RuntimeError, ValueError):
+    return failure
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
@@ -730,10 +761,9 @@ async def _run_tool_job(job: Dict[str, Any]) -> None:
       return
 
     if action == "server_tmux_log":
-      jobs.progress(job, message="send tmux", current=1, total=1)
-      params = Params()
-      params.put_nonblocking("CarrotException", "tmux_send")
-      jobs.finish(job, ok=True, result={"ok": True, "out": "tmux send triggered"})
+      jobs.progress(job, message="send tmux", current=0, total=1)
+      result = await asyncio.to_thread(send_tmux_log_sync)
+      jobs.finish(job, ok=result["ok"], result=result)
       return
 
     if action == "backup_settings":
@@ -1204,9 +1234,7 @@ async def _dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Resp
       })
 
     if action == "server_tmux_log":
-      params = Params()
-      params.put_nonblocking("CarrotException", "tmux_send")
-      return web.json_response({"ok": True, "out": "tmux send triggered"})
+      return web.json_response(await asyncio.to_thread(send_tmux_log_sync))
 
     if action == "backup_settings":
       if not HAS_PARAMS or ParamKeyType is None:

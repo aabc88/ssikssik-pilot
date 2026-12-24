@@ -18,6 +18,8 @@ pub enum Error {
     Request(String),
     #[error("invalid NetworkManager property: {0}")]
     Property(&'static str),
+    #[error("Wi-Fi connection was not established")]
+    NotActivated,
     #[error("Wi-Fi manager stopped")]
     Stopped,
     #[error("Wi-Fi command queue is full")]

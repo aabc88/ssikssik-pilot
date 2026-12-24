@@ -1,6 +1,7 @@
 //! Native continuous hardware daemon. Source: system/hardware/{hardwared,fan_controller,power_monitoring}.py.
 pub mod fan;
 mod host;
+mod modem_service;
 pub mod policy;
 pub mod power;
 pub mod runtime;

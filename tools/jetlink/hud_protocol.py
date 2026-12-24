@@ -114,6 +114,7 @@ class SnapshotBuilder:
     self.network.close()
 
   def camera_previews(self):
+    from openpilot.common.external_hud import external_hud_enabled
     from openpilot.common.jetlink_status import LINK_STATUS, _fresh, host_label
     now = time.monotonic()
     link = _fresh(LINK_STATUS, now)
@@ -125,7 +126,7 @@ class SnapshotBuilder:
       host_display = False
     # A host panel can start rendering without a camera preview. Only its
     # fresh output heartbeat starts this worker; no panel means no allocation.
-    enabled = ((host_display or self.params.get_int('ClusterHud') == 1) and
+    enabled = (external_hud_enabled(self.params) and (host_display or self.params.get_int('ClusterHud') == 1) and
                (self.params.get_bool('IsOnroad') or self.params.get_int('ClusterHudDebug') >= 1))
     if enabled and self.camera is None:
       from hud_camera import CameraPublisher
@@ -137,6 +138,7 @@ class SnapshotBuilder:
 
   def packet(self):
     from openpilot.cereal import log
+    from openpilot.common.external_hud import external_hud_enabled
     from openpilot.common.jetlink_status import badge
     now = time.monotonic()
     if now < self.next_send:
@@ -159,6 +161,9 @@ class SnapshotBuilder:
             self.settings[key] = base64.b64encode(value if isinstance(value, bytes) else str(value).encode()).decode()
         except Exception:
           pass
+      if not external_hud_enabled(self.params):
+        # The Jetson panel starts by itself and blanks when these are off.
+        self.settings.update(dict.fromkeys(('IsOnroad', 'ClusterHudDebug'), base64.b64encode(b'0').decode()))
       self.next_params = now + 1
     device_badge = badge()
     record = {'version': 1, 'sent': now, 'events': self.cached, 'params': self.settings,

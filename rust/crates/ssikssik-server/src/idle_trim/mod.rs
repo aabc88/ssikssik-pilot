@@ -29,7 +29,7 @@ pub(crate) async fn run(app: Arc<Application>, mut stop: watch::Receiver<bool>) 
         }
         if params
             .as_ref()
-            .is_some_and(|params| params.get_bool("CarrotVisionActive").unwrap_or(false))
+            .is_some_and(|params| params.get_bool("SsikssikVisionActive").unwrap_or(false))
         {
             continue;
         }

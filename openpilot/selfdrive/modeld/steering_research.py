@@ -14,14 +14,14 @@ SERVICES = ('modelV2', 'carState', 'controlsState', 'carControl')
 
 def opted_in(params):
   try:
-    return params.get_bool('CarrotResearchMode') is True and not params.get_bool('DisableLogging')
+    return params.get_bool('SsikssikResearchMode') is True and not params.get_bool('DisableLogging')
   except Exception:
     return False
 
 
 def collecting(params):
   try:
-    return opted_in(params) and params.get_int('CarrotCruiseMode') in (1, 2, 3)
+    return opted_in(params) and params.get_int('SsikssikCruiseMode') in (1, 2, 3)
   except Exception:
     return False
 

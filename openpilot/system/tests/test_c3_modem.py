@@ -157,7 +157,8 @@ def test_modem_recovery_is_once_bounded_and_c3_only(mocker, monkeypatch, device_
   end_event.is_set.side_effect = [False] * 8 + [True]
   ns = {"HARDWARE": hardware, "TICI": True, "AGNOS": True, "DT_HW": 10,
         "cloudlog": mocker.Mock(), "subprocess": command, "queue": queue,
-        "HardwareState": SimpleNamespace, "time": mocker.Mock(), "os": mocker.Mock()}
+        "HardwareState": SimpleNamespace, "time": mocker.Mock(), "os": mocker.Mock(),
+        "ModemService": mocker.Mock()}
   if os.getenv("NATIVE_DEVICE_TESTS") == "1":
     from openpilot.system.hardware import hardwared
     with monkeypatch.context() as patch:

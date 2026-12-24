@@ -983,7 +983,7 @@ class ClusterNaviMapParamReader:
       MAP_RENDER_HEIGHT,
       map_hz,
     )
-    hud_profile = self._read_int("CarrotNaviHudMapProfile", 0) == 1
+    hud_profile = self._read_int("SsikssikNaviHudMapProfile", 0) == 1
     return (
       self.THEMES.get(theme_value, "dark"),
       self.TYPES.get(type_value, "normal"),

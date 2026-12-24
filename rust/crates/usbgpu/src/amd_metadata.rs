@@ -49,9 +49,26 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn bundled() -> Result<Self, Error> {
-        Ok(serde_json::from_str(include_str!(
-            "../assets/amd-metadata.json"
-        ))?)
+        let mut catalog: Self = serde_json::from_str(include_str!("../assets/amd-metadata.json"))?;
+        // The older generated table predates TMR persistence. Backport the GC
+        // definition from tinygrad/runtime/autogen/am/regs.py (N16 90970e01).
+        for (module, regs) in &mut catalog.registers {
+            if module.starts_with("gc_")
+                && matches!(
+                    regs.get("regSCRATCH_REG6"),
+                    Some(RegisterDefinition(8262, 1, _))
+                )
+                && matches!(
+                    regs.get("regSCRATCH_REG7"),
+                    Some(RegisterDefinition(8263, 1, _))
+                )
+            {
+                regs.entry("regSCRATCH_REG5".into()).or_insert_with(|| {
+                    RegisterDefinition(8261, 1, BTreeMap::from([("scratch_reg5".into(), (0, 31))]))
+                });
+            }
+        }
+        Ok(catalog)
     }
     pub fn layout(&self, name: &str) -> Result<&Layout, Error> {
         self.layouts
@@ -333,5 +350,20 @@ impl Register {
             .get(name)
             .ok_or_else(|| Error::Protocol(format!("unknown AMD register field {name}")))?;
         Ok(((u64::from(value) >> start) & ((1u64 << (end - start + 1)) - 1)) as u32)
+    }
+}
+
+#[test]
+fn tmr_scratch_is_bound_in_the_same_segment_as_boot_state() {
+    let catalog = Catalog::bundled().unwrap();
+    let bases = BTreeMap::from([(0, vec![0, 0x2000])]);
+    for version in [[9, 4, 3], [11, 0, 0], [11, 0, 3], [11, 5, 0], [12, 0, 0]] {
+        let regs = catalog.register_module("gc", version).unwrap();
+        let scratch = Register::bind(&regs["regSCRATCH_REG5"], &bases).unwrap();
+        assert_eq!(scratch.address(0).unwrap(), 0x2000 + 8261);
+        assert_eq!(
+            scratch.decode("scratch_reg5", 0x1300000).unwrap(),
+            0x1300000
+        );
     }
 }

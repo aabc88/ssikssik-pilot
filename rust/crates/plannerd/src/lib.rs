@@ -39,14 +39,11 @@ pub mod number;
 pub mod parameters;
 pub mod path_geometry;
 #[cfg(feature = "native-skip-miri")]
-#[expect(
-    unsafe_code,
-    reason = "planner scheduling preserves the native Linux FIFO ABI"
-)]
 pub mod platform;
 pub mod preview;
 #[cfg(feature = "native-skip-miri")]
 pub mod publication;
+pub mod queue_follow;
 pub mod radar;
 pub mod radar_decode;
 #[cfg(feature = "native-skip-miri")]

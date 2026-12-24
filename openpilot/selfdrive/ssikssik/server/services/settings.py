@@ -289,6 +289,7 @@ def filter_settings_catalog_for_brand(
   hidden_settings: frozenset[str] = frozenset(),
   show_usb2can: bool = True,
   show_auto_overtake: bool = True,
+  show_external_hud: bool = True,
 ) -> tuple[Dict[str, list], List[Dict[str, Any]], List[Dict[str, Any]] | None, set[str]]:
   """Return a catalog view with brand- and device-restricted settings removed.
 
@@ -320,6 +321,9 @@ def filter_settings_catalog_for_brand(
   # usb2can_only: external-device indicator settings, listed only with the developer ShowUsb2canSettings switch
   if not show_usb2can:
     hidden_names.update(item["name"] for items in groups.values() for item in items if item.get("usb2can_only"))
+  # The Device tab ExternalHudEnabled switch hides the whole external HUD menu.
+  if not show_external_hud:
+    hidden_names.update(item["name"] for item in groups.get("외부 HUD", []))
   # A brand fallback alone cannot establish the vehicle's steering capabilities.
   if fingerprint and normalized_brand:
     if normalized_brand != "tesla":
@@ -340,8 +344,9 @@ def filter_settings_catalog_for_brand(
     group: [item for item in items if item.get("name") not in hidden_names]
     for group, items in groups.items()
   }
-  if not filtered_groups.get("조향토크"):
-    filtered_groups.pop("조향토크", None)
+  for group in ("조향토크", "외부 HUD"):
+    if not filtered_groups.get(group):
+      filtered_groups.pop(group, None)
   detail_names = {
     str(item.get("name"))
     for items in filtered_groups.values()

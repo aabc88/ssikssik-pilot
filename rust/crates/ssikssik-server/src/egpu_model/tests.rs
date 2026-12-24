@@ -405,6 +405,7 @@ fn jetlink_diagnostics_are_gated_on_ssikssik_jetlink_usb() {
         json!({
             "updated": 41.5,
             "state": "ready",
+            "noo_v8": true,
             "transport": "usb",
             "peer": {"protocol": 3, "backend": "trt", "device": "NVIDIA Orin"},
             "telemetry_updated": 41.5,
@@ -438,6 +439,7 @@ fn jetlink_diagnostics_are_gated_on_ssikssik_jetlink_usb() {
     let diag = f.files.jetlink_status(&f.params).unwrap();
     assert!(diag.get("label").text_eq("jetSON"));
     assert!(diag.get("active").truth());
+    assert!(diag.get("noo_v8").truth());
     assert!(diag.get("severity").text_eq("ok"));
 
     // Turning it back off returns null again.

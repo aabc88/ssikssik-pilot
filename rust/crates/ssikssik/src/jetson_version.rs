@@ -3,8 +3,31 @@
 //! (0.9.2 < 0.9.2a < 0.9.2b < 0.9.3) once the receiver understands it.
 pub const PATCH_BRIDGE: &str = "0.10.4-ssikssik-0.9";
 pub const LETTER_BRIDGE: &str = "0.10.4-ssikssik-0.9.2";
-pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.3";
-pub const TARGET: &str = "0.11.2-ssikssik-0.9.3a";
+pub const PREFIX_BRIDGE: &str = "0.10.4-ssikssik-0.9.4";
+pub const TARGET: &str = "0.11.2-ssikssik-0.9.5";
+const TRT11_TARGET: &str = "0.11.2-ssikssik-0.9.5a";
+
+pub fn target(trt11: bool) -> &'static str {
+    if trt11 {
+        TRT11_TARGET
+    } else {
+        TARGET
+    }
+}
+
+pub fn next_for_runtime(version: &str, trt11: bool) -> Option<&'static str> {
+    if trt11 {
+        let current = revision(version)?;
+        ((9, 4, b'c') <= current && current < revision(TRT11_TARGET)?).then_some(TRT11_TARGET)
+    } else {
+        next(version)
+    }
+}
+
+/// The first server that answers a NOO v8 progress poll.
+const NOO_PROGRESS: &str = "0.11.2-ssikssik-0.9.4b";
+/// The first server that can upgrade its own JetPack.
+const JETPACK: &str = "0.11.2-ssikssik-0.9.4e";
 pub const BRIDGE: &str = "0.10.4-ssikssik-n16.5";
 
 fn number(s: &str) -> Option<u32> {
@@ -71,15 +94,15 @@ fn next_for(version: &str, target: &'static str) -> Option<&'static str> {
                 None
             } else if current < bridge {
                 Some(PATCH_BRIDGE)
-            } else if wanted.2 != 0 && current < letters {
-                // 0.9 and 0.9.1 accept only numeric patch versions.
-                (letters < wanted).then_some(LETTER_BRIDGE)
             } else if !target.starts_with("0.10.4-ssikssik-0.")
                 && version.starts_with("0.10.4-ssikssik-0.")
                 && current < prefixes
             {
-                // Pre-0.9.3 receivers accept only the 0.10.4-ssikssik-0.* prefix.
+                // These receivers only accept latest_version, which stays at PREFIX_BRIDGE.
                 Some(PREFIX_BRIDGE)
+            } else if wanted.2 != 0 && current < letters {
+                // 0.9 and 0.9.1 accept only numeric patch versions.
+                (letters < wanted).then_some(LETTER_BRIDGE)
             } else {
                 Some(target)
             }
@@ -88,12 +111,26 @@ fn next_for(version: &str, target: &'static str) -> Option<&'static str> {
 }
 
 pub fn newer(version: &str) -> bool {
-    revision(version) > revision(TARGET)
+    newer_for_runtime(version, false)
+}
+
+pub fn newer_for_runtime(version: &str, trt11: bool) -> bool {
+    revision(version) > revision(target(trt11))
 }
 
 pub fn integrated_noo(version: &str) -> bool {
     // 0.9 implements the original graph and only accepts noo-v8-2.
     matches!(revision(version), Some((9, 1.., _)))
+}
+
+pub fn noo_progress(version: &str) -> bool {
+    // Older servers cancel the preparation on an unknown request.
+    integrated_noo(version) && revision(version) >= revision(NOO_PROGRESS)
+}
+
+pub fn jetpack(version: &str) -> bool {
+    // Older servers would take the request for a server version.
+    revision(version) >= revision(JETPACK)
 }
 
 #[cfg(test)]
@@ -115,9 +152,50 @@ mod tests {
         assert_eq!(next_for(B, TARGET), Some(PREFIX_BRIDGE));
         assert_eq!(next_for(PREFIX_BRIDGE, TARGET), Some(TARGET));
         assert_eq!(next_for(TARGET, TARGET), None);
-        assert_eq!(next_for("0.11.2-ssikssik-0.9.3b", TARGET), None);
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4a", TARGET), Some(TARGET));
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.4b", TARGET), Some(TARGET));
+        assert_eq!(next_for("0.11.2-ssikssik-0.9.5b", TARGET), None);
         assert!(known(TARGET) && integrated_noo(TARGET));
-        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.3b") && next(TARGET).is_none());
+        assert!(!newer(TARGET) && newer("0.11.2-ssikssik-0.9.5b") && next(TARGET).is_none());
+    }
+
+    #[test]
+    fn trt11_skips_legacy_bridges_and_keeps_its_own_target() {
+        assert_eq!(next_for_runtime(PREFIX_BRIDGE, true), None);
+        for old in ["0.11.2-ssikssik-0.9.4c", "0.11.2-ssikssik-0.9.4f", TARGET] {
+            assert_eq!(next_for_runtime(old, true), Some(TRT11_TARGET));
+        }
+        assert_eq!(next_for_runtime(TRT11_TARGET, true), None);
+        assert_eq!(next_for_runtime(TARGET, false), None);
+        assert!(noo_progress(TRT11_TARGET));
+    }
+
+    #[test]
+    fn jetpack_requests_need_a_server_that_knows_them() {
+        for old in [PREFIX_BRIDGE, "0.11.2-ssikssik-0.9.4d", "0.9.4e", ""] {
+            assert!(!jetpack(old), "{old}");
+        }
+        for new in [JETPACK, TARGET, TRT11_TARGET, "0.11.2-ssikssik-0.10"] {
+            assert!(jetpack(new), "{new}");
+        }
+    }
+
+    #[test]
+    fn only_servers_that_understand_it_get_a_progress_poll() {
+        for old in [
+            PATCH_BRIDGE,
+            PREFIX_BRIDGE,
+            "0.11.2-ssikssik-0.9.4a",
+            "0.9.4b",
+            "",
+        ] {
+            assert!(!noo_progress(old), "{old}");
+        }
+        for new in [NOO_PROGRESS, TARGET, "0.11.2-ssikssik-0.9.5"] {
+            assert!(noo_progress(new), "{new}");
+        }
+        // Another minor release may use another preparation protocol.
+        assert!(!noo_progress("0.11.2-ssikssik-0.10.1"));
     }
 
     #[test]
@@ -128,8 +206,11 @@ mod tests {
         assert_eq!(next_for(PATCH_BRIDGE, FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.2", FIX), Some(FIX));
         assert_eq!(next_for("0.10.4-ssikssik-0.9.11", FIX), None);
-        assert_eq!(next(PATCH_BRIDGE), Some(LETTER_BRIDGE));
-        assert_eq!(next(LETTER_BRIDGE), Some(PREFIX_BRIDGE));
+        for target in [TARGET, "0.11.2-ssikssik-0.9.5b"] {
+            for old in [PATCH_BRIDGE, "0.10.4-ssikssik-0.9.1", LETTER_BRIDGE] {
+                assert_eq!(next_for(old, target), Some(PREFIX_BRIDGE));
+            }
+        }
         assert_eq!(next(PREFIX_BRIDGE), Some(TARGET));
         assert_eq!(next(TARGET), None);
         assert!(!integrated_noo(PATCH_BRIDGE));

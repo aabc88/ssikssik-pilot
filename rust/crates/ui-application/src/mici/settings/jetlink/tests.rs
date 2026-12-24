@@ -1895,7 +1895,7 @@ fn parallax_models_lookup_selection_detail_and_catalog_parity() {
     assert_eq!(selected_sha_with(context.params.as_ref(), &[]), PARALLAX_SHA);
 
     // NOO v8 may use the graph while Parallax cruise stays off.
-    context.params.put("CarrotCruiseMode", b"0").unwrap();
+    context.params.put("SsikssikCruiseMode", b"0").unwrap();
     assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), SPRINGBOCK);
     context.params.put_bool("JetlinkOrinNooV8", true).unwrap();
     assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), PARALLAX_SHA);
@@ -1912,9 +1912,9 @@ fn parallax_models_lookup_selection_detail_and_catalog_parity() {
     .unwrap());
     assert_eq!(park_requests.get(), 0);
 
-    context.params.put("CarrotCruiseMode", b"3").unwrap();
+    context.params.put("SsikssikCruiseMode", b"3").unwrap();
     assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), PARALLAX_SHA);
-    context.params.put("CarrotCruiseMode", b"2").unwrap();
+    context.params.put("SsikssikCruiseMode", b"2").unwrap();
     assert_eq!(effective_sha(context.params.as_ref(), SPRINGBOCK), PARALLAX_SHA);
     assert!(choose_model_with(
         &context.params,

@@ -8,7 +8,7 @@ publish = false
 
 [features]
 default = []
-native = ["dep:bindgen", "dep:capnp", "dep:ffmpeg-next", "dep:openpilot-cereal", "dep:openpilot-jpeg", "dep:openpilot-logging", "dep:openpilot-messaging", "dep:openpilot-msgq", "dep:openpilot-params", "dep:rustix", "dep:signal-hook"]
+native = ["dep:bindgen", "dep:capnp", "dep:ffmpeg-next", "dep:openpilot-cereal", "dep:openpilot-jpeg", "dep:openpilot-logging", "dep:openpilot-messaging", "dep:openpilot-msgq", "dep:openpilot-params", "dep:openpilot-platform", "dep:rustix", "dep:signal-hook"]
 static-ffmpeg = ["native", "ffmpeg-next/static"]
 visionipc-ion = ["native", "openpilot-msgq/visionipc-ion"]
 
@@ -16,17 +16,22 @@ visionipc-ion = ["native", "openpilot-msgq/visionipc-ion"]
 capnp = { version = "=0.27.2", optional = true }
 ffmpeg-next = { version = "=8.1.0", default-features = false, features = ["codec", "format", "software-scaling"], optional = true }
 libc = "0.2"
+openpilot-platform = { path = "../platform", optional = true }
 openpilot-cereal = { path = "../cereal", optional = true }
 openpilot-jpeg = { path = "../jpeg", optional = true }
 openpilot-logging = { path = "../logging", optional = true }
 openpilot-messaging = { path = "../messaging", optional = true }
 openpilot-msgq = { path = "../msgq", optional = true }
 openpilot-params = { path = "../params", optional = true }
-rustix = { version = "1", features = ["time", "fs", "process", "thread", "mm"], optional = true }
+rustix = { version = "1", features = ["time", "fs", "process", "thread", "mm", "event"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 signal-hook = { version = "0.3", optional = true }
 thiserror = "2"
+
+[dev-dependencies]
+nix = { version = "0.31.3", default-features = false, features = ["pthread", "signal"] }
+rustix = { version = "1", features = ["pipe"] }
 
 [lints.rust]
 unsafe_code = "deny"

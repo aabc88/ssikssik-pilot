@@ -243,7 +243,7 @@
 
 #pageTools .egpu-model-card__track span {
   border-radius: 2px;
-  background: var(--tl-ink);
+  background: var(--md-success);
 }
 
 #pageTools .egpu-model-card__footer {

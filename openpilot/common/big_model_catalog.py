@@ -119,7 +119,7 @@ def parallax_requested():
     return False
   try:
     from openpilot.common.params import Params
-    return Params().get_int('CarrotCruiseMode') in (1, 2, 3)
+    return Params().get_int('SsikssikCruiseMode') in (1, 2, 3)
   except (ImportError, KeyError, OSError, RuntimeError, ValueError):
     return False
 

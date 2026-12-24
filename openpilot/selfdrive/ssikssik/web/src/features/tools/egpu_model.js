@@ -7,6 +7,7 @@ let lastStatus = null;
 let restartPending = false;
 
 let reconnectPending = false;
+let jetpackPending = false;
 
 const FALLBACK_STRINGS = {
   reconnect: "Reconnect eGPU",
@@ -103,7 +104,37 @@ const FALLBACK_STRINGS = {
   version_newer: "Newer version installed",
   version_unsupported: "Manual update needed",
   version_checked: "Last checked",
-  version_hint: "Keep Jetson connected by USB with the ignition off.",
+  version_hint: "Stay in Park or turn the ignition off. Keep the Jetson connected by USB.",
+  version_downloading: "Downloading",
+  version_uploading: "Sending to Jetson",
+  version_keep: "Stay in Park and keep power and USB connected.",
+  jetpack_available: "Update available",
+  jetpack_current: "Up to date",
+  jetpack_requested: "Waiting to start",
+  jetpack_lost: "No response",
+  jetpack_failed: "Update failed",
+  jetpack_check: "Checking",
+  jetpack_download: "Downloading",
+  jetpack_ready: "Waiting to install",
+  jetpack_install: "Installing",
+  jetpack_reboot: "Restarting",
+  jetpack_finish: "Installing Jetson server",
+  jetpack_wait_hint: "Stay in Park and wait for the Jetson to connect.",
+  jetpack_download_hint: "Keep the Jetson powered and online. Installation starts only in Park.",
+  jetpack_install_hint: "Do not turn off the Jetson. The update continues after it restarts.",
+  jetpack_lost_hint: "Check the Jetson's power and USB connection.",
+  jetpack_update: "Update to {target}",
+  jetpack_title: "JetPack update",
+  jetpack_confirm: "Update the Jetson to JetPack {target}?\n\n\u2022 This is experimental. If it fails, you may need a PC to reinstall the Jetson.\n\u2022 The comma cannot go back to the previous version.\n\u2022 Stay in Park. Keep the Jetson powered and online.\n\u2022 About 3 GB is downloaded and the Jetson restarts. At least 8 GB must be free.\n\u2022 Model engines are built again afterwards.",
+  jetpack_error_board: "This Jetson board is not supported.",
+  jetpack_error_version: "This JetPack version is not supported.",
+  jetpack_error_space: "The Jetson does not have enough free space.",
+  jetpack_error_network: "Check the Jetson's internet connection and try again.",
+  jetpack_error_plan: "Not started: it conflicts with other installed packages.",
+  jetpack_error_packages: "Not started: the Jetson's packages have a problem.",
+  jetpack_error_server: "The new Jetson server could not be prepared. Try again.",
+  jetpack_error_install: "The packages were not fully installed. Keep the Jetson on and try again.",
+  jetpack_error_internal: "The Jetson reported an error. Try again.",
   host_temp: "Temp",
   host_gpu: "GPU load",
   host_power: "Power",
@@ -111,6 +142,16 @@ const FALLBACK_STRINGS = {
   host_update_ip: "Update the Jetson server",
   host_no_lan: "No Wi-Fi or Ethernet IPv4 address",
   host_wait: "Waiting for readings",
+  noo_preparing: "Preparing NOO v8",
+  noo_steps: "Model download, engine build and inference check. Keep the ignition off and both devices powered.",
+  noo_step_download: "Downloading model",
+  noo_step_build: "Building engine",
+  noo_step_check: "Checking inference",
+  model_preparing: "Preparing model",
+  model_step_download: "Downloading model",
+  model_step_upload: "Sending model",
+  model_step_build: "Building engine",
+  noo_keep: "Keep the ignition off and both devices powered.",
   host_ip: "Host IP",
   host_last_ip: "Last confirmed IP",
   host_no_ip: "Waiting for IP address",
@@ -155,6 +196,34 @@ function elapsedText(startedAt) {
   return `${String(minutes).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
 }
 
+// Servers from 0.9.4b report the current step and its percentage. Older ones
+// report neither, so show only that preparation is running.
+const NOO_STEPS = ["download", "build", "check"];
+// Any other model. A step already done earlier is skipped.
+const MODEL_STEPS = ["download", "upload", "build"];
+
+function progressText(steps, name, value, prefix) {
+  const step = steps.indexOf(name);
+  if (step < 0 || !Number.isFinite(value)) return { fraction: null, current: "" };
+  const fraction = Math.min(1, Math.max(0, value));
+  return { fraction, current: `${step + 1}/${steps.length} ${t(`${prefix}_step_${name}`)} ${Math.floor(fraction * 100)}%` };
+}
+
+function modelPreparation(host) {
+  const item = host?.state === "loading" ? host.preparation : null;
+  if (item?.stage !== "noo-v8") {
+    // Server updates name their own step and have their own row.
+    const { fraction, current } = item?.step ? {} : progressText(MODEL_STEPS, item?.stage, item?.fraction, "model");
+    return current ? { title: t("model_preparing"), detail: `${current} · ${t("version_keep")}`, fraction } : null;
+  }
+  const { fraction, current } = progressText(NOO_STEPS, item.step, item.fraction, "noo");
+  return {
+    title: t("noo_preparing"),
+    detail: [current, t(current ? "noo_keep" : "noo_steps")].filter(Boolean).join(" · "),
+    fraction,
+  };
+}
+
 function modelDisplayName(status) {
   const explicitName = String(status?.display_name || "").trim();
   if (explicitName) return explicitName;
@@ -187,7 +256,16 @@ function render(status = lastStatus) {
   renderLibrary(status?.library, false, status?.jetlink || null);
 }
 
-function renderServerVersion(server) {
+// The comma downloads the server package, then sends it over USB.
+function serverUpdate(host) {
+  const item = host?.state === "loading" ? host.preparation : null;
+  const step = { "server-download": "version_downloading", "server-upload": "version_uploading" }[item?.step];
+  if (!step) return null;
+  const percent = Number.isFinite(item.fraction) ? Math.floor(Math.min(1, Math.max(0, item.fraction)) * 100 + 1e-6) : 0;
+  return { label: `${t(step)} ${percent}%`, percent };
+}
+
+function renderServerVersion(server, update = null) {
   const row = document.getElementById("jetlinkVersion");
   row.hidden = !server;
   if (!server) return;
@@ -198,13 +276,65 @@ function renderServerVersion(server) {
   const name = document.getElementById("jetlinkVersionName");
   name.textContent = `${t("version_server")} ${current}` + (pending ? ` → ${short(target)}` : "");
   name.title = version ? current : "";
-  row.dataset.state = state;
-  document.getElementById("jetlinkVersionState").textContent = t(`version_${state}`);
+  row.dataset.state = update ? "pending" : state;
+  document.getElementById("jetlinkVersionState").textContent = update ? update.label : t(`version_${state}`);
+  const progress = document.getElementById("jetlinkVersionProgress");
+  progress.hidden = !update;
+  progress.ariaValueNow = update ? String(update.percent) : null;
+  document.getElementById("jetlinkVersionProgressBar").style.width = `${update?.percent || 0}%`;
   const date = new Date(checked * 1000);
   const pad = n => String(n).padStart(2, "0");
-  document.getElementById("jetlinkVersionDetail").textContent = checked
+  document.getElementById("jetlinkVersionDetail").textContent = update ? t("version_keep") : checked
     ? `${t("version_checked")} ${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
     : t("version_hint");
+}
+
+const JETPACK_STEPS = ["check", "download", "ready", "install", "reboot", "finish"];
+
+function renderJetpack(jetpack) {
+  const row = document.getElementById("jetpackVersion");
+  row.hidden = !jetpack;
+  if (!jetpack) return;
+  const { state, version, target } = jetpack;
+  const running = JETPACK_STEPS.includes(state);
+  const measured = state === "download" || state === "install";
+  const percent = Math.min(100, Math.max(0, Number(jetpack.percent) || 0));
+  document.getElementById("jetpackVersionName").textContent =
+    `JetPack ${version || "—"}` + (running || state === "requested" ? ` → ${target}` : "");
+  row.dataset.state = running || state === "requested" ? "pending" : state;
+  document.getElementById("jetpackVersionState").textContent = t(`jetpack_${state}`) + (measured ? ` ${percent}%` : "");
+  const progress = document.getElementById("jetpackVersionProgress");
+  progress.hidden = !measured;
+  progress.ariaValueNow = measured ? String(percent) : null;
+  document.getElementById("jetpackVersionProgressBar").style.width = measured ? `${percent}%` : "0%";
+  const reason = `jetpack_error_${jetpack.error || "internal"}`;
+  document.getElementById("jetpackVersionDetail").textContent = {
+    requested: t("jetpack_wait_hint"), check: t("jetpack_download_hint"), download: t("jetpack_download_hint"),
+    ready: t("version_keep"), install: t("jetpack_install_hint"), reboot: t("jetpack_install_hint"), finish: t("jetpack_install_hint"),
+    lost: t("jetpack_lost_hint"), failed: t(Object.hasOwn(FALLBACK_STRINGS, reason) ? reason : "jetpack_error_internal"),
+  }[state] || "";
+  const button = document.getElementById("btnJetpackUpdate");
+  button.hidden = !jetpack.can_start;
+  button.disabled = jetpackPending;
+  button.textContent = t("jetpack_update").replace("{target}", target);
+}
+
+async function requestJetpack() {
+  const target = lastStatus?.library?.orin_jetpack?.target;
+  if (jetpackPending || !target) return;
+  if (!await appConfirm(t("jetpack_confirm").replace("{target}", target), { title: t("jetpack_title") })) return;
+  if (jetpackPending || !lastStatus?.library?.orin_jetpack?.can_start) return;
+  jetpackPending = true;
+  render();
+  try {
+    await postJson("/api/egpu/model/library", { action: "jetpack", model: target });
+  } catch (error) {
+    // The server refuses while driving. It has not sent anything to the Jetson.
+    if (typeof showAppToast === "function") showAppToast(t("version_hint"), { tone: "error" });
+  } finally {
+    jetpackPending = false;
+    await refresh();
+  }
 }
 
 function renderStatus(status) {
@@ -262,7 +392,9 @@ function renderStatus(status) {
   const hostEl = document.getElementById("jetlinkHealth");
   const stats = document.getElementById("jetlinkStats");
   const host = status.jetlink;
-  renderServerVersion(host && status.library?.orin_server);
+  renderServerVersion(host && status.library?.orin_server, serverUpdate(host));
+  renderJetpack(host && status.library?.orin_jetpack);
+  const preparing = modelPreparation(host);
   const usbBlocked = String(host?.reason || "").includes("[adb-handoff:");
   const fresh = host && host.fresh !== false && !usbBlocked;
   hostEl.hidden = !host;
@@ -278,7 +410,7 @@ function renderStatus(status) {
   }
   if (host) {
     const severity = ["ok", "warning", "error", "unknown"].includes(host.severity) ? host.severity : "unknown";
-    const connection = usbBlocked ? t("host_usb_error") : t(`host_${severity}`);
+    const connection = usbBlocked ? t("host_usb_error") : preparing ? preparing.title : t(`host_${severity}`);
     const name = host.state === "ready" && severity !== "error" && !usbBlocked
       ? hostModelName(status.library, host) : "";
     const title = name ? `${host.label} ${name}` : host.label;
@@ -289,6 +421,7 @@ function renderStatus(status) {
     hostEl.textContent = [
       !status.available ? "" : title,
       !status.available ? "" : connection,
+      !status.available ? "" : preparing?.detail,
       ip,
       host.reason ? hostReason(host.reason) : "",
     ].filter(Boolean).join(" · ");
@@ -298,10 +431,12 @@ function renderStatus(status) {
   if (!status.available) {
     card.hidden = false;
     card.dataset.state = host.severity === "error" ? "error" : "compiled";
-    card.classList.remove("is-running");
-    stateEl.textContent = usbBlocked ? t("host_usb_error") : t(`host_${host.severity || "unknown"}`);
-    detailEl.textContent = "";
-    progressEl.hidden = true;
+    if (preparing && !usbBlocked) card.classList.add("is-running");
+    else card.classList.remove("is-running");
+    stateEl.textContent = usbBlocked ? t("host_usb_error") : preparing ? preparing.title : t(`host_${host.severity || "unknown"}`);
+    detailEl.textContent = usbBlocked ? "" : preparing?.detail || "";
+    progressEl.hidden = usbBlocked || !Number.isFinite(preparing?.fraction);
+    progressBar.style.width = progressEl.hidden ? "0%" : `${preparing.fraction * 100}%`;
     amountEl.textContent = "";
     action.hidden = true;
     return;
@@ -420,6 +555,11 @@ function init() {
   if (button && button.dataset.bound !== "1") {
     button.dataset.bound = "1";
     button.addEventListener("click", requestCompileRestart);
+  }
+  const jetpack = document.getElementById("btnJetpackUpdate");
+  if (jetpack && jetpack.dataset.bound !== "1") {
+    jetpack.dataset.bound = "1";
+    jetpack.addEventListener("click", requestJetpack);
   }
   if (!pollTimer) refresh();
 }

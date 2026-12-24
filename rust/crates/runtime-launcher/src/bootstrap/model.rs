@@ -39,10 +39,11 @@ pub(super) fn prepare(
     {
         eprintln!("Big model selection could not be frozen for this boot.");
     }
-    if !Server(command(paths, "--present").spawn()?)
-        .finish_boot(stopped)?
-        .success()
-        || stopped.load(Ordering::Relaxed)
+    if !super::egpu::discover(paths, stopped, || {
+        Ok(Server(command(paths, "--present").spawn()?)
+            .finish_boot(stopped)?
+            .success())
+    })? || stopped.load(Ordering::Relaxed)
     {
         return Ok(false);
     }

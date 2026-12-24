@@ -5,6 +5,8 @@ use std::{
     fs,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, SystemTime},
 };
 
 pub struct Paths {
@@ -46,6 +48,38 @@ impl Paths {
             .map_err(|error| crate::state::io_error(error, &directory))?;
         Ok(directory.join(format!("{}{extension}", shared::token(segment))))
     }
+}
+
+// Taking a file from the cache against timeline::prune_cache dropping it.
+static CACHE_LOCK: Mutex<()> = Mutex::new(());
+const USED_AGAIN: Duration = Duration::from_secs(60);
+
+pub(super) fn cache_lock() -> MutexGuard<'static, ()> {
+    CACHE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a made file is there. It is marked as used, so that it is not dropped while it plays or
+/// is shared. Only its access time says so (/data is mounted noatime): players ask for a video in
+/// pieces and compare its modification time, which must stay.
+pub(super) fn take_from_cache(path: &Path) -> bool {
+    let _guard = cache_lock();
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    let now = SystemTime::now();
+    let recent = meta
+        .accessed()
+        .ok()
+        .and_then(|at| now.duration_since(at).ok())
+        .is_some_and(|age| age < USED_AGAIN);
+    // Without the mark it could be dropped while in use: better made again.
+    recent
+        || fs::File::open(path)
+            .and_then(|file| file.set_times(fs::FileTimes::new().set_accessed(now)))
+            .is_ok()
 }
 
 pub(super) fn points(value: &Value) -> Result<Vec<u32>, Failure> {

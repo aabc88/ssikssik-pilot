@@ -17,7 +17,7 @@ from openpilot.selfdrive.selfdrived.vehicle_faults import inhibit_faulted_contro
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.controls.lib.carrot_cruise import candidate as carrot_cruise_candidate, decel_only
-from openpilot.selfdrive.controls.lib.drive_helpers import CameraOffsetCorrector, ClampSteerCorrector, EntryLeadCorrector, clip_curvature, laneless_curvature_smooth_tau, read_lat_accel_limits
+from openpilot.selfdrive.controls.lib.drive_helpers import CameraOffsetCorrector, ClampSteerCorrector, clip_curvature, laneless_curvature_smooth_tau, read_lat_accel_limits
 from openpilot.selfdrive.controls.lib.early_route_turn import EarlyRouteTurn
 from openpilot.selfdrive.controls.lib.parallax_steering import ParallaxSteering
 from openpilot.selfdrive.controls.lib.latcontrol import MIN_LATERAL_CONTROL_SPEED
@@ -27,7 +27,7 @@ from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_s
 from openpilot.selfdrive.controls.tests.test_lateral_readiness import Messages
 
 
-def control_fixture(*, clock=None, entry_lead=0):
+def control_fixture(*, clock=None):
   # Execute the complete production state_control and actual torque controller,
   # replacing only IPC/settings, the longitudinal loop and hardware construction.
   path = Path(__file__).parents[1] / 'controlsd.py'
@@ -73,7 +73,7 @@ def control_fixture(*, clock=None, entry_lead=0):
   sm.valid['radarState'] = sm.alive['radarState'] = sm.freq_ok['radarState'] = True
   sm['carState'].gearShifter = 'drive'
   sm['carState'].latEnabled = True
-  settings = {'AlwaysLateral': True, 'SteerRatioRate': 88, 'CustomSR': 0, 'LatSmoothSec': 13, 'LatEntryLead': entry_lead}
+  settings = {'AlwaysLateral': True, 'SteerRatioRate': 88, 'CustomSR': 0, 'LatSmoothSec': 13}
   params = NS(get=lambda k, **kw: settings.get(k), get_float=lambda k: float(settings.get(k, 0)), get_int=lambda k: int(settings.get(k, 0)),
               get_bool=lambda k: bool(settings.get(k, False)))
   control = NS(CP=cp, CI=ci, sm=sm, params=params, VM=VehicleModel(cp), LaC=LatControlTorque(cp, ci),
@@ -83,10 +83,9 @@ def control_fixture(*, clock=None, entry_lead=0):
                ssikssik_controls=NS(lat_suspend_control=lambda cs, active: active), is_vw_meb=False,
                desired_curvature=0.0, ev4_recovery=None, lateral_startup=LateralStartupGate(), lateral_started=False,
                parallax_lat_active=False, px_steering=ParallaxSteering(),
-               early_route_turn=None, narrow_curve=None, high_speed_curve=None, steer_limited_by_safety=False,
+               early_route_turn=None, narrow_curve=None, steer_limited_by_safety=False,
                clamp_steer_corrector=ClampSteerCorrector(params),
-               camera_offset_corrector=CameraOffsetCorrector(params),
-               entry_lead_corrector=EntryLeadCorrector(params))
+               camera_offset_corrector=CameraOffsetCorrector(params))
   return control, lambda: ns['state_control'](control)
 
 
@@ -363,7 +362,7 @@ def test_ev4_records_the_current_slew_clock_only(monkeypatch):
   control.CP.carFingerprint = "KIA_EV4"
   control.sm.valid["carrotMan"] = True
   control.sm.recv_time = dict.fromkeys(control.sm, 10.)
-  control.high_speed_curve = NS(update=lambda *args: 0.)
+  control.narrow_curve = NS(update=lambda *args: 0., smoothing_weight=lambda *args: 0., reset=lambda: None)
   monkeypatch.setattr("openpilot.selfdrive.controls.lib.drive_helpers.time", NS(monotonic=lambda: 10.001))
   assert step()[0].latActive
   assert control.path_evaluation_ns == 10_000_000_000

@@ -12,7 +12,10 @@ globalThis.document = { hidden: false };
 test('spoken writes require one exact catalog match', () => {
   for (const name of ['사운드볼륨조절', '사운드 볼륨 조절', target])
     assert.equal(resolveSpokenSetting(params, name)?.name, target);
-  for (const name of ['CruiseMaxVals0', '가속도 설정 0', '가속도 설정 영', 'acceleration setting zero', '사운드볼륨조절 말고'])
+  for (const name of ['CruiseMaxVals0', '가속도 설정 0', '가속도 설정 영', 'acceleration setting 0', 'acceleration setting zero'])
+    assert.equal(resolveSpokenSetting(params, name)?.name, 'CruiseMaxVals0');
+  assert.equal(resolveSpokenSetting(params, '가속도 설정 1')?.name, 'CruiseMaxVals1');
+  for (const name of ['가속도 설정', '가속도 설정 0 말고', '사운드볼륨조절 말고'])
     assert.equal(resolveSpokenSetting(params, name), null);
   assert.equal(resolveSpokenSetting([{ name: 'A', title: '밝기' }, { name: 'B', title: '밝기' }], '밝기'), null);
 });

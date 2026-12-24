@@ -38,6 +38,7 @@ from openpilot.selfdrive.modeld.parallax import policy as parallax
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
 from openpilot.selfdrive.navigation.map_client import MapInput
 from openpilot.selfdrive.modeld.signal_shadow import ShadowClient
+from openpilot.selfdrive.modeld.precompiled_model import device_open_failure_detail, gpu_pcie_link_down
 from openpilot.selfdrive.modeld.helpers import (get_tg_input_devices, load_oob, modeld_pkl_path,
                                                 refresh_usbgpu_device_cache, select_vision_streams, usbgpu_compiled_path,
                                                 usbgpu_pcie_not_ready, usbgpu_present, wait_for_usbgpu_present)
@@ -53,7 +54,7 @@ USBGPU_MODEL_LOAD_TIMEOUT = 120
 USBGPU_DISCOVERY_GRACE_SECONDS = 5.0
 USBGPU_DISCOVERY_POLL_INTERVAL = 0.1
 USBGPU_INIT_ATTEMPTS = 6
-USBGPU_PRECOMPILED_INIT_ATTEMPTS = 2
+USBGPU_PCIE_LINK_RETRY_DELAYS = (2., 3., 5., 5.)
 USBGPU_INIT_RETRY_INTERVAL = 2.0
 USBGPU_TMUX_ERROR_REASON = "egpu_error"
 
@@ -61,17 +62,17 @@ USBGPU_TMUX_ERROR_REASON = "egpu_error"
 def queue_usbgpu_error_tmux(params: Params, context: str) -> bool:
   """Request one tmux capture without replacing another pending diagnostic."""
   try:
-    pending_reason = params.get("CarrotException")
+    pending_reason = params.get("SsikssikException")
     if isinstance(pending_reason, bytes):
       pending_reason = pending_reason.decode("utf-8", errors="ignore")
     if pending_reason in (None, ""):
-      params.put("CarrotException", USBGPU_TMUX_ERROR_REASON)
+      params.put("SsikssikException", USBGPU_TMUX_ERROR_REASON)
       cloudlog.warning(f"queued {USBGPU_TMUX_ERROR_REASON} tmux capture: {context}")
       return True
     if pending_reason == USBGPU_TMUX_ERROR_REASON:
       return True
     cloudlog.warning(
-      f"did not replace pending CarrotException={pending_reason!r} with "
+      f"did not replace pending SsikssikException={pending_reason!r} with "
       f"{USBGPU_TMUX_ERROR_REASON}: {context}"
     )
   except Exception:
@@ -314,15 +315,16 @@ def main(demo=False):
   cloudlog.warning("loading model")
   model = None
   usbgpu_model_loaded = False
+  usbgpu_load_error = None
+  precompiled = _compiled and usbgpu_pkl_path.name == 'model.pkl' and (usbgpu_pkl_path.parent / 'installed.json').is_file()
   if USBGPU:
     usbgpu_model = None
-    precompiled = usbgpu_pkl_path.name == 'model.pkl' and (usbgpu_pkl_path.parent / 'installed.json').is_file()
-    # Repeatedly reloading the same large PKL cannot repair a persistently down
-    # PCIe link. One retry allows delayed readiness, then start the internal model.
-    init_attempts = USBGPU_PRECOMPILED_INIT_ATTEMPTS if precompiled else USBGPU_INIT_ATTEMPTS
+    # Give PCIe link training more time without extending the model load deadline.
+    load_deadline = time.monotonic() + USBGPU_MODEL_LOAD_TIMEOUT
+    init_attempts = len(USBGPU_PCIE_LINK_RETRY_DELAYS) + 1 if precompiled else USBGPU_INIT_ATTEMPTS
 
     def load_usbgpu_model():
-      nonlocal usbgpu_model
+      nonlocal usbgpu_model, usbgpu_load_error
       for attempt in range(1, init_attempts + 1):
         try:
           if precompiled:
@@ -332,18 +334,33 @@ def main(demo=False):
             usbgpu_model = ModelState(vipc_client_main.width, vipc_client_main.height, True, usbgpu_pkl_path)
           return
         except Exception as exc:
-          if usbgpu_pcie_not_ready(exc) and attempt < init_attempts:
-            cloudlog.warning(f"eGPU PCIe link not ready; retrying ({attempt}/{init_attempts}): {exc!r}")
-            time.sleep(USBGPU_INIT_RETRY_INTERVAL)
-            refresh_usbgpu_device_cache()
-            continue
+          failure = device_open_failure_detail(str(exc))
+          detail = failure.rsplit('\n', 1)[-1]
+          delay = None
+          if precompiled:
+            if gpu_pcie_link_down(failure) and attempt < init_attempts:
+              delay = USBGPU_PCIE_LINK_RETRY_DELAYS[attempt - 1]
+            elif attempt == 1 and usbgpu_pcie_not_ready(detail):
+              delay = USBGPU_INIT_RETRY_INTERVAL
+          elif attempt < init_attempts and usbgpu_pcie_not_ready(exc):
+            delay = USBGPU_INIT_RETRY_INTERVAL
+
+          if delay is not None and time.monotonic() + delay < load_deadline:
+            cloudlog.warning(f"eGPU PCIe not ready; retrying in {delay:g}s after attempt {attempt}: {detail}")
+            time.sleep(delay)
+            if time.monotonic() < load_deadline:
+              refresh_usbgpu_device_cache()
+              if time.monotonic() < load_deadline:
+                continue
           cloudlog.exception("eGPU model load failed")
           queue_usbgpu_error_tmux(params, "model load failed")
+          # Keep the cause for background recovery without pinning loader frames.
+          usbgpu_load_error = exc.with_traceback(None)
           return
 
     loader = threading.Thread(target=load_usbgpu_model, name="usbgpu-model-loader", daemon=True)
     loader.start()
-    loader.join(USBGPU_MODEL_LOAD_TIMEOUT)
+    loader.join(max(0., load_deadline - time.monotonic()))
     if loader.is_alive():
       cloudlog.error(f"eGPU model load timed out after {USBGPU_MODEL_LOAD_TIMEOUT}s")
       queue_usbgpu_error_tmux(params, "model load timed out")
@@ -394,10 +411,15 @@ def main(demo=False):
   usbgpu_startup_pending = usbgpu_model_loaded
   egpu_recovery = None
   internal_needs_reset = False
-  if usbgpu_model_loaded and precompiled:
+  # A temporary startup failure continues in the bounded background recovery.
+  # Other failures keep only the dormant manual reconnect path.
+  if precompiled:
     from openpilot.selfdrive.modeld.egpu_recovery import EgpuRecovery
     try:
       egpu_recovery = EgpuRecovery(usbgpu_pkl_path, vipc_client_main.width, vipc_client_main.height)
+      if usbgpu_load_error is not None:
+        egpu_recovery.startup_failed(usbgpu_load_error)
+        usbgpu_load_error = None
     except Exception:
       cloudlog.exception('eGPU background recovery unavailable')
   if not usbgpu_startup_pending:
@@ -577,7 +599,7 @@ def main(demo=False):
 
     inference_started = time.monotonic()
     if link is not None:
-      px_mode = params.get_int('CarrotCruiseMode')
+      px_mode = params.get_int('SsikssikCruiseMode')
       px_calibrated = use_extra_client and calib_done and not prepare_only
       if model.chestnut and getattr(getattr(model, 'spec', None), 'sha256', None) == parallax.PARALLAX_SHA:
         if px_sensors is None:
@@ -597,7 +619,7 @@ def main(demo=False):
       elif px_sensors is not None:
         px_sensors = None
     elif parallax_enabled:
-      px_mode = params.get_int('CarrotCruiseMode')
+      px_mode = params.get_int('SsikssikCruiseMode')
       px_calibrated = use_extra_client and calib_done and not prepare_only
       if hasattr(model, 'parallax_input'):
         if px_sensors is None:
@@ -617,6 +639,8 @@ def main(demo=False):
     inference_cpu_start = time.thread_time()
     try:
       if link is None:
+        if getattr(model, 'n16', False):
+          model.live_frame_time = meta_main.timestamp_eof * 1e-9
         model_output = model.run(bufs, transforms, inputs, prepare_only)
       else:
         model.frame_drop_ratio = frame_drop_ratio
@@ -693,7 +717,7 @@ def main(demo=False):
           if horn is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_horn
             publish_horn(modelv2_send.modelV2, horn)
-          modelv2_send.modelV2.parallaxHead = 'V4.2.9'
+          modelv2_send.modelV2.parallaxHead = 'V4.2.13'
           if scene is not None:
             from openpilot.selfdrive.modeld.parallax.scene import publish_scene
             publish_scene(modelv2_send.modelV2, scene)
@@ -727,6 +751,13 @@ def main(demo=False):
           time.clock_gettime_ns(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)),
           not sm['carControl'].latActive and params.get_bool("AlwaysLateral"))
         turn_hold_allowed &= indicator_valid
+      elif (DH.kick_model and DH.tbt_turn_blinker_side and indicator_valid and
+            not sm['carControl'].latActive and not sm['carState'].standstill):
+        # latActive drops before wheel standstill and returns after roll-away.
+        # Keep lamp permission separate from the steering and lane change gates.
+        turn_hold_allowed = (all(sm.valid[k] and sm.alive[k] and 0 <= indicator_now-sm.recv_time[k] < .35
+                                 for k in ('selfdriveState', 'carrotMan')) and
+                             (sm['selfdriveState'].active or params.get_bool("AlwaysLateral")))
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
                 long_active=sm['carControl'].longActive,
                 commanded_lamps=int(sm['carControl'].leftBlinker) | (int(sm['carControl'].rightBlinker) << 1),

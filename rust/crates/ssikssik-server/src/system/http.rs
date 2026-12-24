@@ -15,6 +15,7 @@ pub fn matches(path: &str) -> bool {
             | "/api/set_default"
             | "/api/time_sync"
             | "/api/device_network"
+            | "/api/device_network/control"
             | "/api/calibration_status"
             | "/api/regulatory"
     )
@@ -103,6 +104,9 @@ pub async fn handle(
     }
     if path == "/api/time_sync" {
         return super::http_time::handle(request, app).await;
+    }
+    if path == "/api/device_network/control" {
+        return super::http_network::handle(request, app).await;
     }
     match tokio::task::spawn_blocking(move || write(&app, &path)).await {
         Ok(Ok(body)) => reply(

@@ -40,7 +40,7 @@ impl Application {
     fn set_active(&self, active: bool) {
         let Some(params) = &self.params else { return };
         if self.active.replace(Some(active)) != Some(active) {
-            if let Err(error) = params.put_bool("CarrotVisionActive", active) {
+            if let Err(error) = params.put_bool("SsikssikVisionActive", active) {
                 eprintln!("WebRTC Params update failed: {error}");
             }
         }

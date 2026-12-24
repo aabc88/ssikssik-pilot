@@ -20,6 +20,7 @@ pub struct Service {
     pub catalog: Catalog,
     pub(super) read_state: ReadState,
     pub(super) shares: Arc<super::share::Shares>,
+    pub(super) timeline: super::timeline::Reader,
     cached: Mutex<Cached>,
     monotonic: Mutex<Option<f64>>,
     wall: Option<i64>,
@@ -43,6 +44,7 @@ impl Service {
             catalog: Catalog::new(root.clone()),
             root,
             shares: super::share::Shares::new(state.with_file_name("clip_shares.json")),
+            timeline: super::timeline::Reader::default(),
             read_state: ReadState::new(state),
             cached: Mutex::new(Cached {
                 signature: None,
@@ -127,7 +129,10 @@ impl Service {
         let mut hidden = HashSet::new();
         'tail: for entry in &routes {
             for segment in super::pages::segments(entry)?.iter().rev() {
-                if self.catalog.segment_is_complete(segment)? {
+                // One whose rlog is gone still has its video and its qlog.
+                if self.catalog.segment_is_complete(segment)?
+                    || self.catalog.segment_has_qlog(segment)?
+                {
                     break 'tail;
                 }
                 let Value::Text(points) = segment else {

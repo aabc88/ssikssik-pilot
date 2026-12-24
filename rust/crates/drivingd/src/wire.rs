@@ -63,7 +63,8 @@ pub fn desire_input(
     let position = model.get_position()?;
     let road = ev4_wire::road(ev4, car, model, navigation, radar)?;
     let radar_extent = road.radar_lane_extent;
-    let ev4_controlled = ev4 && road.controlled;
+    let controlled = road.controlled;
+    let ev4_controlled = ev4 && controlled;
     Ok(Input {
         lane_observation: openpilot_desire::types::LaneObservation {
             lane: if car.get_can_valid() {
@@ -74,6 +75,7 @@ pub fn desire_input(
             count: car.get_vehicle_navi_lane_count(),
             mapped: car.get_vehicle_navi_mapped_lane_count(),
             ev4_controlled,
+            controlled,
             radar_extent,
         },
         ev4: Some(road),
@@ -318,9 +320,10 @@ mod tests {
                 (true, 4, 4, 3, (0, 0, false, 0)),
                 (true, 2, 3, 4, (2, 0, false, 0)),
                 (true, 2, 4, 4, (2, 4, false, 100)),
-                (false, 1, 2, 2, (2, 4, true, 65)),
-                (true, 3, 15, 0, (2, 4, true, 65)),
-                (true, 0, 0, 0, (2, 4, true, 65)),
+                // Both road edges (35 + 30) and the measured right radar extent (+5).
+                (false, 1, 2, 2, (2, 4, true, 70)),
+                (true, 3, 15, 0, (2, 4, true, 70)),
+                (true, 0, 0, 0, (2, 4, true, 70)),
                 (true, 1, 3, 3, (1, 3, false, 100)),
             ] {
                 let mut c = car.get_root::<car_state::Builder>()?;

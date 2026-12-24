@@ -23,7 +23,8 @@ pub(super) fn name(value: &Value) -> Result<Value, Error> {
     Ok(Value::Text(output))
 }
 pub(super) fn values(raw: &Value, catalog: &Catalog) -> Value {
-    let Value::Object(fields) = raw else {
+    let values = crate::params::canonical_backup(std::borrow::Cow::Borrowed(raw));
+    let Value::Object(fields) = values.as_ref() else {
         return Value::Object(Vec::new());
     };
     Value::Object(

@@ -9,7 +9,30 @@ pub const LANE_CHANGE_ACCEL_FALL_S: f64 = 1.5;
 pub const COMFORT_BRAKE_DEFAULT: f64 = 2.4;
 pub const COMFORT_BRAKE_MIN: f64 = 1.0;
 pub const COMFORT_BRAKE_MAX: f64 = 5.0;
+/// Defaults for `CruiseMaxVals0..6` in m/s², before driving-mode adjustments.
 pub const CRUISE_MAX_ACCEL_VALUES: [f64; 7] = [1.60, 1.60, 1.20, 1.00, 0.80, 0.70, 0.60];
+const CRUISE_MAX_ACCEL_KEYS: [&str; 7] = [
+    "CruiseMaxVals0",
+    "CruiseMaxVals1",
+    "CruiseMaxVals2",
+    "CruiseMaxVals3",
+    "CruiseMaxVals4",
+    "CruiseMaxVals5",
+    "CruiseMaxVals6",
+];
+
+/// Missing, corrupt or out-of-range settings fall back to their own default.
+pub fn read_cruise_max_accel(parameters: &mut impl Parameters) -> Result<[f64; 7], Error> {
+    let mut values = CRUISE_MAX_ACCEL_VALUES;
+    for (value, key) in values.iter_mut().zip(CRUISE_MAX_ACCEL_KEYS) {
+        if let Some(raw) = parameters.optional_float(key)? {
+            if (1. ..=250.).contains(&raw) {
+                *value = raw / 100.;
+            }
+        }
+    }
+    Ok(values)
+}
 
 pub fn read_comfort_brake(parameters: &mut impl Parameters) -> Result<f64, Error> {
     match parameters.optional_float("ComfortBrake")? {
@@ -39,6 +62,7 @@ pub struct Config {
     pub automatic_mode: i32,
     pub traffic_light_mode: i32,
     pub gaps: GapParameters,
+    pub cruise_max_accel: [f64; 7],
     pub response_base: i32,
     pub lane_change_ratio: f64,
     pub lane_change_fast_accel: bool,
@@ -62,6 +86,7 @@ impl Default for Config {
             automatic_mode: 0,
             traffic_light_mode: 2,
             gaps: GapParameters::default(),
+            cruise_max_accel: CRUISE_MAX_ACCEL_VALUES,
             response_base: 0,
             lane_change_ratio: 1.,
             lane_change_fast_accel: false,
@@ -123,9 +148,10 @@ impl CarrotPlanner {
                         crate::following::decel_boost(boost, self.is_ev4);
                 }
             }
+            30 => self.config.cruise_max_accel = read_cruise_max_accel(parameters)?,
             40 => {
                 self.config.comfort_brake = read_comfort_brake(parameters)?;
-                let stop = parameters.float("StopDistanceCarrot")? / 100.;
+                let stop = parameters.float("StopDistanceSsikssik")? / 100.;
                 if stop.is_finite() && stop > 0. {
                     self.config.stop_distance = stop;
                 }
@@ -178,7 +204,7 @@ impl CarrotPlanner {
                 110. * (1. / 3.6),
                 140. * (1. / 3.6),
             ],
-            &CRUISE_MAX_ACCEL_VALUES,
+            &self.config.cruise_max_accel,
         )? * factor;
         accel = lane_change_accel_limit(accel, self.lane_change_accel_scale);
         if self.vehicle_navi_junction_accel_limited {
@@ -363,15 +389,18 @@ mod tests {
         fn float(&mut self, key: &'static str) -> Result<f64, Error> {
             if self.corrupt {
                 return Ok(match key {
-                    "StopDistanceCarrot" => 0.,
+                    "StopDistanceSsikssik" => 0.,
                     "TrafficStopDistanceAdjust" => f64::NAN,
                     "TFollowDecelBoost" | "AChangeCostStarting" => f64::INFINITY,
                     "DynamicTFollowLC" => f64::NAN,
+                    "CruiseMaxVals0" => 0.,
+                    "CruiseMaxVals1" => 251.,
+                    "CruiseMaxVals4" => f64::NAN,
                     _ => 50.,
                 });
             }
             Ok(match key {
-                "StopDistanceCarrot" => 550.,
+                "StopDistanceSsikssik" => 550.,
                 "TrafficStopDistanceAdjust" => -150.,
                 "AChangeCostStarting" => 10.,
                 "TFollowDecelBoost" => 75.,
@@ -396,8 +425,14 @@ mod tests {
             assert_eq!(planner.config.gaps.decel_boost, 0.75);
             let ratio = if corrupt { 1. } else { 0.9 };
             assert_eq!(planner.config.lane_change_ratio, ratio);
-            assert!((planner.acceleration(0.)? - 1.60).abs() < 1e-12);
-            assert!((planner.acceleration(80. / 3.6)? - 0.80).abs() < 1e-12);
+            // Bad entries fall back alone; valid neighbours keep the stored value.
+            let expected = if corrupt {
+                [1.60, 1.60, 0.50, 0.50, 0.80, 0.50, 0.50]
+            } else {
+                [1.25; 7]
+            };
+            assert_eq!(planner.config.cruise_max_accel, expected);
+            assert!((planner.acceleration(80. / 3.6)? - expected[4]).abs() < 1e-12);
             assert_eq!(planner.config.stop_distance, 5.5);
             assert_eq!(planner.config.change_cost_starting, 10.);
             assert_eq!(planner.config.traffic_stop_adjust, -1.5);
@@ -420,11 +455,7 @@ mod tests {
                     _ => 0,
                 })
             }
-            fn float(&mut self, key: &'static str) -> Result<f64, Error> {
-                assert!(
-                    !key.starts_with("CruiseMaxVals"),
-                    "retired key {key} must not be read"
-                );
+            fn float(&mut self, _: &'static str) -> Result<f64, Error> {
                 Ok(0.)
             }
             fn optional_integer(&mut self, key: &'static str) -> Result<Option<i32>, Error> {
@@ -437,11 +468,7 @@ mod tests {
                     _ => None,
                 })
             }
-            fn optional_float(&mut self, key: &'static str) -> Result<Option<f64>, Error> {
-                assert!(
-                    !key.starts_with("CruiseMaxVals"),
-                    "retired key {key} must not be read"
-                );
+            fn optional_float(&mut self, _: &'static str) -> Result<Option<f64>, Error> {
                 Ok(None)
             }
         }
@@ -463,7 +490,7 @@ mod tests {
         ] {
             assert!(
                 (planner.acceleration(kph / 3.6)? - expected).abs() < 1e-12,
-                "fixed accel mismatch at {kph} kph"
+                "default accel mismatch at {kph} kph"
             );
         }
         assert_eq!(planner.config.response_base, 3);

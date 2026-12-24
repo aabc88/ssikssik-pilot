@@ -115,7 +115,7 @@ async def api_param_set(request: web.Request) -> web.Response:
   value = body.get("value")
   source = body.get("source")
 
-  if name == 'CarrotResearchMode' and value not in (0, '0', False):
+  if name == 'SsikssikResearchMode' and value not in (0, '0', False):
     if source != 'web_ui' or not _local_study_request(request) or value not in (1, '1', True):
       raise web.HTTPForbidden()
 

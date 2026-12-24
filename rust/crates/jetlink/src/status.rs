@@ -235,6 +235,8 @@ pub struct Diagnostics {
     pub fresh: bool,
     /// The model the host serves or prepares, for the web's model library.
     pub sha256: Option<String>,
+    /// The connected session negotiated NOO v8. The SHA is the same without it.
+    pub noo_v8: bool,
     /// Download/upload/build progress while preparing it.
     pub preparation: Value,
 }
@@ -265,12 +267,16 @@ pub fn diagnostics(saved: &Value, link: &Value, model: &Value, now: f64) -> Opti
             .as_str()
             .filter(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(str::to_owned),
+        noo_v8: link["state"] == "ready" && link["noo_v8"] == true,
         preparation: if link["state"] == "loading" {
             let item = &link["preparation"];
             serde_json::json!({
                 "stage": item["stage"].as_str().map(|v| v.chars().take(40).collect::<String>()),
+                "step": item["step"].as_str().filter(|v| matches!(*v, "download" | "build" | "check" | "server-download" | "server-upload")),
                 "fraction": item["fraction"].as_f64().filter(|v| (0. ..=1.).contains(v)),
                 "message": item["message"].as_str().map(|v| v.chars().take(200).collect::<String>()),
+                "elapsed_s": item["started"].as_f64().map(|v| now - v).filter(|v| *v >= 0.).map(|v| v as u64),
+                "limit_s": item["limit_s"].as_u64(),
             })
         } else {
             Value::Null
@@ -469,6 +475,37 @@ mod freshness_tests {
             model_name("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"),
             "App model abcdef012345"
         );
+    }
+
+    #[test]
+    fn diagnostics_reports_noo_preparation_time_only_while_loading() {
+        let mut link = json!({
+            "state": "loading",
+            "transport": "usb",
+            "peer": {"protocol": 3, "backend": "trt", "device": "Orin-sm87"},
+            "preparation": {"stage": "noo-v8", "started": 100.0, "limit_s": 2400}
+        });
+        let show = |link: &serde_json::Value, now| {
+            diagnostics(link, link, &json!({}), now)
+                .unwrap()
+                .preparation
+        };
+        assert_eq!(show(&link, 292.9)["elapsed_s"], 192);
+        assert_eq!(show(&link, 292.9)["limit_s"], 2400);
+        assert_eq!(show(&link, 99.)["elapsed_s"], json!(null));
+        link["preparation"]["step"] = json!("download");
+        link["preparation"]["fraction"] = json!(0.423);
+        assert_eq!(show(&link, 292.9)["step"], "download");
+        assert_eq!(show(&link, 292.9)["fraction"], 0.423);
+        for step in ["server-download", "server-upload"] {
+            link["preparation"]["step"] = json!(step);
+            assert_eq!(show(&link, 292.9)["step"], step);
+        }
+        link["preparation"] = json!({"stage": "noo-v8", "step": "other"});
+        assert!(show(&link, 292.9)["step"].is_null());
+        assert_eq!(show(&link, 292.9)["elapsed_s"], json!(null));
+        link["state"] = json!("ready");
+        assert!(show(&link, 292.9).is_null());
     }
 
     #[test]

@@ -204,6 +204,16 @@ def test_bootloader_timeout_is_retryable_only_during_startup(tmp_path, phase, al
   assert not (tmp_path / 'boot_validation.json').exists()
 
 
+@pytest.mark.parametrize('cause,rejected', [(BOOTLOADER_TIMEOUT, False), ('ValueError: checkpoint mismatch', True)])
+def test_no_target_wrapper_is_classified_by_its_cause(tmp_path, cause, rejected):
+  (tmp_path / 'installed.json').write_text(json.dumps({'pickle': {'sha256': 'a' * 64}}))
+  error = (cause.rstrip() + '\n\n' + pm.DIRECT_CAUSE_TEXT + '\n\nTraceback (most recent call last):\n' +
+           'RuntimeError: no target for AMD: set its arch in DEV, or open it\n')
+  assert pm.record_failure(tmp_path / 'model.pkl', RuntimeError(error), 'load') == rejected
+  assert (tmp_path / 'rejected').exists() == rejected
+  assert json.loads((tmp_path / 'last_failure.json').read_text())['error'] == error
+
+
 @pytest.mark.parametrize('phase', ['load', 'boot_validation', 'inference'])
 @pytest.mark.parametrize('operation', ['libusb_control_transfer', 'libusb_bulk_transfer', 'libusb_open'])
 @pytest.mark.parametrize('reason', ['No such device (it may have been disconnected)', 'Input/Output Error', 'Operation timed out'])

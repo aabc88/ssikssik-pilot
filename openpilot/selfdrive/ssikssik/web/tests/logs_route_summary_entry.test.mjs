@@ -4,7 +4,6 @@ import test from "node:test";
 
 const dashcam = await readFile(new URL("../src/features/logs/dashcam.js", import.meta.url), "utf8");
 const runtime = await readFile(new URL("../src/features/logs/runtime.js", import.meta.url), "utf8");
-const style = await readFile(new URL("../src/features/logs/style.css", import.meta.url), "utf8");
 const ko = await readFile(new URL("../js/translations/ko.js", import.meta.url), "utf8");
 const en = await readFile(new URL("../js/translations/en.js", import.meta.url), "utf8");
 
@@ -13,17 +12,12 @@ test("route summary is exposed only through the route overflow menu", () => {
   assert.doesNotMatch(runtime, /showDashcamRouteReport|action === "route-report"/);
   assert.match(dashcam, /import \{ openRouteSummary \} from "\.\/route_summary\/index\.js"/);
   assert.match(dashcam, /getUIText\("route_summary", "주행요약"\), value: "summary"/);
-  assert.match(dashcam, /selected === "summary"\) await openRouteSummary\(route\)/);
+  assert.match(dashcam, /selected === "summary"\) \{\s*closePlayer\?\.\(\);\s*await openRouteSummary\(route\);/);
 });
 
-test("portrait and compact layouts share one route menu in the selection action row", () => {
-  assert.doesNotMatch(dashcam, /dashcam-group-menu-btn--head/);
-  assert.match(dashcam, /dashcam-group-menu-btn dashcam-group-menu-btn--row[^>]+data-action="route-menu"/);
-  assert.match(style, /\.dashcam-group-menu-btn--row\s*\{[^}]*display:\s*inline-flex;[^}]*margin-left:\s*auto;/s);
-  assert.match(style, /\.dashcam-selection-row\s*\{[^}]*flex-direction:\s*column;[^}]*justify-content:\s*center;[^}]*align-items:\s*center;/s);
-  assert.match(style, /\.dashcam-route-main\s*\{[^}]*padding-right:\s*0;/s);
-  assert.match(style, /\.dashcam-selection-row\s*\{[^}]*padding:\s*8px;[^}]*scrollbar-width:\s*none;/s);
-  assert.match(style, /\.dashcam-selection-row \.dashcam-group-menu-btn--row\s*\{[^}]*margin-left:\s*0;/s);
+test("a drive has one menu, on its card and in its player", () => {
+  assert.equal([...dashcam.matchAll(/data-action="route-menu"/g)].length, 1);
+  assert.match(dashcam, /onMenu:[\s\S]{0,120}?showDashcamRouteMenu\(/);
 });
 
 test("route summary labels contain no report icon or legacy title", () => {

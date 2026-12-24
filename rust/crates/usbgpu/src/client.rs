@@ -59,7 +59,6 @@ pub struct Client {
     first: bool,
     last_good: Option<Instant>,
     held: bool,
-    frame_timeout: Duration,
     failed: bool,
     cancelled: Arc<AtomicBool>,
     /// carrot's own precompiled_worker.py (pinned tinygrad USB+AMD runtime)
@@ -206,8 +205,7 @@ fn worker_command_with_fallback(
     Ok((Command::new(worker), false))
 }
 
-pub const LOAD_INACTIVITY: Duration = Duration::from_secs(110);
-pub const MAX_LOAD: Duration = Duration::from_secs(240);
+pub const LOAD_TIMEOUT: Duration = Duration::from_secs(110);
 
 pub struct Launch<'a> {
     pub worker: &'a Path,
@@ -265,7 +263,7 @@ impl Client {
             worker,
             model,
             camera,
-            timeout: LOAD_INACTIVITY,
+            timeout: LOAD_TIMEOUT,
             cancelled: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -336,7 +334,7 @@ impl Client {
                 .as_mut()
                 .ok_or(Error::Contract("missing worker output"))?;
             let expected: &[u8] = if self.python { b"Z\n" } else { b"1\n" };
-            if receive(stdout, Duration::from_secs(5), &self.cancelled)? != expected {
+            if receive(stdout, Duration::from_secs(1), &self.cancelled)? != expected {
                 return Err(Error::Contract("invalid worker reset response"));
             }
             self.last_good = None;
@@ -359,7 +357,7 @@ impl Client {
                 worker: Path::new(""),
                 model,
                 camera,
-                timeout: LOAD_INACTIVITY,
+                timeout: LOAD_TIMEOUT,
                 cancelled: Arc::new(AtomicBool::new(false)),
             },
             false,
@@ -427,7 +425,6 @@ impl Client {
             first: true,
             last_good: None,
             held: false,
-            frame_timeout: Duration::from_secs(1),
             // A failed or timed-out handshake also needs fast cleanup.
             failed: true,
             cancelled,
@@ -443,18 +440,7 @@ impl Client {
             .stdout
             .as_mut()
             .ok_or(Error::Contract("missing worker output"))?;
-        let limit = if timeout == LOAD_INACTIVITY {
-            MAX_LOAD
-        } else {
-            timeout
-        };
-        let response =
-            protocol::receive_bounded(stdout, timeout, limit, &client.cancelled, None, || {
-                client
-                    .progress
-                    .as_ref()
-                    .and_then(|file| crate::worker_progress::upload_generation(file.path()))
-            })
+        let response = receive(stdout, timeout.min(LOAD_TIMEOUT), &client.cancelled)
             .map_err(|error| client.capture_failure(error))?;
         let info: Info = serde_json::from_slice(&response)?;
         validate(&info, camera)?;
@@ -489,11 +475,6 @@ impl Client {
                 Err(error)
             }
         }
-    }
-    /// Live inference follows the three-period limit of precompiled_runner.
-    /// First-use initialization, standalone smoke tests and probes have their own deadlines.
-    pub fn use_live_timeout(&mut self) {
-        self.frame_timeout = Duration::from_millis(150);
     }
     pub fn held_output(&self) -> bool {
         self.held
@@ -538,8 +519,14 @@ impl Client {
             let _ = child.kill();
             Duration::from_millis(100)
         } else {
-            if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
-                let _ = kill_process(pid, Signal::TERM);
+            if self.python {
+                if let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
+                    let _ = kill_process(pid, Signal::TERM);
+                }
+            } else {
+                // EOF lets worker::serve return and Asic::drop finish the GPU
+                // before the next worker opens it. SIGTERM skips Rust destructors.
+                drop(child.stdin.take());
             }
             Duration::from_secs(2)
         };

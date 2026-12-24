@@ -295,6 +295,8 @@ pub struct LaneObservation {
     pub count: u8,
     pub mapped: u8,
     pub ev4_controlled: bool,
+    /// Freeway or controlled-access road on any car.
+    pub controlled: bool,
     pub radar_extent: [f64; 2],
 }
 
@@ -329,7 +331,7 @@ pub struct Indicator {
     pub config: Option<IndicatorConfig>,
     /// `valid` plus fresh radarState: voice-owned lamp masks expire on it.
     pub assistant_valid: bool,
-    /// Tesla `turn_signal_context`: a stopped turn may keep its lamp.
+    /// Permission to keep a Tesla turn at rest or an existing Kick turn while creeping.
     pub turn_hold_allowed: bool,
     /// Tesla `turn_signal_context` heading `(logMonoTime ns, NED z)`.
     pub turn_pose: Option<(u64, f64)>,

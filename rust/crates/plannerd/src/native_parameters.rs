@@ -197,6 +197,15 @@ mod tests {
         }
         assert!((planner.acceleration(0.).unwrap() - 1.6).abs() < 1e-12);
         assert!((planner.acceleration(80. / 3.6).unwrap() - 0.8).abs() < 1e-12);
+        for (key, value) in [("CruiseMaxVals0", b"240"), ("CruiseMaxVals4", b"110")] {
+            settings.0.put(key, value).unwrap();
+        }
+        // The setting is polled once per 100-frame cycle.
+        for _ in 0..100 {
+            planner.parameters_update(&mut settings).unwrap();
+        }
+        assert!((planner.acceleration(0.).unwrap() - 2.4).abs() < 1e-12);
+        assert!((planner.acceleration(80. / 3.6).unwrap() - 1.1).abs() < 1e-12);
         assert_eq!(planner.config.response_base, 3);
         assert_eq!(planner.config.stop_go_stop_strength, 5);
         assert_eq!(planner.config.stop_go_start_strength, 5);

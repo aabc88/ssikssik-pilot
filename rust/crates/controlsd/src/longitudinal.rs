@@ -1,8 +1,10 @@
 use crate::{config::Config, inputs::Inputs, parameters::Parameters, Error};
 use openpilot_control_policy::{
-    math::{clip, minimum},
+    math::{clip, maximum, minimum},
     pid::{Gains, Pid, Step},
 };
+
+use openpilot_messaging::lead_entry::MAX_ENTRY_BRAKE;
 
 mod ev4_transition;
 
@@ -15,6 +17,14 @@ pub enum State {
     Stopping,
     Starting,
 }
+/// Requests from outside the plan for one update.
+#[derive(Clone, Copy, Default)]
+pub struct Handover {
+    pub parallax: Option<crate::carrot_cruise::ParallaxAction>,
+    /// Closing-lead preview at the pedal-to-cruise handover (m/s^2).
+    pub entry: Option<f64>,
+}
+
 pub struct Longitudinal {
     pub state: State,
     pub pid: Pid,
@@ -24,6 +34,8 @@ pub struct Longitudinal {
     pub stopping_accel: f64,
     pub reads: u8,
     pub smooth_lead: bool,
+    /// Seconds left since the accelerator was last pressed, from 1.0.
+    pub recent_gas_time: f64,
     propulsion: Propulsion,
     response: ev4_transition::Response,
 }
@@ -86,6 +98,7 @@ impl Longitudinal {
             stopping_accel: 0.,
             reads: 0,
             smooth_lead: false,
+            recent_gas_time: 0.,
             propulsion: Propulsion::default(),
             response: ev4_transition::Response::default(),
         };
@@ -148,9 +161,10 @@ impl Longitudinal {
         input: &Inputs,
         limits: [f64; 2],
     ) -> Result<[f64; 3], Error> {
-        self.update_with_parallax(config, params, active, input, limits, None)
+        self.update_with_handover(config, params, active, input, limits, Handover::default())
     }
-    pub fn update_with_parallax(
+    #[cfg(test)]
+    fn update_with_parallax(
         &mut self,
         config: &Config,
         params: &mut impl Parameters,
@@ -159,6 +173,29 @@ impl Longitudinal {
         limits: [f64; 2],
         parallax: Option<crate::carrot_cruise::ParallaxAction>,
     ) -> Result<[f64; 3], Error> {
+        let handover = Handover {
+            parallax,
+            entry: None,
+        };
+        self.update_with_handover(config, params, active, input, limits, handover)
+    }
+    pub fn update_with_handover(
+        &mut self,
+        config: &Config,
+        params: &mut impl Parameters,
+        active: bool,
+        input: &Inputs,
+        limits: [f64; 2],
+        Handover { parallax, entry }: Handover,
+    ) -> Result<[f64; 3], Error> {
+        // On re-entry the reset plan can still contain the driver's positive
+        // aEgo. Never add propulsion toward a close, slowing lead during that
+        // handover.
+        self.recent_gas_time = if input.car.gas {
+            1.
+        } else {
+            maximum(0., self.recent_gas_time - 0.01)
+        };
         self.reads += 1;
         if self.reads >= 100 {
             self.reads = 0;
@@ -183,6 +220,17 @@ impl Longitudinal {
         let (cap, held) = self.propulsion.limit_for(ev4, active, input, self.last);
         let previous = self.state;
         self.transition(config, active, input, should_stop);
+        // A preview may replace stale propulsion, never soften an MPC braking request.
+        let entry = entry.filter(|accel| {
+            active
+                && self.state == State::Pid
+                && !should_stop
+                && !input.car.gas
+                && !input.car.brake
+                && parallax.is_none()
+                && (0. ..=0.12).contains(&input.plan_age)
+                && (-MAX_ENTRY_BRAKE..=0.).contains(accel)
+        });
         let response_ready = self.response.update(
             input,
             active && ev4,
@@ -205,10 +253,11 @@ impl Longitudinal {
                 } else {
                     jerk
                 };
-                return Ok([limit_accel(target, limits, &mut self.last), target, jerk]);
+                let output = entry.map_or(target, |accel| minimum(target, accel));
+                return Ok([limit_accel(output, limits, &mut self.last), target, jerk]);
             }
         }
-        let output = match self.state {
+        let mut output = match self.state {
             State::Off => {
                 self.reset();
                 0.
@@ -216,6 +265,10 @@ impl Longitudinal {
             State::Stopping => {
                 let mut output = if input.car.soft_hold {
                     config.stop_accel
+                } else if previous == State::Off && input.car.standstill {
+                    // Re-engaging directly while stationary (e.g. buttonEnable after softHold
+                    // cleared) starts at holding deceleration instead of ramping down from 0.0.
+                    minimum(self.last, self.stopping_accel)
                 } else {
                     self.last
                 };
@@ -271,6 +324,26 @@ impl Longitudinal {
                 output
             }
         };
+        let lead = &input.radar.lead;
+        if config.brand == "hyundai"
+            && !ray_pedal_control(config)
+            && self.recent_gas_time > 0.
+            && self.state == State::Pid
+            && output > 0.
+            && !input.car.gas
+            && input.car.speed > 0.3
+            && input.car.speed < 3.
+            && lead.status
+            && lead.radar
+            && lead.distance > 0.
+            && lead.distance < 8.
+            && lead.relative_speed < -0.2
+        {
+            output = 0.;
+        }
+        if let Some(accel) = entry {
+            output = minimum(output, accel);
+        }
         self.parallax_trim = if active
             && self.state == State::Pid
             && !should_stop
@@ -708,6 +781,89 @@ mod tests {
         assert!(k8_out[0] > 0.);
         assert_eq!(ev4_out[0], 0.);
     }
+
+    fn entry_step(
+        control: &mut Longitudinal,
+        config: &Config,
+        input: &Inputs,
+        entry: Option<f64>,
+    ) -> f64 {
+        let mut params = StubParams {
+            kp: 100.,
+            ki: 0.,
+            kf: 100.,
+        };
+        let handover = Handover {
+            parallax: None,
+            entry,
+        };
+        control
+            .update_with_handover(config, &mut params, true, input, [-3.5, 2.], handover)
+            .unwrap()[0]
+    }
+
+    fn entry_setup() -> (Config, Longitudinal, Inputs) {
+        let config = make_config("hyundai", "KIA_K8_HEV_1ST_GEN", true);
+        let mut params = StubParams {
+            kp: 100.,
+            ki: 0.,
+            kf: 100.,
+        };
+        let control = Longitudinal::new(&config, &mut params).unwrap();
+        let mut input = Inputs::default();
+        input.car.speed = 2.;
+        input.longitudinal.speed = 2.5;
+        input.longitudinal.acceleration = 0.5;
+        input.radar.lead.status = true;
+        input.radar.lead.radar = true;
+        input.radar.lead.distance = 6.;
+        input.plan_age = 0.;
+        (config, control, input)
+    }
+
+    #[test]
+    fn pedal_reentry_holds_propulsion_toward_a_closing_near_lead_for_one_second() {
+        for (closing, held) in [(-0.5, true), (-0.1, false)] {
+            let (config, mut control, mut input) = entry_setup();
+            input.radar.lead.relative_speed = closing;
+            input.car.gas = true;
+            entry_step(&mut control, &config, &input, None);
+            input.car.gas = false;
+            for tick in 0..99 {
+                let output = entry_step(&mut control, &config, &input, None);
+                assert_eq!(output == 0., held, "tick {tick}: {output}");
+            }
+            // The one-second window ends even with the same lead.
+            for _ in 0..2 {
+                entry_step(&mut control, &config, &input, None);
+            }
+            assert!(entry_step(&mut control, &config, &input, None) > 0.);
+        }
+    }
+
+    #[test]
+    fn lead_preview_replaces_propulsion_but_never_softens_braking() {
+        let (config, mut control, mut input) = entry_setup();
+        assert!(entry_step(&mut control, &config, &input, None) > 0.);
+        assert_eq!(entry_step(&mut control, &config, &input, Some(-0.3)), -0.3);
+        input.plan_age = 0.13;
+        assert!(entry_step(&mut control, &config, &input, Some(-0.3)) > 0.);
+        input.plan_age = 0.;
+        // Out-of-range or non-finite requests are ignored.
+        for entry in [0.1, -MAX_ENTRY_BRAKE - 0.01, f64::NAN] {
+            assert!(entry_step(&mut control, &config, &input, Some(entry)) > 0.);
+        }
+        input.car.gas = true;
+        assert!(entry_step(&mut control, &config, &input, Some(-0.3)) > 0.);
+        input.car.gas = false;
+        input.radar.lead.status = false;
+        input.longitudinal.acceleration = -2.;
+        input.longitudinal.speed = 1.;
+        let plan = entry_step(&mut control, &config, &input, None);
+        assert!(plan < -0.3);
+        let with_entry = entry_step(&mut control, &config, &input, Some(-0.3));
+        assert!((with_entry - plan).abs() < 0.01, "{with_entry} {plan}");
+    }
 }
 
 #[cfg(test)]
@@ -1030,5 +1186,55 @@ mod ev4_tests {
             )
             .unwrap();
         assert_eq!(control.state, State::Stopping);
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn reengaging_at_standstill_seeds_holding_deceleration() {
+        use openpilot_cereal::car_capnp::car_params;
+        let mut message = capnp::message::Builder::new_default();
+        let mut cp = message.init_root::<car_params::Builder<'_>>();
+        cp.set_brand("hyundai");
+        cp.set_car_fingerprint("KIA_EV4");
+        cp.set_openpilot_longitudinal_control(true);
+        cp.set_stop_accel(-2.0);
+        cp.set_stopping_decel_rate(0.8);
+        cp.set_v_ego_starting(0.5);
+        let config = Config::decode(&capnp::serialize::write_message_to_words(&message)).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut params = openpilot_params::Params::open(tmp.path(), "d").unwrap();
+        params.put("StoppingAccel", b"-50").unwrap();
+
+        // Standstill off -> stopping without softHold starts at stopping_accel (-0.5).
+        let mut control = Longitudinal::new(&config, &mut params).unwrap();
+        let mut s = Inputs::default();
+        s.car.standstill = true;
+        s.longitudinal.stop = true;
+        let [output, _, _] = control
+            .update(&config, &mut params, true, &s, [-3.5, 2.])
+            .unwrap();
+        assert_eq!(control.state, State::Stopping);
+        assert!((output - -0.5).abs() < 1e-9);
+
+        // Moving off -> stopping keeps the existing ramp from 0.0.
+        let mut moving = Longitudinal::new(&config, &mut params).unwrap();
+        s.car.standstill = false;
+        s.car.speed = 0.1;
+        let [output_moving, _, _] = moving
+            .update(&config, &mut params, true, &s, [-3.5, 2.])
+            .unwrap();
+        assert_eq!(moving.state, State::Stopping);
+        assert!((output_moving - -0.008).abs() < 1e-9);
+
+        // Active softHold still takes priority with stop_accel (-2.0).
+        let mut soft = Longitudinal::new(&config, &mut params).unwrap();
+        s.car.standstill = true;
+        s.car.speed = 0.;
+        s.car.soft_hold = true;
+        let [output_soft, _, _] = soft
+            .update(&config, &mut params, true, &s, [-3.5, 2.])
+            .unwrap();
+        assert_eq!(soft.state, State::Stopping);
+        assert!((output_soft - -2.0).abs() < 1e-9);
     }
 }

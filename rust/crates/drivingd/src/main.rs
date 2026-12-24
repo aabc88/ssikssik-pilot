@@ -32,7 +32,7 @@ fn options() -> Result<Option<Options>, Error> {
     let mut check = false;
     while let Some(arg) = args.next() {
         if arg == "--help" {
-            println!("openpilot-driving-modeld --trusted-catalog PATH [--ssikssik] [--check] [--frames N]\n\nPATH names the trusted driving-models catalog. The ssikssik build selects\nits sibling for the frozen boot model. --check verifies that selection and\nits C4 catalog without opening camera, GPU, Params or Jetlink.");
+            println!("openpilot-driving-modeld --trusted-catalog PATH [--ssikssik] [--check] [--frames N]\n\nPATH names the trusted driving-models catalog. The ssikssik build selects\nits sibling for the frozen boot model. --check verifies that selection and\nits camera catalogs without opening camera, GPU, Params or Jetlink.");
             return Ok(None);
         } else if arg == "--ssikssik" && !ssikssik {
             ssikssik = true;
@@ -82,6 +82,24 @@ fn run(options: Options) -> Result<(), Error> {
     if options.check {
         use openpilot_driving_modeld::ssikssik;
         let model = ssikssik::selected()?;
+        // Package verification checks both cameras. On AGNOS avoid loading
+        // a second, unused graph while the manager freezes the selection.
+        let device =
+            std::fs::read_to_string("/sys/firmware/devicetree/base/model").unwrap_or_default();
+        let board = device.trim_end_matches(['\0', '\n', '\r']);
+        if !matches!(board, "comma mici" | "mici") {
+            let standby = ssikssik::standby(model, [1928, 1208]);
+            let c3x = ssikssik::load(&options.catalog, standby)?;
+            let bundle = c3x.select(
+                openpilot_model_runtime::catalog::Kind::Driving,
+                [1928, 1208],
+            )?;
+            openpilot_model_runtime::qcom::QcomBundle::load(&bundle.directory)?;
+            if matches!(board, "comma tizi" | "tizi") {
+                println!("{} verified for C3X", standby.id);
+                return Ok(());
+            }
+        }
         if model.id == "scarab" {
             ssikssik::load_scarab(&options.catalog)?;
             println!("scarab verified, pinned C4 graph");

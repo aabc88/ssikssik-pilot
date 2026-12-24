@@ -80,7 +80,7 @@ test("web value labels, units and raw bounds stay distinct for all settings", ()
   }
   assert.equal(byName.get("CenterToFrontRatio").nonzero_min, 31);
   assert.equal(byName.get("CenterToFrontRatio").metric_default, "0 · 차량 기본");
-  assert.equal(byName.get("SteerActuatorDelay").metric_default, "0.30초");
+  assert.equal(byName.get("SteerActuatorDelay").metric_default, "자동 학습");
   assert.equal(byName.get("AutoTurnControlRightLaneChange").imperial_unit, "mi");
   assert.equal(byName.get("AutoRoadSpeedLimitOffset").unit_sentinels, "-1");
 });
@@ -124,7 +124,9 @@ test("device rows match snapshot groups and actual direct controls, excluding ac
     const usb = page.renderDeviceGroupItems("Jetson", { library: { orin_editable: !!flag } });
     assert.equal(usb.includes("disabled"), !flag);
   }
-  assert.equal((page.renderDeviceGroupItems("Network", {}).match(/device-toggle--readonly/g) || []).length, 3);
+  const network = page.renderDeviceGroupItems("Network", {});
+  assert.deepEqual(Array.from(network.matchAll(/data-param="([^"]+)"/g), match => match[1]), ["GsmRoaming", "GsmMetered"]);
+  assert.doesNotMatch(network, /data-device-disabled/);
   assert.equal(devices.some(r => ["Jetson", "Network"].includes(r.group)), false);
   assert.equal(devices.find(r => r.name === "SoftwareMenu").read_only, true);
   assert.equal(byName.get("SoftwareMenu").read_only, false);

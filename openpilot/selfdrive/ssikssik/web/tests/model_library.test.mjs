@@ -407,9 +407,12 @@ function assertModelCard(editor) {
   const card = editor.querySelectorAll('details').find(e => e.className === 'model-parallax');
   assert.ok(card.querySelector('summary').textContent.includes(metadata.name + ' · ' + metadata.id));
   assert.deepEqual(metadata.sections.map(section => section.title), ['watch for']);
-  assert.deepEqual(metadata.sections[0].items, ['Highway lane wander', 'Still does not stop for walkers']);
+  assert.deepEqual(metadata.sections[0].items, ['May change lanes or turn by itself', 'Takes the exit from a wrong lane', 'Highway lane wander', 'Still does not stop for walkers']);
   assert.equal(card.children.length, 2);
-  assert.match(card.children[1].textContent, /one third of each batch/);
+  const summary = card.children[1].textContent;
+  assert.match(summary, /Parallax without a map/);
+  assert.match(summary, /Steering and speed predictions may change/);
+  assert.ok(editor.children.some(e => e.textContent?.includes('wrong lane')));
   assert.ok(editor.children.some(e => e.textContent?.includes('pedestrians')));
 }
 
@@ -425,7 +428,7 @@ test('show the card for standard Springbock only inside the model editor and cle
 
 test('show Parallax cautions for an Orin V3 model independently of eGPU selection', () => {
   const { editor } = setupDocument();
-  const models = [['a', 'N16', 'a'], ['b', 'Springbok + Parallax V4.2.9', 'b']];
+  const models = [['a', 'N16', 'a'], ['b', 'Springbok + Parallax V4.2.13', 'b']];
   const library = { ...data, orin_models: models, orin_enabled: true, orin_model: 'b' };
   renderLibrary(library);
   assertModelCard(editor);
@@ -455,7 +458,31 @@ test('V3 Springbok v8 is opt-in and the saved request never labels a running hos
   assert.equal(badge(), 'NOO v8 off');
   renderLibrary({ ...library, orin_noo_v8: true }, false, host);
   assert.equal(badge(), 'NOO v8 requested');
-  assert.ok(editor.children[0].querySelectorAll('p').some(el => /JetLink V3.*0\.9\.2.*NOO v8 r2 integrated model automatically.*restores ordinary V3/.test(el.textContent)));
+  for (const [live, expected] of [
+    [{ noo_v8: true }, 'running'], [{ noo_v8: false }, 'requested'],
+    [{ noo_v8: true, state: 'connecting' }, 'requested'],
+    [{ noo_v8: true, severity: 'error' }, 'requested'],
+    [{ noo_v8: true, sha256: base }, 'requested'],
+  ]) {
+    renderLibrary({ ...library, orin_noo_v8: true }, false, { ...host, ...live });
+    assert.equal(badge(), `NOO v8 ${expected}`);
+  }
+  renderLibrary({ ...library, orin_noo_v8: false }, false, { ...host, noo_v8: true });
+  assert.equal(badge(), 'NOO v8 off');
+  renderLibrary({ ...library, orin_noo_v8: true }, false, host);
+  const caution = () => editor.children[0].querySelector('details');
+  assert.equal(caution().open, false);
+  assert.equal(caution().querySelector('summary').textContent, 'Precautions');
+  assert.match(caution().querySelector('p').textContent, /ignition off.*ordinary V3 is restored.*server update alone.*Park/s);
+  assert.ok(editor.children[0].children.every(el => el.tag !== 'p' || !/ignition off/.test(el.textContent)));
+  const guide = () => editor.children.find(el => el.className === 'model-guide');
+  caution().open = true;
+  renderLibrary({ ...library, orin_noo_v8: true }, false, host);
+  assert.deepEqual([caution().open, guide().open], [true, false]);
+  caution().open = false;
+  guide().open = true;
+  renderLibrary({ ...library, orin_noo_v8: true }, false, host);
+  assert.deepEqual([caution().open, guide().open], [false, true]);
   assert.match(root.querySelector('p').textContent, /host running.*Springbok/);
   assert.doesNotMatch(root.querySelector('p').textContent, /NOO/);
   renderLibrary({ ...library, orin_noo_v8: true, orin_model: 'n16', orin_next_model: base });
@@ -475,6 +502,6 @@ test('JetLink V3 uses a dedicated disabled-by-default Springbok toggle', () => {
   assert.ok(keys.includes(entry.name));
   assert.deepEqual([entry.min, entry.max, entry.default, entry.control, entry.risk], [0, 1, 0, 'toggle', 'high']);
   for (const language of ['', 'e', 'c']) {
-    assert.match(entry[language + 'descr'], /JetLink V3.*0\.9\.2.*NOO v8 r2.*120/);
+    assert.match(entry[language + 'descr'], /JetLink V3.*NOO v8 r2.*120/);
   }
 });

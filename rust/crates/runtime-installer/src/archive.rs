@@ -219,6 +219,23 @@ pub(crate) fn extract_gzip_file(
     executable: bool,
 ) -> Result<()> {
     let mut decoder = MultiGzDecoder::new(File::open(gz_path)?);
+    write_verified(
+        &mut decoder,
+        dest,
+        expected_bytes,
+        expected_sha256,
+        executable,
+    )
+}
+
+/// Write a decompressed release file, accepting only its declared size and hash.
+pub(crate) fn write_verified(
+    decoder: &mut impl Read,
+    dest: &Path,
+    expected_bytes: u64,
+    expected_sha256: &str,
+    executable: bool,
+) -> Result<()> {
     let mut file = OpenOptions::new().create_new(true).write(true).open(dest)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 65536];

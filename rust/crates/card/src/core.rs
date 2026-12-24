@@ -60,6 +60,8 @@ pub enum Error {
     #[error(transparent)]
     Subscription(#[from] openpilot_messaging::state::Error),
     #[error(transparent)]
+    LeadEntry(#[from] openpilot_messaging::lead_entry::Error),
+    #[error(transparent)]
     CanWire(#[from] crate::can_wire::Error),
     #[error(transparent)]
     Query(#[from] crate::isotp::Error),

@@ -7,7 +7,7 @@ use crate::{
     longitudinal_stop_profile::stopped_lead_profile,
     stop_go_assist,
     turn_accel::{self, TurnInput},
-    types::{MpcSource, PlannerMode},
+    types::{MpcSource, Personality, PlannerMode},
     Error,
 };
 use num_traits::ToPrimitive;
@@ -567,6 +567,39 @@ impl LongitudinalPlanner {
         let change_cost_starting = carrot.config.change_cost_starting;
         let gap_enabled =
             !reset && !car.gas_pressed && !input.force_deceleration && !carrot.lane_change_active;
+        let queue_enabled = input.queue_checks
+            && carrot.lead_response == 5
+            && input.carrot.personality == Personality::Aggressive
+            && self.mpc.mode == PlannerMode::Acc
+            && !reset
+            && !input.force_deceleration
+            && !carrot.lane_change_active
+            && !self.fcw
+            && self.mpc.solution_status == 0
+            && carrot.soft_hold_active == 0
+            && !input.carrot.radar.lead_two.status
+            && !input.carrot.radar.lead_cut_in_risk.status
+            && !input.carrot.radar.cut_in
+            && cutin.is_none()
+            && turn_limits[1] > 0.
+            && carrot.stop_distance >= 1000.
+            && carrot.cruise_speed > 0.
+            && carrot.x_state == XState::Lead
+            && !carrot.carrot_stay_stop
+            && carrot.user_stop_distance < 0.
+            && !carrot.prepare_control_active
+            && !carrot.start_decision.as_ref().is_some_and(|d| d.hold)
+            && !matches!(carrot.signal_observation_color, 1 | 3)
+            // Tesla CAN or the NOO model holds a stop line.
+            && !self.stop_line_decision.as_ref().is_some_and(|d| d.active);
+        let rolling_relief = self.queue_follow.update(
+            car,
+            &input.carrot.radar.lead_one,
+            crate::number::timestamp_seconds(input.carrot.radar_ns)?,
+            carrot.config.stop_distance,
+            queue_enabled,
+            self.should_stop,
+        );
         let warning = self.mpc.update(
             longitudinal_mpc::Input {
                 carrot,
@@ -589,6 +622,7 @@ impl LongitudinalPlanner {
                     && !self.should_stop,
                 tesla_stop_distance,
                 t_follow_offset: self.lead2_predecel_decision.t_follow_offset,
+                rolling_relief,
             },
             mono_clock,
         )?;

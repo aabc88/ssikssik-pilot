@@ -19,6 +19,7 @@ use std::{
 pub(super) enum Action {
     Tether,
     Password,
+    Cellular,
     Roaming,
     CellMetered,
     Apn,
@@ -28,6 +29,9 @@ pub(super) enum Action {
 pub struct AdvancedNetworkSettings {
     pub state: WidgetState,
     pub show_cell_settings: Property<bool>,
+    pub share_cellular: Property<bool>,
+    /// False on C3: ModemManager owns that modem and does not read the switch.
+    pub cellular_switch: bool,
     pub keyboard: WidgetHandle,
     pub scroller: Scroller,
     pub(super) context: Context,
@@ -56,7 +60,7 @@ impl AdvancedNetworkSettings {
         self.password_enabled.set(true);
         let enabled = !snapshot.tethering_active && !snapshot.ipv4_address.is_empty();
         self.metered_enabled.set(enabled);
-        self.item(6)?
+        self.item(7)?
             .action_mut::<MultipleButtonAction>()
             .ok_or(Error::Contract("metered action missing"))?
             .selected = if enabled {
@@ -68,6 +72,21 @@ impl AdvancedNetworkSettings {
         } else {
             0
         };
+        Ok(())
+    }
+    /// The cellular settings can also be changed from the web.
+    pub(super) fn refresh_cellular(&mut self) -> Result<(), Error> {
+        for (index, key) in [(3, "GsmEnabled"), (4, "GsmRoaming"), (6, "GsmMetered")] {
+            let value = self
+                .params
+                .get_bool(key)
+                .map_err(|error| Error::Io(std::io::Error::other(error)))?;
+            self.item(index)?
+                .action_mut::<ToggleAction>()
+                .ok_or(Error::Contract("network toggle missing"))?
+                .toggle
+                .set_value(value);
+        }
         Ok(())
     }
     pub(super) fn toggle_value(&mut self, index: usize) -> Result<bool, Error> {
@@ -104,8 +123,9 @@ impl Widget for AdvancedNetworkSettings {
         let visible = self.show_cell_settings.get();
         self.context
             .session
-            .send(Command::SetIpv4Forward(visible))?;
-        for index in [3, 4, 5] {
+            .send(Command::SetIpv4Forward(self.share_cellular.get()))?;
+        self.item(3)?.state.visible = self.cellular_switch.into();
+        for index in [4, 5, 6] {
             self.item(index)?.state.visible = visible.into();
         }
         if let Some(error) = self.errors.borrow_mut().pop() {
@@ -126,3 +146,55 @@ impl Widget for AdvancedNetworkSettings {
 }
 
 mod build;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::{WifiBackend, WifiSession};
+    use openpilot_wifi::Snapshot;
+
+    struct NoWifi;
+    impl WifiBackend for NoWifi {
+        fn snapshot(&self) -> Result<Snapshot, Error> {
+            Ok(Snapshot::default())
+        }
+        fn drain_events(&self) -> Result<Vec<Event>, Error> {
+            Ok(Vec::new())
+        }
+        fn send(&self, _: Command) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn cellular_settings_changed_from_the_web_are_shown() {
+        let root = std::env::temp_dir().join(format!("cellular-ui-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let params = Rc::new(openpilot_params::Params::open(&root, "params").unwrap());
+        params.put_bool("GsmEnabled", true).unwrap();
+        let context = Context {
+            session: WifiSession::new(NoWifi).unwrap(),
+            translate: Rc::new(str::to_owned),
+        };
+        let texture = Texture {
+            id: 0,
+            width: 1.0,
+            height: 1.0,
+        };
+        let mut settings =
+            AdvancedNetworkSettings::new(context, params.clone(), |_, _| Ok(texture)).unwrap();
+        for (index, title, key) in [
+            (3, "Enable Cellular", "GsmEnabled"),
+            (4, "Enable Roaming", "GsmRoaming"),
+            (6, "Cellular Metered", "GsmMetered"),
+        ] {
+            assert_eq!(settings.item(index).unwrap().title.get(), title);
+            let changed = !settings.toggle_value(index).unwrap();
+            assert_eq!(changed, key != "GsmEnabled");
+            params.put_bool(key, changed).unwrap();
+            settings.refresh_cellular().unwrap();
+            assert_eq!(settings.toggle_value(index).unwrap(), changed);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

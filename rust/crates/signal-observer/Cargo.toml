@@ -43,6 +43,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 sha2 = "0.10"
 libc = "0.2"
+openpilot-platform = { path = "../platform" }
 rustix = { version = "1", features = ["time", "process", "thread", "fs"] }
 
 [[bin]]

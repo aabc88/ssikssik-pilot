@@ -187,6 +187,43 @@ def test_jetson_panel_heartbeat_enables_preview_with_vehicle_switch_off(monkeypa
   assert builder.camera_previews() == {'road': 'frame'} and len(created) == 2
 
 
+def test_external_hud_switch_blanks_the_jetson_panel(monkeypatch):
+  import base64
+  import json
+  import hud_protocol
+  import hud_camera
+  from openpilot.common import jetlink_status
+  from openpilot.common import indicator_display
+  import hud_signal
+  monkeypatch.setattr(jetlink_status, '_fresh', lambda *a: {'peer': {'carrot_host': 'jetson'}, 'telemetry_updated': 20.,
+                                                          'telemetry': {'carrot_hud_connected': True}})
+  monkeypatch.setattr(jetlink_status, 'badge', lambda: None)
+  monkeypatch.setattr(indicator_display, 'current', lambda: None)
+  monkeypatch.setattr(hud_signal, 'signal_packet', lambda now: None)
+  monkeypatch.setattr(hud_protocol.time, 'monotonic', lambda: 20.)
+  monkeypatch.setattr(hud_camera, 'CameraPublisher', lambda: NS(latest={'road': 'frame'}, close=lambda: None))
+  values = {'ExternalHudEnabled': True, 'ClusterHud': 1, 'IsOnroad': True, 'ClusterHudDebug': 2, 'ClusterHudBrightness': 40}
+
+  def packet():
+    builder = object.__new__(hud_protocol.SnapshotBuilder)
+    builder.params = NS(get=values.get, get_int=lambda k: int(values[k]), get_bool=lambda k: bool(values[k]))
+    builder.sm = NS(update=lambda t: None, updated=dict.fromkeys(hud_protocol.SERVICES, False), recv_time={}, logMonoTime={},
+                    valid={}, alive={})
+    builder.cached, builder.next_params, builder.next_send = {}, 0., 0.
+    builder.host_release = builder.camera = builder.nav_map = None
+    builder.network = NS(address=lambda: None)
+    record = json.loads(builder.packet())
+    return {k: base64.b64decode(v) for k, v in record['params'].items()}, record['cameras']
+
+  params, cameras = packet()
+  assert params['IsOnroad'] == b'1' and params['ClusterHudDebug'] == b'2' and cameras == {'road': 'frame'}
+  values['ExternalHudEnabled'] = False
+  params, cameras = packet()
+  # IsOnroad and debug are what the unchanged Jetson renderer checks before lighting the panel.
+  assert params['IsOnroad'] == b'0' and params['ClusterHudDebug'] == b'0' and cameras == {}
+  assert params['ClusterHudBrightness'] == b'40'
+
+
 def test_daemon_freezes_startup_graph_but_new_session_cycles_are_collected():
   # Isolate the real GC change from pytest's own object graph. Stop main before
   # it touches scheduling, Params, USB, sockets, or vehicle paths.

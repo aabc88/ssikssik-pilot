@@ -378,7 +378,9 @@ impl Navigation {
                 *lost_nanos = Some(now);
                 false
             }
-            Some(lost) => i128::from(now) - i128::from(lost) >= VEHICLE_NAVI_SCHOOL_ZONE_EV4_RELEASE_NS,
+            Some(lost) => {
+                i128::from(now) - i128::from(lost) >= VEHICLE_NAVI_SCHOOL_ZONE_EV4_RELEASE_NS
+            }
         }
     }
 
@@ -401,8 +403,7 @@ impl Navigation {
         self.ev4_deferred_bumps
             .retain(|&(p, t, _)| p != path || (t - target).abs() >= 20.0);
         self.ev4_deferred_bumps.push((path, target, timestamp));
-        self.ev4_deferred_bumps
-            .sort_by(|a, b| a.1.total_cmp(&b.1));
+        self.ev4_deferred_bumps.sort_by(|a, b| a.1.total_cmp(&b.1));
         self.ev4_deferred_bumps.truncate(32);
     }
 
@@ -570,7 +571,7 @@ impl Navigation {
         self.curve.total_distance = self.total_distance;
         self.update_route(input)?;
         let (position_4de_recent_valid, range_section_active_4de) =
-            self.gv80_update_4de_4b5_4b4(input)?;
+            self.gv80_update_4de_4b5_4b4(input, link_class, hda_fresh)?;
         let alt_navi_arch = self.is_alt_legacy_navi_arch();
         let section = if alt_navi_arch { false } else { section };
         let curve_reset = self
@@ -636,12 +637,11 @@ impl Navigation {
                 );
             }
         }
-        if self.ev4 {
-            // EV4 evaluates ramp/curve outputs in state_navigation after ev4_guidance
-            // populates 0x2A3 TBT and after consuming the full 0x09A stub burst.
-            output.curve.route_active = self.curve.route_active;
-            output.curve.route_state = self.curve.route_state;
-        } else {
+        // Ramp/curve outputs need the current turn, so state_navigation evaluates them after
+        // the TBT and fork outputs. EV4 also consumes its full 0x09A stub burst there.
+        output.curve.route_active = self.curve.route_active;
+        output.curve.route_state = self.curve.route_state;
+        if !self.ev4 {
             if !input.stub_batch.is_empty() {
                 let floor = self.curve.stub_timestamp.max(curve_reset);
                 let mut latest = self.curve.stub_timestamp;
@@ -651,7 +651,11 @@ impl Navigation {
                     }
                     latest = latest.max(stamp);
                     if let Some(decoded) = stub {
-                        if self.curve.path_index.is_none_or(|p| p == decoded.path_index) {
+                        if self
+                            .curve
+                            .path_index
+                            .is_none_or(|p| p == decoded.path_index)
+                        {
                             self.curve.add_junction(self.total_distance, decoded);
                         }
                     }
@@ -665,13 +669,6 @@ impl Navigation {
                     self.total_distance,
                 );
             }
-            output.curve = self.curve.update_outputs(
-                self.total_distance,
-                input.hda,
-                input.hda_timestamp,
-                input.last_update,
-                input.blinkers,
-            );
         }
         self.sync_segment_road_class();
         let controlled_access = self.controlled_access(input);
@@ -771,9 +768,13 @@ impl Navigation {
             self.clear_speed_zone();
         } else if position_seen {
             if self.wrapped || self.ev4 {
-                let status_limit = self
-                    .ev4_navi_status
-                    .map_or(0.0, |(lim, _)| if (31..255).contains(&lim) { f64::from(lim) } else { 0.0 });
+                let status_limit = self.ev4_navi_status.map_or(0.0, |(lim, _)| {
+                    if (31..255).contains(&lim) {
+                        f64::from(lim)
+                    } else {
+                        0.0
+                    }
+                });
                 let section_limit = if output.speed_limit > 30. && output.speed_limit < 255. {
                     output.speed_limit
                 } else {
@@ -789,9 +790,11 @@ impl Navigation {
                     self.speed_zone_lost_nanos = None;
                 } else if self.speed_zone_uses_position {
                     self.clear_speed_zone();
-                    if self.ev4_section.as_ref().is_some_and(|sec| {
-                        sec.entered || self.total_distance >= sec.start - 200.0
-                    }) {
+                    if self
+                        .ev4_section
+                        .as_ref()
+                        .is_some_and(|sec| sec.entered || self.total_distance >= sec.start - 200.0)
+                    {
                         self.finish_ev4_navi_section();
                     }
                 }
@@ -941,7 +944,9 @@ impl Navigation {
                     && (event.target - self.total_distance)
                         <= super::gv80::GV80_SCHOOL_ZONE_PRE_DISTANCE
             });
-        if self.school_control && (self.school_active || school_zone_pre_active) && !controlled_access
+        if self.school_control
+            && (self.school_active || school_zone_pre_active)
+            && !controlled_access
         {
             output.school_zone = true;
             output.speed_limit = 30.;
@@ -951,9 +956,8 @@ impl Navigation {
             }
             return Ok(false);
         }
-        let ev4_section_active = ev4_in_section
-            && !self.speed_zone_uses_position
-            && self.ev4_section.is_some();
+        let ev4_section_active =
+            ev4_in_section && !self.speed_zone_uses_position && self.ev4_section.is_some();
         let any_section_active = self.speed_zone_active || ev4_section_active;
         self.section_route_exit = self.section_route_exits_early(input.turn_state);
         let section_ignored = self.section_merge_ignored || self.section_route_exit;
@@ -1097,9 +1101,10 @@ impl Navigation {
                                         f64::from(lim) == speed && code == EV4_NAVI_SECTION_ALERT
                                     });
                                 if status_confirmed && hda_fresh {
-                                    let ev4_entered = self.ev4_section.as_ref().is_some_and(
-                                        |sec| sec.entered && (sec.speed - speed).abs() < 1.0,
-                                    );
+                                    let ev4_entered =
+                                        self.ev4_section.as_ref().is_some_and(|sec| {
+                                            sec.entered && (sec.speed - speed).abs() < 1.0
+                                        });
                                     let start_cam_passed = !self.cam_warn_active
                                         && self.start_cam_passed_recently(speed, now_ns);
                                     if !(ev4_entered || start_cam_passed)
@@ -1208,7 +1213,14 @@ mod tests {
 
     #[test]
     fn ev4_position_boot_sentinel_510_does_not_trigger_speed_zone() {
-        for (raw_avg, expected) in [(0., false), (80., true), (255., true), (256., false), (510., false), (511., false)] {
+        for (raw_avg, expected) in [
+            (0., false),
+            (80., true),
+            (255., true),
+            (256., false),
+            (510., false),
+            (511., false),
+        ] {
             let mut navigation = Navigation::with(false, true, 3., 1, false);
             let pos = values(&[("POS_RANGE_AVG_SPEED", raw_avg)]);
             let mut output = Output {
@@ -1218,7 +1230,10 @@ mod tests {
             navigation
                 .update_events(&position_input(&pos, 1_000_000_000), &mut output, false)
                 .expect("update");
-            assert_eq!(output.section_active, expected, "POS_RANGE_AVG_SPEED={raw_avg}");
+            assert_eq!(
+                output.section_active, expected,
+                "POS_RANGE_AVG_SPEED={raw_avg}"
+            );
             assert_eq!(
                 navigation.speed_zone_active, expected,
                 "POS_RANGE_AVG_SPEED={raw_avg}"
@@ -1317,7 +1332,8 @@ mod tests {
             metric: true,
             ..Input::default()
         };
-        nav.update_events(&input_no_route, &mut output, false).unwrap();
+        nav.update_events(&input_no_route, &mut output, false)
+            .unwrap();
         assert_eq!(output.bump_distance, 0.);
 
         nav.route_state = 1;
@@ -1387,7 +1403,10 @@ mod tests {
             };
             nav.update_events(&input2, &mut out, false).unwrap();
             assert!(!nav.controlled_access(&input2), "ev4={ev4}");
-            assert!(out.school_zone, "future highway must not clear school zone (ev4={ev4})");
+            assert!(
+                out.school_zone,
+                "future highway must not clear school zone (ev4={ev4})"
+            );
             assert!(
                 nav.events.iter().any(|e| e.kind == EventType::Bump),
                 "future highway must not purge surface bump (ev4={ev4})"
@@ -1445,9 +1464,16 @@ mod tests {
         };
         let mut out = Output::default();
         nav.update_events(&input, &mut out, false).unwrap();
-        assert_eq!(out.curve.junction_type, 1);
-        assert_eq!(out.curve.junction_side, 2);
-        assert!((out.curve.junction_distance - 320.0).abs() < 1e-6);
+        let curve = nav.curve.update_outputs(
+            nav.total_distance,
+            input.hda,
+            input.hda_timestamp,
+            input.last_update,
+            [false; 2],
+        );
+        assert_eq!(curve.junction_type, 1);
+        assert_eq!(curve.junction_side, 2);
+        assert!((curve.junction_distance - 320.0).abs() < 1e-6);
         assert_eq!(nav.curve.stub_timestamp, 1_020_000_000);
     }
 
@@ -1524,7 +1550,8 @@ mod tests {
             metric: true,
             ..Input::default()
         };
-        nav.update_events(&input_before_turn, &mut out, false).unwrap();
+        nav.update_events(&input_before_turn, &mut out, false)
+            .unwrap();
         assert_eq!(out.bump_distance, 0.);
 
         // After committing past the turn (no pending exit turn), remaining 80 m <= 100 m -> restored!
@@ -1536,7 +1563,8 @@ mod tests {
             metric: true,
             ..Input::default()
         };
-        nav.update_events(&input_after_turn, &mut out, false).unwrap();
+        nav.update_events(&input_after_turn, &mut out, false)
+            .unwrap();
         assert!((out.bump_distance - 80.0).abs() < 1e-6);
     }
 
@@ -1563,7 +1591,11 @@ mod tests {
             ("PROLONG_PATH_INDEX", 8.),
             ("PROLONG_PROFILE_TYPE", 16.),
         ]);
-        let hda = values(&[("LinkClass", 1.0), ("SPEED_LIMIT", 80.0), ("MapSource", 2.0)]);
+        let hda = values(&[
+            ("LinkClass", 1.0),
+            ("SPEED_LIMIT", 80.0),
+            ("MapSource", 2.0),
+        ]);
         let input1 = Input {
             hda: Some(&hda),
             hda_timestamp: 1_000_000_000,
@@ -1587,7 +1619,11 @@ mod tests {
 
         // Advance past start (250 m): section activates at 80 kph.
         nav.total_distance = 250.0;
-        let hda_in = values(&[("LinkClass", 1.0), ("SPEED_LIMIT", 80.0), ("MapSource", 0.0)]);
+        let hda_in = values(&[
+            ("LinkClass", 1.0),
+            ("SPEED_LIMIT", 80.0),
+            ("MapSource", 0.0),
+        ]);
         let input2 = Input {
             hda: Some(&hda_in),
             hda_timestamp: 2_000_000_000,

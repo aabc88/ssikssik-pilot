@@ -247,6 +247,7 @@ class Runtime(NamedTuple):
   sha256: str | None = None       # and which model it is, while it does
   checkpoint: str | None = None
   health: dict | None = None
+  noo_v8: bool = False            # the live session negotiated NOO v8
 
 
 def runtime() -> Runtime:
@@ -266,7 +267,8 @@ def runtime() -> Runtime:
     def text(key: str, shown: bool = True) -> str | None:
       value = record.get(key)
       return value if shown and isinstance(value, str) else None
-    return Runtime(text('state'), active, text('sha256', active), text('checkpoint', active), current_health(record) if active else None)
+    return Runtime(text('state'), active, text('sha256', active), text('checkpoint', active), current_health(record) if active else None,
+                   active and record.get('noo_v8') is True)
   except (TypeError, KeyError):
     return Runtime()
 
@@ -297,6 +299,7 @@ class Status(NamedTuple):
   running_sha256: str | None = None      # the model it drives with, while active
   running_checkpoint: str | None = None
   health: dict | None = None
+  running_noo_v8: bool = False
 
   @property
   def runnable(self) -> bool:
@@ -437,6 +440,7 @@ def read(parts, mode: str) -> Status:
     running_sha256=live_model.sha256,
     running_checkpoint=live_model.checkpoint,
     health=live_model.health,
+    running_noo_v8=live_model.noo_v8,
   )
 
 

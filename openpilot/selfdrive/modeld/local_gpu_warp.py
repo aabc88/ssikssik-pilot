@@ -12,7 +12,7 @@ from openpilot.selfdrive.modeld.precompiled_artifact import compile_warp, load_w
 
 
 def use_local_warp(device_type: str) -> bool:
-  return device_type in ('tici', 'tizi')
+  return device_type.lower().removeprefix('comma ') in ('tici', 'tizi', 'c3x')
 
 
 def vehicle_device_type() -> str:
@@ -202,10 +202,14 @@ class LocalWarpRuntime(GenericModelRuntime):
     progress('model_call')
     self.run_model(output_buffers=self.outputs, **self.queues)
     dispatched, cpu_dispatched = time.monotonic(), time.thread_time()
-    progress('output_read')
-    result = self.copy_outputs().numpy().reshape(-1)
+    if (reader := getattr(self, 'n16_reader', None)) is not None:
+      result, transfer = reader.read(progress)
+    else:
+      progress('output_read')
+      result, transfer = self.copy_outputs().numpy().reshape(-1), {}
     finished, cpu_finished = time.monotonic(), time.thread_time()
     self.last_timings = {
+      **transfer,
       'local_prepare_ms': (prepared - started) * 1000,
       'local_prepare_cpu_ms': (cpu_prepared - cpu_started) * 1000,
       'input_upload_ms': (uploaded - prepared) * 1000,

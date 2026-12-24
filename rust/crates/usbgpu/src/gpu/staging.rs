@@ -19,6 +19,11 @@ impl UploadSlots {
         self.next = 1 - slot;
     }
 
+    /// Both halves stay in use until `value` is signalled.
+    pub(super) fn occupied(&mut self, value: u32) {
+        self.done = [value; 2];
+    }
+
     pub(super) fn latest(&self) -> u32 {
         self.done[0].max(self.done[1])
     }

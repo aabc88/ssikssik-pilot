@@ -8,10 +8,10 @@ publish = false
 
 [features]
 default = ["native"]
-native = ["openpilot-messaging/native", "openpilot-calibrationd/native-skip-miri", "dep:openpilot-msgq", "dep:openpilot-logging", "dep:signal-hook", "dep:libc"]
+native = ["openpilot-messaging/native", "openpilot-calibrationd/native-skip-miri", "dep:openpilot-msgq", "dep:openpilot-logging", "dep:signal-hook", "dep:openpilot-platform"]
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 openpilot-managed-entry = { path = "../managed-entry" }
@@ -30,7 +30,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 rustix = { version = "1", features = ["time", "thread"] }
 signal-hook = { version = "0.3", optional = true }
-libc = { version = "0.2", optional = true }
+openpilot-platform = { path = "../platform", optional = true }
 
 [[bin]]
 name = "openpilot-controlsd"

@@ -1,5 +1,15 @@
-//! EV4 ECAN object list. Require OEM corroboration since reset, live front tracking and consecutive clear scans.
+//! EV4 ECAN object list. Treat the radar as alive while 0x1DB..0x1DE, 0x1BA, and 0x36A stay fresh,
+//! CRC/counter-valid, and free of status faults; require consecutive unoccupied scans.
 use openpilot_can::Packet;
+use openpilot_control_policy::math::clip;
+
+/// Nearest adjacent-lane rear/alongside object for display-only `ADRV_0x1ea` `LR`/`RR`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RearDisplay {
+    pub distance: f64,
+    pub lateral: f64,
+    pub detect: f64,
+}
 
 #[derive(Default)]
 pub(super) struct RearObjects {
@@ -11,14 +21,12 @@ pub(super) struct RearObjects {
     bsd_stamp: u64,
     bsd_counter: Option<u8>,
     bsd: u8,
+    bsd_stage: [u8; 2],
     corner_stamp: u64,
     corner_counter: Option<u8>,
     corner: u8,
-    witness: [u64; 2],
-    hits: [u8; 2],
-    front: Option<i32>,
-    front_changed: u64,
     count: [u8; 2],
+    display: [Option<(f64, f64)>; 2],
 }
 
 fn checksum(addr: u32, data: &[u8]) -> u16 {
@@ -111,8 +119,9 @@ impl RearObjects {
                     }
                     self.bsd_stamp = now;
                     self.bsd_counter = Some(d[2]);
-                    let left_bsd = (d[3] >> 6) > 0 || (d[4] & 0x04) != 0;
-                    let right_bsd = (d[4] & 3) > 0 || (d[4] & 0x10) != 0;
+                    self.bsd_stage = [d[3] >> 6, d[4] & 3];
+                    let left_bsd = self.bsd_stage[0] > 0 || (d[4] & 0x04) != 0;
+                    let right_bsd = self.bsd_stage[1] > 0 || (d[4] & 0x10) != 0;
                     self.bsd = u8::from(left_bsd) | (u8::from(right_bsd) << 1);
                     for s in 0..2 {
                         if self.bsd & (1 << s) != 0 {
@@ -158,8 +167,8 @@ impl RearObjects {
             *self = Self::default();
             return;
         }
-        let (mut occupied, mut rear, mut used) = (0u8, 0u8, 0);
-        let mut front: Option<i32> = None;
+        let (mut occupied, mut used) = (0u8, 0);
+        let mut nearest: [Option<(i32, i32)>; 2] = [None, None];
         for d in &self.data {
             for bit in [31, 92, 145, 199] {
                 let kind = bits(d, bit - 7, 7);
@@ -173,54 +182,52 @@ impl RearObjects {
                     return;
                 }
                 used += 1;
-                // Signed decimetres, positive forward/left. Veto the entire approach, not just the blind spot.
+                // Decimetres, positive forward/left. Block adjacent lane within -50..+12 m, ±5.5 m;
+                // keep near centerline (x >= -4 m, |y| < 0.5 m) blocking both sides, skip same-lane trailing cars.
                 let side = if y > 0 { 1 } else { 2 };
-                if x <= 120 && y.abs() <= 100 {
-                    occupied |= if y.abs() < 5 { 3 } else { side };
+                if (-500..=120).contains(&x) {
+                    if y.abs() < 5 {
+                        if x >= -40 {
+                            occupied |= 3;
+                        }
+                    } else if y.abs() <= 55 {
+                        occupied |= side;
+                    }
                 }
-                if kind == 42 && (-300..=-40).contains(&x) && (20..=55).contains(&y.abs()) {
-                    rear |= side;
-                }
-                if kind == 42 && (121..=800).contains(&x) && y.abs() <= 12 {
-                    front = Some(front.map_or(x, |old| old.min(x)));
+                // Display-only ADRV_0x1ea LR/RR candidate: -25..+2 m, 1.0..5.5 m adjacent lane.
+                if (-250..=20).contains(&x) && (10..=55).contains(&y.abs()) {
+                    let idx = usize::from(y < 0);
+                    let dist = (-x).max(0);
+                    if nearest[idx].is_none_or(|(best, _)| dist < best) {
+                        nearest[idx] = Some((dist, y.abs()));
+                    }
                 }
             }
         }
+        self.display = nearest.map(|item| {
+            item.map(|(dist, lat)| {
+                (
+                    clip(f64::from(dist) / 10.0, 0.1, 25.0),
+                    clip(f64::from(lat) / 10.0, 0.0, 6.3),
+                )
+            })
+        });
         if used == 16 {
-            // Saturated 16-slot scan can hide a 17th vehicle: block clearance without wiping alignment.
+            // Saturated 16-slot scan can hide a 17th vehicle: block clearance.
             self.count = [0; 2];
             self.pending = 0;
             self.stamp = now;
             return;
         }
-        let live = front
-            .zip(self.front)
-            .is_some_and(|(a, b)| (a - b).abs() <= 25);
-        if live && front != self.front {
-            self.front_changed = now;
-        }
-        let live = live
-            && self.front_changed != 0
-            && now.saturating_sub(self.front_changed) <= 1_000_000_000;
+        let corner_fresh = self.corner_fresh(now);
         for s in 0..2 {
             let bit = 1 << s;
-            self.hits[s] = if rear & self.bsd & bit != 0 {
-                (self.hits[s] + 1).min(5)
+            self.count[s] = if corner_fresh && (occupied | self.bsd | self.corner) & bit == 0 {
+                (self.count[s] + 1).min(21)
             } else {
                 0
             };
-            if self.hits[s] == 5 {
-                self.witness[s] = now;
-            }
-            self.count[s] =
-                if live && self.corner_fresh(now) && (occupied | self.bsd | self.corner) & bit == 0
-                {
-                    (self.count[s] + 1).min(21)
-                } else {
-                    0
-                };
         }
-        self.front = front;
         self.pending = 0;
         self.stamp = now;
     }
@@ -252,7 +259,7 @@ impl RearObjects {
         }
     }
     pub(super) fn mask(&self, now: u64) -> u8 {
-        if !self.inputs_fresh(now) || (self.witness[0] == 0 && self.witness[1] == 0) {
+        if !self.inputs_fresh(now) {
             return 0;
         }
         let mut mask = 0;
@@ -262,6 +269,27 @@ impl RearObjects {
             }
         }
         mask
+    }
+
+    /// Display-only rear adjacent cars for EV4 `ADRV_0x1ea` when stock slots are empty.
+    pub(super) fn display_targets(&self, now: u64) -> [Option<RearDisplay>; 2] {
+        let fresh = self.pending == 0
+            && self.stamp != 0
+            && now >= self.stamp
+            && now - self.stamp <= 150_000_000
+            && self.bsd_stamp != 0
+            && now >= self.bsd_stamp
+            && now - self.bsd_stamp <= 100_000_000;
+        if !fresh {
+            return [None, None];
+        }
+        [0, 1].map(|idx| {
+            self.display[idx].map(|(distance, lateral)| RearDisplay {
+                distance,
+                lateral,
+                detect: if self.bsd_stage[idx] >= 2 { 2.0 } else { 1.0 },
+            })
+        })
     }
 }
 
@@ -291,7 +319,6 @@ mod tests {
                 stamp: t - 100_000_000,
                 bsd_stamp: t,
                 corner_stamp: t,
-                witness: [t - 10_000_000_000, 0],
                 count: [21, 21],
                 ..Default::default()
             };
@@ -311,7 +338,7 @@ mod tests {
             state.update(std::slice::from_ref(&packet));
             assert_eq!(state.mask(t), 0);
             state.update(&[packet]);
-            assert_eq!(state.witness, [0; 2]);
+            assert_eq!(state.count, [0; 2]);
         }
     }
 
@@ -324,7 +351,6 @@ mod tests {
                 bsd_stamp: t,
                 corner_stamp: t,
                 corner_counter: Some(255),
-                witness: [t; 2],
                 count: [21; 2],
                 ..Default::default()
             };
@@ -349,14 +375,13 @@ mod tests {
     }
 
     #[test]
-    fn stage2_bsd_and_full_scan_keep_alignment_without_clearing() {
+    fn stage2_bsd_and_full_scan_veto() {
         let t = 120_000_000_000;
         let mut state = RearObjects {
             stamp: t - 50_000_000,
             bsd_stamp: t - 50_000_000,
             corner_stamp: t,
             bsd_counter: Some(10),
-            witness: [0, t - 90_000_000_000],
             count: [21, 21],
             ..Default::default()
         };
@@ -379,8 +404,7 @@ mod tests {
             }],
         }]);
         assert_eq!(state.mask(t), 1);
-        assert_ne!(state.witness[1], 0);
-        // Full 16-slot scan clears both sides while keeping alignment.
+        // Full 16-slot scan clears both sides.
         let mut frames = Vec::with_capacity(4);
         let mut idx = 0u128;
         for addr in 0x1db..=0x1de {
@@ -423,11 +447,10 @@ mod tests {
         assert_eq!(state.count, [0, 0]);
         assert_eq!(state.stamp, t2);
         assert_eq!(state.mask(t2), 0);
-        assert_ne!(state.witness[1], 0);
     }
 
     #[test]
-    fn diagnostics_report_an_unaligned_gap_without_authorizing_a_pass() {
+    fn diagnostics_report_freshness_corner_and_bsd_states() {
         let t = 5_000_000_000;
         let mut state = RearObjects {
             stamp: t,
@@ -436,14 +459,187 @@ mod tests {
             count: [21, 21],
             ..Default::default()
         };
-        assert_eq!(state.left_diagnostic(t), 5);
-        assert_eq!(state.mask(t), 0);
+        assert_eq!(state.left_diagnostic(t), 6);
+        assert_eq!(state.mask(t), 3);
         assert_eq!(state.left_diagnostic(t + 100_000_001), 1);
         state.corner = 1;
         assert_eq!(state.left_diagnostic(t), 2);
         state.corner = 0;
         state.bsd = 1;
         assert_eq!(state.left_diagnostic(t), 3);
+        state.bsd = 0;
+        state.count[0] = 0;
+        assert_eq!(state.left_diagnostic(t), 4);
+        assert_eq!(state.mask(t), 2);
+    }
+
+    #[test]
+    fn healthy_radar_clears_on_empty_road_and_keeps_adjacent_vetoes() {
+        let make_scan = |objs: &[(i32, i32)], ctr: u8, t: u64| {
+            let mut frames = Vec::with_capacity(4);
+            let mut idx = 0;
+            for addr in 0x1db..=0x1de {
+                let mut z: u128 = u128::from(ctr) << 16;
+                let mut z_hi: u128 = 0;
+                for bit in [31u32, 92, 145, 199] {
+                    let mut set_bits = |shift: u32, width: u32, val: u128| {
+                        let mask = (1u128 << width) - 1;
+                        let v = val & mask;
+                        if shift < 128 {
+                            z |= v << shift;
+                            if shift + width > 128 {
+                                z_hi |= v >> (128 - shift);
+                            }
+                        } else {
+                            z_hi |= v << (shift - 128);
+                        }
+                    };
+                    if idx < objs.len() {
+                        let (x, y) = objs[idx];
+                        set_bits(bit - 7, 7, 42);
+                        set_bits(bit, 12, (x & 4095) as u128);
+                        set_bits(bit + 12, 11, (y & 2047) as u128);
+                    } else {
+                        set_bits(bit, 12, 2047);
+                    }
+                    idx += 1;
+                }
+                let mut data = [0u8; 32];
+                data[..16].copy_from_slice(&z.to_le_bytes());
+                data[16..32].copy_from_slice(&z_hi.to_le_bytes());
+                let crc = checksum(addr, &data);
+                data[..2].copy_from_slice(&crc.to_le_bytes());
+                frames.push(Frame {
+                    address: addr,
+                    bus: 0,
+                    data: data.to_vec(),
+                });
+            }
+            Packet {
+                mono_time: t,
+                frames,
+            }
+        };
+        // Completely empty road clears both sides after 21 fresh scans (no witness or moving lead required).
+        let mut t = 10_000_000_000u64;
+        let mut state = RearObjects {
+            bsd_stamp: t,
+            corner_stamp: t,
+            corner: 0,
+            ..Default::default()
+        };
+        for i in 0..21u8 {
+            t += 100_000_000;
+            state.bsd_stamp = t;
+            state.corner_stamp = t;
+            state.update(&[make_scan(&[], i, t)]);
+        }
+        assert_eq!(state.mask(t), 3);
+        // Same-lane trailing car (-35 m, +0.2 m) and -90 m stay clear.
+        t += 100_000_000;
+        state.bsd_stamp = t;
+        state.corner_stamp = t;
+        state.update(&[make_scan(&[(-350, 2), (-900, -34)], 21, t)]);
+        assert_eq!(state.mask(t), 3);
+        // -45 m blocks right only, -3 m centerline blocks both.
+        t += 100_000_000;
+        state.bsd_stamp = t;
+        state.corner_stamp = t;
+        state.update(&[make_scan(&[(-450, -34)], 22, t)]);
+        assert_eq!(state.mask(t), 1);
+        t += 100_000_000;
+        state.bsd_stamp = t;
+        state.corner_stamp = t;
+        state.update(&[make_scan(&[(-30, 2)], 23, t)]);
         assert_eq!(state.mask(t), 0);
+    }
+
+    #[test]
+    fn display_targets_pick_nearest_adjacent_rear_cars_and_follow_bsd_stage2() {
+        let make_scan = |objs: &[(i32, i32)], ctr: u8, t: u64| {
+            let mut frames = Vec::with_capacity(4);
+            let mut idx = 0;
+            for addr in 0x1db..=0x1de {
+                let mut z: u128 = u128::from(ctr) << 16;
+                let mut z_hi: u128 = 0;
+                for bit in [31u32, 92, 145, 199] {
+                    let mut set_bits = |shift: u32, width: u32, val: u128| {
+                        let mask = (1u128 << width) - 1;
+                        let v = val & mask;
+                        if shift < 128 {
+                            z |= v << shift;
+                            if shift + width > 128 {
+                                z_hi |= v >> (128 - shift);
+                            }
+                        } else {
+                            z_hi |= v << (shift - 128);
+                        }
+                    };
+                    if idx < objs.len() {
+                        let (x, y) = objs[idx];
+                        set_bits(bit - 7, 7, 42);
+                        set_bits(bit, 12, (x & 4095) as u128);
+                        set_bits(bit + 12, 11, (y & 2047) as u128);
+                    } else {
+                        set_bits(bit, 12, 2047);
+                    }
+                    idx += 1;
+                }
+                let mut data = [0u8; 32];
+                data[..16].copy_from_slice(&z.to_le_bytes());
+                data[16..32].copy_from_slice(&z_hi.to_le_bytes());
+                let crc = checksum(addr, &data);
+                data[..2].copy_from_slice(&crc.to_le_bytes());
+                frames.push(Frame {
+                    address: addr,
+                    bus: 0,
+                    data: data.to_vec(),
+                });
+            }
+            Packet {
+                mono_time: t,
+                frames,
+            }
+        };
+        let t = 50_000_000_000u64;
+        let mut state = RearObjects {
+            bsd_stamp: t,
+            bsd_stage: [1, 2],
+            ..Default::default()
+        };
+        // Ignore same-lane (-10 m, 0.3 m), too far (-26 m), too far ahead (+3 m), and outer lane (-10 m, 6.5 m).
+        state.update(&[make_scan(
+            &[
+                (-100, 3),
+                (-260, 35),
+                (30, -35),
+                (-100, 65),
+                (-180, 36),
+                (-90, 34),
+                (-140, -38),
+                (-210, -32),
+            ],
+            0,
+            t,
+        )]);
+        let targets = state.display_targets(t);
+        assert_eq!(
+            targets[0],
+            Some(RearDisplay {
+                distance: 9.0,
+                lateral: 3.4,
+                detect: 1.0,
+            })
+        );
+        assert_eq!(
+            targets[1],
+            Some(RearDisplay {
+                distance: 14.0,
+                lateral: 3.8,
+                detect: 2.0,
+            })
+        );
+        // Stale scan clears display targets.
+        assert_eq!(state.display_targets(t + 151_000_000), [None, None]);
     }
 }

@@ -1,7 +1,7 @@
 use super::{catalog, lock, source_error, worker, Context, Error, Progress};
 use crate::{catalog::SourceFile, worker::Event};
 use openpilot_web_upload::{FolderUpload, Observer};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::sync::atomic::Ordering;
 
 pub(super) fn upload_one(
@@ -86,43 +86,16 @@ pub(super) fn upload_one(
             cancel: Some(&mut should_cancel),
             progress: Some(&mut progress),
         };
-        let result = if let Some(webdav) = &context.webdav {
-            let car = context
-                .settings
-                .metadata
-                .get("carName")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("none");
-            webdav.upload_folder(
-                openpilot_web_upload::LocalFiles {
-                    folder: &directory,
-                    names: &filenames,
-                },
-                openpilot_web_upload::RouteSegment {
-                    directory: &format!("{car} {}", context.device),
-                    name: segment,
-                },
-                &mut observer,
-            )
-        } else {
-            FolderUpload {
-                local_folder: &directory,
-                directory: &context.device,
-                remote_path: segment,
-                base_url: &context.settings.base_url,
-                token: &context.settings.token,
-                filenames: Some(&filenames),
-            }
-            .run(&mut observer)
+        let result = FolderUpload {
+            local_folder: &directory,
+            directory: &context.device,
+            remote_path: segment,
+            base_url: &context.settings.base_url,
+            token: &context.settings.token,
+            filenames: Some(&filenames),
         }
-        .map_err(|error| {
-            if context.webdav.is_none() {
-                super::nas_failure("file upload", &error)
-            } else {
-                error.to_string()
-            }
-        });
+        .run(&mut observer)
+        .map_err(|error| super::nas_failure("file upload", &error));
         if let Some(error) = transport_error {
             return Err(error.to_string());
         }

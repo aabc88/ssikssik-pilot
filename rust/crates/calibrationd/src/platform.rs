@@ -5,13 +5,7 @@ pub fn configure() -> Result<Limits, Error> {
     if !Path::new("/TICI").is_file() {
         return Ok(Limits::standard());
     }
-    // SAFETY: sched_param is initialized before the kernel reads it; pid0 denotes this process.
-    let mut settings: libc::sched_param = unsafe { std::mem::zeroed() };
-    settings.sched_priority = 5;
-    // SAFETY: settings is a valid borrowed sched_param for this synchronous syscall.
-    if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &settings) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    openpilot_platform::scheduler::fifo(5)?;
     let mut cores = rustix::thread::CpuSet::new();
     for core in 0..4 {
         cores.set(core);

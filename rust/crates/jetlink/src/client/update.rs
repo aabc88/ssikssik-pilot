@@ -14,7 +14,10 @@ use std::{
     io::{Read, Seek, Write},
     net::{SocketAddr, TcpStream, ToSocketAddrs},
     path::Path,
-    sync::mpsc::{self, SyncSender},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+    },
     time::{Duration, Instant},
 };
 
@@ -23,9 +26,9 @@ const PATCH_BRIDGE_SHA256: &str =
 const LETTER_BRIDGE_SHA256: &str =
     "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c";
 const PREFIX_BRIDGE_SHA256: &str =
-    "2991bd216a1ebb72678f58305d99fe5bb55526ab6bbfe43734b359473c47ccbe";
-const TARGET_SHA256: &str =
-    "c24be39a4449f4894a06f06a4efeb3f8292cda4d27a3a39bcb9ef2ae0766b33c";
+    "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c";
+const TARGET_SHA256: &str = "0149d4416c7810ce2efcf00fe4203e917e397b1b894e4cba0882e45d5d51f980";
+const TRT11_SHA256: &str = "d5bb67d7cb462e56b271018ad65281481925548e239d234eed97c58c5341002e";
 const ATTEMPT: &str = "/dev/shm/ssikssik-jetlink-upgrade";
 const BLOCK: usize = 64 * 1024;
 const LIMIT: usize = 64 << 20;
@@ -35,19 +38,40 @@ const COOLDOWN: Duration = Duration::from_secs(1800);
 struct Release {
     version: &'static str,
     digest: &'static str,
+    trt11: bool,
 }
 
-fn release(current: &str) -> Option<Release> {
-    let version = jetson_version::next(current)?;
+pub(super) fn trt11_peer(hello: &Value) -> bool {
+    hello["device"] == "Orin-sm87"
+        && hello["trt_version"]
+            .as_str()
+            .is_some_and(|version| version.starts_with("11."))
+}
+
+fn release(current: &str, trt11: bool) -> Option<Release> {
+    let version = jetson_version::next_for_runtime(current, trt11)?;
     let digest = match version {
         BRIDGE => "ea72ded63bacb266cb8d4880cdb390f7c7017b919280c0af7d4bc55cadcdc220",
         PATCH_BRIDGE => PATCH_BRIDGE_SHA256,
         LETTER_BRIDGE => LETTER_BRIDGE_SHA256,
         PREFIX_BRIDGE => PREFIX_BRIDGE_SHA256,
+        _ if trt11 => TRT11_SHA256,
         v if v == TARGET => TARGET_SHA256,
         _ => return None,
     };
-    Some(Release { version, digest })
+    Some(Release {
+        version,
+        digest,
+        trt11,
+    })
+}
+
+/// "pending <step> <permille>".
+fn noo_step(reply: &str) -> Option<(&str, f64)> {
+    let (step, value) = reply.strip_prefix("pending ")?.split_once(' ')?;
+    let digits = (1..=4).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit());
+    let permille = value.parse::<u16>().ok().filter(|v| digits && *v <= 1000)?;
+    matches!(step, "download" | "build" | "check").then(|| (step, f64::from(permille) / 1000.))
 }
 
 const R1: &str = "8481d32731445ff8e06e2190c3ceab00dae52e4d57557ca78e0c3c950a768e97";
@@ -73,6 +97,23 @@ pub(super) fn supports_noo(hello: &Value, require_integrated: bool) -> bool {
 }
 
 const CHECK_RETRY: Duration = Duration::from_secs(60);
+const NOO_LIMIT: Duration = Duration::from_secs(2400);
+const PARK_CHECK_NS: u64 = 5_000_000_000;
+const PARK_RETRY_NS: u64 = 600_000_000_000;
+/// Outlives a client: every check that is due ends in a new connection.
+static PARK_CHECK_AT: AtomicU64 = AtomicU64::new(0);
+
+/// `record` is server-version.json. Without one, this server has never been
+/// asked for its version.
+fn update_due(record: &Value, marker: &Path) -> bool {
+    match record.get("version") {
+        None => true,
+        Some(version) => version
+            .as_str()
+            .and_then(|version| release(version, record["trt11"] == true))
+            .is_some_and(|release| remaining(marker, release.version).is_ok_and(|d| d.is_zero())),
+    }
+}
 
 fn remaining(path: &Path, version: &str) -> std::io::Result<Duration> {
     let file = match File::open(path) {
@@ -134,10 +175,16 @@ fn download(
     root: &Path,
     marker: &Path,
     check: impl Fn() -> Result<(), Error>,
+    tx: &SyncSender<Event>,
 ) -> Result<File, Error> {
     check()?;
     let version = release.version;
-    let url = format!("https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-linux-aarch64.tar.gz");
+    let flavor = if release.trt11 {
+        "linux-aarch64-trt11"
+    } else {
+        "linux-aarch64"
+    };
+    let url = format!("https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-{flavor}.tar.gz");
     let mut response =
         model_cache::get_following_redirects(&model_cache::agent(), &url, None, true)
             .map_err(|_| Error::Contract("Jetson release download failed"))?;
@@ -149,8 +196,14 @@ fn download(
     // but a failed DNS lookup during boot should not cost half an hour.
     mark_attempt(marker, version)?;
     fs::create_dir_all(root)?;
+    let total = response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok()?.parse().ok())
+        .unwrap_or(0);
+    let mut meter = Meter::new(tx, "server-download", total);
     verified(
-        response.body_mut().as_reader(),
+        Metered(response.body_mut().as_reader(), &mut meter),
         tempfile::tempfile_in(root)?,
         release.digest,
         check,
@@ -245,8 +298,55 @@ fn transfer(
     Ok(())
 }
 
+/// Reports whole percent changes. Never waits for the USB owner: a report it
+/// has no room for is replaced by the next one.
+struct Meter<'a> {
+    tx: &'a SyncSender<Event>,
+    step: &'static str,
+    done: u64,
+    total: u64,
+    shown: u64,
+}
+
+impl<'a> Meter<'a> {
+    fn new(tx: &'a SyncSender<Event>, step: &'static str, total: u64) -> Self {
+        Self {
+            tx,
+            step,
+            done: 0,
+            total,
+            shown: 0,
+        }
+    }
+
+    fn add(&mut self, bytes: u64) {
+        self.done = self.done.saturating_add(bytes);
+        // Without a known size there is no percentage to show.
+        let percent = self.done.min(self.total).saturating_mul(100) / self.total.max(1);
+        if percent != self.shown
+            && self
+                .tx
+                .try_send(Event::Progress(self.step, percent as f64 / 100.))
+                .is_ok()
+        {
+            self.shown = percent;
+        }
+    }
+}
+
+struct Metered<'a, 'b, R>(R, &'a mut Meter<'b>);
+
+impl<R: Read> Read for Metered<'_, '_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read(buf)?;
+        self.1.add(n as u64);
+        Ok(n)
+    }
+}
+
 enum Event {
     Packet(String, SyncSender<String>),
+    Progress(&'static str, f64),
     Done(Result<(), Error>),
 }
 
@@ -268,15 +368,20 @@ fn start(
                     }
                     permitted()
                 };
-                let file = download(release, &root, Path::new(ATTEMPT), check)?;
+                let file = download(release, &root, Path::new(ATTEMPT), check, &tx)?;
                 check()?;
                 let stream = relay()?;
+                let mut meter = Meter::new(&tx, "server-upload", file.metadata()?.len());
                 transfer(file, release.version, stream, |line| {
+                    let sent = line.strip_prefix("data ").map_or(0, |v| v.len() / 4 * 3);
                     let (reply, wait) = mpsc::sync_channel(1);
                     tx.send(Event::Packet(line, reply))
                         .map_err(|_| Error::Closed)?;
-                    wait.recv_timeout(Duration::from_secs(9))
-                        .map_err(|_| Error::Closed)
+                    let reply = wait
+                        .recv_timeout(Duration::from_secs(9))
+                        .map_err(|_| Error::Closed)?;
+                    meter.add(sent as u64);
+                    Ok(reply)
                 })
             })();
             let _ = tx.send(Event::Done(result));
@@ -285,7 +390,7 @@ fn start(
 }
 
 fn permitted() -> Result<(), Error> {
-    if super::parked()
+    if (super::parked() || crate::park::in_park())
         && fs::read("/data/params/d/SsikssikJetlinkUSB").is_ok_and(|v| v == b"1")
         && matches!(
             Path::new(crate::lifecycle::SHUTDOWN_REQUEST_PATH).try_exists(),
@@ -303,15 +408,40 @@ impl<T: Transport> Client<T> {
         self.update_gate = Some(permitted);
     }
 
-    fn check_update_window(&self) -> Result<(), Error> {
+    pub(super) fn check_update_window(&self) -> Result<(), Error> {
         self.require_setup()?;
         if !self.transport.gadget()
             || self.transport.version() != crate::wire::Version::V3
-            || !self.app.as_ref().is_some_and(|app| (app.parked)())
+            || !self
+                .app
+                .as_ref()
+                .is_some_and(|app| (app.parked)() || crate::park::in_park())
         {
             return Err(Error::Closed);
         }
         self.update_gate.ok_or(Error::Closed)?()
+    }
+
+    /// The update runs during HELLO, but modeld keeps one session for the
+    /// whole drive. In P with the ignition on, a due update needs a new one.
+    /// Each costs a reconnect, so space them out, also when the update fails.
+    pub(super) fn update_due_in_park(&self) -> bool {
+        let now = crate::now_ns();
+        if !self.orin_peer
+            || self.provisioning
+            || now < PARK_CHECK_AT.load(Ordering::Acquire)
+            || !self.app.as_ref().is_some_and(|app| (app.in_park)())
+            || self.check_update_window().is_err()
+        {
+            return false;
+        }
+        let due = self.server_version_root().is_some_and(|dir| {
+            let record = super::read_server_version(&dir.join("server-version.json"));
+            update_due(&record, Path::new(ATTEMPT))
+        });
+        let wait = if due { PARK_RETRY_NS } else { PARK_CHECK_NS };
+        PARK_CHECK_AT.store(now.saturating_add(wait), Ordering::Release);
+        due
     }
 
     pub(super) fn check_before_model(
@@ -320,21 +450,26 @@ impl<T: Transport> Client<T> {
         payload: &[u8],
         noo: Option<&Params>,
     ) -> Result<Option<Value>, Error> {
-        if !self.wifi_eligible(hello) || self.check_update_window().is_err() {
+        if !self.wifi_eligible(hello) {
             return Ok(None);
+        }
+        if self.check_update_window().is_err() {
+            return if self.jetpack_in_the_way(hello) {
+                Err(Error::Contract("젯슨 JetPack 업데이트 중"))
+            } else {
+                Ok(None)
+            };
         }
         // An old server cannot acknowledge NOO v8. Before rejecting that
         // selection, let the parked owner negotiate an update without NOO.
         let probe = self.read_provision_version()?;
         // Never let a peer enable this feature. Only a local V3 Springbok
         // request may prepare the integrated model on a compatible USB host.
-        let integrated = noo.filter(|_| {
-            probe["ssikssik_update_v1"]
-                .as_str()
-                .is_some_and(jetson_version::integrated_noo)
-        });
+        let version = probe["ssikssik_update_v1"].as_str().unwrap_or_default();
+        self.serve_jetpack(version, trt11_peer(hello))?;
+        let integrated = noo.filter(|_| jetson_version::integrated_noo(version));
         if let Some(params) = integrated {
-            self.prepare_noo(params)?;
+            self.prepare_noo(params, jetson_version::noo_progress(version))?;
         }
         // Every provision HELLO clears the peer's model and NOO request.
         // Re-send the complete original selection, including its pick.
@@ -362,7 +497,10 @@ impl<T: Transport> Client<T> {
         if self.update_gate.is_none() || !self.wifi_eligible(hello) {
             return Ok(());
         }
-        let Some(release) = hello["ssikssik_update_v1"].as_str().and_then(release) else {
+        let Some(release) = hello["ssikssik_update_v1"]
+            .as_str()
+            .and_then(|version| release(version, trt11_peer(hello)))
+        else {
             return Ok(());
         };
         if self.check_update_window().is_err()
@@ -385,6 +523,7 @@ impl<T: Transport> Client<T> {
         let owner = std::sync::Arc::new(());
         let events = start(release, dir.clone(), std::sync::Arc::downgrade(&owner))?;
         self.report("loading", "download", None, None);
+        self.set_progress("server-download", 0.);
         let queued = self.serve_update(events)?;
         if !queued {
             self.update_after = crate::now_ns()
@@ -409,7 +548,7 @@ impl<T: Transport> Client<T> {
         Err(Error::Closed)
     }
 
-    fn update_packet(&mut self, line: &str) -> Result<String, Error> {
+    pub(super) fn update_packet(&mut self, line: &str) -> Result<String, Error> {
         let nonce = self.client_nonce.as_deref().ok_or(Error::Closed)?;
         let packet = serde_json::to_vec(
             &json!({"client":{"name":"provision","nonce":nonce,"ssikssik_update":line}}),
@@ -437,7 +576,27 @@ impl<T: Transport> Client<T> {
         }
     }
 
+    fn set_progress(&self, step: &str, fraction: f64) {
+        if let Ok(mut status) = self.status.lock() {
+            status["preparation"]["step"] = json!(step);
+            status["preparation"]["fraction"] = json!(fraction);
+        }
+    }
+
     fn restore_v3<R>(&self, params: &Params, reason: &str) -> Result<R, Error> {
+        self.restore_v3_with(
+            params,
+            reason,
+            "NOO v8 준비 실패로 옵션을 끄고 기본 V3로 다시 연결합니다",
+        )
+    }
+
+    fn restore_v3_with<R>(
+        &self,
+        params: &Params,
+        reason: &str,
+        message: &'static str,
+    ) -> Result<R, Error> {
         // Recheck immediately before the only settings write. A cancelled
         // operation (including ignition) must not change the user's choice.
         self.require_noo(params)?;
@@ -449,34 +608,57 @@ impl<T: Transport> Client<T> {
         );
         // Only the manager publishes the active model. Reconnect for a
         // fresh model slot and HELLO rather than mutating a live contract.
-        Err(Error::Contract(
-            "NOO v8 준비 실패로 옵션을 끄고 기본 V3로 다시 연결합니다",
-        ))
+        Err(Error::Contract(message))
     }
 
-    fn prepare_noo(&mut self, params: &Params) -> Result<(), Error> {
+    /// `detailed` servers add their current step and its fraction to "pending".
+    fn prepare_noo(&mut self, params: &Params, detailed: bool) -> Result<(), Error> {
         let start = Instant::now();
         let mut line = "start noo-v8-3";
+        let poll = if detailed {
+            "poll noo-v8-3 progress"
+        } else {
+            "poll noo-v8-3"
+        };
+        let mut downloading = false;
         self.report("loading", "noo-v8", None, None);
         if let Ok(mut status) = self.status.lock() {
             status["preparation"]["message"] = json!("NOO v8 통합 모델 준비 및 추론 검사 중");
+            // Same monotonic clock as "updated". Servers before 0.9.4b only answer
+            // "pending", so elapsed time is all the comma can honestly report.
+            status["preparation"]["started"] = json!(crate::now_ns() as f64 / 1e9);
+            status["preparation"]["limit_s"] = json!(NOO_LIMIT.as_secs());
         }
         loop {
             self.require_noo(params)?;
-            if start.elapsed() >= Duration::from_secs(2400) {
+            if start.elapsed() >= NOO_LIMIT {
                 return self.restore_v3(params, "timeout");
             }
             let reply = self.update_packet(line)?;
             self.require_noo(params)?;
             match reply.as_str() {
                 "ready" => return Ok(()),
-                "pending" => line = "poll noo-v8-3",
+                "pending" => line = poll,
                 "busy" if line == "start noo-v8-3" && start.elapsed() < Duration::from_secs(60) => {
+                }
+                // The Jetson keeps the received part and continues from there.
+                "deferred" if downloading => {
+                    return self.restore_v3_with(
+                        params,
+                        "download incomplete",
+                        "NOO v8 모델을 다 받지 못해 기본 V3로 연결합니다. 젯슨 인터넷을 확인하고 다시 켜면 이어서 받습니다",
+                    );
                 }
                 "deferred" | "fallback" | "busy" | "failed" => {
                     return self.restore_v3(params, &reply);
                 }
-                _ => return Err(Error::Contract("invalid NOO v8 preparation reply")),
+                step => {
+                    let (step, fraction) = noo_step(step)
+                        .filter(|_| line == "poll noo-v8-3 progress")
+                        .ok_or(Error::Contract("invalid NOO v8 preparation reply"))?;
+                    downloading = step == "download" && fraction < 1.;
+                    self.set_progress(step, fraction);
+                }
             }
             // The Jetson cancels work when polls stop. Check ownership and
             // offroad conditions while waiting, not just before each packet.
@@ -504,11 +686,13 @@ impl<T: Transport> Client<T> {
                     // A regular HELLO discards the server's partial transfer.
                     return Ok(false);
                 }
+                Ok(Event::Progress(step, fraction)) => self.set_progress(step, fraction),
                 Ok(Event::Packet(line, reply)) => {
                     if !started {
                         started = true;
                         end = Instant::now() + Duration::from_secs(85);
                         self.report("loading", "upload", None, None);
+                        self.set_progress("server-upload", 0.);
                     }
                     let answer = self.update_packet(&line)?;
                     reply.send(answer).map_err(|_| Error::Closed)?;
@@ -531,27 +715,27 @@ mod tests {
 
     #[test]
     fn bridge_and_downgrade_policy() {
-        let bridge = release(OLD).unwrap();
+        let bridge = release(OLD, false).unwrap();
         assert_eq!(bridge.version, "0.10.4-ssikssik-0.9");
         assert_eq!(
             bridge.digest,
             "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
         );
-        let patch = release(bridge.version).unwrap();
-        assert_eq!(patch.version, "0.10.4-ssikssik-0.9.2");
-        assert_eq!(patch.digest, LETTER_BRIDGE_SHA256);
-        let prefix = release(patch.version).unwrap();
-        assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.3");
+        let prefix = release(bridge.version, false).unwrap();
+        assert_eq!(prefix.version, "0.10.4-ssikssik-0.9.4");
         assert_eq!(prefix.digest, PREFIX_BRIDGE_SHA256);
-        let letter = release(prefix.version).unwrap();
-        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.3a");
+        let letter = release(prefix.version, false).unwrap();
+        assert_eq!(letter.version, "0.11.2-ssikssik-0.9.5");
         assert_eq!(letter.digest, TARGET_SHA256);
-        assert_ne!(patch.digest, prefix.digest);
         assert_ne!(prefix.digest, letter.digest);
-        assert_eq!(release("0.10.4-ssikssik-0.9.1"), Some(patch));
-        assert_eq!(release("0.10.4-ssikssik-0.9.2a"), Some(prefix));
-        assert_ne!(patch.digest, bridge.digest);
-        assert_eq!(release("0.10.4-ssikssik-n16.4").unwrap().version, BRIDGE);
+        assert_eq!(release("0.10.4-ssikssik-0.9.1", false), Some(prefix));
+        assert_eq!(release("0.10.4-ssikssik-0.9.2a", false), Some(prefix));
+        assert_eq!(release("0.10.4-ssikssik-0.9.3", false), Some(prefix));
+        assert_ne!(prefix.digest, bridge.digest);
+        assert_eq!(
+            release("0.10.4-ssikssik-n16.4", false).unwrap().version,
+            BRIDGE
+        );
         for current in [
             BRIDGE,
             "0.10.4-ssikssik-0.5",
@@ -559,20 +743,32 @@ mod tests {
             "0.10.4-ssikssik-0.8",
             "0.10.4-ssikssik-0.8.1",
         ] {
-            assert_eq!(release(current), Some(bridge));
+            assert_eq!(release(current, false), Some(bridge));
         }
         for current in [
             TARGET,
-            "0.11.2-ssikssik-0.9.3b",
-            "0.10.4-ssikssik-0.9.4",
+            "0.11.2-ssikssik-0.9.5b",
+            "0.10.4-ssikssik-0.9.5",
             "0.10.4-ssikssik-0.10",
             "0.10.4-ssikssik-0.06",
             "0.10.4-ssikssik-n16.3",
             "",
             "0.10.4-ssikssik-0.6\n",
         ] {
-            assert_eq!(release(current), None);
+            assert_eq!(release(current, false), None);
         }
+    }
+
+    #[test]
+    fn orin_trt11_selects_its_own_artifact() {
+        let hello = json!({"device": "Orin-sm87", "trt_version": "11.4.1.31"});
+        let update = release(TARGET, trt11_peer(&hello)).unwrap();
+        assert!(update.trt11);
+        assert_eq!(update.version, jetson_version::target(true));
+        assert_eq!(release(TARGET, false), None);
+        assert!(!trt11_peer(
+            &json!({"device": "PC", "trt_version": "11.4.1.31"})
+        ));
     }
 
     #[test]
@@ -669,7 +865,7 @@ mod tests {
                 assert!(line.len() <= 100_000);
                 sent += 1;
                 Ok(match line.as_str() {
-                    "start 0.11.2-ssikssik-0.9.3a" => "tls dGxz",
+                    "start 0.11.2-ssikssik-0.9.5" => "tls dGxz",
                     "tls YWNr" => "next",
                     "data " => {
                         if accepted {
@@ -678,7 +874,7 @@ mod tests {
                             "failed"
                         }
                     }
-                    "apply 0.11.2-ssikssik-0.9.3a" => {
+                    "apply 0.11.2-ssikssik-0.9.5" => {
                         apply = true;
                         "queued"
                     }
@@ -717,6 +913,8 @@ mod tests {
         sent: Vec<Value>,
         tcp: bool,
         helper: std::collections::VecDeque<&'static str>,
+        jetpack: std::collections::VecDeque<&'static str>,
+        jetpack_sent: Vec<String>,
         version: Option<&'static str>,
         ack: bool,
         building: bool,
@@ -734,6 +932,14 @@ mod tests {
             self.seq = header.sequence;
             let body: Value = serde_json::from_slice(&data[32..32 + header.length as usize])?;
             self.name = body["client"]["name"].as_str().unwrap().to_owned();
+            let line = body["client"]["ssikssik_update"]
+                .as_str()
+                .unwrap_or_default();
+            if line.starts_with("start jetpack-") {
+                self.name = "jetpack".into();
+                self.jetpack_sent.push(line.into());
+                return Ok(());
+            }
             self.sent.push(body["client"].clone());
             Ok(())
         }
@@ -752,7 +958,13 @@ mod tests {
                     INTEGRATED
                 });
             }
-            if self.sent.last().unwrap().get("ssikssik_update").is_some() {
+            if self.name == "jetpack" {
+                let reply = self
+                    .jetpack
+                    .pop_front()
+                    .unwrap_or("jetpack 39.2.1 idle 0 -");
+                body = json!({"ssikssik_update": reply});
+            } else if self.sent.last().unwrap().get("ssikssik_update").is_some() {
                 body = json!({"ssikssik_update":self.helper.pop_front().unwrap_or("verified")});
             }
             let payload = serde_json::to_vec(&body)?;
@@ -777,6 +989,57 @@ mod tests {
         c.app.as_mut().unwrap().parked = std::sync::Arc::new(|| true);
         c.update_gate = Some(|| Ok(()));
         c
+    }
+
+    #[test]
+    fn meter_reports_whole_percents_without_waiting() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let next = || match rx.try_recv() {
+            Ok(Event::Progress(step, fraction)) => Some((step, fraction)),
+            _ => None,
+        };
+        let mut meter = Meter::new(&tx, "server-download", 1000);
+        meter.add(9);
+        assert_eq!(next(), None);
+        meter.add(1);
+        // The owner is busy: skip this report, then catch up.
+        meter.add(100);
+        assert_eq!(next(), Some(("server-download", 0.01)));
+        meter.add(0);
+        assert_eq!(next(), Some(("server-download", 0.11)));
+        meter.add(5000);
+        assert_eq!(next(), Some(("server-download", 1.)));
+        let mut unknown = Meter::new(&tx, "server-download", 0);
+        unknown.add(5000);
+        assert_eq!(next(), None);
+        let mut copied = Vec::new();
+        let mut meter = Meter::new(&tx, "server-download", 4);
+        Metered(&b"data"[..], &mut meter)
+            .read_to_end(&mut copied)
+            .unwrap();
+        assert_eq!(
+            (copied.as_slice(), next()),
+            (&b"data"[..], Some(("server-download", 1.)))
+        );
+    }
+
+    #[test]
+    fn park_reconnects_only_for_an_update_that_can_start_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("attempt");
+        let old = json!({"version": "0.11.2-ssikssik-0.9.4a"});
+        assert!(update_due(&json!({}), &marker));
+        assert!(update_due(&old, &marker));
+        for version in [json!(TARGET), json!("0.11.2-ssikssik-0.9.5b"), Value::Null] {
+            assert!(!update_due(&json!({ "version": version }), &marker));
+        }
+        for attempt in [TARGET.to_owned(), format!("check {TARGET}")] {
+            mark_attempt(&marker, &attempt).unwrap();
+            assert!(!update_due(&old, &marker));
+        }
+        // Another hop of the same upgrade may start at once.
+        mark_attempt(&marker, PREFIX_BRIDGE).unwrap();
+        assert!(update_due(&old, &marker));
     }
 
     #[test]
@@ -893,25 +1156,137 @@ mod tests {
             crate::parallax::PARALLAX_SHA
         );
         assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
-        assert_eq!(c.transport.sent.len(), 5);
-        for (packet, expected) in
-            c.transport.sent[1..4]
-                .iter()
-                .zip(["start noo-v8-3", "start noo-v8-3", "poll noo-v8-3"])
         {
+            let status = c.status.lock().unwrap();
+            let started = status["preparation"]["started"].as_f64().unwrap();
+            let now = crate::now_ns() as f64 / 1e9;
+            assert!((0. ..60.).contains(&(now - started)));
+            assert_eq!(status["preparation"]["limit_s"], 2400);
+        }
+        assert_eq!(c.transport.sent.len(), 5);
+        for (packet, expected) in c.transport.sent[1..4].iter().zip([
+            "start noo-v8-3",
+            "start noo-v8-3",
+            "poll noo-v8-3 progress",
+        ]) {
             assert_eq!(
                 packet,
                 &json!({"name":"provision","nonce":"nonce","ssikssik_update":expected})
             );
         }
         assert_eq!(c.transport.sent[4], payload["client"]);
-        c.transport.version = Some("0.11.2-ssikssik-0.9.3a");
+        c.transport.version = Some("0.11.2-ssikssik-0.9.4c");
         c.transport.helper = ["ready"].into();
         c.transport.ack = false;
         assert!(c
             .check_before_model(&hello, &packet, Some(&params))
             .is_err());
         assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
+    }
+
+    #[test]
+    fn a_pressed_jetpack_button_starts_once_and_its_steps_are_saved() {
+        use openpilot_ssikssik::jetpack;
+        let dir = tempfile::tempdir().unwrap();
+        let request = dir.path().join("request");
+        let record = || super::super::read_server_version(&dir.path().join(jetpack::RECORD));
+        let mut c = client(dir.path());
+        c.serve_jetpack_with(LETTER_BRIDGE, false, &request)
+            .unwrap();
+        assert!(c.transport.jetpack_sent.is_empty());
+        jetpack::request(&request, crate::now_ns()).unwrap();
+        c.transport.jetpack = [
+            "jetpack 39.2.1 idle 0 -",
+            "jetpack 39.2.1 check 0 -",
+            "jetpack 39.2.1 failed 0 space",
+        ]
+        .into();
+        c.serve_jetpack_with(TARGET, false, &request).unwrap();
+        assert_eq!(
+            c.transport.jetpack_sent,
+            [jetpack::STATUS, jetpack::START, jetpack::STATUS]
+        );
+        assert_eq!(
+            (&record()["phase"], &record()["error"]),
+            (&json!("failed"), &json!("space"))
+        );
+        assert!(!request.exists());
+        // While driving, only a Jetson in the middle of the change is refused.
+        let hello = json!({"protocol":3,"backend":"trt","device":"Orin-sm87"});
+        c.update_gate = Some(|| Err(Error::Closed));
+        assert!(c.check_before_model(&hello, b"{}", None).unwrap().is_none());
+        let report = jetpack::Report::parse("jetpack 39.2.1 install 0 -").unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let path = dir.path().join(jetpack::RECORD);
+        super::super::write_server_version(&path, &report.record(now.as_secs())).unwrap();
+        assert!(c.check_before_model(&hello, b"{}", None).is_err());
+        let hello =
+            json!({"protocol":3,"backend":"trt","device":"Orin-sm87","trt_version":"11.4.1"});
+        assert!(c.check_before_model(&hello, b"{}", None).unwrap().is_none());
+    }
+
+    #[test]
+    fn noo_update_reports_the_current_step_only_from_servers_that_offer_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = requested(dir.path());
+        let mut c = client(dir.path());
+        c.transport.helper = [
+            "pending",
+            "pending download 423",
+            "pending build 7",
+            "ready",
+        ]
+        .into();
+        c.prepare_noo(&params, true).unwrap();
+        {
+            let status = c.status.lock().unwrap();
+            assert_eq!(status["preparation"]["step"], "build");
+            assert_eq!(status["preparation"]["fraction"], 0.007);
+        }
+        // An older server never gets the new request and may not send a step.
+        let sent = c.transport.sent.len();
+        c.transport.helper = ["pending", "pending build 7"].into();
+        assert!(c.prepare_noo(&params, false).is_err());
+        assert_eq!(
+            c.transport.sent[sent + 1]["ssikssik_update"],
+            "poll noo-v8-3"
+        );
+        assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
+        for (last, resumable) in [
+            ("download 990", true),
+            ("download 1000", false),
+            ("build 10", false),
+        ] {
+            params.put_bool("JetlinkOrinNooV8", true).unwrap();
+            let last: &'static str = format!("pending {last}").leak();
+            c.transport.helper = ["pending", last, "deferred"].into();
+            let Err(Error::Contract(message)) = c.prepare_noo(&params, true) else {
+                panic!("must fall back")
+            };
+            assert_eq!(message.contains("이어서"), resumable, "{last}");
+            assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
+        }
+    }
+
+    #[test]
+    fn noo_step_accepts_only_the_documented_form() {
+        assert_eq!(noo_step("pending download 0"), Some(("download", 0.)));
+        assert_eq!(noo_step("pending check 1000"), Some(("check", 1.)));
+        for bad in [
+            "pending",
+            "pending ",
+            "pending build",
+            "pending build 1001",
+            "pending build +5",
+            "pending build 5 5",
+            "pending other 5",
+            "pending build 00005",
+            "pending build -1",
+        ] {
+            assert_eq!(noo_step(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -929,10 +1304,10 @@ mod tests {
         assert_eq!(c.transport.sent.len(), 2);
         c.transport.version = Some(TARGET);
         params.put_bool("JetlinkOrinNooV8", false).unwrap();
-        assert!(c.prepare_noo(&params).is_err());
+        assert!(c.prepare_noo(&params, true).is_err());
         params.put_bool("JetlinkOrinNooV8", true).unwrap();
         params.put(openpilot_ssikssik::ACTIVE, b"{}").unwrap();
-        assert!(c.prepare_noo(&params).is_err());
+        assert!(c.prepare_noo(&params, true).is_err());
         assert_eq!(c.transport.sent.len(), 2);
         assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
     }
@@ -944,7 +1319,7 @@ mod tests {
             let params = requested(dir.path());
             let mut c = client(dir.path());
             c.transport.helper = [reply].into();
-            assert!(c.prepare_noo(&params).is_err());
+            assert!(c.prepare_noo(&params, true).is_err());
             assert!(!params.get_bool("JetlinkOrinNooV8").unwrap());
             assert!(params.get_bool(openpilot_ssikssik::USB).unwrap());
             assert_eq!(
@@ -971,7 +1346,7 @@ mod tests {
             c.app.as_mut().unwrap().parked = std::sync::Arc::new(move || {
                 calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 3
             });
-            assert!(matches!(c.prepare_noo(&params), Err(Error::Closed)));
+            assert!(matches!(c.prepare_noo(&params, true), Err(Error::Closed)));
             assert_eq!(c.transport.sent.len(), 1);
             assert!(params.get_bool("JetlinkOrinNooV8").unwrap());
         }

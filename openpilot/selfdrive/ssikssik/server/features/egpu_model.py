@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 import re
+import socket
 from contextlib import suppress
 from typing import Any
 
 from aiohttp import web
 from openpilot import jetlink_park, jetlink_wifi
 from openpilot.jetlink_adapter import PROGRESS_KEY, USB_KEY, adapter, diagnostics as jetlink_diagnostics
-from openpilot.common.egpu_recovery_status import read_status as read_egpu_recovery
+from openpilot.common.egpu_recovery_status import STATUS, read_status as read_egpu_recovery
 
 from openpilot.selfdrive.modeld.big_model import active_manifest, active_model_compiled, active_model_path, model_cache_dir
 from openpilot.selfdrive.modeld.big_model_status import read_big_model_status, write_big_model_status
@@ -16,6 +17,18 @@ from openpilot.selfdrive.modeld.egpu_worker_progress import current_failure, sav
 from openpilot.selfdrive.modeld.egpu_rejection import rejection_status, request_retry
 
 from ..services.params import HAS_PARAMS, Params
+
+
+def reconnect_socket(*, send=False):
+  try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+      sock.setblocking(False)
+      sock.connect(str(STATUS.with_suffix('.sock')))
+      if send:
+        sock.send(b'1')
+      return True
+  except OSError:
+    return False
 
 
 def _params_bool(params: Any, key: str) -> bool:
@@ -107,6 +120,8 @@ def build_status_payload(params: Any | None = None) -> dict[str, Any]:
     "updated_at": status.get("updated_at"),
     "compiled": compiled,
     "engaged": engaged,
+    "can_reconnect": (compiled and not blocked and not active and not engaged and params is not None
+                      and not _params_bool(params, "UsbGpuLoading") and reconnect_socket()),
     "can_restart": not blocked and error_code != 'rejected' and not recovery and same_model and not compiled and not engaged and state not in {
       "checking", "downloading", "verifying", "compiling", "waiting_for_network", "installing",
     },
@@ -188,6 +203,13 @@ async def api_retry_verification(request: web.Request) -> web.Response:
     return web.json_response({'ok': True, 'reboot_required': True})
   except (OSError, ValueError, KeyError, TypeError) as exc:
     return web.json_response({'ok': False, 'error': str(exc)}, status=409)
+
+
+async def api_reconnect(_request: web.Request) -> web.Response:
+  if (HAS_PARAMS and Params is not None and build_status_payload(Params()).get('can_reconnect')
+      and reconnect_socket(send=True)):
+    return web.json_response({"ok": True}, status=202)
+  return web.json_response({"ok": False, "error": "eGPU reconnect unavailable"}, status=409)
 
 
 async def api_compile_restart(_request: web.Request) -> web.Response:
@@ -348,4 +370,5 @@ def register(app: web.Application) -> None:
   app.router.add_post("/api/egpu/model/library", api_library)
   app.router.add_get("/api/egpu/model/diagnostics", api_diagnostics)
   app.router.add_post("/api/egpu/model/retry-verification", api_retry_verification)
+  app.router.add_post("/api/egpu/model/reconnect", api_reconnect)
   app.router.add_post("/api/egpu/model/compile-restart", api_compile_restart)

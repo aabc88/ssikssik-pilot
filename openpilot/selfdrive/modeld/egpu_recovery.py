@@ -6,7 +6,7 @@ watchdog cancels the attempt if internal publications stop or become late.
 """
 import json
 from pathlib import Path
-import re
+import socket
 import threading
 import time
 from types import SimpleNamespace
@@ -14,8 +14,9 @@ from types import SimpleNamespace
 from openpilot.common.egpu_recovery_status import BUDGET, STATUS, write_status
 from openpilot.selfdrive.modeld.egpu_events import error_summary, log_event
 from openpilot.selfdrive.modeld.model_join import may_join
-from openpilot.selfdrive.modeld.precompiled_model import (gpu_bootloader_timeout, gpu_mapping_timeout, gpu_transport_failure,
-                                                        gpu_usb_link_failure, gpu_worker_busy)
+from openpilot.selfdrive.modeld.precompiled_model import (device_open_failure_detail, gpu_bootloader_timeout, gpu_mapping_timeout,
+                                                        gpu_pcie_link_down, gpu_transport_failure, gpu_usb_link_failure,
+                                                        gpu_worker_busy)
 
 DELAYS = (10., 30., 60.)
 HEALTH_SECONDS = 3.
@@ -23,6 +24,10 @@ MAX_PUBLICATION_GAP = .1
 MAX_INTERNAL_WORK = .05
 READY_SECONDS = 30.
 TASK_SECONDS = 150.
+
+
+class RecoveryMemoryLow(RuntimeError):
+  pass
 
 
 class ReadyExpired(RuntimeError):
@@ -44,10 +49,26 @@ def retryable(error, manifest):
 
 
 def retryable_preparation(error, manifest):
-  return (retryable(error, manifest) or isinstance(error, ReadyExpired) or
-          gpu_worker_busy(str(error)) or
-          gpu_bootloader_timeout(str(error), 'load') or gpu_mapping_timeout(str(error), 'load') or
-          re.search(r'^(?:RuntimeError: )?PCIe link not up \(LTSSM=0x[0-9a-f]+\)\Z', str(error).rstrip(), re.MULTILINE) is not None)
+  detail = device_open_failure_detail(str(error))
+  return (retryable(error, manifest) or isinstance(error, (ReadyExpired, RecoveryMemoryLow)) or
+          gpu_transport_failure(detail) or gpu_usb_link_failure(detail, manifest) or gpu_worker_busy(detail) or
+          gpu_bootloader_timeout(detail, 'load') or gpu_mapping_timeout(detail, 'load') or gpu_pcie_link_down(detail))
+
+
+# Loaders read from their pinned source: weights reach the eGPU in bounded pieces
+# (file mapping, or separate blocks of at most 72 MiB) and never sit in RAM whole.
+CINQUE_V3_RUNTIME_SHA = 'a25b81e90d5259c27bc49b3a93ab499c1909a33e133cba974cf023cd94727eeb'
+STREAMED_MEMORY = 1280 * 1024**2  # headroom for the live internal model plus the worker
+
+
+def required_memory(path, manifest):
+  from openpilot.selfdrive.modeld.egpu_usb_wait import VERIFIED_USB_RUNTIMES
+  runtime = manifest.get('runtime', {}).get('sha256')
+  serialization = manifest.get('serialization', 'oob-v1')
+  if ((serialization in ('persistent-buffer-v1', 'SPTGPLN1') and runtime in VERIFIED_USB_RUNTIMES) or
+      (serialization == 'oob-v1' and runtime == CINQUE_V3_RUNTIME_SHA)):
+    return STREAMED_MEMORY
+  return max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2)
 
 
 def prepare_candidate(path, width, height, cancel, manifest):
@@ -57,8 +78,9 @@ def prepare_candidate(path, width, height, cancel, manifest):
     raise ValueError('eGPU recovery artifact changed or rejected')
   available = next(int(line.split()[1]) * 1024 for line in Path('/proc/meminfo').read_text().splitlines()
                    if line.startswith('MemAvailable:'))
-  if available < max(2 * 1024**3, 2 * path.stat().st_size + 512 * 1024**2):
-    raise RuntimeError('insufficient memory for background eGPU recovery')
+  required = required_memory(path, manifest)
+  if available < required:
+    raise RecoveryMemoryLow(f'insufficient memory for background eGPU recovery: available={available} required={required}')
   model = PrecompiledModelState(width, height, path, recovery_cancel=cancel)
   try:
     frames = {name: SimpleNamespace(data=np.zeros(model.frame_size, np.uint8)) for name in ('img', 'big_img')}
@@ -159,6 +181,8 @@ class EgpuRecovery:
     self.manifest = json.loads((self.path.parent / 'installed.json').read_text())
     self.prepare = prepare or (lambda cancel: prepare_candidate(self.path, width, height, cancel, self.manifest))
     self.task_factory, self.status_path, self.budget_path = task_factory, status_path, budget_path
+    self.listener = None
+    self.manual = False
     self.task = None
     self.state, self.reason = 'idle', ''
     self.healthy_since = self.last_publication = None
@@ -202,6 +226,25 @@ class EgpuRecovery:
       self.next_attempt = self.clock() + DELAYS[self.attempts]
       self._scheduled()
 
+  def startup_failed(self, error):
+    """Continue a temporary startup failure in the background.
+
+    The internal model has not published yet, so attempts still wait for the
+    ordinary health window. The budget is shared with runtime failures and is
+    not refilled by another ignition cycle.
+    """
+    automatic = (retryable_preparation(error, self.manifest) and not (self.path.parent / 'rejected').exists() and
+                 self.manifest.get('format') == 'comma-generic-onnx')
+    self._event('startup_failed', error=error_summary(error), active_model='internal', retryable=automatic)
+    if not automatic:
+      return  # Integrity and unknown errors: manual reconnect only, as before.
+    if self.exhausted or self.attempts >= len(DELAYS):
+      self.stop('attempts_exhausted')
+      return
+    self.state, self.reason = 'waiting', ''
+    self.next_attempt = self.clock() + DELAYS[self.attempts]
+    self._scheduled()
+
   def stop(self, reason):
     if self.state == 'stopped':
       return
@@ -226,8 +269,44 @@ class EgpuRecovery:
     elif self.healthy_since is None:
       self.healthy_since = now
 
+  def _requested(self, eligible):
+    # A short-lived socket discards queued duplicates and never survives modeld.
+    path = self.status_path.with_suffix('.sock')
+    try:
+      if eligible:
+        if self.listener is None:
+          path.unlink(missing_ok=True)
+          with_socket = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+          try:
+            with_socket.setblocking(False)
+            with_socket.bind(str(path))
+          except OSError:
+            with_socket.close()
+            raise
+          self.listener = with_socket
+        if self.listener.recv(2) != b'1':
+          return False
+      if self.listener is not None:
+        self.listener.close()
+        self.listener = None
+        path.unlink(missing_ok=True)
+      return eligible
+    except OSError:
+      return False
+
   def tick(self, sm, present):
     now = self.clock()
+    parked = False
+    if self.manual or (self.task is None and self.state in ('idle', 'stopped') and present and
+                       self.manifest.get('format') == 'comma-generic-onnx' and self.healthy() and
+                       self.healthy_since is not None and now - self.healthy_since >= HEALTH_SECONDS):
+      valid = {k: sm.valid[k] and sm.alive[k] for k in ('carState', 'selfdriveState', 'carControl')}
+      cs, sd, cc = sm['carState'], sm['selfdriveState'], sm['carControl']
+      parked = (may_join(now, sm, valid, sm.recv_time) and cs.standstill and abs(cs.vEgo) < .01 and
+                not (sd.enabled or sd.active or cc.enabled or cc.latActive or cc.longActive))
+    request = self._requested(parked and self.task is None)
+    if self.manual and not parked:
+      self.stop('manual_cancelled')
     if self.task is not None:
       if now - self.task.started_at >= TASK_SECONDS:
         self.stop('cleanup_timeout')
@@ -238,7 +317,10 @@ class EgpuRecovery:
         error, self.task = self.task.error, None
         self._event('retry_failed', error=error_summary(error) if error is not None else 'worker ended without handover',
                     active_model='internal')
-        if self.state != 'stopped':
+        if self.manual:
+          self.manual = False
+          self.stop('manual_failed')
+        elif self.state != 'stopped':
           if self.attempts >= len(DELAYS) or (error is not None and not retryable_preparation(error, self.manifest)):
             self.stop('attempts_exhausted' if self.attempts >= len(DELAYS) else 'probe_failed')
           else:
@@ -252,18 +334,24 @@ class EgpuRecovery:
           self._event('retry_ready', result='probe passed; waiting for handover permission', active_model='internal')
         self.state = 'ready'
         valid = {k: sm.valid[k] and sm.alive[k] for k in ('carState', 'selfdriveState', 'carControl')}
-        if present and may_join(now, sm, valid, sm.recv_time):
+        if present and (not self.manual or parked) and may_join(now, sm, valid, sm.recv_time):
           model = self.task.take()
           if model is not None:
+            self.manual = False
             self.task, self.state = None, 'idle'
             self._event('retry_selected', result='prepared worker handed to modeld')
             self.publish(force=True)
             return model
-    if (self.state == 'waiting' and self.task is None and present and self.healthy() and
+    if request or (self.state == 'waiting' and self.task is None and present and self.healthy() and
         self.healthy_since is not None and now - self.healthy_since >= HEALTH_SECONDS and now >= self.next_attempt):
       # Persist before launching. modeld restarts cannot create an infinite loop.
-      self.attempts += 1
-      self._save_budget()
+      self.manual = request
+      if request:
+        self.reason = ''
+        self._event('manual_reconnect')
+      else:
+        self.attempts += 1
+        self._save_budget()
       self.state = 'recovering'
       self._event('retry_started', active_model='internal')
       self.task = self.task_factory(self.prepare, self.healthy)

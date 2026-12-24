@@ -26,19 +26,10 @@ const KGSL_GOV: &str = "/sys/class/kgsl/kgsl-3d0/devfreq/governor";
 
 const CPU_THERMAL_CAP_ON_TEMP: f32 = 80.0;
 const CPU_THERMAL_CAP_OFF_TEMP: f32 = 70.0;
-const CPU_THERMAL_CAP_KHZ: &str = "1689600";
-const CPU_BIG_MID_MAX_KHZ: u32 = 2_227_200;
+const CPU_STOCK_MAX_KHZ: &str = "1689600";
+const GPU_STOCK_PWRLEVEL: &str = "1";
 const GPU_UNLOCK_PWRLEVEL: &str = "0";
-const GPU_THERMAL_CAP_PWRLEVEL: &str = "1";
-const GPU_GOVERNOR_FIXED: &str = "performance";
-const GPU_GOVERNOR_AUTO: &str = "msm-adreno-tz";
-
-const CPU_CLOCK_MODE_STOCK: i32 = 0;
-const CPU_CLOCK_MODE_2_2GHZ: i32 = 1;
-const CPU_CLOCK_MODE_UNLOCK: i32 = 2;
-const GPU_CLOCK_MODE_STOCK: i32 = 0;
-const GPU_CLOCK_MODE_AUTO: i32 = 1;
-const GPU_CLOCK_MODE_UNLOCK: i32 = 2;
+const GPU_GOVERNOR: &str = "performance";
 
 /// Matches `ThermalConfig` CPU, GPU, memory, and PMIC zones on comma four (`mici`).
 const THERMAL_ZONE_NAMES: [&str; 13] = [
@@ -231,100 +222,33 @@ fn thermal_cap(sys: &mut impl ClockSys, capped: bool) -> bool {
     }
 }
 
-fn saved_mode(params_d: &Path, key: &str) -> i32 {
-    fs::read_to_string(params_d.join(key))
-        .ok()
-        .and_then(|s| s.trim().parse::<i32>().ok())
-        .filter(|mode| matches!(mode, 0..=2))
-        .unwrap_or(0)
-}
-
-fn read_cpu_target_freq(sys: &impl ClockSys, policy: &str, max_khz: Option<u32>) -> Option<String> {
-    if let Some(limit) = max_khz {
-        if let Ok(available) = sys.read(&format!(
-            "/sys/devices/system/cpu/cpufreq/policy{policy}/scaling_available_frequencies"
-        )) {
-            if let Some(best) = available
-                .split_whitespace()
-                .filter_map(|tok| tok.parse::<u32>().ok())
-                .filter(|&freq| freq <= limit)
-                .max()
-            {
-                return Some(best.to_string());
-            }
-        }
-    }
-    if let Ok(hw_text) = sys.read(&format!(
-        "/sys/devices/system/cpu/cpufreq/policy{policy}/cpuinfo_max_freq"
-    )) {
-        if let Ok(hw_max) = hw_text.trim().parse::<u32>() {
-            let target = max_khz.map_or(hw_max, |limit| hw_max.min(limit));
-            return Some(target.to_string());
-        }
-    }
-    max_khz.map(|limit| limit.to_string())
-}
-
-fn apply_cpu_max_freq(
-    sys: &mut impl ClockSys,
-    policy: &str,
-    thermal_capped: bool,
-    cpu_mode: i32,
-) -> io::Result<()> {
-    let effective = if thermal_capped {
-        CPU_CLOCK_MODE_STOCK
-    } else if matches!(cpu_mode, 0..=2) {
-        cpu_mode
+fn apply_cpu_max_freq(sys: &mut impl ClockSys, policy: &str, unlocked: bool) -> io::Result<()> {
+    let root = format!("/sys/devices/system/cpu/cpufreq/policy{policy}");
+    let freq = if unlocked {
+        let Some(hw_max) = sys
+            .read(&format!("{root}/cpuinfo_max_freq"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        else {
+            return Ok(());
+        };
+        hw_max.to_string()
     } else {
-        CPU_CLOCK_MODE_STOCK
+        CPU_STOCK_MAX_KHZ.to_owned()
     };
-    let freq = match effective {
-        CPU_CLOCK_MODE_2_2GHZ => {
-            let limit = (policy == "4").then_some(CPU_BIG_MID_MAX_KHZ);
-            read_cpu_target_freq(sys, policy, limit)
-        }
-        CPU_CLOCK_MODE_UNLOCK => read_cpu_target_freq(sys, policy, None),
-        _ => Some(CPU_THERMAL_CAP_KHZ.to_owned()),
-    };
-    if let Some(freq) = freq {
-        sys.write(
-            &format!("/sys/devices/system/cpu/cpufreq/policy{policy}/scaling_max_freq"),
-            &freq,
-        )?;
-    }
-    Ok(())
+    sys.write(&format!("{root}/scaling_max_freq"), &freq)
 }
 
-fn apply_gpu_pwrlevel(
-    sys: &mut impl ClockSys,
-    thermal_capped: bool,
-    gpu_mode: i32,
-) -> io::Result<()> {
-    let effective = if thermal_capped {
-        GPU_CLOCK_MODE_STOCK
-    } else if matches!(gpu_mode, 0..=2) {
-        gpu_mode
-    } else {
-        GPU_CLOCK_MODE_STOCK
-    };
+fn apply_gpu_pwrlevel(sys: &mut impl ClockSys, unlocked: bool) -> io::Result<()> {
     // kgsl enforces min_pwrlevel <= max_pwrlevel on every write.
-    match effective {
-        GPU_CLOCK_MODE_UNLOCK => {
-            sys.write(KGSL_MIN, GPU_UNLOCK_PWRLEVEL)?;
-            sys.write(KGSL_MAX, GPU_UNLOCK_PWRLEVEL)?;
-            sys.write(KGSL_GOV, GPU_GOVERNOR_FIXED)
-        }
-        GPU_CLOCK_MODE_AUTO => {
-            sys.write(KGSL_MIN, GPU_UNLOCK_PWRLEVEL)?;
-            sys.write(KGSL_MAX, GPU_THERMAL_CAP_PWRLEVEL)?;
-            sys.write(KGSL_GOV, GPU_GOVERNOR_AUTO)
-        }
-        _ => {
-            sys.write(KGSL_MAX, GPU_THERMAL_CAP_PWRLEVEL)?;
-            sys.write(KGSL_MIN, GPU_THERMAL_CAP_PWRLEVEL)?;
-            sys.write(KGSL_GOV, GPU_GOVERNOR_FIXED)
-        }
+    if unlocked {
+        sys.write(KGSL_MIN, GPU_UNLOCK_PWRLEVEL)?;
+        sys.write(KGSL_MAX, GPU_UNLOCK_PWRLEVEL)?;
+    } else {
+        sys.write(KGSL_MAX, GPU_STOCK_PWRLEVEL)?;
+        sys.write(KGSL_MIN, GPU_STOCK_PWRLEVEL)?;
     }
+    sys.write(KGSL_GOV, GPU_GOVERNOR)
 }
 
 fn prepare_big_cores_and_governors(sys: &mut impl ClockSys) {
@@ -346,19 +270,14 @@ fn prepare_big_cores_and_governors(sys: &mut impl ClockSys) {
     }
 }
 
-fn apply_clock_modes(
-    sys: &mut impl ClockSys,
-    cpu_mode: i32,
-    gpu_mode: i32,
-    thermal_capped: bool,
-) -> io::Result<()> {
+fn apply_clocks(sys: &mut impl ClockSys, unlocked: bool) -> io::Result<()> {
     let mut first_error = None;
     for policy in ["0", "4"] {
-        if let Err(err) = apply_cpu_max_freq(sys, policy, thermal_capped, cpu_mode) {
+        if let Err(err) = apply_cpu_max_freq(sys, policy, unlocked) {
             first_error.get_or_insert(err);
         }
     }
-    if let Err(err) = apply_gpu_pwrlevel(sys, thermal_capped, gpu_mode) {
+    if let Err(err) = apply_gpu_pwrlevel(sys, unlocked) {
         return Err(first_error.unwrap_or(err));
     }
     match first_error {
@@ -419,7 +338,7 @@ fn restore_boot_fan(sys: &mut impl ClockSys, state: BootFanState) {
     }
 }
 
-fn monitor<F>(sys: &mut impl ClockSys, params_d: &Path, mut finished: F)
+fn monitor<F>(sys: &mut impl ClockSys, mut finished: F)
 where
     F: FnMut(Duration) -> bool,
 {
@@ -434,7 +353,7 @@ where
     loop {
         let new_cap = !fan.enabled || thermal_cap(sys, capped != Some(false));
         if Some(new_cap) != capped {
-            match apply_clock_modes(sys, CPU_CLOCK_MODE_UNLOCK, GPU_CLOCK_MODE_UNLOCK, new_cap) {
+            match apply_clocks(sys, !new_cap) {
                 Ok(()) => {
                     let elapsed = started.elapsed().as_millis();
                     let readback = |path: &str| {
@@ -466,13 +385,7 @@ where
             break;
         }
     }
-    let restore_cap = thermal_cap(sys, capped != Some(false));
-    if let Err(err) = apply_clock_modes(
-        sys,
-        saved_mode(params_d, "CpuClockMode"),
-        saved_mode(params_d, "GpuClockMode"),
-        restore_cap,
-    ) {
+    if let Err(err) = apply_clocks(sys, false) {
         eprintln!("Could not restore all boot clock settings: {err}");
     }
     restore_boot_fan(sys, fan);
@@ -494,18 +407,12 @@ impl BootClocksGuard {
             };
         }
         let system_root = paths.system.clone();
-        let params_d = env::var_os("PARAMS_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| paths.data.join("params"))
-            .join("d");
         let thread_state = Arc::clone(&state);
         let worker = thread::Builder::new()
             .name("boot-clocks".into())
             .spawn(move || {
                 let mut sys = LinuxClockSys::new(system_root);
-                monitor(&mut sys, &params_d, |timeout| {
-                    wait_flag(&thread_state, timeout)
-                });
+                monitor(&mut sys, |timeout| wait_flag(&thread_state, timeout));
             })
             .ok();
         Self { state, worker }
@@ -577,12 +484,8 @@ pub(super) fn run_cli(paths: &Paths) -> Result<(), crate::Error> {
             }
             stdin_state.1.notify_all();
         });
-    let params_d = env::var_os("PARAMS_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| paths.data.join("params"))
-        .join("d");
     let mut sys = LinuxClockSys::new(paths.system.clone());
-    monitor(&mut sys, &params_d, |timeout| {
+    monitor(&mut sys, |timeout| {
         if stopped.load(Ordering::Relaxed) {
             return true;
         }
@@ -638,10 +541,6 @@ mod tests {
             files.insert(
                 "/sys/devices/system/cpu/cpufreq/policy4/cpuinfo_max_freq".into(),
                 "2803200\n".into(),
-            );
-            files.insert(
-                "/sys/devices/system/cpu/cpufreq/policy4/scaling_available_frequencies".into(),
-                "825600 1689600 2150400 2227200 2803200\n".into(),
             );
             Self {
                 mici: true,
@@ -733,20 +632,10 @@ mod tests {
     }
 
     #[test]
-    fn monitor_follows_thermal_hysteresis_and_restores_saved_modes_and_fan_gpio() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("CpuClockMode"), "1").unwrap();
-        fs::write(dir.path().join("GpuClockMode"), "0").unwrap();
-        let mut sys = FakeSys::mici([
-            Some(65.0),
-            Some(75.0),
-            Some(80.0),
-            Some(76.0),
-            Some(70.0),
-            Some(66.0),
-        ]);
+    fn monitor_follows_thermal_hysteresis_and_restores_stock_and_fan_gpio() {
+        let mut sys = FakeSys::mici([Some(65.0), Some(75.0), Some(80.0), Some(76.0), Some(70.0)]);
         let mut ticks = 0;
-        monitor(&mut sys, dir.path(), |timeout| {
+        monitor(&mut sys, |timeout| {
             if timeout.is_zero() {
                 return false;
             }
@@ -761,8 +650,8 @@ mod tests {
             .map(|(_, v)| v.as_str())
             .collect();
         // 65 -> unlock (2803200), 75 -> unchanged, 80 -> cap (1689600), 76 -> unchanged,
-        // 70 -> unlock (2803200), exit at 66 -> restore CpuClockMode=1 (2227200).
-        assert_eq!(p4_writes, vec!["2803200", "1689600", "2803200", "2227200"]);
+        // 70 -> unlock (2803200), exit -> restore stock (1689600).
+        assert_eq!(p4_writes, vec!["2803200", "1689600", "2803200", "1689600"]);
 
         let fan_writes: Vec<&str> = sys
             .writes
@@ -776,10 +665,9 @@ mod tests {
 
     #[test]
     fn monitor_stays_capped_when_fan_does_not_latch_or_sensors_unavailable() {
-        let dir = tempfile::tempdir().unwrap();
         let mut sys = FakeSys::mici([Some(55.0), Some(55.0)]);
         sys.fan_latches = false;
-        monitor(&mut sys, dir.path(), |t| !t.is_zero());
+        monitor(&mut sys, |t| !t.is_zero());
         let p4_writes: Vec<&str> = sys
             .writes
             .iter()
@@ -790,7 +678,7 @@ mod tests {
 
         // Missing sensor fails closed to capped even when fan latches.
         let mut sys_missing = FakeSys::mici([None, None]);
-        monitor(&mut sys_missing, dir.path(), |t| !t.is_zero());
+        monitor(&mut sys_missing, |t| !t.is_zero());
         let p4_missing: Vec<&str> = sys_missing
             .writes
             .iter()
@@ -802,14 +690,13 @@ mod tests {
 
     #[test]
     fn transient_clock_write_failure_keeps_fan_active_and_retries_cleanly() {
-        let dir = tempfile::tempdir().unwrap();
         let mut sys = FakeSys::mici([Some(60.0), Some(60.0), Some(60.0)]);
         sys.fail_writes.insert(
             "/sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq".into(),
             VecDeque::from([Some(ErrorKind::InvalidInput), None, None]),
         );
         let mut ticks = 0;
-        monitor(&mut sys, dir.path(), |t| {
+        monitor(&mut sys, |t| {
             if t.is_zero() {
                 return false;
             }
@@ -835,20 +722,16 @@ mod tests {
 
     #[test]
     fn non_mici_device_performs_no_writes() {
-        let dir = tempfile::tempdir().unwrap();
         let mut sys = FakeSys::mici([Some(50.0)]);
         sys.mici = false;
-        monitor(&mut sys, dir.path(), |_| false);
+        monitor(&mut sys, |_| false);
         assert!(sys.writes.is_empty());
     }
 
     #[test]
-    fn exit_while_hot_restores_saved_modes_with_thermal_cap_enabled() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("CpuClockMode"), "2").unwrap();
-        fs::write(dir.path().join("GpuClockMode"), "2").unwrap();
+    fn exit_while_hot_restores_stock() {
         let mut sys = FakeSys::mici([Some(82.0), Some(83.0)]);
-        monitor(&mut sys, dir.path(), |t| !t.is_zero());
+        monitor(&mut sys, |t| !t.is_zero());
         let p4_writes: Vec<&str> = sys
             .writes
             .iter()
@@ -864,11 +747,6 @@ mod tests {
     fn guard_starts_on_fake_mici_tree_and_restores_promptly_on_drop() {
         let dir = tempfile::tempdir().unwrap();
         let sys_root = dir.path().join("sysroot");
-        let params_root = dir.path().join("data/params");
-        let params_d = params_root.join("d");
-        fs::create_dir_all(&params_d).unwrap();
-        fs::write(params_d.join("CpuClockMode"), "1").unwrap();
-        fs::write(params_d.join("GpuClockMode"), "0").unwrap();
 
         fs::create_dir_all(sys_root.join("sys/firmware/devicetree/base")).unwrap();
         fs::write(sys_root.join("AGNOS"), "20.8\n").unwrap();
@@ -892,11 +770,6 @@ mod tests {
             let p = sys_root.join(format!("sys/devices/system/cpu/cpufreq/policy{pol}"));
             fs::create_dir_all(&p).unwrap();
             fs::write(p.join("cpuinfo_max_freq"), format!("{max}\n")).unwrap();
-            fs::write(
-                p.join("scaling_available_frequencies"),
-                "825600 1689600 2227200 2803200\n",
-            )
-            .unwrap();
             fs::write(p.join("scaling_max_freq"), "1689600\n").unwrap();
             fs::write(p.join("scaling_governor"), "ondemand\n").unwrap();
         }
@@ -940,7 +813,7 @@ mod tests {
             "guard drop should wake immediately without waiting 1s"
         );
         let p4_max = sys_root.join("sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq");
-        assert_eq!(fs::read_to_string(&p4_max).unwrap().trim(), "2227200");
+        assert_eq!(fs::read_to_string(&p4_max).unwrap().trim(), "1689600");
         assert_eq!(
             fs::read_to_string(gpio.join("direction")).unwrap().trim(),
             "high"

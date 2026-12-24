@@ -261,14 +261,10 @@ extern struct sample_t angle_meas;         // last 6 steer angles/curvatures
 // This flag allows AEB to be commanded from openpilot.
 #define ALT_EXP_ALLOW_AEB 16
 
-// Opt in to the EV4 camera SCC brake-release handshake only.
-#define ALT_EXP_EV4_BRAKE_RESUME 32
+// 32 and 128 were the retired EV4 pedal resume handshakes; do not reuse them.
 
 // Opt in to always-on lateral steering for non-EV4 vehicles (longitudinal stays gated on controls_allowed).
 #define ALT_EXP_ALWAYS_ON_LATERAL 64
-
-// Opt in to the EV4 camera SCC short gas-tap resume handshake.
-#define ALT_EXP_EV4_GAS_RESUME 128
 
 extern int alternative_experience;
 

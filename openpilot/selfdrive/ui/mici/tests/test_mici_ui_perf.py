@@ -799,13 +799,15 @@ def test_overlay_state_include_hud_false_skips_hud_and_tracks_model_key(monkeypa
   cs.vCruiseCluster = 80.0
   cs.gearShifter = NS(raw=2)
   cs.brakePressed = cs.gasPressed = cs.brakeHoldActive = cs.softHoldActive = cs.carrotCruise = False
+  cs.parallaxAutoState = 0
+  sm["carControl"] = NS(actuators=NS(parallaxActive=False))
   ss.enabled = True
   lp.xState = lp.trafficState = 0
   sm["carrotMan"] = NS(trafficState=1)
   sm["radarState"] = NS(leadOne=NS(status=True, radarTrackId=7), leadTwo=NS(status=False))
-  for svc in ("modelV2", "carState", "radarState", "longitudinalPlan", "carrotMan"):
+  for svc in ("modelV2", "carState", "radarState", "longitudinalPlan", "carrotMan", "carControl"):
     sm.valid[svc] = True
-  sm.alive = dict.fromkeys(("modelV2", "carState", "radarState", "longitudinalPlan", "carrotMan"), True)
+  sm.alive = dict.fromkeys(("modelV2", "carState", "radarState", "longitudinalPlan", "carrotMan", "carControl"), True)
   ui.usbgpu_active = ui.usbgpu_loading = ui.usbgpu_startup_failed = False
   cam_connected = [True]
   camera = NS(is_connected=lambda: cam_connected[0])

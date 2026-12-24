@@ -61,7 +61,11 @@ impl MenuModel {
             && !self.tether_when_updated.get()
             && !self.session.snapshot().ipv4_address.is_empty()
     }
+    /// An unpaired device (-1) runs on the owner's SIM, if any.
     pub fn cellular_visible(&self) -> bool {
+        matches!(self.context.prime.get(), -1 | 0 | 2)
+    }
+    pub fn cellular_shared(&self) -> bool {
         matches!(self.context.prime.get(), 0 | 2)
     }
     pub fn report(&self, result: Result<(), Error>) {

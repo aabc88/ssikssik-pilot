@@ -1,6 +1,6 @@
 use crate::Error;
 use openpilot_params::{Params, KEYS};
-use openpilot_web_upload::{Fields, Value, DEFAULT_WEB_UPLOAD_URL};
+use openpilot_web_upload::{Fields, Value};
 use std::{fs, net::Ipv4Addr, path::Path};
 
 pub fn utf8_ignore(mut bytes: &[u8]) -> String {
@@ -45,32 +45,6 @@ pub fn private_ip(ip: Ipv4Addr) -> bool {
             .parse::<Ipv4Addr>()
             .is_ok_and(|n| value >> (32 - prefix) == u32::from(n) >> (32 - prefix))
     })
-}
-
-pub fn web_settings(path: &Path) -> Fields {
-    let raw = fs::read_to_string(path)
-        .ok()
-        .and_then(|s| openpilot_logmessaged::JsonValue::parse(&s).ok())
-        .map(|value| crate::ingress::json::finite_value(&value));
-    let value = raw
-        .as_ref()
-        .filter(|v| v.is_object())
-        .and_then(|v| v.get("web_upload_url").or_else(|| v.get("toss_upload_url")));
-    let text = value
-        .filter(|v| crate::owner::packet::truth(v))
-        .map(crate::owner::packet::py_text)
-        .unwrap_or_default();
-    let url = openpilot_web_upload::normalize_base_url(&text, DEFAULT_WEB_UPLOAD_URL)
-        .unwrap_or_else(|_| DEFAULT_WEB_UPLOAD_URL.into());
-    let url = if openpilot_web_upload::LEGACY_WEB_UPLOAD_URLS.contains(&url.to_lowercase().as_str())
-    {
-        DEFAULT_WEB_UPLOAD_URL.into()
-    } else {
-        url
-    };
-    [("web_upload_url".into(), Value::Text(url))]
-        .into_iter()
-        .collect()
 }
 
 fn cast(kind: u8, raw: &[u8]) -> Option<String> {

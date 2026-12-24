@@ -44,7 +44,7 @@ def send(line):
   print(line, flush=True)
 
 
-def trusted_release():
+def trusted_release(trt11=False):
   # Only the TLS ciphertext crosses USB. The Jetson authenticates GitHub and
   # chooses the repository/path. Neither a peer-supplied hash nor a URL is trusted.
   incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
@@ -86,10 +86,23 @@ def trusted_release():
   if response.status != 200 or (response.length is None and not response.chunked):
     raise ValueError("missing release metadata")
   text = response.read().decode()
-  return parse_release(text)
+  return parse_release(text, trt11)
 
 
-def parse_release(text):
+def parse_release(text, trt11=False):
+  if trt11:
+    version, = re.findall(r"^readonly trt11_version=(\S+)$", text, re.M)
+    digest, = re.findall(r"^readonly trt11_sha256=([0-9a-f]{64})$", text, re.M)
+    if revision(version) < (9, 4, "d") or digest == "0" * 64:
+      raise ValueError("no TensorRT 11 release")
+    return version, digest
+
+  # New-prefix releases use next_prefix_* so pre-0.9.4 receivers keep reading latest_version.
+  if re.search(r"^readonly next_prefix_(?:version|sha256)=", text, re.M):
+    version, = re.findall(r"^readonly next_prefix_version=(\S+)$", text, re.M)
+    digest, = re.findall(r"^readonly next_prefix_sha256=([0-9a-f]{64})$", text, re.M)
+    revision(version)
+    return version, digest
   # Keep the old version/sha256 pair frozen for receivers before 0.9.
   # Keep latest_* numeric for 0.9/0.9.1. A future letter release uses its own pair.
   if re.search(r"^readonly letter_(?:version|sha256)=", text, re.M):
@@ -104,8 +117,9 @@ def parse_release(text):
   return version, digest
 
 
-def stage(folder, version, digest):
-  archive = f"jetlink-server-{version}-linux-aarch64.tar.gz"
+def stage(folder, version, digest, trt11=False):
+  flavor = "linux-aarch64-trt11" if trt11 else "linux-aarch64"
+  archive = f"jetlink-server-{version}-{flavor}.tar.gz"
   sha = hashlib.sha256()
   with (folder / archive).open("xb") as out:
     while True:
@@ -123,8 +137,9 @@ def stage(folder, version, digest):
   (folder / (archive + ".sha256")).write_text(f"{digest}  {archive}\n")
   # Only run our locally installed installer. Substitute two validated literals.
   script = (ROOT / "current/bin/usb-install.sh").read_text()
-  script, n = re.subn(r"^version=\S+$", "version=" + version, script, flags=re.M)
-  script, m = re.subn(r"^sha256=[a-f0-9]{64}$", "sha256=" + digest, script, flags=re.M)
+  version_key, digest_key = ("readonly trt11_version", "readonly trt11_sha256") if trt11 else ("version", "sha256")
+  script, n = re.subn(rf"^{version_key}=\S+$", f"{version_key}={version}", script, flags=re.M)
+  script, m = re.subn(rf"^{digest_key}=[a-f0-9]{{64}}$", f"{digest_key}={digest}", script, flags=re.M)
   if n != 1 or m != 1:
     raise ValueError("invalid local installer")
   (folder / "install.sh").write_text(script)
@@ -144,24 +159,47 @@ def queue(folder):
 NOO_REQUEST = "noo-v8-3"
 NOO_LEASE = 8
 NOO_LIMIT = 2300
+# Commas before 0.9.4b accept only a bare "pending", so progress is sent on request.
+NOO_POLLS = {b"poll noo-v8-3\n": "plain", b"poll noo-v8-3 progress\n": "progress"}
+NOO_PROGRESS = re.compile(rb"(?:download|build|check) (?:[0-9]{1,3}|1000)")
 
 
 def poll_noo():
+  """The kind of poll received, or None once the lease is over."""
   # One request, one reply. A partial packet must not extend the parked lease.
-  expected = b"poll " + NOO_REQUEST.encode() + b"\n"
   end = time.monotonic() + NOO_LEASE
   line = bytearray()
-  while len(line) < len(expected):
+  while bytes(line) not in NOO_POLLS:
     remaining = end - time.monotonic()
     if remaining <= 0 or not select.select([sys.stdin], [], [], remaining)[0]:
-      return False
-    data = os.read(sys.stdin.fileno(), len(expected) - len(line))
+      return None
+    data = os.read(sys.stdin.fileno(), max(map(len, NOO_POLLS)) - len(line))
     if not data:
-      return False
+      return None
     line.extend(data)
-    if not expected.startswith(line):
-      return False
-  return True
+    if not any(expected.startswith(line) for expected in NOO_POLLS):
+      return None
+  return NOO_POLLS[bytes(line)]
+
+
+class NooProgress:
+  """The helper's latest "stage permille" line, read without ever waiting for it."""
+  def __init__(self, fd):
+    os.set_blocking(fd, False)
+    self.fd = fd
+    self.buffer = b""
+    self.latest = ""
+
+  def reply(self, poll):
+    try:
+      while data := os.read(self.fd, 4096):
+        *lines, self.buffer = (self.buffer + data)[-8192:].split(b"\n")
+        for line in lines:
+          if NOO_PROGRESS.fullmatch(line):
+            self.latest = " " + line.decode()
+    except BlockingIOError:
+      pass
+    return "pending" + (self.latest if poll == "progress" else "")
 
 
 def maintain_noo(current):
@@ -178,11 +216,22 @@ def maintain_noo(current):
   # Require a second offroad check before doing any work. EOF also cancels on
   # a new HELLO, when the Swift USB session closes the updater's input pipe.
   send("pending")
-  if not poll_noo():
+  poll = poll_noo()
+  if not poll:
     return
   deadline = time.monotonic() + NOO_LIMIT
-  with subprocess.Popen(["/bin/bash", script, "--parked"], stdin=subprocess.DEVNULL,
-                        stdout=sys.stderr, stderr=sys.stderr) as proc:
+  source, sink = os.pipe()
+  try:
+    progress = NooProgress(source)
+    child = subprocess.Popen(["/bin/bash", script, "--parked"], stdin=subprocess.DEVNULL,
+                             stdout=sys.stderr, stderr=sys.stderr, pass_fds=(sink,),
+                             env=dict(os.environ, SSIKSSIK_NOO_PROGRESS_FD=str(sink)))
+  except BaseException:
+    os.close(source)
+    raise
+  finally:
+    os.close(sink)
+  with os.fdopen(source, "rb", buffering=0), child as proc:
     try:
       while True:
         if time.monotonic() >= deadline:
@@ -192,8 +241,9 @@ def maintain_noo(current):
         if result is not None:
           send({0: "ready", 75: "deferred"}.get(result, "fallback"))
           return
-        send("pending")
-        if not poll_noo():
+        send(progress.reply(poll))
+        poll = poll_noo()
+        if not poll:
           return
     finally:
       if proc.poll() is None:
@@ -217,6 +267,15 @@ def approve_sc7():
   os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-u", str(SC7_HELPER)])
 
 
+# The comma may only read the state or ask for this one fixed upgrade.
+JETPACK_REQUESTS = {"jetpack-status-1": "status", "jetpack-7.2.2-1": "start"}
+
+
+def jetpack(action):
+  helper = (ROOT / "current").resolve(strict=True) / "bin/ssikssik_jetpack.py"
+  os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-B", "-u", str(helper), action])
+
+
 def main():
   os.umask(0o077)
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
@@ -224,18 +283,21 @@ def main():
   wanted = receive("start ")
   if wanted == "ssikssik-sc7-v1":
     return approve_sc7()
+  if wanted in JETPACK_REQUESTS:
+    return jetpack(JETPACK_REQUESTS[wanted])
   if wanted == NOO_REQUEST:
     maintain_noo(current)
     return
   if revision(wanted) <= revision(current):
     raise ValueError("not an upgrade")
-  version, digest = trusted_release()
+  trt11 = (ROOT / "current/bin/jetpack-7.2.2").is_file()
+  version, digest = trusted_release(trt11)
   if wanted != version or shutil.disk_usage(ROOT).free < 512 << 20:
     raise ValueError("release or storage unavailable")
   folder = Path(tempfile.mkdtemp(prefix=".usb-update-", dir=ROOT))
   queued = False
   try:
-    stage(folder, version, digest)
+    stage(folder, version, digest, trt11)
     send("verified")
     if receive("apply ") != version or (ROOT / "current/VERSION").read_text().strip() != current:
       raise ValueError("stale update")

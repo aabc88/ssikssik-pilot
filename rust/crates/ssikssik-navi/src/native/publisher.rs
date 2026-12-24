@@ -36,7 +36,7 @@ impl Loop {
         if now >= self.next_poll {
             self.next_poll = now + 0.25;
             if let Some(params) = &self.params {
-                match params.get("CarrotNaviWebBootstrapRequest") {
+                match params.get("SsikssikNaviWebBootstrapRequest") {
                     Ok(value) => {
                         self.media_request = value
                             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())

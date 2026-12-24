@@ -1,9 +1,5 @@
 //! Exact display_scheduling.py sweep/order and verified SCHED_OTHER bootstrap.
 use std::{collections::BTreeSet, io};
-#[expect(
-    unsafe_code,
-    reason = "CXX scalar scheduler syscall boundary; no pointers or retained memory"
-)]
 mod bridge;
 mod native;
 pub use native::Native;

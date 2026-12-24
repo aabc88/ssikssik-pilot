@@ -8,10 +8,10 @@ publish = false
 
 [features]
 default = ["native-skip-miri"]
-native-skip-miri = ["openpilot-messaging/native", "dep:libc", "dep:signal-hook"]
+native-skip-miri = ["openpilot-messaging/native", "dep:openpilot-platform", "dep:signal-hook"]
 
-[lints.rust]
-unsafe_op_in_unsafe_fn = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 openpilot-managed-entry = { path = "../managed-entry" }
@@ -21,7 +21,7 @@ openpilot-params = { path = "../params" }
 capnp = "=0.27.2"
 thiserror = "2"
 rustix = { version = "1", features = ["thread", "time"] }
-libc = { version = "0.2", optional = true }
+openpilot-platform = { path = "../platform", optional = true }
 signal-hook = { version = "0.3", optional = true }
 
 [dev-dependencies]

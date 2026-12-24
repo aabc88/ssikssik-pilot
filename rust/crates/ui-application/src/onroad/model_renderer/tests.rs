@@ -21,7 +21,7 @@ fn parameter_refresh_preserves_order_and_one_second_boundary() {
     let mut settings = Settings::default();
     assert_eq!(settings.lane_info, 1);
     settings.refresh(&parameters, 100.).unwrap();
-    let expected = ["ShowRadarInfo", "CarrotTireTrajectory"];
+    let expected = ["ShowRadarInfo", "SsikssikTireTrajectory"];
     assert_eq!(*parameters.0.borrow(), expected);
     assert_eq!(settings.lane_info, 1);
     parameters.0.borrow_mut().clear();

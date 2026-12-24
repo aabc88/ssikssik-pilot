@@ -1,19 +1,12 @@
 use super::Error;
-use std::ffi::CString;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek, SeekFrom};
-use std::os::fd::{FromRawFd, OwnedFd};
 
 pub(super) fn read_file(path: &str) -> Result<Vec<u8>, Error> {
-    let path = CString::new(path).map_err(|_| Error::Path)?;
-    // SAFETY: FFI: path stays NUL-terminated through this one source-equivalent readonly open.
-    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY) };
-    if fd < 0 {
-        return Ok(Vec::new());
+    if path.contains('\0') {
+        return Err(Error::Path);
     }
-    // SAFETY: FD ownership: this successful open created the sole descriptor owner.
-    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
-    Ok(read_contents(&mut File::from(owned)))
+    Ok(File::open(path).map_or_else(|_| Vec::new(), |mut file| read_contents(&mut file)))
 }
 
 fn read_contents(input: &mut (impl Read + Seek)) -> Vec<u8> {

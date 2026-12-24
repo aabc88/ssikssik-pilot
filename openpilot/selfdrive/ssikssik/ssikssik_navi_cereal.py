@@ -374,7 +374,7 @@ class SsikssikNaviCerealPublisher:
       return self._media_request
     self._next_media_request_poll = now + MEDIA_REQUEST_POLL_SECONDS
     try:
-      value = self.params.get("CarrotNaviWebBootstrapRequest") if self.params is not None else None
+      value = self.params.get("SsikssikNaviWebBootstrapRequest") if self.params is not None else None
       if isinstance(value, bytes):
         value = value.decode("utf-8", errors="replace")
       self._media_request = str(value or "")

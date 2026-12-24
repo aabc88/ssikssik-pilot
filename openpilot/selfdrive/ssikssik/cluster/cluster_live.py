@@ -907,7 +907,7 @@ class OpenpilotLiveSource:
         if params is None:
             return None
         try:
-            raw = params.get("CarrotNaviDebug")
+            raw = params.get("SsikssikNaviDebug")
         except Exception:
             return None
         if not raw:
@@ -947,7 +947,7 @@ class OpenpilotLiveSource:
         if params is None:
             return None
         try:
-            raw = params.get("CarrotNaviImage")
+            raw = params.get("SsikssikNaviImage")
         except Exception:
             return None
         if not raw:

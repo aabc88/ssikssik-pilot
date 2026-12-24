@@ -11,6 +11,8 @@ import json
 import os
 from typing import Any, Dict
 
+from openpilot.common.ssikssik_param_aliases import canonical_param_values
+
 from ..config import SSIKSSIK_SETTING_UNIT_INDEX_PATH, UNIT_CYCLE
 
 # Bounded so a client that keeps inventing names cannot grow the file forever.
@@ -24,7 +26,7 @@ def _normalize_units(value: Any) -> Dict[str, int]:
     return {}
 
   out: Dict[str, int] = {}
-  for raw_name, raw_index in value.items():
+  for raw_name, raw_index in canonical_param_values(value).items():
     name = str(raw_name or "").strip()
     if not name:
       continue

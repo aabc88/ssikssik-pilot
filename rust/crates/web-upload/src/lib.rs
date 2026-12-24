@@ -12,6 +12,7 @@ mod http;
 mod multipart;
 mod response;
 mod targets;
+mod tmux;
 mod transport;
 mod webdav;
 
@@ -24,10 +25,10 @@ pub use multipart::TmuxUpload;
 pub use openpilot_logging::{Fields, Value};
 pub use response::{Response, SessionMode};
 pub use targets::{
-    api_url, carrot_logs_configured, carrot_logs_target, device_id, normalize_base_url,
-    session_payload, session_payload_for, tmux_target, web_settings, Environment, Target,
-    DEFAULT_TMUX_WEB_UPLOAD_URL, DEFAULT_WEB_UPLOAD_URL, LEGACY_WEB_UPLOAD_URLS,
+    api_url, device_id, normalize_base_url, session_payload, session_payload_for, tmux_target,
+    Target, DEFAULT_WEB_UPLOAD_URL,
 };
+pub use tmux::{post_tmux_to_nas, tmux_payload};
 pub use webdav::{LocalFiles, RouteSegment, WebDav, WebDavError};
 
 #[derive(Debug, thiserror::Error)]

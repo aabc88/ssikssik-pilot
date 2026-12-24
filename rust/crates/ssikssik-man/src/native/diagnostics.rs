@@ -2,7 +2,7 @@ use super::{
     clock,
     config::Config,
     parameters::{self, Write, Writes},
-    upload::{self, Upload},
+    upload::Upload,
 };
 use crate::Error;
 use openpilot_messaging::{runtime::SubMaster, state::Options};
@@ -22,7 +22,7 @@ pub fn queue_exception(params: &Params, writes: &Writes, reason: &str) -> bool {
     let Ok(_guard) = QUEUE_LOCK.lock() else {
         return false;
     };
-    match params.get("CarrotException") {
+    match params.get("SsikssikException") {
         Ok(current) if current.as_deref().is_none_or(|v| v.is_empty()) => {
             writes.send(Write::Exception(reason.into())).is_ok()
         }
@@ -162,27 +162,16 @@ fn run(
                         let command = command
                             .to_utf8()
                             .ok_or(Error::Contract("echo command type"))?;
-                        socket.send(
-                            disabled_echo_response(&command).to_string().as_bytes(),
-                            0,
-                        )?;
+                        socket.send(disabled_echo_response(&command).to_string().as_bytes(), 0)?;
                     } else if value.get("tmux_send").is_some() {
-                        let captured = upload.capture();
-                        let web = if captured {
-                            upload.web("tmux_send", false)
-                        } else {
-                            None
-                        };
-                        let logs = if captured {
-                            upload.carrot_logs("tmux_send", false)
-                        } else {
-                            None
-                        };
-                        let web_ok = upload::ok(web.as_ref());
-                        let logs_ok = upload::ok(logs.as_ref());
-                        let discord_ok =
-                            captured && upload.discord("tmux_send", web_ok, web.as_ref(), false);
-                        socket.send(serde_json::json!({"tmux_send":true,"result":if web_ok||logs_ok||discord_ok{"success"}else{"failed"},"web_ok":web_ok,"carrot_logs_ok":logs_ok,"discord_ok":discord_ok}).to_string().as_bytes(),0)?;
+                        let web_ok = upload.capture() && upload.send_to_nas("tmux_send", false);
+                        // Keep the legacy response shape for older clients.
+                        let reply = serde_json::json!({
+                            "tmux_send": true,
+                            "result": if web_ok { "success" } else { "failed" },
+                            "web_ok": web_ok, "carrot_logs_ok": false, "discord_ok": false
+                        });
+                        socket.send(reply.to_string().as_bytes(), 0)?;
                     }
                 }
             }
@@ -204,8 +193,14 @@ mod tests {
 
     #[test]
     fn command_socket_binds_loopback_by_default_and_disables_echo_cmd() {
-        assert_eq!(command_endpoint(Ipv4Addr::LOCALHOST, 7710), "tcp://127.0.0.1:7710");
-        assert_eq!(command_endpoint(Ipv4Addr::UNSPECIFIED, 7710), "tcp://*:7710");
+        assert_eq!(
+            command_endpoint(Ipv4Addr::LOCALHOST, 7710),
+            "tcp://127.0.0.1:7710"
+        );
+        assert_eq!(
+            command_endpoint(Ipv4Addr::UNSPECIFIED, 7710),
+            "tcp://*:7710"
+        );
         let response = disabled_echo_response("id");
         assert_eq!(response["echo_cmd"], "id");
         assert_eq!(response["exitStatus"], -1);

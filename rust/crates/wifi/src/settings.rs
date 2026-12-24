@@ -40,8 +40,12 @@ pub fn connection(ssid: &str, password: &str, hidden: bool) -> Settings {
             ]),
         ),
         (
+            // Phone hotspots can lose IPv4 upstream and only route IPv6 (NAT64).
             "ipv6".into(),
-            group([("method", value("ignore".to_owned()))]),
+            group([
+                ("method", value("auto".to_owned())),
+                ("dns-priority", value(600_i32)),
+            ]),
         ),
     ]);
     if !password.is_empty() {
@@ -107,4 +111,25 @@ pub fn hotspot(ssid: &str) -> Settings {
             group([("method", value("ignore".to_owned()))]),
         ),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text<'a>(settings: &'a Settings, group: &str, key: &str) -> Option<&'a str> {
+        settings[group][key].0.as_str()
+    }
+
+    #[test]
+    fn client_uses_both_families_but_hotspot_stays_ipv4_only() {
+        let client = connection("phone", "password", false);
+        for family in ["ipv4", "ipv6"] {
+            assert_eq!(text(&client, family, "method"), Some("auto"));
+            assert_eq!(client[family]["dns-priority"].0.as_i64(), Some(600));
+        }
+        let shared = hotspot("comma");
+        assert_eq!(text(&shared, "ipv4", "method"), Some("shared"));
+        assert_eq!(text(&shared, "ipv6", "method"), Some("ignore"));
+    }
 }

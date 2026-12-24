@@ -1,7 +1,10 @@
 use super::{Buffer, Error};
 use openpilot_camerad::ioctl::{retry_interrupted, ControlEnvelope, SyscallResult, CONTROL_IOCTL};
-use std::ffi::CString;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::fs::OpenOptions;
+use std::os::{
+    fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+    unix::fs::OpenOptionsExt,
+};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CallResult {
@@ -46,25 +49,20 @@ impl Device {
     }
 
     pub fn open(path: &str) -> Result<Self, Error> {
-        let name = CString::new(path).map_err(|_| Error::Path)?;
-        let result = retry_interrupted(|| {
-            // SAFETY: FFI: name is NUL-terminated and remains live for open; no mode argument is needed.
-            let code = unsafe { libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK) };
-            SyscallResult {
-                code,
-                errno: std::io::Error::last_os_error().raw_os_error().unwrap_or(0),
-            }
-        });
-        if result.code < 0 {
-            return Err(Error::Open {
-                path: path.to_owned(),
-                source: std::io::Error::from_raw_os_error(result.errno),
-            });
+        if path.contains('\0') {
+            return Err(Error::Path);
         }
-        // SAFETY: FD ownership: a successful open created this descriptor and no other owner exists.
-        Ok(Self {
-            fd: unsafe { OwnedFd::from_raw_fd(result.code) },
-        })
+        // std retries an interrupted open and keeps the descriptor out of child processes.
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|source| Error::Open {
+                path: path.to_owned(),
+                source,
+            })?;
+        Ok(Self { fd: file.into() })
     }
 
     pub fn discover(name: &str, index: usize) -> Result<Self, Error> {

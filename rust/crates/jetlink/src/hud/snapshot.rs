@@ -156,6 +156,18 @@ fn integer(bytes: Option<Vec<u8>>) -> i64 {
         .map_or(0, |value| value as i64)
 }
 
+/// The Device tab master switch; only an explicit off disables external HUDs.
+fn external_hud_off(value: Option<&[u8]>) -> bool {
+    value == Some(b"0")
+}
+
+/// The Jetson panel starts by itself and blanks when both of these are off.
+fn blank_panel(settings: &mut Map<String, Value>) {
+    for key in ["IsOnroad", "ClusterHudDebug"] {
+        settings.insert(key.into(), json!(STANDARD.encode(b"0")));
+    }
+}
+
 struct Builder {
     subscriber: MultiSubscriber,
     state: State,
@@ -217,7 +229,8 @@ impl Builder {
     /// Previews only while a panel can show them: a fresh host panel or the
     /// car's own USB panel, and onroad or in HUD debug.
     fn camera_previews(&mut self, shared: &Arc<Shared>) -> Value {
-        let enabled = (shared.host_display() || integer(self.param("ClusterHud")) == 1)
+        let enabled = !external_hud_off(self.param("ExternalHudEnabled").as_deref())
+            && (shared.host_display() || integer(self.param("ClusterHud")) == 1)
             && (self.param("IsOnroad").is_some_and(|v| v == b"1")
                 || integer(self.param("ClusterHudDebug")) >= 1);
         if enabled && self.camera.is_none() {
@@ -257,6 +270,9 @@ impl Builder {
                     Some(((*key).to_owned(), json!(STANDARD.encode(self.param(key)?))))
                 })
                 .collect();
+            if external_hud_off(self.param("ExternalHudEnabled").as_deref()) {
+                blank_panel(&mut self.settings);
+            }
             self.next_params = now + 1.;
         }
         if now >= self.next_network {
@@ -384,6 +400,19 @@ pub(super) fn run(shared: &Arc<Shared>, nav_map: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_hud_switch_blanks_the_panel_only_when_explicitly_off() {
+        assert!(external_hud_off(Some(b"0")));
+        assert!(!external_hud_off(Some(b"1")) && !external_hud_off(None));
+        let mut settings = Map::new();
+        settings.insert("IsOnroad".into(), json!(STANDARD.encode(b"1")));
+        settings.insert("ClusterHudBrightness".into(), json!("NDA="));
+        blank_panel(&mut settings);
+        assert_eq!(settings["IsOnroad"], "MA==");
+        assert_eq!(settings["ClusterHudDebug"], "MA==");
+        assert_eq!(settings["ClusterHudBrightness"], "NDA=");
+    }
 
     #[test]
     fn oversized_snapshots_drop_optional_parts_in_carrots_order() {

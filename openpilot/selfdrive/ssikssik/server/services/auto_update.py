@@ -21,7 +21,7 @@ RESET_TIMEOUT = 120.0
 PULL_TIMEOUT = 180.0
 GIT_INFO_TIMEOUT = 10.0    # cheap rev-parse/log/diff lookups
 NOTIFY_TIMEOUT = 4.0       # CWP push POST (fire-and-forget)
-AUTO_UPDATE_ERROR_ALERT = "Offroad_CarrotAutoUpdateFailed"
+AUTO_UPDATE_ERROR_ALERT = "Offroad_SsikssikAutoUpdateFailed"
 AUTO_UPDATE_ERROR_DETAIL_LIMIT = 2000
 
 AUTO_REBOOT_OFF = "off"

@@ -58,6 +58,10 @@ impl Reader {
 
     #[must_use]
     pub fn hud_mode(&self) -> i64 {
+        // The Device tab master switch; only an explicit off stops the HUD.
+        if matches!(self.bytes("ExternalHudEnabled"), Ok(Some(value)) if value == b"0") {
+            return 0;
+        }
         self.read_integer("ClusterHud").unwrap_or(0)
     }
 

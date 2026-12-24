@@ -2,9 +2,11 @@ mod activation;
 mod archive;
 mod companions;
 mod identity;
+mod patches;
 pub mod prebuilt;
 pub mod transaction;
 mod transport;
+mod web_transfer;
 
 use identity::{
     Artifact, BundleArchive, DeltaAssetV3, Descriptor, DescriptorV1, DescriptorV2, DescriptorV3,
@@ -188,6 +190,7 @@ fn run_with_cache(options: &Options, download: &impl Download, persistent: Optio
             )?;
         }
     }
+    web_transfer::applying();
     let manifest = identity::verify_generation(staging.path(), &descriptor)?;
     activation::activate(&root, staging, &descriptor, manifest)?;
     let _ = fs::remove_dir_all(cache_parent.join(".companion-cache"));
@@ -227,6 +230,7 @@ fn install_v1(
     // Keep exactly this generation's verified compressed package for offline
     // repair. The space reservation above already includes these bytes; normal
     // generation cleanup also retires the cache with its owning generation.
+    web_transfer::applying();
     archive::extract(&archive_path, staging, descriptor)
 }
 
@@ -414,6 +418,14 @@ fn install_incremental(
         }
     };
 
+    // Releases without a binaries bundle may publish patches against the
+    // executables already installed here. This is only a smaller download path.
+    let patch_plan = if use_delta && binaries_bundle.is_none() {
+        patches::plan(base, sha, staging, reuse_roots, &missing_delta, download)
+    } else {
+        patches::Plan::default()
+    };
+
     let delta_temp_peak = if use_delta {
         let mut sizes: Vec<u64> = missing_delta.iter().map(|(_, d)| d.gz_bytes).collect();
         sizes.sort_unstable_by(|a, b| b.cmp(a));
@@ -457,6 +469,7 @@ fn install_incremental(
     let growth = max_temp_archive
         .checked_add(unpack_growth)
         .and_then(|n| n.checked_add(source_growth))
+        .and_then(|n| n.checked_add(patch_plan.bytes()))
         .ok_or_else(|| invalid("incremental space requirement overflow"))?;
     ensure_space(root, reserve_bytes, growth)?;
 
@@ -480,6 +493,7 @@ fn install_incremental(
                 bundle.name
             )));
         }
+        web_transfer::applying();
         archive::extract_bundle(&dl_file, staging, bundle.unpacked_bytes, true)?;
         fs::remove_file(&dl_file)?;
         *downloaded_bytes = downloaded_bytes.saturating_add(bundle.bytes);
@@ -491,6 +505,7 @@ fn install_incremental(
         transport::report(&format!("Assets {}/{}", i + 1, parts.len()));
         let before = companions::cached_bytes(&cache, part);
         let file = companions::fetch(&cache, part, download)?;
+        web_transfer::applying();
         archive::extract_bundle(&file, staging, part.unpacked_bytes, true)?;
         downloaded_bytes = downloaded_bytes.saturating_add(part.bytes.saturating_sub(before));
         downloaded_assets += usize::from(before < part.bytes);
@@ -502,6 +517,17 @@ fn install_incremental(
         download_bundle(bundle, &mut downloaded_bytes, &mut downloaded_assets)?;
     } else {
         if use_delta {
+            let patched = patches::apply(
+                &patch_plan,
+                base,
+                dl_dir.path(),
+                staging,
+                &missing_delta,
+                download,
+                &mut downloaded_bytes,
+                &mut downloaded_assets,
+            )?;
+            missing_delta.retain(|(artifact, _)| !patched.contains(&artifact.path));
             download_deltas(
                 &missing_delta,
                 base,

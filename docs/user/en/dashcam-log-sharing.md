@@ -51,16 +51,16 @@ Recent-log upload selects the newest completed segments regardless of the visibl
 
 ## Find and send an exact range
 
-Dashcam logs are shown as drive cards containing segments of about one minute each.
+One drive is one card, and the line on it marks where warnings and hard braking came up.
 
-1. Expand the drive card containing the occurrence date and time.
-2. Use the displayed segment times to locate the event.
-3. Select a segment to play its video, or use `Replay` from its menu to inspect it with recorded driving data.
-4. Check the affected segment.
-5. When possible, also select the segment immediately before and after it. Analysis often depends on what happened around the symptom.
-6. Use `Upload selected`, Select all, or range selection for multiple segments. Range input accepts forms such as `1`, `1-3`, or `1, 3-5`.
-7. In the confirmation dialog, review the file count, total size, and mobile-data warning.
-8. Start the upload and keep the device online until it completes. You can cancel from the progress dialog if necessary.
+1. Find the drive card containing the occurrence date and time.
+2. Tap a mark on the line (red critical, yellow warning, purple hard brake) or the play button in the middle.
+3. Pause the video at the problem scene. You can also drag along the line or tap an entry in the list.
+4. Press `Send this scene`. It sends the complete segments that hold the 30 s before and the 30 s after that scene, usually two.
+5. In the confirmation dialog, review the time range, file count, total size, and mobile-data warning.
+6. Start the upload and keep the device online until it completes. You can cancel from the progress dialog if necessary.
+
+To send more, use the `⋮` menu of the card or the player. `Send this whole drive` sends all of it (large for a long drive). `Show minute by minute` lists the segments with checkboxes, Select all, range selection (forms such as `1`, `1-3`, or `1, 3-5`), and `Upload selected`. Replay in a segment's menu shows it with recorded driving data.
 
 A segment that is still recording or has not been finalized cannot be uploaded. If a newly completed segment is not visible, wait briefly. While the Logs page is active, it silently checks for updates about every 10 seconds.
 

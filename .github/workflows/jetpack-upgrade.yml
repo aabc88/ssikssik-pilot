@@ -1,0 +1,23 @@
+name: JetPack upgrade packages
+# Real NVIDIA packages on ARM64 Ubuntu. No Jetson hardware, GPU or firmware.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [minimal, full]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/jetlink
+      - name: Upgrade JetPack 7.2.1 packages to 7.2.2
+        run: sudo --preserve-env=GITHUB_ACTIONS tools/jetlink/jetpack_upgrade_check.sh ${{ matrix.profile }}

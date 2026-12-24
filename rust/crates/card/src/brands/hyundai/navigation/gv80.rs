@@ -3,7 +3,9 @@
 //!
 //! Ported from `opendbc/car/hyundai/carstate.py` (including PR #102 / `bde6472759`).
 
-use super::{profile::Segment, Event, EventType, Gv80TbtTurn, Input, Navigation};
+use super::{
+    profile::Segment, Event, EventType, Gv80Fork, Gv80MainStub, Gv80TbtTurn, Input, Navigation,
+};
 use crate::brands::hyundai::{wire::Values, Error};
 use num_traits::ToPrimitive;
 
@@ -32,8 +34,12 @@ const GV80_TURN_REANCHOR_MIN_GAIN: f64 = 30.0;
 const GV80_TURN_REANCHOR_TOLERANCE: f64 = 35.0;
 const GV80_RESET_HARD_STEER_DEG: f64 = 90.0;
 const GV80_RESET_YAW_DELTA_DEG: f64 = 25.0;
-const GV80_FORK_CURVE_MAX_SPEED: f64 = 75.0;
-const GV80_FORK_GAP: std::ops::RangeInclusive<f64> = -25.0..=140.0;
+/// Minimum angle between the selected path and the untaken branch.
+const GV80_FORK_MIN_DELTA_ANGLE: f64 = 5.0;
+const GV80_FORK_PAIR_MAX_GAP_NS: u64 = 1_500_000_000;
+const GV80_FORK_PAIR_MAX_OFFSET_DIFF: f64 = 25.0;
+/// A newer selected-path frame this close replaces the earlier one for the same node.
+const GV80_MAIN_STUB_SAME_NODE_M: f64 = 10.0;
 const GV80_TURN_MAX_DISTANCE: f64 = 2000.0;
 pub const GV80_LANE_HORIZON_MAX_AGE: f64 = 15000.0;
 pub const GV80_SCHOOL_ZONE_PRE_DISTANCE: f64 = 150.0;
@@ -184,7 +190,14 @@ impl Navigation {
             || (steer >= GV80_RESET_TURN_STEER_DEG
                 && (self.gv80_yaw_deltas.is_empty()
                     || self.gv80_yaw_deltas.iter().sum::<f64>().abs() >= GV80_RESET_YAW_DELTA_DEG));
-        if turned || (1..=4).contains(&road_class) {
+        let major_road_entry = (1..=4).contains(&road_class);
+        // A straight resync keeps the exit; only a finished turn or a passed on-ramp drops it.
+        if turned {
+            self.gv80_forks.clear();
+        } else if major_road_entry {
+            self.gv80_forks.retain(|ev| !ev.city_onramp);
+        }
+        if turned || major_road_entry {
             self.gv80_tbt_turns.clear();
             self.gv80_tollgate_target = None;
         }
@@ -207,8 +220,7 @@ impl Navigation {
                 keep_ids.push(event.id);
                 last_kept_target = Some(event.target);
             } else if last_kept_target.is_some_and(|prev| {
-                event.target - prev <= GV80_BUMP_PAIR_CHAIN_GAP
-                    && dist <= GV80_BUMP_PAIR_MAX_KEEP
+                event.target - prev <= GV80_BUMP_PAIR_CHAIN_GAP && dist <= GV80_BUMP_PAIR_MAX_KEEP
             }) {
                 keep_ids.push(event.id);
                 last_kept_target = Some(event.target);
@@ -227,7 +239,7 @@ impl Navigation {
         latest_ts: u64,
         path: u8,
         guidance: bool,
-    ) -> Vec<[u8; 8]> {
+    ) -> Vec<(u64, [u8; 8])> {
         let after = previous_ts.max(self.route_reset_timestamp);
         let mut frames = Vec::new();
         for &(ts, raw) in batch {
@@ -242,7 +254,7 @@ impl Navigation {
                 u32::from(raw[3]),
                 super::curve::STUB_EXIT_BRANCH_TYPE | super::curve::STUB_MERGE_BRANCH_TYPE
             ) {
-                frames.push(raw);
+                frames.push((ts, raw));
             }
         }
         frames
@@ -298,42 +310,159 @@ impl Navigation {
         self.gv80_tbt_turns.truncate(super::curve::MAX_JUNCTIONS);
     }
 
-    /// Consume standalone `0x4B5` `0xA9` intersection TBT turn frames (`carstate.py:1827-1849`).
+    fn gv80_match_main_stub(&self, ts: u64, path: u8, offset: f64) -> Option<Gv80MainStub> {
+        let target = self.total_distance + offset;
+        let matches: Vec<_> = self
+            .gv80_main_stubs
+            .iter()
+            .copied()
+            .filter(|m| {
+                m.path == path
+                    && m.ts > self.route_reset_timestamp
+                    && ts
+                        .checked_sub(m.ts)
+                        .is_some_and(|age| age <= GV80_FORK_PAIR_MAX_GAP_NS)
+                    && ((m.offset - offset).abs() <= GV80_FORK_PAIR_MAX_OFFSET_DIFF
+                        || (m.target - target).abs() <= GV80_FORK_PAIR_MAX_OFFSET_DIFF)
+            })
+            .collect();
+        // After a reroute the same node can come back a few metres off.
+        matches
+            .iter()
+            .copied()
+            .filter(|m| {
+                !matches.iter().any(|n| {
+                    n.ts > m.ts && (n.target - m.target).abs() <= GV80_MAIN_STUB_SAME_NODE_M
+                })
+            })
+            .min_by(|a, b| {
+                (a.offset - offset)
+                    .abs()
+                    .total_cmp(&(b.offset - offset).abs())
+                    .then(b.ts.cmp(&a.ts))
+            })
+    }
+
+    fn gv80_add_fork(&mut self, fork_type: i8, offset: f64, city_onramp: bool) {
+        let target = self.total_distance + offset;
+        if let Some(ev) = self
+            .gv80_forks
+            .iter_mut()
+            .find(|ev| (ev.target - target).abs() <= GV80_TURN_REANCHOR_TOLERANCE)
+        {
+            ev.fork_type = fork_type;
+            ev.city_onramp = city_onramp;
+            if offset <= ev.min_offset || offset <= GV80_TURN_REANCHOR_MAX_OFFSET {
+                ev.target = target;
+                ev.min_offset = ev.min_offset.min(offset);
+            }
+            return;
+        }
+        self.gv80_forks.push(Gv80Fork {
+            target,
+            fork_type,
+            min_offset: offset,
+            city_onramp,
+        });
+        self.gv80_forks
+            .sort_by(|a, b| a.target.total_cmp(&b.target));
+        self.gv80_forks.truncate(super::curve::MAX_JUNCTIONS);
+    }
+
+    fn gv80_remove_fork_near(&mut self, offset: f64) {
+        let target = self.total_distance + offset;
+        self.gv80_forks
+            .retain(|ev| (ev.target - target).abs() > GV80_TURN_REANCHOR_TOLERANCE);
+    }
+
+    /// Consume `0x4B5` frames. Sub-path 0 (`0xA9`) is the selected path: it queues intersection
+    /// turns and is kept for pairing. Sub-path 1 (`0x49`) is the branch not taken: when the
+    /// selected path at the same node is a ramp, the pair confirms a fork and its side.
     pub fn gv80_consume_tbt_turn_frames(
         &mut self,
         batch: &[(u64, [u8; 8])],
         previous_ts: u64,
         latest_ts: u64,
         path: u8,
+        link_class: u8,
+        hda_fresh: bool,
     ) {
         if self.route_path.is_some_and(|p| p != path) {
             self.gv80_tbt_turns.clear();
+            self.gv80_forks.clear();
+            self.gv80_main_stubs.clear();
             self.gv80_tollgate_target = None;
         }
+        let turn_range = GV80_TBT_TURN_MIN_ANGLE..=GV80_TBT_TURN_MAX_ANGLE;
+        let on_city_road = hda_fresh && !matches!(link_class, 1 | 2);
         let after = previous_ts.max(self.route_reset_timestamp);
         for &(ts, raw) in batch {
             if !(ts > after && ts <= latest_ts) {
                 continue;
             }
             let header = u32::from_le_bytes([raw[0], raw[1], raw[2], 0]);
-            let offset = header & 0x1fff;
+            if ((header >> 13) & 0x3f) as u8 == path
+                && (raw[4] & 0x07) != 7
+                && (raw[4] & SEGMENT_4B5_ACTIVE_MASK) == 0
+            {
+                // Guidance went off inside the batch: earlier frames belong to the old route.
+                self.gv80_main_stubs.clear();
+            }
+            let offset = f64::from(header & 0x1fff);
             if ((header >> 13) & 0x3f) as u8 != path
-                || ((header >> 21) & 0x07) != 0
-                || raw[3] != GV80_TBT_TURN_TYPE
                 || (raw[4] & 0x07) == 7
                 || (raw[4] & SEGMENT_4B5_ACTIVE_MASK) == 0
-                || offset == 0
-                || f64::from(offset) > super::curve::JUNCTION_MAX_DISTANCE
+                || offset == 0.0
+                || offset > super::curve::JUNCTION_MAX_DISTANCE
             {
                 continue;
             }
-            let turn_angle = f64::from(raw[5] as i8) * 1.40625;
-            if (GV80_TBT_TURN_MIN_ANGLE..=GV80_TBT_TURN_MAX_ANGLE).contains(&turn_angle.abs()) {
-                self.gv80_add_tbt_turn(
-                    if turn_angle < 0.0 { 1 } else { 2 },
-                    f64::from(offset),
-                    turn_angle,
-                );
+            let angle = f64::from(raw[5] as i8) * 1.40625;
+            match ((header >> 21) & 0x07, raw[3]) {
+                (0, GV80_TBT_TURN_TYPE) => {
+                    self.gv80_main_stubs.push_back(Gv80MainStub {
+                        ts,
+                        path,
+                        offset,
+                        target: self.total_distance + offset,
+                        angle,
+                        // Form of way: 5/10/11 are ramps and connectors, 2 is the mainline.
+                        ramp: matches!(raw[6] & 0x0f, 5 | 10 | 11),
+                        city: on_city_road,
+                    });
+                    self.gv80_main_stubs.retain(|m| {
+                        ts.checked_sub(m.ts)
+                            .is_some_and(|age| age <= GV80_FORK_PAIR_MAX_GAP_NS)
+                    });
+                    if self.gv80_main_stubs.len() > 16 {
+                        self.gv80_main_stubs.pop_front();
+                    }
+                    if turn_range.contains(&angle.abs()) {
+                        self.gv80_add_tbt_turn(if angle < 0.0 { 1 } else { 2 }, offset, angle);
+                    }
+                }
+                (1, kind) if u32::from(kind) == super::curve::STUB_EXIT_BRANCH_TYPE => {
+                    let Some(main) = self.gv80_match_main_stub(ts, path, offset) else {
+                        continue;
+                    };
+                    if !main.ramp {
+                        // The route stays on the mainline here, so this exit is passed.
+                        self.gv80_remove_fork_near(offset);
+                        continue;
+                    }
+                    let delta = main.angle - angle;
+                    if delta.abs() >= GV80_FORK_MIN_DELTA_ANGLE {
+                        // An on-ramp seen from the city stays one when its pair arrives on the freeway.
+                        let city = on_city_road || main.city;
+                        // An intersection turn into an on-ramp stays a turn.
+                        if city && turn_range.contains(&main.angle.abs()) {
+                            self.gv80_remove_fork_near(offset);
+                            continue;
+                        }
+                        self.gv80_add_fork(if delta > 0.0 { 4 } else { 3 }, offset, city);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -350,8 +479,7 @@ impl Navigation {
             *entry = (target_dist, lanes);
         } else {
             self.gv80_lane_horizon.push((target_dist, lanes));
-            self.gv80_lane_horizon
-                .sort_by(|a, b| a.0.total_cmp(&b.0));
+            self.gv80_lane_horizon.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
         let cutoff = self.total_distance + 5.0;
         let last_passed = self
@@ -419,48 +547,23 @@ impl Navigation {
             .filter(|&dist| (0.0..=1000.0).contains(&dist))
     }
 
-    /// Only promote an exit supported by the selected path. A nearby side-ramp
-    /// curve alone vetoes road-class or lane-count evidence for a straight exit.
-    fn gv80_confirmed_fork(&self, link_class: u8) -> Option<(f64, i8)> {
-        if !self.curve.route_active || !matches!(link_class, 1 | 2) {
+    /// Nearest fork confirmed by a `0x4B5` pair. Expires passed forks, and on-ramps once the
+    /// car is on the freeway.
+    fn gv80_confirmed_fork(&mut self, link_class: u8, hda_fresh: bool) -> Option<(f64, i8)> {
+        let on_freeway = hda_fresh && matches!(link_class, 1 | 2);
+        let distance = self.total_distance;
+        self.gv80_forks
+            .retain(|ev| ev.target >= distance && !(on_freeway && ev.city_onramp));
+        if self.route_state != 1 || !self.curve.route_active || !hda_fresh || link_class > 2 {
             return None;
         }
-        let highway = matches!(self.gv80_current_road_class(), Some(1 | 2));
-        let lanes = self.gv80_current_road_lanes();
-        let mut nearest = None;
-        for j in &self.curve.junctions {
-            if j.kind != 1
-                || !matches!(j.side, 1 | 2)
-                || !(0.0..=GV80_TURN_MAX_DISTANCE).contains(&(j.start - self.total_distance))
-            {
-                continue;
-            }
-            let nearby = |target: f64| GV80_FORK_GAP.contains(&(target - j.start));
-            let ramp_curve = |c: &super::curve::CurvePoint| {
-                c.speed <= GV80_FORK_CURVE_MAX_SPEED && nearby(c.target)
-            };
-            if !self.curve.curves.iter().any(ramp_curve) {
-                if self.curve.ramp_curves.iter().any(ramp_curve) {
-                    continue;
-                }
-                let road_drop = highway
-                    && self
-                        .gv80_road_horizon
-                        .iter()
-                        .any(|&(dist, class)| matches!(class, 5 | 6) && nearby(dist));
-                let lane_drop = lanes >= 3
-                    && self.gv80_lane_horizon.iter().any(|&(dist, count)| {
-                        (1..=(lanes - 2).min(2)).contains(&count) && nearby(dist)
-                    });
-                if !road_drop && !lane_drop {
-                    continue;
-                }
-            }
-            if nearest.is_none_or(|(target, _)| j.start < target) {
-                nearest = Some((j.start, if j.side == 1 { 3 } else { 4 }));
-            }
-        }
-        nearest
+        self.gv80_forks
+            .iter()
+            .filter(|ev| {
+                ev.target - distance <= GV80_TURN_MAX_DISTANCE && (on_freeway || ev.city_onramp)
+            })
+            .map(|ev| (ev.target, ev.fork_type))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// Port of `carstate.py:_update_gv80_navi_match_output` (lanes, tollgate, `0x4B5` `0xA9` TBT).
@@ -484,6 +587,7 @@ impl Navigation {
                 turn: None,
             };
         }
+        let fork = self.gv80_confirmed_fork(link_class, hda_fresh);
         let best_turn = if self.route_state == 1 && hda_fresh {
             self.gv80_tbt_turns
                 .iter()
@@ -493,7 +597,7 @@ impl Navigation {
                         && ev.target - self.total_distance <= GV80_TURN_MAX_DISTANCE
                 })
                 .map(|ev| (ev.target, ev.turn_type))
-                .chain(self.gv80_confirmed_fork(link_class))
+                .chain(fork)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
         } else {
             None
@@ -514,6 +618,8 @@ impl Navigation {
     pub(super) fn gv80_update_4de_4b5_4b4(
         &mut self,
         input: &Input<'_>,
+        link_class: u8,
+        hda_fresh: bool,
     ) -> Result<(bool, bool), Error> {
         if self.wrapped || self.ev4 {
             return Ok((false, false));
@@ -541,7 +647,8 @@ impl Navigation {
                     let age_4de = i128::from(input.last_update) - i128::from(ts_4de);
                     if frame_valid && (0..=1_000_000_000).contains(&age_4de) {
                         position_4de_recent_valid = true;
-                        range_section_active_4de = 0 < avg_4de && avg_4de < POSITION_INVALID_AVG_SPEED;
+                        range_section_active_4de =
+                            0 < avg_4de && avg_4de < POSITION_INVALID_AVG_SPEED;
                     }
                 }
             }
@@ -592,6 +699,16 @@ impl Navigation {
                         },
                         ts_4b5,
                     );
+                    if self.gv80_navi && guidance_active {
+                        self.gv80_consume_tbt_turn_frames(
+                            input.segment_4b5_batch,
+                            previous_4b5_timestamp,
+                            ts_4b5,
+                            seg.path,
+                            link_class,
+                            hda_fresh,
+                        );
+                    }
                     // 0x4B5 carries STUB diverge (0x49) / merge (0x01) branch type in byte 3 and turn angle in byte 5.
                     let branch_frames = if self.gv80_navi {
                         self.gv80_branch_frames(
@@ -602,11 +719,15 @@ impl Navigation {
                             guidance_active,
                         )
                     } else if ts_4b5 > self.route_reset_timestamp {
-                        input.segment_4b5_raw.into_iter().collect()
+                        input
+                            .segment_4b5_raw
+                            .map(|raw| (ts_4b5, raw))
+                            .into_iter()
+                            .collect()
                     } else {
                         Vec::new()
                     };
-                    for dat_4b5 in branch_frames {
+                    for (branch_ts, dat_4b5) in branch_frames {
                         let raw_4b5 = u64::from_le_bytes(dat_4b5);
                         let offset = (raw_4b5 & 0x1fff) as f64;
                         let path_index = ((raw_4b5 >> 13) & 0x3f) as u8;
@@ -620,7 +741,19 @@ impl Navigation {
                         {
                             continue;
                         }
-                        let turn_angle = f64::from(dat_4b5[5] as i8) * 1.40625;
+                        let mut turn_angle = f64::from(dat_4b5[5] as i8) * 1.40625;
+                        if self.gv80_navi && kind == 1 {
+                            // The exit side is relative to the selected path, not to the car.
+                            if let Some(main) =
+                                self.gv80_match_main_stub(branch_ts, path_index, offset)
+                            {
+                                turn_angle = if main.ramp {
+                                    main.angle - turn_angle
+                                } else {
+                                    turn_angle - main.angle
+                                };
+                            }
+                        }
                         let side = if turn_angle > 0.0 {
                             2
                         } else if turn_angle < 0.0 {
@@ -642,14 +775,6 @@ impl Navigation {
                                 },
                             );
                         }
-                    }
-                    if self.gv80_navi && guidance_active {
-                        self.gv80_consume_tbt_turn_frames(
-                            input.segment_4b5_batch,
-                            previous_4b5_timestamp,
-                            ts_4b5,
-                            seg.path,
-                        );
                     }
                     if guidance_active {
                         self.segment_timestamp = ts_4b5;
@@ -826,7 +951,11 @@ mod tests {
         // Passing > 15 m beyond target clears it and starts a 500 m cooldown (to 556.0 m).
         for dist in [56.0, 200.0, 400.0, 555.0] {
             nav.total_distance = dist;
-            assert_eq!(nav.gv80_update_tollgate(Some(&hda), true), None, "dist={dist}");
+            assert_eq!(
+                nav.gv80_update_tollgate(Some(&hda), true),
+                None,
+                "dist={dist}"
+            );
         }
 
         // After cooldown expires, TollExist arms 40 m again.
@@ -852,7 +981,9 @@ mod tests {
         let hbytes = header.to_le_bytes();
         let byte5 = (road_class & 0x07) | if guidance { SEGMENT_4B5_ACTIVE_MASK } else { 0 };
         let raw_angle = ((angle_deg / 1.40625).round() as i8) as u8;
-        [hbytes[0], hbytes[1], hbytes[2], btype, byte5, raw_angle, 0, 0]
+        [
+            hbytes[0], hbytes[1], hbytes[2], btype, byte5, raw_angle, 0, 0,
+        ]
     }
 
     fn bytes_values(raw: [u8; 8]) -> Values {
@@ -883,9 +1014,11 @@ mod tests {
         };
         let mut output = Output::default();
         nav.update_events(&input, &mut output, false).unwrap();
-        assert_eq!(output.curve.junction_type, 1);
-        assert_eq!(output.curve.junction_side, 2);
-        assert!((output.curve.junction_distance - 300.0).abs() < 1e-6);
+        let [junction] = &nav.curve.junctions[..] else {
+            panic!("one junction");
+        };
+        assert_eq!((junction.kind, junction.side), (1, 2));
+        assert!((junction.start - 300.0).abs() < 1e-6);
 
         // An interruption (path mismatch) mid-batch clears earlier branches.
         let mut nav2 = make_alt_nav(1);
@@ -908,7 +1041,7 @@ mod tests {
         };
         let mut out2 = Output::default();
         nav2.update_events(&input2, &mut out2, false).unwrap();
-        assert_eq!(out2.curve.junction_type, 0);
+        assert!(nav2.curve.junctions.is_empty());
     }
 
     #[test]
@@ -973,76 +1106,206 @@ mod tests {
         assert_eq!(nav.gv80_current_road_lanes(), 0);
     }
 
-    fn highway_forks() -> Navigation {
-        let mut nav = make_alt_nav(1);
-        let right = encode_4b5(600, 8, 0x49, 1, true, 45.);
-        let left = encode_4b5(773, 8, 0x49, 1, true, -45.);
-        let seg = bytes_values(left);
-        let batch = [(1_000_000_000, right), (1_010_000_000, left)];
+    /// Selected path (sub-path 0) and the untaken branch (sub-path 1) 4 m before it.
+    fn pair(offset: u16, main: f64, fow: u8, branch: f64) -> [[u8; 8]; 2] {
+        let mut selected = encode_4b5(offset, 8, GV80_TBT_TURN_TYPE, 1, true, main);
+        selected[6] = 0x10 | fow;
+        let mut untaken = encode_4b5(offset - 4, 8, 0x49, 1, true, branch);
+        untaken[2] |= 1 << 5;
+        untaken[6] = 0x22;
+        [selected, untaken]
+    }
+
+    fn feed(nav: &mut Navigation, ts: u64, frames: [[u8; 8]; 2], link_class: u8) {
+        let hda = values(&[("LinkClass", f64::from(link_class))]);
+        let seg = bytes_values(frames[1]);
+        let batch = [(ts - 1, frames[0]), (ts, frames[1])];
         let input = Input {
+            hda: Some(&hda),
+            hda_timestamp: ts,
             segment_4b5: Some(&seg),
-            segment_4b5_timestamp: 1_010_000_000,
+            segment_4b5_timestamp: ts,
             segment_4b5_size: 8,
+            segment_4b5_raw: Some(frames[1]),
             segment_4b5_batch: &batch,
-            last_update: 1_010_000_000,
+            last_update: ts,
             ..Input::default()
         };
         nav.update_events(&input, &mut Output::default(), false)
             .unwrap();
-        nav
     }
 
-    fn ramp(path: f64, target: f64) -> Values {
-        values(&[
-            ("PROSHORT_OFFSET", target),
-            ("PROSHORT_PATH_INDEX", path),
-            ("PROSHORT_DISTANCE", 20.),
-            ("PROSHORT_VALUE_0", 530.),
-            ("PROSHORT_PROFILE_TYPE", 1.),
-        ])
+    fn turn(nav: &mut Navigation, link_class: u8) -> Option<(i8, f64, Option<u8>)> {
+        nav.gv80_navi_match_output(None, true, link_class, false)
+            .turn
     }
 
     #[test]
-    fn gv80_selected_curve_confirms_only_matching_fork_during_fresh_guidance() {
-        let mut nav = highway_forks();
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
-        nav.curve
-            .consume_proshort(&ramp(8., 839.), 1_020_000_000, 0, 0., true);
-        let left = Some((3, 773., Some(1)));
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, left);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 2, false).turn, left);
+    fn gv80_pair_confirms_selected_ramp_side_and_ignores_passed_exits() {
+        // Recorded shapes: mainline bend beside a right exit, right exit, left exit.
+        for (main, fow, branch, expected, side) in [
+            (-12.7, 2, 5.6, None, 2),
+            (5.6, 5, -9.8, Some((4, 1993., Some(1))), 2),
+            (-14.1, 5, 4.2, Some((3, 1993., Some(1))), 1),
+            (4.2, 5, 1.4, None, 2),
+        ] {
+            let mut nav = make_alt_nav(1);
+            feed(&mut nav, 1_000_000_000, pair(1997, main, fow, branch), 1);
+            assert_eq!(turn(&mut nav, 1), expected, "main={main} fow={fow}");
+            assert_eq!(nav.curve.junctions[0].side, side, "main={main} fow={fow}");
+        }
+
+        let mut nav = make_alt_nav(1);
+        feed(&mut nav, 1_000_000_000, pair(800, -14.1, 5, 4.2), 1);
+        let left = Some((3, 796., Some(1)));
+        assert_eq!(turn(&mut nav, 2), left);
         assert_eq!(nav.gv80_navi_match_output(None, false, 1, false).turn, None);
         assert_eq!(nav.gv80_navi_match_output(None, true, 1, true).turn, None);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 0, false).turn, None);
-        nav.curve.curves[0].speed = 95.;
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
-        nav.curve.curves[0].speed = 75.;
+        assert_eq!(turn(&mut nav, 3), None);
         nav.curve.route_active = false;
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        assert_eq!(turn(&mut nav, 1), None);
         nav.curve.route_active = true;
         nav.route_state = 0;
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
+        assert_eq!(turn(&mut nav, 1), None);
+        nav.route_state = 1;
+        assert_eq!(turn(&mut nav, 1), left);
+
+        // Rerouting to the mainline at the same node drops the queued exit.
+        feed(&mut nav, 1_100_000_000, pair(800, 0., 2, 19.7), 1);
+        assert_eq!(turn(&mut nav, 1), None);
     }
 
     #[test]
-    fn gv80_straight_exit_requires_road_or_lane_drop_without_side_ramp_veto() {
-        let mut nav = highway_forks();
-        let right = Some((4, 600., Some(1)));
-        nav.gv80_update_road_horizon(710., 5);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, right);
-        nav.gv80_update_road_horizon(710., 2);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
-        nav.gv80_update_lane_horizon(0., 4);
-        nav.gv80_update_lane_horizon(680., 3);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
-        nav.gv80_update_lane_horizon(680., 2);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, right);
-        nav.curve
-            .consume_ramp(&ramp(9., 660.), 1_020_000_000, 0, 0., true);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, None);
-        nav.curve
-            .consume_proshort(&ramp(8., 660.), 1_030_000_000, 0, 0., true);
-        assert_eq!(nav.gv80_navi_match_output(None, true, 1, false).turn, right);
+    fn gv80_reset_reroute_and_road_change_do_not_pair_with_old_frames() {
+        let ts = 5_000_000_000u64;
+        let active = || {
+            let mut nav = make_alt_nav(1);
+            nav.route_state = 1;
+            nav.curve.route_active = true;
+            nav
+        };
+        let consume = |nav: &mut Navigation, batch: &[(u64, [u8; 8])], link: u8| {
+            let latest = batch.last().unwrap().0;
+            nav.gv80_consume_tbt_turn_frames(batch, 0, latest, 8, link, true);
+        };
+        let [selected, untaken] = pair(300, 15.5, 5, -4.2);
+
+        // A horizon reset or a guidance break between the two frames.
+        let mut nav = active();
+        consume(&mut nav, &[(ts, selected)], 1);
+        nav.route_reset_timestamp = ts + 1;
+        consume(&mut nav, &[(ts + 2, untaken)], 1);
+        assert!(nav.gv80_forks.is_empty());
+        let mut off = selected;
+        off[4] &= !SEGMENT_4B5_ACTIVE_MASK;
+        let mut nav = active();
+        consume(
+            &mut nav,
+            &[(ts, selected), (ts + 1, off), (ts + 2, untaken)],
+            1,
+        );
+        assert!(nav.gv80_forks.is_empty());
+
+        // The rerouted pair arrives one metre off and stays on the mainline.
+        let [mainline, exit] = pair(301, 0., 2, 19.7);
+        let mut nav = active();
+        consume(&mut nav, &[(ts, selected), (ts + 1, untaken)], 1);
+        assert_eq!(nav.gv80_forks.len(), 1);
+        consume(&mut nav, &[(ts + 2, mainline), (ts + 3, exit)], 1);
+        assert!(nav.gv80_forks.is_empty());
+
+        // An on-ramp whose pair completes after freeway entry is already passed.
+        let mut nav = active();
+        consume(&mut nav, &[(ts, selected)], 0);
+        consume(&mut nav, &[(ts + 1, untaken)], 1);
+        assert_eq!(turn(&mut nav, 1), None);
+
+        // A queued on-ramp gives way to an intersection turn at the same node.
+        let [corner, straight] = pair(300, 90., 5, 0.);
+        let mut nav = active();
+        consume(&mut nav, &[(ts, selected), (ts + 1, untaken)], 0);
+        consume(&mut nav, &[(ts + 2, corner), (ts + 3, straight)], 0);
+        assert_eq!(turn(&mut nav, 0), Some((2, 300., Some(1))));
+    }
+
+    #[test]
+    fn gv80_junction_side_uses_the_selected_path_of_its_own_frame() {
+        // A right exit, then the rerouted selected path at the same node in the same batch.
+        let first = pair(300, 4.2, 5, -4.2);
+        let second = pair(301, 0., 2, 0.);
+        let ts = 5_000_000_000u64;
+        let batch = [(ts, first[0]), (ts + 1, first[1]), (ts + 2, second[0])];
+        let hda = values(&[("LinkClass", 1.)]);
+        let seg = bytes_values(second[0]);
+        let mut nav = make_alt_nav(1);
+        let input = Input {
+            hda: Some(&hda),
+            hda_timestamp: ts + 2,
+            segment_4b5: Some(&seg),
+            segment_4b5_timestamp: ts + 2,
+            segment_4b5_size: 8,
+            segment_4b5_raw: Some(second[0]),
+            segment_4b5_batch: &batch,
+            last_update: ts + 2,
+            ..Input::default()
+        };
+        nav.update_events(&input, &mut Output::default(), false)
+            .unwrap();
+        assert_eq!(nav.curve.junctions[0].side, 2);
+    }
+
+    #[test]
+    fn gv80_branch_needs_a_recent_selected_path_frame_at_the_same_node() {
+        let [selected, untaken] = pair(600, 15.5, 5, -4.2);
+        for (gap, offset, confirmed) in [
+            (GV80_FORK_PAIR_MAX_GAP_NS, 600, true),
+            (GV80_FORK_PAIR_MAX_GAP_NS + 1, 600, false),
+            (1, 640, false),
+        ] {
+            let mut nav = make_alt_nav(1);
+            let mut selected = selected;
+            selected[..2].copy_from_slice(&(offset | 8u16 << 13).to_le_bytes());
+            let ts = 5_000_000_000;
+            nav.gv80_consume_tbt_turn_frames(
+                &[(ts - gap, selected), (ts, untaken)],
+                0,
+                ts,
+                8,
+                1,
+                true,
+            );
+            assert_eq!(nav.gv80_forks.len(), usize::from(confirmed), "gap={gap}");
+        }
+    }
+
+    #[test]
+    fn gv80_fork_reanchors_survives_straight_reset_and_onramp_ends_on_freeway() {
+        let mut nav = make_alt_nav(1);
+        feed(&mut nav, 1_000_000_000, pair(1997, 15.5, 5, -4.2), 1);
+        nav.total_distance = 790.;
+        feed(&mut nav, 1_100_000_000, pair(1205, 15.5, 5, -4.2), 1);
+        assert_eq!(turn(&mut nav, 1), Some((4, 1201., Some(1))));
+        nav.gv80_steer_history.extend([1.5, 3.]);
+        nav.gv80_prune_turns_on_reset(2);
+        assert_eq!(turn(&mut nav, 1), Some((4, 1201., Some(1))));
+        nav.gv80_steer_history.push_back(95.);
+        nav.gv80_prune_turns_on_reset(2);
+        assert_eq!(turn(&mut nav, 1), None);
+
+        let mut city = make_alt_nav(5);
+        feed(&mut city, 1_000_000_000, pair(1997, 15.5, 5, -4.2), 0);
+        assert_eq!(turn(&mut city, 0), Some((4, 1993., Some(1))));
+        assert_eq!(turn(&mut city, 2), None);
+        assert_eq!(turn(&mut city, 0), None);
+    }
+
+    #[test]
+    fn gv80_city_intersection_turn_into_onramp_stays_a_turn() {
+        for (angle, expected) in [(90., 2), (-90., 1)] {
+            let mut nav = make_alt_nav(5);
+            feed(&mut nav, 1_000_000_000, pair(300, angle, 5, 0.), 0);
+            assert_eq!(turn(&mut nav, 0), Some((expected, 300., Some(1))));
+        }
     }
 
     #[test]

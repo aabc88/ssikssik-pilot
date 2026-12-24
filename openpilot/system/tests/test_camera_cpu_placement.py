@@ -25,14 +25,11 @@ def test_camera_irqs_follow_camerad_across_power_save():
   set_power_save = load_function("openpilot/system/hardware/tici/hardware.py", "set_power_save", {
     "affine_irq": lambda core, action: calls.append((core, action)),
     "sudo_write": lambda value, path: writes.append((value, path)),
-    "CPU_CLOCK_MODE_STOCK": 0,
-    "GPU_CLOCK_MODE_STOCK": 0,
   })
   hardware = SimpleNamespace(
     amplifier=None,
-    _read_clock_modes=lambda: (0, 0),
-    _apply_cpu_max_freq=lambda policy, capped, cpu_mode=0: None,
-    _apply_gpu_pwrlevel=lambda capped, gpu_mode=0: None,
+    _apply_cpu_max_freq=lambda policy: None,
+    _apply_gpu_pwrlevel=lambda: None,
   )
   # Exercise real power-save code, including offline/online transitions, with
   # sysfs writes mocked. Camera work must stay off non-isolated core5.

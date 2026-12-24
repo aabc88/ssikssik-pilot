@@ -506,7 +506,7 @@ pub fn parallax_entry() -> ModelEntry {
 }
 
 pub fn parallax_requested(params: &impl Read) -> bool {
-    let Ok(Some(bytes)) = params.bytes("CarrotCruiseMode") else {
+    let Ok(Some(bytes)) = params.bytes("SsikssikCruiseMode") else {
         return false;
     };
     std::str::from_utf8(bytes.trim_ascii())

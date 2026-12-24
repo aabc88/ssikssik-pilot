@@ -18,6 +18,39 @@ BUILD_ARGS = ROOT / "rust/ci/runtime/build-args.json"
 
 
 class TestOnDeviceBuildScripts(unittest.TestCase):
+  def test_c3x_native_boot_and_board_isolation(self) -> None:
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+      root = Path(tmp)
+      (root / "AGNOS").touch()
+      (root / "rust/bin").mkdir(parents=True)
+      (root / "rust/.device-built").touch()
+      for name, command in [("rust/bin/openpilot-launch", 'echo "native $USBGPU_NATIVE_WORKER"'),
+                            ("launch_chffrplus.sh", "echo legacy")]:
+        script = root / name
+        script.write_text("#!/bin/bash\n" + command + "\n")
+        script.chmod(0o755)
+      shell = LAUNCH.read_text()
+      for source, target in [("/sys/firmware/devicetree/base/model", "model"), ("/VERSION", "VERSION"), ("/AGNOS", "AGNOS")]:
+        shell = shell.replace(source, str(root / target))
+      shell = shell.replace("    prepare_agnos_device\n", '    echo "board $board"\n')
+      shell = shell.replace("/data/ssikssik-private-archive", str(root / "absent"))
+      (root / "launch_openpilot.sh").write_text(shell)
+      for board, version, override, expected in [
+        ("tizi", "20.8-carrot-bt1", "0", "board tizi\nnative 1"),
+        ("tizi", "20.8", "0", "board tizi\nnative 1"),
+        ("tizi", "20.8", "1", "legacy"),
+        ("tizi", "19.8-carrot-bt1", "0", "legacy"),
+        ("mici", "20.8", "0", "board mici\nnative 1"),
+        ("mici", "20.8-carrot-bt1", "0", "legacy"),
+        ("tici", "20.8", "0", "legacy"),
+      ]:
+        (root / "model").write_bytes(f"comma {board}\0".encode())
+        (root / "VERSION").write_text(version + "\n")
+        env = {"PATH": os.environ["PATH"], "SSIKSSIK_RUST_ALLOW_PYTHON": override}
+        out = subprocess.check_output(["bash", str(root / "launch_openpilot.sh")], env=env, text=True)
+        self.assertEqual(out.strip(), expected)
+
   def test_shell_scripts_syntax_and_executable(self) -> None:
     for script in (DEVICE_BUILD, TOOLCHAIN, LAUNCH):
       res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)

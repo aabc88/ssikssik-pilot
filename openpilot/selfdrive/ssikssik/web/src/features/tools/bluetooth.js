@@ -183,14 +183,6 @@ function section(titleKey, ...children) {
 function details(summary, ...children) {
   const box = element("details", null, "bt-details"); box.append(element("summary", summary), ...children); return box;
 }
-// appConfirm shows the page-level #appDialog, but this showModal() <dialog> sits in the top layer and would cover it
-// (seen on the device 12-09: the confirm stayed hidden behind and the buttons stayed locked). Show it inside for the call.
-async function confirmHere(message, title) {
-  const box = document.getElementById("appDialog"), home = box?.parentNode, next = box?.nextSibling;
-  if (box && dialog?.open) dialog.append(box);
-  try { return await appConfirm(message, { title }); }
-  finally { if (box && home && box.parentNode !== home) home.insertBefore(box, next); }
-}
 async function api(operation, data) {
   const response = await fetch(`/api/bluetooth${operation ? `/${operation}` : ""}`, operation ? {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data || {}),
@@ -309,7 +301,7 @@ function deviceRow(device) {
       row.append(button("settings", () => selectDevice(device), { mutation: false }));
     }
     links.append(link("forget", async () => {
-      if (!await confirmHere(t("forgetConfirm"), name || address)) return;
+      if (!await appConfirm(t("forgetConfirm"), { title: name || address })) return;
       await api("forget", { address });
       if (selected === address) { selected = draft = null; dirty = false; renderEditor(); }
     }, true));

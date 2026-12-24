@@ -335,6 +335,77 @@ test("host reasons use Korean translations while preserving unknown diagnostics"
   }
 });
 
+test("Jetson server update shows download and USB transfer progress", (t) => {
+  const saved = globalThis.document;
+  t.after(() => { globalThis.document = saved; });
+  const elements = new Map();
+  globalThis.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} } });
+    return elements.get(id);
+  } };
+  const render = (available, state, preparation) => {
+    SsikssikEgpuModel.render({ available, jetlink: { label: "jetSON", severity: "unknown", state, preparation },
+      library: { orin_server: { version: "0.11.2-ssikssik-0.9.4a", target: "0.11.2-ssikssik-0.9.4b", state: "pending", checked: 1 } } });
+    return [elements.get("jetlinkVersionState").textContent, elements.get("jetlinkVersionProgress").hidden,
+      elements.get("jetlinkVersionProgressBar").style.width];
+  };
+  for (const available of [false, true]) {
+    assert.deepEqual(render(available, "loading", { stage: "download", step: "server-download", fraction: 0 }), ["Downloading 0%", false, "0%"]);
+    assert.deepEqual(render(available, "loading", { stage: "download", step: "server-download", fraction: 0.29 }), ["Downloading 29%", false, "29%"]);
+    assert.match(elements.get("jetlinkVersionDetail").textContent, /Park/);
+    assert.deepEqual(render(available, "loading", { stage: "upload", step: "server-upload", fraction: 1 }), ["Sending to Jetson 100%", false, "100%"]);
+    // Model downloads and a lost link must not look like a server update.
+    assert.deepEqual(render(available, "loading", { stage: "download", fraction: 0.5 }), ["Auto-update pending", true, "0%"]);
+    assert.deepEqual(render(available, "disconnected", { step: "server-upload", fraction: 0.5 }), ["Auto-update pending", true, "0%"]);
+  }
+});
+
+test("JetPack row offers the upgrade once and explains every step in each language", (t) => {
+  const saved = { document: globalThis.document, translate: globalThis.getUIText };
+  t.after(() => { globalThis.document = saved.document; globalThis.getUIText = saved.translate; });
+  const elements = new Map();
+  globalThis.document = { getElementById(id) {
+    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} } });
+    return elements.get(id);
+  } };
+  const text = id => elements.get(id).textContent;
+  const render = (jetpack, jetlink = { label: "jetSON", severity: "ok", state: "ready" }) => {
+    SsikssikEgpuModel.render({ available: false, jetlink, library: { orin_jetpack: jetpack && { version: "7.2.1", target: "7.2.2", can_start: false, ...jetpack } } });
+    return elements.get("jetpackVersion");
+  };
+  const states = ["available", "current", "requested", "lost", "failed", "check", "download", "ready", "install", "reboot", "finish"];
+  const errors = ["board", "version", "space", "network", "plan", "packages", "server", "install", "internal"];
+  for (const language of ["ko", "en", "zh"]) {
+    let strings;
+    vm.runInNewContext(readFileSync(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8"), {
+      window: { SsikssikTranslations: { register(_language, translation) { strings = translation.strings; } } },
+    });
+    globalThis.getUIText = key => strings[key] || assert.fail(`${language}: ${key}`);
+    for (const state of states) {
+      assert.equal(render({ state, percent: 0 }).hidden, false);
+      assert.equal(text("jetpackVersionDetail") === "", ["available", "current"].includes(state), state);
+    }
+    assert.equal(new Set(errors.map(error => (render({ state: "failed", error }), text("jetpackVersionDetail")))).size, errors.length);
+    assert.match(strings.egpu_model_jetpack_confirm, /\{target\}/);
+  }
+  delete globalThis.getUIText;
+  assert.equal(render(null).hidden, true);
+  render({ state: "available", can_start: true });
+  assert.equal(text("jetpackVersionName"), "JetPack 7.2.1");
+  assert.equal(elements.get("btnJetpackUpdate").hidden, false);
+  assert.equal(text("btnJetpackUpdate"), "Update to 7.2.2");
+  // Still shown while the restarting Jetson is disconnected.
+  render({ state: "download", percent: 45 }, { label: "jetSON", severity: "error", state: "disconnected" });
+  assert.equal(elements.get("btnJetpackUpdate").hidden, true);
+  assert.equal(text("jetpackVersionName"), "JetPack 7.2.1 → 7.2.2");
+  assert.equal(text("jetpackVersionState"), "Downloading 45%");
+  assert.equal(elements.get("jetpackVersionProgressBar").style.width, "45%");
+  render({ state: "reboot", percent: 100 });
+  assert.equal(elements.get("jetpackVersionProgress").hidden, true);
+  render({ state: "failed", error: "<unknown>", can_start: true });
+  assert.match(text("jetpackVersionDetail"), /Try again/);
+});
+
 test("Jetson version shows the last reported release and keeps queued installs unconfirmed", (t) => {
   const saved = globalThis.document;
   t.after(() => { globalThis.document = saved; });
@@ -367,4 +438,91 @@ test("Jetson version shows the last reported release and keeps queued installs u
   assert.match(elements.get("jetlinkVersionDetail").textContent, /USB/);
   SsikssikEgpuModel.render({ available: true });
   assert.equal(elements.get("jetlinkVersion").hidden, true);
+});
+
+for (const language of ["ko", "en", "zh"]) {
+  test(`NOO v8 preparation shows its stage without elapsed time (${language})`, (t) => {
+    const savedDocument = globalThis.document;
+    const savedTranslator = globalThis.getUIText;
+    t.after(() => {
+      globalThis.document = savedDocument;
+      if (savedTranslator === undefined) delete globalThis.getUIText;
+      else globalThis.getUIText = savedTranslator;
+    });
+    let strings;
+    vm.runInNewContext(readFileSync(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8"), {
+      window: { SsikssikTranslations: { register(_language, translation) { strings = translation.strings; } } },
+    });
+    const elements = new Map();
+    const running = [];
+    globalThis.document = { getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { dataset: {}, style: {},
+        classList: { toggle() {}, add() { running.push(true); }, remove() { running.push(false); } } });
+      return elements.get(id);
+    } };
+    globalThis.getUIText = (key, fallback) => strings[key] || fallback;
+    const preparation = { stage: "noo-v8", fraction: null, message: "raw", elapsed_s: 192, limit_s: 2400 };
+    const jetlink = { label: "jetSON", state: "loading", severity: "unknown", reason: "", fresh: false, active: false, preparation };
+    const text = id => elements.get(id).textContent;
+    SsikssikEgpuModel.render({ available: false, jetlink });
+    assert.equal(text("egpuModelState"), strings.egpu_model_noo_preparing);
+    assert.equal(text("egpuModelDetail"), strings.egpu_model_noo_steps);
+    assert.doesNotMatch(text("egpuModelDetail"), /%/);
+    assert.equal(running.at(-1), true);
+    assert.equal(elements.get("egpuModelProgress").hidden, true);
+    // A 0.9.4b server also reports its step.
+    for (const [step, fraction, expected] of [["download", 0.429, "1/3 {} 42%"], ["build", 0, "2/3 {} 0%"], ["check", 1, "3/3 {} 100%"]]) {
+      SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { ...preparation, step, fraction } } });
+      const label = strings[`egpu_model_noo_step_${step}`];
+      assert.ok(label);
+      assert.ok(text("egpuModelDetail").startsWith(expected.replace("{}", label)), text("egpuModelDetail"));
+      assert.doesNotMatch(text("egpuModelDetail"), /\d\d:\d\d/);
+      assert.ok(text("egpuModelDetail").endsWith(strings.egpu_model_noo_keep));
+      assert.equal(elements.get("egpuModelProgress").hidden, false);
+      assert.equal(elements.get("egpuModelProgressBar").style.width, `${fraction * 100}%`);
+    }
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { ...preparation, step: "other", fraction: 0.5 } } });
+    assert.doesNotMatch(text("egpuModelDetail"), /%/);
+    assert.equal(elements.get("egpuModelProgress").hidden, true);
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "noo-v8", elapsed_s: null } } });
+    assert.equal(text("egpuModelDetail"), strings.egpu_model_noo_steps);
+    // With an eGPU attached the model card belongs to it, so the Jetson line carries the progress.
+    SsikssikEgpuModel.render({ available: true, state: "compiled", jetlink });
+    assert.ok(text("jetlinkHealth").includes(strings.egpu_model_noo_preparing));
+    assert.doesNotMatch(text("jetlinkHealth"), /\d\d:\d\d/);
+    // Stale or finished sessions must not keep showing progress.
+    for (const state of ["disconnected", "retrying", "ready"]) {
+      SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, state } });
+      assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
+      assert.equal(text("egpuModelDetail"), "");
+      assert.equal(running.at(-1), false);
+    }
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "download", elapsed_s: 5 } } });
+    assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
+    // Every other model shows the same bar once a step reports its percentage.
+    for (const [index, stage] of ["download", "upload", "build"].entries()) {
+      const preparation = { stage, fraction: 0.429 };
+      const line = `${index + 1}/3 ${strings[`egpu_model_model_step_${stage}`]} 42%`;
+      SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation } });
+      assert.equal(text("egpuModelState"), strings.egpu_model_model_preparing);
+      assert.equal(text("egpuModelDetail"), `${line} · ${strings.egpu_model_version_keep}`);
+      assert.equal(elements.get("egpuModelProgress").hidden, false);
+      assert.equal(elements.get("egpuModelProgressBar").style.width, "42.9%");
+      SsikssikEgpuModel.render({ available: true, state: "compiled", jetlink: { ...jetlink, preparation } });
+      assert.ok(text("jetlinkHealth").includes(line));
+    }
+    // A server update has its own row.
+    SsikssikEgpuModel.render({ available: false, jetlink: { ...jetlink, preparation: { stage: "upload", step: "server-upload", fraction: 0.5 } } });
+    assert.equal(text("egpuModelState"), strings.egpu_model_host_unknown);
+    assert.equal(elements.get("egpuModelProgress").hidden, true);
+  });
+}
+
+test("model progress sits under the model text, above the Jetson server row", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const order = ["egpuModelDetail", "egpuModelProgress", "jetlinkVersion", "jetlinkVersionProgress"]
+    .map((id) => html.indexOf(`id="${id}"`));
+  assert.ok(order.every((at) => at >= 0));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });

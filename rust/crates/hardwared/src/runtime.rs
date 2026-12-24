@@ -298,8 +298,6 @@ fn hardware_loop(
         cache.update(params, crate::monotonic())?;
         input.tesla = cache.tesla;
         input.brightness = brightness;
-        input.cpu_clock_mode = host::clock_mode(params, "CpuClockMode")?;
-        input.gpu_clock_mode = host::clock_mode(params, "GpuClockMode")?;
         input.now = crate::monotonic();
         let output = policy.step(&input);
         if config.board {
@@ -358,30 +356,6 @@ fn hardware_loop(
         }
         if output.power_save_changed {
             control.set_power_save(&mut platform, output.power_save)?;
-        }
-        if let Some(clock) = output.apply_clock_modes {
-            control.apply_clock_modes(
-                &mut platform,
-                clock.cpu_mode,
-                clock.gpu_mode,
-                clock.thermal_capped,
-            )?;
-            if clock.log {
-                logger.emit(
-                    log_site!(),
-                    Record::text(
-                        Level::Warning,
-                        format!(
-                            "Clock mode applied: cpu={}, gpu={}, thermal_cap={} (temp={:.1}C, thermal={})",
-                            clock.cpu_mode,
-                            clock.gpu_mode,
-                            if clock.thermal_capped { "True" } else { "False" },
-                            output.max_temperature,
-                            thermal_name(output.thermal),
-                        ),
-                    ),
-                )?;
-            }
         }
         if output.startup_changed {
             workers::log_event(
@@ -505,14 +479,6 @@ fn hardware_loop(
         }
     }
     Ok(())
-}
-fn thermal_name(status: u16) -> &'static str {
-    match status {
-        0 => "green",
-        1 => "yellow",
-        2 => "red",
-        _ => "danger",
-    }
 }
 fn emit_stats(stats: &mut StatLog, state: &Value, network: &Value) -> Result<(), Error> {
     for (field, metric) in [

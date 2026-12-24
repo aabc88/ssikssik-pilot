@@ -50,6 +50,34 @@ pub struct KeyInfo {
 
 include!(concat!(env!("OUT_DIR"), "/keys.rs"));
 
+pub fn legacy_ssikssik_keys() -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("../../../../openpilot/common/ssikssik_param_aliases.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+}
+
+pub fn migrate_ssikssik_keys(directory: &Path) -> io::Result<()> {
+    let mut changed = false;
+    for (old, new) in legacy_ssikssik_keys() {
+        let source = directory.join(old);
+        match fs::symlink_metadata(&source) {
+            Ok(meta) if !meta.file_type().is_file() => continue,
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+        match fs::hard_link(source, directory.join(new)) {
+            Ok(()) => changed = true,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if changed {
+        File::open(directory)?.sync_all()?;
+    }
+    Ok(())
+}
+
 pub fn metadata(key: &str) -> Option<&'static KeyInfo> {
     KEYS.binary_search_by_key(&key, |info| info.name)
         .ok()
@@ -461,5 +489,30 @@ mod cache_tests {
         fs::write(params.directory().join("IsOnroad"), b"0").unwrap();
         std::thread::sleep(VALUE_LIFETIME + DIRECTORY_CHECK);
         assert_eq!(params.get("IsOnroad").unwrap().as_deref(), Some(&b"0"[..]));
+    }
+}
+
+#[cfg(test)]
+mod ssikssik_key_migration_tests {
+    use super::*;
+
+    #[test]
+    fn promotes_all_legacy_keys_before_clear_and_keeps_current_values() {
+        let temporary = tempfile::tempdir().unwrap();
+        let params = Params::open(temporary.path(), "d").unwrap();
+        let directory = params.directory();
+        for (old, new) in legacy_ssikssik_keys() {
+            assert!(metadata(old).is_none());
+            assert!(metadata(new).is_some());
+            fs::write(directory.join(old), b"1").unwrap();
+        }
+        params.put("SsikssikCruiseMode", b"3").unwrap();
+        migrate_ssikssik_keys(directory).unwrap();
+        params.clear(CLEAR_ON_MANAGER_START).unwrap();
+        migrate_ssikssik_keys(directory).unwrap();
+        assert_eq!(params.get("SsikssikCruiseMode").unwrap().unwrap(), b"3");
+        assert_eq!(params.get("SsikssikVisionEnabled").unwrap().unwrap(), b"1");
+        assert!(!directory.join("CarrotCruiseMode").exists());
+        assert!(!directory.join("SsikssikNaviImage").exists());
     }
 }

@@ -61,7 +61,8 @@ test("the Rust preview distinguishes pending commits from the last complete firs
   assert.equal(badge.prebuilt_pending, true);
   assert.equal(requests.length, 2);
   const data = await publicUpdate(input, 0);
-  assert.deepEqual(data.commits.map(c => c.building), [true, true, false, false]);
+  assert.equal(data.build_pending_count, 2);
+  assert.deepEqual(data.commits.map(c => c.building), [false, false, true, true]);
   await publicUpdate(input, 0);
   assert.equal(requests.length, 2);
   assert.ok(requests[0].includes("sha=ssikssik-rust&"));
@@ -80,6 +81,7 @@ test("the Rust badge stays up to date when every newer commit is still building"
   const badge = await publicUpdate(input);
   assert.equal(badge.behind, 0);
   assert.equal(badge.target_head, sha(30));
+  assert.equal(badge.build_pending_count, 1);
   assert.equal(badge.prebuilt_pending, true);
 });
 
@@ -177,4 +179,28 @@ test("preview translation reuses the verified public message without trusting a 
   await translatePreview(data, 0, () => true, (...args) => changes.push(args));
   assert.deepEqual(changes, [[0, "subject", "미리보기 변경"]]);
   assert.equal(requests.filter(u => u.includes("api.github.com")).length, 1);
+});
+
+test("commits already fetched by the device are still checked for a finished Rust build", async t => {
+  t.mock.method(Date, "now", () => 1_900_000_000_000);
+  const input = { ...status(300, 302, "ssikssik-rust"), counts_known: true, behind: 2 };
+  let releases = true;
+  const requests = respond(t, url => {
+    if (url.pathname.endsWith("/releases")) return releases ? Response.json([
+      { tag_name: "runtime-" + sha(300), assets: [{ name: "runtime-release.json", state: "uploaded" }] },
+    ]) : new Response("", { status: 403 });
+    return Response.json([row(302, [301]), row(301, [300]), row(300, [299])]);
+  });
+  const data = await publicUpdate(input, 0);
+  assert.equal(data.behind, 0);
+  assert.equal(data.build_pending_count, 2);
+  assert.deepEqual(data.commits.map(c => c.building), [true, true]);
+  // Without release information keep the count the device already measured.
+  Date.now.mock.mockImplementation(() => 1_900_001_000_000);
+  releases = false;
+  assert.equal(await publicUpdate(input, 0), input);
+  const count = requests.length;
+  const main = { ...input, branch: "main" };
+  assert.equal(await publicUpdate(main, 0), main);
+  assert.equal(requests.length, count);
 });

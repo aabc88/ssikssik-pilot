@@ -221,7 +221,7 @@ fn camera(
                 frame_id: extra.frame_id,
                 synced: true,
                 exit: false,
-                session_active: !on_demand || params.get_bool("CarrotVisionActive")?,
+                session_active: !on_demand || params.get_bool("SsikssikVisionActive")?,
                 start_frame_id,
             });
             for encoder in &encoders {

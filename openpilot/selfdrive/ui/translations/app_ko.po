@@ -503,6 +503,10 @@ msgid "Enable Main Switch to Engage"
 msgstr "메인 스위치로 활성화됩니다"
 
 #: openpilot/system/ui/widgets/network.py
+msgid "Enable Cellular"
+msgstr "셀룰러 사용"
+
+#: openpilot/system/ui/widgets/network.py
 msgid "Enable Roaming"
 msgstr "로밍 사용"
 

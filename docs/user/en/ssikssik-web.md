@@ -41,7 +41,7 @@ The Drive page displays live video and driving state. Its usual layout contains 
 
 ### Live video and HUD
 
-With `CarrotVisionEnabled` on, you can start the web camera view while the external HUD is enabled. Simultaneous video use may increase device load; if video stutters, stop the web camera view and compare.
+With `SsikssikVisionEnabled` on, you can start the web camera view while the external HUD is enabled. Simultaneous video use may increase device load; if video stutters, stop the web camera view and compare.
 
 - Select `Start Drive Vision` to begin connecting to the camera stream.
 - The HUD may show vehicle speed, set speed, speed limit, following gap, lead vehicle, and driving alerts.
@@ -102,6 +102,18 @@ The Settings page is divided into `Device` and `ssikssik pilot` tabs.
 - A setting detail page can show popular values, recent change history, and a verified Wiki guide.
 - Risky settings display a warning, and some settings take effect only after reboot.
 - Resetting defaults changes many values; make a backup first.
+
+### Network settings
+
+Open **Settings → Device → Network** to change the following.
+
+- **Enable Tethering**: turns the comma hotspot on or off. Turning it on disconnects the current Wi-Fi. Connect your phone to the hotspot shown on the page, then open `http://192.168.43.1:7000`.
+- **Tethering Password**: saves a new password. The current password is not shown on the web. The edit box on the device screen may show the old password until a reboot.
+- **Enable Cellular**: turning it off disconnects SIM data. It stays off after a reboot, although a brief connection right after startup is possible. Without Wi-Fi, the comma loses internet and remote access; turn it back on from the comma screen or over the same Wi-Fi. It is on by default and is not available on C3.
+- **Enable Roaming**, **APN Setting**, **Cellular Metered**: apply to the SIM installed in the comma. Leave the APN blank for automatic. The device screen shows them unless a prime SIM plan is active, including on devices not paired with a comma account.
+- **Hidden Network**: enter a name and password to connect. If it fails, the previous Wi-Fi is restored.
+
+Changing tethering or a hidden network can briefly disconnect this page. Reconnect your phone to the same network as the comma.
 
 See [Understanding Settings](settings.md) for ranges, units, and a safe tuning order.
 
@@ -189,7 +201,7 @@ When driver camera recording has produced a file, select `dcamera` in the segmen
 
 With the ignition off, tap **New commits** to see each title, date, short commit ID and message before selecting **Get**. Expand long descriptions with **View message**.
 When the device lacks the new commits, the browser checks the public GitHub history for `main` or `ssikssik-rust`. It reuses the result for the same revisions while the page stays open. Previewing changes does not download Git files to the device.
-On Rust, commits newer than the latest available build may show **Build pending**. If GitHub is unavailable or the browser cannot verify the range, the screen shows **Remote version changed**.
+On Rust, commits newer than the latest available build may show **Build pending**. You can get them only after the GitHub build finishes. If GitHub is unavailable or the browser cannot verify the range, the screen shows **New update available**.
 
 With ignition on, **Get** saves Git files separately and shows the number of new commits. Only a passenger should use this while driving.
 After confirming the warning dialog, **Apply and reboot** can apply the update and reboot even while driving. Rebooting immediately disengages steering and longitudinal assistance. The device will not reboot if verification or merging fails.
@@ -214,7 +226,7 @@ Previous automatic download and reboot preferences are inactive, and background 
 - `capture tmux`: capture the current tmux log and download it through the browser.
 - `send tmux`: request a server-log upload.
 
-CAN diagnostics are uploaded automatically only when a currently received `carState` or `radarState` from the present onroad session reports a real CAN error. A timeout left over from the previous drive is not used, and capture is delayed for five seconds after detection so the log includes the immediate aftermath. In an automatic diagnostic log, `CarrotException can_error queued` means the upload was queued; the preceding `current onroad CAN error detected from ...` line identifies the source used for the decision.
+CAN diagnostics are uploaded automatically only when a currently received `carState` or `radarState` from the present onroad session reports a real CAN error. A timeout left over from the previous drive is not used, and capture is delayed for five seconds after detection so the log includes the immediate aftermath. In an automatic diagnostic log, `SsikssikException can_error queued` means the upload was queued; the preceding `current onroad CAN error detected from ...` line identifies the source used for the decision.
 - `install required`: check and install packages used by optional ssikssik Web features.
 - `delete all videos`: delete screen recordings.
 - `delete all logs`: delete stored driving logs.
@@ -237,12 +249,14 @@ Logs has `Dashcam` and `Screen Record` tabs.
 
 ### Dashcam
 
-- View a card and time range for each drive.
-- Expand a card to see segments of about one minute each.
-- Select a segment to play its road video.
-- The segment menu offers recorded-drive replay, log upload, and `qcamera`, `rlog`, or `qlog` download.
-- `Drive Report` summarizes assisted/manual driving time, distance, speed, hard acceleration/deceleration, interventions, and warnings.
-- Check segments and use `Upload selected`, Select all, or range selection for a multi-segment upload.
+One drive is one card. You watch the whole drive in one go instead of one-minute segments.
+
+- **The line on a card** runs from the start of the drive to its end: green where cruise was on, blue where only steering was assisted, grey where you drove yourself. The marks above it are what came up then: red `Critical`, yellow `Warning`, purple `Hard brake`, grey for notices, with their counts below. Tap a mark or the line to play from that moment.
+- The comma makes the marks by reading the drive's log (`qlog`), once, and keeps the result. It does not read logs while the car is on, not even in P; the card then says `The rest shows up once the car is off`.
+- **The player** plays the whole drive in a row. Drag along the line, jump to the previous or next mark, or go 10 s back or forward. While an alert was up, its text is shown on the video. Tap an entry in the list below (on the right on a wide screen) to go there, and use the buttons above it to see one kind only.
+- **`Send this scene`** uploads the complete logs of the segments that hold the 30 s before and the 30 s after the scene you are looking at, usually two.
+- **`Share`** shares the same 30 s on both sides (60 s) with its driving data as a link. It works only while the car is off.
+- **The drive menu (`⋮`):** `Drive summary` summarizes assisted/manual driving time, distance, speed, hard acceleration/deceleration, interventions, and warnings. `Send this whole drive` uploads all of its logs. `Download dashcam range` downloads the original files of a time range. `Show minute by minute` lists the segments with checkboxes, Select all, range selection, and `Upload selected`. In the player the menu also has the minute on screen (recorded-drive replay, log upload, and file downloads).
 - The top-right Logs menu provides sorting and quick upload of the newest 2, 5, or 10 completed logs.
 
 See [Sending Dashcam Logs for Analysis](dashcam-log-sharing.md) for the complete problem-selection and upload procedure.
@@ -296,11 +310,11 @@ In **Tools → Change model**, choose Scarab (1.0), CD210, Cheddar, DTR6 or K-mo
 
 K-model Nav uses route maps on comma and accepts turn instructions when `NavModelCommand` is enabled. The external JetLink choice stays unchanged. If K-model Nav is missing or fails the startup file check, comma uses CD210 for that boot after verifying it.
 
-When either Springbok option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.2.9 camera processing and highway lane centering. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
+When either Springbok option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.2.13 camera processing and highway lane centering. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
 
 DTR6 is bundled and needs no separate download. The CD210 traffic light comparison stays off with DTR6. The internal driving model runs when no external model is active and serves as a fallback after an external model failure.
 
-Jetson and eGPU choices are independent of the internal selection. A Jetson choice queued during a drive applies on the next drive. A new Jetson model may need time to download and prepare its engine. The Rust runtime offers N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbok, Cinque Terre V3, Mountain Dew (retrained) and Mountain Dew V3 (eGPU). The last three choices apply only to Chestnut and leave the JetLink selection unchanged. The next boot checks the selected precompiled PKL and downloads it if missing.
+Jetson and eGPU choices are independent of the internal selection. A Jetson choice queued during a drive applies on the next drive. A new Jetson model may need time to download and prepare its engine. Meanwhile the model window shows the current step (**model download → model transfer → engine build**) with a percentage and a progress bar. Models the Jetson downloads itself skip the transfer, and models already prepared load straight away. The Rust runtime offers N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbok, Cinque Terre V3, Mountain Dew (retrained) and Mountain Dew V3 (eGPU). The last three choices apply only to Chestnut and leave the JetLink selection unchanged. The next boot checks the selected precompiled PKL and downloads it if missing.
 
 The 33 additional entries marked (SPT) are experimental sunnypilot builds for Chestnut. They are stored separately from similarly named models and leave JetLink unchanged. The selected download takes about 0.8–1.8 GB. The Rust worker checks the file and compares GPU results against the embedded test vectors before use. Failed checks block the model. Device speed and driving performance remain unverified.
 
@@ -308,14 +322,15 @@ The 33 additional entries marked (SPT) are experimental sunnypilot builds for Ch
 
 USB parking sleep requires separate setup on a paired EV4 and a host-only Jetson. After five minutes parked in P with ignition off and all doors closed, the comma requests sleep over USB. A powered comma can wake the Jetson when a door opens. Neither operation requires Wi-Fi.
 
-Starting with 0.9.2a, the Jetson can report its Wi-Fi or Ethernet IPv4 addresses over USB when the comma requests them while parked. “Last confirmed IP” shows the last parked reading. “Waiting for IP address” means the address report has not arrived yet. Servers on 0.9 and 0.9.1 update through 0.9.2 first.
+Starting with 0.9.2a, the Jetson can report its Wi-Fi or Ethernet IPv4 addresses over USB when the comma requests them while parked. “Last confirmed IP” shows the last parked reading. “Waiting for IP address” means the address report has not arrived yet. Servers on 0.9 and 0.9.1 update through 0.9.4 first.
 
-Server 0.9.2a runs Springbok NOO v8 r2. It uses the system TensorRT 10.16.2.10 on Orin NX to run camera, turn and curb inference in a single model. No separate service is required. Parallax runs on the comma.
+Servers from 0.9.2a run Springbok NOO v8 r2. They use the system TensorRT on Orin NX (10.16.2.10 on JetPack 7.2.1, 11.4.1.31 on JetPack 7.2.2) to run camera, turn and curb inference in a single model. No separate service is required. Parallax runs on the comma.
 
-1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.9.2a and transfers it over USB. Servers running 0.5–0.8 or n16.5 first update to 0.9. Version n16.4 goes through n16.5 first.
+1. Park, switch off the ignition and keep both devices powered. Apply the latest comma software and enable JetLink USB. The comma downloads server 0.9.5 (0.9.5a for JetPack 7.2.2) and transfers it over USB. A server update alone does not need the ignition off. It also runs while the car is fully stopped in Park with driving assistance disengaged. The Jetson model disconnects briefly and reconnects. Leaving Park during the transfer stops it until a later attempt. The **Jetson server** row in the model window shows **Downloading** and then **Sending to Jetson**, each with a percentage and a progress bar. After a failure, the comma waits at least 10 minutes before checking again. Servers running 0.5–0.8 or n16.5 first update to 0.9. Version n16.4 goes through n16.5 first. They then continue through 0.9.4 to 0.9.5.
 2. Choose **Springbok** in Jetson models. Enable **JetLink V3 · Springbok NOO v8 (experimental)** under Cruise & Gap → ssikssik Cruise. Select navigation command mode 1 for ordinary turns.
 3. Connect the Jetson to the internet and restart the comma. Keep power and USB connected. The Jetson downloads about 802 MiB on first use of r2 and needs at least 12 GiB free on its data partition to build the engine. Engine compilation can take several minutes. A 120-second inference test with synthetic inputs follows installation or upgrade.
-4. Check for **Springbok NOO v8** in the live JetLink session. The request and server version alone cannot confirm a connection. A reported installation or test failure while parked turns the option off and restores ordinary V3. Check connectivity and storage using the [Jetson instructions](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) before enabling it again. Installation is disabled while driving.
+   While preparing, the jetSON card in the model window shows **Preparing NOO v8**. From server 0.9.4b it also shows the current step (**model download → engine build → inference check**) and its percentage. The percentage restarts for each step. The inference check is based on elapsed time. From 0.9.4c the engine build also counts its smaller steps, so it moves more often, but it is not proportional to the time left. The overall limit is 40 minutes. If the option turned off before the download finished, check the Jetson internet connection and enable it again. Server 0.9.4b continues from the part already received.
+4. Check that the Jetson card shows **NOO v8 running**. The request and server version alone cannot confirm a connection. A reported installation or test failure while parked turns the option off and restores ordinary V3. Check connectivity and storage using the [Jetson instructions](https://github.com/ssikssik/ssikssik-jetson/tree/main/noo-v8) before enabling it again. Installation is disabled while driving.
 
 The option defaults to off and can request navigation corrections even with cruise mode 0. Steering may change. Road behavior is unverified. The separate **Springbok NOO v8** model entry is for signed JetLink V2. eGPU runs standard Springbok.
 
@@ -339,3 +354,16 @@ on the internal model. N16 KR v8 needs its engine already prepared in the Jetson
 the comma does not download or send it. "Sent to Jetlink host" shows the choice; the connection card below
 shows the model the Jetson actually loaded (checked by hash). Before the reconnect the choice reads
 "waiting for reconnect".
+
+#### Jetson JetPack update (experimental)
+
+The **JetPack** row in the model window updates the Jetson from JetPack 7.2.1 to 7.2.2 without SSH or a PC. The button appears when the Jetson runs server 0.9.4e or later.
+
+1. Stop in Park and disengage driving assistance. Connect the Jetson to the internet and free at least 10 GB of storage.
+2. Press **Update to 7.2.2** and read the notice.
+3. The Jetson downloads the packages from NVIDIA, installs them and restarts. It then installs the server for JetPack 7.2.2. The same row shows the current step and percentage.
+4. Keep the Jetson powered until **Up to date** appears. Model engines are built again afterwards.
+
+Installation and restart begin only in Park. If you drive off during the download, the files are kept and the update continues at the next stop. The comma uses its internal model during installation and restart.
+
+> **Caution:** The comma cannot go back to the previous version. If the Jetson does not boot after the update, it must be reinstalled from a PC. The NVIDIA package upgrade was checked only in a virtual machine. Firmware update and boot on a real Jetson are untested. For boards other than the NVIDIA developer kit, first check that the manufacturer supports JetPack 7.2.2.

@@ -45,6 +45,29 @@ def api_url(base_url: str, *parts: str) -> str:
   return f"{base_url}/api/v1/{quoted}"
 
 
+def tmux_upload_payload(params: Any, reason: str) -> dict[str, str]:
+  payload = {"tmux_why": reason}
+  for field, key in (("car_name", "CarName"), ("git_branch", "GitBranch"), ("github_id", "GithubUsername"),
+                     ("git_remote", "GitRemote"), ("git_commit", "GitCommit"), ("git_commit_date", "GitCommitDate"),
+                     ("dongle_id", "DongleId"), ("device_serial", "HardwareSerial")):
+    try:
+      value = params.get(key) or ""
+    except (KeyError, OSError):
+      value = ""
+    payload[field] = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else str(value)
+  return payload
+
+
+def tmux_upload_accepted(response: Any) -> bool:
+  if response is None or not 200 <= response.status_code < 300:
+    return False
+  try:
+    receipt = response.json()
+  except ValueError:
+    return False
+  return isinstance(receipt, dict) and receipt.get("ok") is True
+
+
 def tmux_web_target(session_token: str) -> tuple[str, dict[str, str]]:
   if not session_token:
     raise ValueError("NAS upload session is required")
@@ -75,10 +98,10 @@ def _session_payload(metadata: Mapping[str, Any], purpose: str, base_url: str) -
 
 
 def _session_token(body: Any) -> str:
-  token = str((body or {}).get("token") or "").strip() if isinstance(body, Mapping) else ""
-  if not token:
+  token = body.get("token") if isinstance(body, Mapping) else None
+  if not isinstance(token, str) or not token.strip():
     raise RuntimeError("upload server did not issue a session")
-  return token
+  return token.strip()
 
 
 async def create_web_upload_session(
@@ -118,10 +141,8 @@ def create_web_upload_session_sync(
   except Exception:
     body = None
   status = int(getattr(response, "status_code", 0) or 0)
-  if not 200 <= status < 300 or not (body or {}).get("ok"):
-    text = str(getattr(response, "text", "") or "")[:300]
-    error = str((body or {}).get("error") or text)[:300]
-    raise RuntimeError(f"upload session HTTP {status}: {error}")
+  if not 200 <= status < 300 or not isinstance(body, Mapping) or body.get("ok") is not True:
+    raise RuntimeError(f"upload session HTTP {status}: invalid session response")
   return _session_token(body)
 
 

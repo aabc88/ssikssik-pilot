@@ -177,14 +177,14 @@ impl<S: Sdk, I: Inputs> Reporter<S, I> {
         }
         self.logger.emit(log_site!(), record)?;
         let params = self.inputs.params()?;
-        let sent = match params.get_bool("CarrotExceptionSent") {
+        let sent = match params.get_bool("SsikssikExceptionSent") {
             Ok(value) => value,
             Err(openpilot_params::Error::Io(_)) => false,
             Err(error) => return Err(error.into()),
         };
         if !sent {
             // The source Cython put() discards the C++ writer's I/O return code.
-            match params.put("CarrotException", b"exception") {
+            match params.put("SsikssikException", b"exception") {
                 Ok(()) | Err(openpilot_params::Error::Io(_)) => {}
                 Err(error) => return Err(error.into()),
             }

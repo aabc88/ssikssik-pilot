@@ -5,13 +5,12 @@ import pytest
 
 from opendbc.car.hyundai.values import HyundaiSafetyFlags
 from opendbc.car.structs import CarParams
-from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from opendbc.safety.tests.libsafety.libsafety_py import ffi, libsafety as panda, make_CANPacket
 from opendbc.safety.tests.test_hyundai_canfd_cluster import checksum
 
 # libsafety's legacy forwarding wrapper takes only an address. Use its underlying
 # packet hook to check the contents of the frame forwarded to the vehicle.
-ffi.cdef("int safety_fwd_hook_packet(CANPacket_t *pkt); extern bool heartbeat_engaged;")
+ffi.cdef("int safety_fwd_hook_packet(CANPacket_t *pkt);")
 EV4 = 189 | HyundaiSafetyFlags.CANFD_EV4_ALT2
 ALWAYS = HyundaiSafetyFlags.CANFD_EV4_ALWAYS_LATERAL
 LENGTHS = {0x35: 32, 0x175: 24, 0xA0: 24, 0xEA: 24, 0x1AA: 16, 0x10B: 16}
@@ -25,9 +24,9 @@ def tx_angle(angle=100, active=2):
   return panda.safety_tx_hook(make_CANPacket(0xCB, 0, data))
 
 
-def tx_scc(value=1, raw=1, stop=0):
+def tx_scc(value=1, raw=1, stop=0, mode=1):
   data = bytearray(32)
-  data[8] = 1 << 4
+  data[8] = mode << 4
   data[16:19] = ((1023 + value) | ((1023 + raw) << 12)).to_bytes(3, "little")
   data[23] = stop
   return panda.safety_tx_hook(make_CANPacket(0x1A0, 0, data))
@@ -84,7 +83,7 @@ def test_separate_steering_and_cruise_grants(button, always):
   assert not tx_angle()
   stream.tick()
   assert tx_angle() == bool(always)
-  assert not tx_scc() and not panda.get_controls_allowed()
+  assert not panda.get_controls_allowed()
   stream.tick(button)
   assert not panda.get_controls_allowed()
   stream.tick()
@@ -94,25 +93,10 @@ def test_separate_steering_and_cruise_grants(button, always):
     assert tx_angle() and tx_scc()
 
 
-@pytest.mark.parametrize("button", [8, 0x88])
-def test_main_clears_both_queues_until_new_intent(button):
-  stream = Inputs()
-  for b in [0, 1, 0]:
-    stream.tick(b)
-  assert tx_angle() and tx_angle() and forwarded_active() and tx_scc()
-  stream.tick(button)
-  stream.tick()
-  assert not panda.get_controls_allowed() and not tx_angle() and not tx_scc()
-  assert not forwarded_active()
-  stream.tick(0x80)
-  stream.tick()
-  assert not forwarded_active() and tx_angle() and not tx_scc()
-
-
-@pytest.mark.parametrize("button", [4, 0x84])
+@pytest.mark.parametrize("button", [4, 0x84, 8, 0x88])
 @pytest.mark.parametrize("always", [0, ALWAYS])
-def test_cancel_ends_cruise_but_keeps_always_lateral(button, always):
-  # origin/main parity: CANCEL ends longitudinal authority only.
+def test_cancel_and_main_end_cruise_but_keep_always_lateral(button, always):
+  # Like other Hyundai/Kia cars, CANCEL and MAIN end longitudinal authority only.
   stream = Inputs(EV4 | always)
   for b in [0, 1, 0]:
     stream.tick(b)
@@ -123,12 +107,13 @@ def test_cancel_ends_cruise_but_keeps_always_lateral(button, always):
   assert forwarded_active() == bool(always)
   assert tx_angle() == bool(always)
   stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
+  assert not panda.get_controls_allowed()
   assert tx_angle() == bool(always) and forwarded_active() == bool(always)
   assert not tx_angle(1751) and not tx_angle(-1751)
-  # Releasing CANCEL is not a new cruise request; RES/SET still is.
+  # Releasing CANCEL or MAIN is not a new cruise request; neither is LFA. RES/SET still is.
+  stream.tick(0x80)
   stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
+  assert not panda.get_controls_allowed()
   stream.tick(1)
   stream.tick()
   assert panda.get_controls_allowed() and tx_scc() and tx_angle()
@@ -139,7 +124,7 @@ def test_unpaired_or_unrelated_buttons_do_not_engage(buttons):
   stream = Inputs()
   for b in buttons:
     stream.tick(b)
-    assert not panda.get_controls_allowed() and not tx_scc()
+    assert not panda.get_controls_allowed()
 
 
 def test_legacy_buttons_and_host_overlay_are_not_physical_inputs():
@@ -156,7 +141,7 @@ def test_legacy_buttons_and_host_overlay_are_not_physical_inputs():
     assert panda.safety_fwd_hook_packet(copy) == 2
     assert copy[0].data[10] == button
     assert stream.rx(0x10B)
-    assert not panda.get_controls_allowed() and not tx_scc()
+    assert not panda.get_controls_allowed()
 
 
 @pytest.mark.parametrize("fault", [dict(corrupt=True), dict(extended=True), dict(size=8), dict(step=0), dict(step=2)])
@@ -166,7 +151,7 @@ def test_malformed_or_skipped_release_is_not_recoverable(fault):
   stream.tick(1)
   stream.rx(0x10B, **fault)
   stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
+  assert not panda.get_controls_allowed()
 
 
 @pytest.mark.parametrize("addr", list(LENGTHS))
@@ -180,7 +165,7 @@ def test_loss_clears_authority_and_pending_commands(addr):
   assert not tx_angle() and not forwarded_active() and not tx_scc()
   stream.tick()
   stream.tick()
-  assert tx_angle() and not tx_scc() and not panda.get_controls_allowed()
+  assert tx_angle() and not panda.get_controls_allowed()
 
 
 @pytest.mark.parametrize("gear", [0, 6, 7, 3])
@@ -201,7 +186,7 @@ def test_inactive_packet_clears_pending_angles_and_brake_prevents_new_grant():
   assert not tx_angle()
   stream.rx(0x175)
   stream.tick()
-  assert not tx_scc() and tx_angle()
+  assert not panda.get_controls_allowed() and tx_angle()
   stream.tick(moving=False)
   assert not tx_angle() and not forwarded_active()
 
@@ -230,11 +215,11 @@ def test_brake_continues_only_existing_always_lateral(always, with_cruise):
     assert tx_angle() == bool(always)
     assert not tx_angle(1751) and not tx_angle(-1751)
   stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
+  assert not panda.get_controls_allowed()
   assert tx_angle() == bool(always)
 
 
-@pytest.mark.parametrize("stop", ["inactive", "standstill", "gear", "main", "timeout", "relay", "crc", "stale_tx"])
+@pytest.mark.parametrize("stop", ["inactive", "standstill", "gear", "timeout", "relay", "crc", "stale_tx"])
 def test_braking_cannot_start_or_restart_steering(stop):
   stream = Inputs()
   stream.tick(brake=True)
@@ -249,8 +234,6 @@ def test_braking_cannot_start_or_restart_steering(stop):
     stream.tick(brake=True, moving=False)
   elif stop == "gear":
     stream.tick(brake=True, gear=6)
-  elif stop == "main":
-    stream.tick(8, brake=True)
   elif stop == "timeout":
     for _ in range(4):
       stream.tick(brake=True, omit=0xEA)
@@ -281,7 +264,7 @@ def test_cancel_does_not_keep_a_stale_angle_stream():
   assert not panda.get_controls_allowed() and not forwarded_active()
   # A fresh host command may still start the always-on stream again.
   stream.tick()
-  assert tx_angle() and tx_angle() and forwarded_active() and not tx_scc()
+  assert tx_angle() and tx_angle() and forwarded_active()
 
 
 def test_cancel_while_braking_keeps_existing_always_lateral():
@@ -324,128 +307,6 @@ def test_missing_profile_or_config_reset_does_not_retain_grants():
   assert not panda.get_controls_allowed()
 
 
-RESUME = ALTERNATIVE_EXPERIENCE.EV4_BRAKE_RESUME
-
-
-@pytest.fixture
-def brake_session():
-  panda.heartbeat_engaged = False
-  try:
-    yield
-  finally:
-    panda.heartbeat_engaged = False
-
-
-def begin_brake(alt=RESUME | 1, always=ALWAYS, *, engage=True, heartbeat=True, moving=True, duration=7):
-  stream = Inputs(EV4 | always, alt)
-  stream.tick()
-  if engage:
-    stream.tick(1)
-    stream.tick()
-    assert tx_scc()
-  panda.heartbeat_engaged = heartbeat
-  stream.tick(brake=True, moving=moving)
-  assert not panda.get_controls_allowed() and not tx_scc()
-  panda.heartbeat_engaged = False
-  for _ in range(duration):
-    stream.tick(brake=True, moving=moving)
-    assert not panda.get_controls_allowed() and not tx_scc()
-  return stream
-
-
-@pytest.mark.usefixtures("brake_session")
-@pytest.mark.parametrize("always", [0, ALWAYS])
-@pytest.mark.parametrize("alt", [RESUME, RESUME | 1])
-@pytest.mark.parametrize("moving", [True, False])
-def test_resume_needs_both_release_and_new_host_engagement(always, alt, moving):
-  stream = begin_brake(alt, always, moving=moving, duration=1385 if not moving else 7)
-  stream.tick(moving=moving)
-  assert not panda.get_controls_allowed() and not tx_scc()
-  if always and moving:
-    assert tx_angle() and tx_angle() and forwarded_active()
-  else:
-    assert not tx_angle()
-  panda.heartbeat_engaged = True
-  assert not tx_scc()  # TX cannot grant permission.
-  stream.tick(moving=moving)
-  assert panda.get_controls_allowed()
-  if moving:
-    assert tx_scc() and forwarded_active() == bool(always)
-    if always:
-      assert tx_angle() and tx_angle()
-  else:
-    assert tx_scc(0, 0, 1)
-    assert not tx_scc() and not tx_scc(0, 0, 0) and not tx_scc(0, 1, 1) and not tx_scc(1, 0, 1)
-  panda.heartbeat_engaged = False
-  stream.tick(moving=moving)
-  assert not panda.get_controls_allowed() and not tx_scc()
-  assert forwarded_active() == bool(always and moving)
-  panda.heartbeat_engaged = True
-  stream.tick(moving=moving)
-  assert not panda.get_controls_allowed() and not tx_scc()
-
-
-@pytest.mark.usefixtures("brake_session")
-@pytest.mark.parametrize("condition", [
-  "opt_out", "no_grant", "no_host", "short", "expired", "stale_host", "late_host", "gas", "shift", "stopped",
-  "cancel", "main", "res", "set", "counter", "crc", "rx_timeout", "host_without_brake", "rebrake", "cancel_after",
-])
-def test_ev4_brake_resume_rejects_interrupted_or_unconfirmed_session(condition):
-  stream = begin_brake(alt=1 if condition == "opt_out" else RESUME | 1, engage=condition != "no_grant",
-                       heartbeat=condition != "no_host", duration={"short": 1, "expired": 1500}.get(condition, 7))
-  if condition in ("cancel", "main", "res", "set"):
-    stream.tick({"cancel": 4, "main": 8, "res": 1, "set": 2}[condition], brake=True)
-    stream.tick(brake=True)
-  elif condition == "gas":
-    stream.rx(0x35, gas=True)
-    stream.rx(0x35)
-  elif condition == "shift":
-    stream.rx(0x35, gear=6)
-    stream.rx(0x35)
-  elif condition == "counter":
-    stream.rx(0x175, brake=True, step=2)
-  elif condition == "crc":
-    assert not stream.rx(0x175, brake=True, corrupt=True)
-  elif condition == "rx_timeout":
-    for _ in range(4):
-      stream.tick(brake=True, omit=0xEA)
-  elif condition == "stale_host":
-    panda.heartbeat_engaged = True
-  elif condition == "host_without_brake":
-    stream = Inputs(alt=RESUME | 1)
-  stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
-  if condition == "late_host":
-    for _ in range(4):
-      stream.tick()
-  elif condition == "rebrake":
-    stream.tick(brake=True)
-    stream.tick()
-  elif condition == "cancel_after":
-    stream.tick(4)
-  elif condition == "stopped":
-    stream.rx(0xA0, moving=False)
-  panda.heartbeat_engaged = True
-  for _ in range(8):
-    stream.tick(moving=condition != "stopped")
-    assert not panda.get_controls_allowed() and not tx_scc()
-
-
-@pytest.mark.usefixtures("brake_session")
-def test_hold_cannot_issue_acceleration_or_leave_a_grant_after_a_gas_tap():
-  stream = begin_brake(moving=False, duration=25)
-  stream.tick(moving=False)
-  panda.heartbeat_engaged = True
-  stream.tick(moving=False)
-  assert tx_scc(0, 0, 1) and not tx_scc()
-  stream.tick(moving=False, gas=True)
-  stream.tick(moving=False)
-  assert not panda.get_controls_allowed() and not tx_scc()
-  stream.tick(1)
-  stream.tick()
-  assert tx_scc()
-
-
 @pytest.mark.parametrize("always", [0, ALWAYS])
 def test_synthetic_regen_inhibits_cruise_and_revokes_always_lateral(always):
   stream = Inputs(EV4 | always)
@@ -469,7 +330,7 @@ def test_synthetic_regen_inhibits_cruise_and_revokes_always_lateral(always):
     # Clearing regen does not restore cruise; always-lateral resumes only if configured.
     panda.set_regen_braking_for_test(False)
     stream.tick()
-    assert not panda.get_controls_allowed() and not tx_scc()
+    assert not panda.get_controls_allowed()
     assert tx_angle() == bool(always)
 
     # A button press interrupted by regen cannot engage on release.
@@ -478,7 +339,7 @@ def test_synthetic_regen_inhibits_cruise_and_revokes_always_lateral(always):
     assert stream.rx(0x175)
     panda.set_regen_braking_for_test(False)
     stream.tick()
-    assert not panda.get_controls_allowed() and not tx_scc()
+    assert not panda.get_controls_allowed()
 
     # A fresh RES cycle re-engages once regen is clear.
     stream.tick(1)
@@ -495,48 +356,6 @@ def test_synthetic_regen_inhibits_cruise_and_revokes_always_lateral(always):
       panda.set_regen_braking_for_test(False)
       stream.tick(brake=True)
       assert not tx_angle() and not forwarded_active()
-  finally:
-    panda.set_regen_braking_for_test(False)
-
-
-@pytest.mark.usefixtures("brake_session")
-@pytest.mark.parametrize("stage", ["braking", "wait_host", "active"])
-def test_synthetic_regen_blocks_ev4_brake_resume(stage):
-  try:
-    stream = begin_brake()
-    if stage == "braking":
-      panda.set_regen_braking_for_test(True)
-      assert stream.rx(0x175, brake=True)
-      panda.set_regen_braking_for_test(False)
-      assert stream.rx(0x175, brake=True)
-      stream.tick()
-      panda.heartbeat_engaged = True
-      for _ in range(8):
-        stream.tick()
-        assert not panda.get_controls_allowed() and not tx_scc()
-    elif stage == "wait_host":
-      stream.tick()
-      assert not panda.get_controls_allowed() and not tx_scc()
-      panda.set_regen_braking_for_test(True)
-      panda.heartbeat_engaged = True
-      stream.tick()
-      assert not panda.get_controls_allowed() and not tx_scc() and not tx_angle()
-      panda.set_regen_braking_for_test(False)
-      for _ in range(4):
-        stream.tick()
-        assert not panda.get_controls_allowed() and not tx_scc()
-    else:
-      stream.tick()
-      panda.heartbeat_engaged = True
-      stream.tick()
-      assert panda.get_controls_allowed() and tx_scc() and tx_angle() and tx_angle() and forwarded_active()
-      panda.set_regen_braking_for_test(True)
-      stream.tick()
-      assert not panda.get_controls_allowed() and not tx_scc() and not tx_angle() and not forwarded_active()
-      panda.set_regen_braking_for_test(False)
-      for _ in range(4):
-        stream.tick()
-        assert not panda.get_controls_allowed() and not tx_scc()
   finally:
     panda.set_regen_braking_for_test(False)
 
@@ -583,176 +402,81 @@ def test_ev4_accelerator_step2_rollover_and_faults():
     assert not panda.get_controls_allowed() and not tx_scc() and not tx_angle()
 
 
-GAS_RESUME = ALTERNATIVE_EXPERIENCE.EV4_GAS_RESUME
+OTHER = 189  # the same camera-SCC CAN-FD car without the EV4 profile
 
 
-def begin_gas_tap(alt=GAS_RESUME | RESUME | 1, always=ALWAYS, *, moving=True, duration=3, engage_before=False):
-  stream = Inputs(EV4 | always, alt)
-  stream.tick(moving=moving)
-  stream.tick(moving=moving)
-  if engage_before:
-    stream.tick(1, moving=moving)
+@pytest.mark.parametrize("param", [EV4, EV4 | ALWAYS, OTHER])
+@pytest.mark.parametrize("action", ["none", "stopped", "stopped_gas_tap", "gas_tap", "long_gas", "brake_release", "stopped_brake_release"])
+def test_host_cruise_command_engages_like_other_hyundai_kia(param, action):
+  # Pedal and automatic engagement are host decisions on every Hyundai/Kia car.
+  stream = Inputs(param)
+  moving = not action.startswith("stopped")
+  for _ in range(2):
     stream.tick(moving=moving)
-    assert panda.get_controls_allowed() and tx_scc()
-  for _ in range(duration):
-    stream.tick(gas=True, moving=moving)
-  return stream
+  for _ in range({"stopped_gas_tap": 3, "gas_tap": 3, "long_gas": 30}.get(action, 0)):
+    stream.tick(moving=moving, gas=True)
+  if action.endswith("brake_release"):
+    for _ in range(20):
+      stream.tick(moving=moving, brake=True)
+  stream.tick(moving=moving)
+  assert not panda.get_controls_allowed()  # an input alone never engages
+  assert tx_scc(0, 0, 0, mode=0) and not panda.get_controls_allowed()
+  assert tx_scc() and panda.get_controls_allowed()
+  stream.tick(moving=moving)
+  assert panda.get_controls_allowed() and tx_scc() and tx_scc(0, 0, 1)
 
 
-@pytest.mark.usefixtures("brake_session")
-@pytest.mark.parametrize("always", [0, ALWAYS])
-@pytest.mark.parametrize("alt", [GAS_RESUME | 1, GAS_RESUME | RESUME | 1])
-def test_ev4_gas_tap_resume_needs_short_tap_and_new_host_engagement(always, alt):
-  stream = begin_gas_tap(alt, always, duration=3)
-  assert not panda.get_controls_allowed() and not tx_scc()
-  if always:
-    assert tx_angle() and tx_angle() and forwarded_active()
-  # Release gas -> arms WAIT_HOST, not yet allowed until host heartbeat rises.
+@pytest.mark.parametrize("param", [EV4 | ALWAYS, OTHER])
+def test_gas_override_keeps_cruise_like_other_hyundai_kia(param):
+  stream = Inputs(param)
   stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
-  panda.heartbeat_engaged = True
-  assert not tx_scc()  # TX cannot grant permission by itself.
-  stream.tick()
-  assert panda.get_controls_allowed() and tx_scc()
-  assert forwarded_active() == bool(always)
-  if always:
-    assert tx_angle() and tx_angle()
-  # Subsequent gas tap while engaged (+10 km/h) keeps controls_allowed intact without revoking cruise.
+  assert tx_scc()
   for _ in range(3):
     stream.tick(gas=True)
-    assert panda.get_controls_allowed() and not tx_scc()
-  stream.tick()
-  assert panda.get_controls_allowed() and tx_scc()
-  # Disengage from host revokes authority; stale/repeated heartbeat without a new tap cannot re-engage.
-  panda.heartbeat_engaged = False
-  stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
-  panda.heartbeat_engaged = True
-  stream.tick()
-  assert not panda.get_controls_allowed() and not tx_scc()
-  # A fresh gas tap after pausing re-engages cleanly.
-  panda.heartbeat_engaged = False
-  stream.tick()
-  for _ in range(2):
-    stream.tick(gas=True)
-  stream.tick()
-  panda.heartbeat_engaged = True
+    assert panda.get_controls_allowed() and tx_scc(0, 0, 0, mode=2)
   stream.tick()
   assert panda.get_controls_allowed() and tx_scc()
 
 
-@pytest.mark.usefixtures("brake_session")
-@pytest.mark.parametrize("condition", [
-  "opt_out_flag", "opt_out_disengage_on_gas", "already_allowed", "stale_host", "long_press",
-  "late_host", "stopped", "stop_at_release", "brake_during", "brake_after", "regen_during",
-  "regen_after", "shift", "cancel_before", "cancel_then_lfa", "main_before", "button_during",
-  "counter", "crc", "rx_timeout", "host_without_tap", "soft_hold_release",
-])
-def test_ev4_gas_tap_resume_rejects_invalid_or_interrupted_taps(condition):
-  if condition == "soft_hold_release":
-    stream = begin_brake(alt=GAS_RESUME | RESUME | 1, moving=False, duration=25)
-    stream.tick(moving=False)
-    panda.heartbeat_engaged = True
-    stream.tick(moving=False)
-    assert tx_scc(0, 0, 1) and not tx_scc()
-    panda.heartbeat_engaged = False
-    stream.tick(moving=False, gas=True)
-    stream.tick(moving=True, gas=True)
-    stream.tick(moving=True)
-    panda.heartbeat_engaged = True
-    for _ in range(6):
-      stream.tick(moving=True)
-      assert not panda.get_controls_allowed() and not tx_scc()
-    return
-
-  alt = {
-    "opt_out_flag": RESUME | 1,
-    "opt_out_disengage_on_gas": GAS_RESUME,
-  }.get(condition, GAS_RESUME | RESUME | 1)
-  stream = Inputs(EV4 | ALWAYS, alt)
-  stream.tick(moving=condition != "stopped")
-  stream.tick(moving=condition != "stopped")
-
+@pytest.mark.parametrize("blocked", ["startup", "brake", "gear", "regen", "stale", "relay", "disengage_on_gas", "cancel", "main"])
+def test_host_cruise_command_still_needs_ev4_interlocks(blocked):
+  stream = Inputs(alt=0 if blocked == "disengage_on_gas" else 1)
   try:
-    if condition in ("cancel_before", "cancel_then_lfa", "main_before"):
-      stream.tick(4 if condition != "main_before" else 8)
+    if blocked != "startup":
       stream.tick()
-      if condition == "cancel_then_lfa":
-        # LFA re-enables always-lateral only; cruise_cancelled stays latched until physical RES/SET.
-        stream.tick(0x80)
-        stream.tick()
-        assert tx_angle() and not panda.get_controls_allowed()
-    elif condition == "already_allowed":
-      stream.tick(1)
+    if blocked == "stale":
+      for _ in range(4):
+        stream.tick(omit=0xEA)
+    elif blocked == "relay":
+      panda.set_relay_malfunction(True)
+    elif blocked == "regen":
+      panda.set_regen_braking_for_test(True)
       stream.tick()
-      assert panda.get_controls_allowed()
-    elif condition == "stale_host":
-      panda.heartbeat_engaged = True
-
-    if condition != "host_without_tap":
-      ticks = 12 if condition == "long_press" else 3
-      for i in range(ticks):
-        if condition == "brake_during" and i == 1:
-          stream.tick(gas=True, brake=True)
-        elif condition == "regen_during" and i == 1:
-          panda.set_regen_braking_for_test(True)
-          stream.tick(gas=True)
-          panda.set_regen_braking_for_test(False)
-        elif condition == "shift" and i == 1:
-          stream.tick(gas=True, gear=6)
-        elif condition == "button_during" and i == 1:
-          stream.tick(3, gas=True)
-        elif condition == "counter" and i == 1:
-          stream.rx(0x35, gas=True, step=2)
-          stream.tick(gas=True, omit=0x35)
-        elif condition == "crc" and i == 1:
-          assert not stream.rx(0x35, gas=True, corrupt=True)
-          stream.tick(gas=True)
-        elif condition == "rx_timeout" and i == 1:
-          for _ in range(4):
-            stream.tick(gas=True, omit=0xEA)
-        else:
-          stream.tick(gas=True, moving=condition != "stopped")
-
-      if condition == "already_allowed":
-        # Already allowed before tap -> release keeps existing grant; test verifies no unintended revocation.
-        stream.tick()
-        assert panda.get_controls_allowed()
-        return
-
-      stream.tick(moving=condition not in ("stopped", "stop_at_release"))
-      assert not panda.get_controls_allowed() and not tx_scc()
-
-      if condition == "late_host":
-        for _ in range(5):
-          stream.tick()
-      elif condition == "brake_after":
-        stream.tick(brake=True)
-        stream.tick()
-      elif condition == "regen_after":
-        panda.set_regen_braking_for_test(True)
-        stream.tick()
-        panda.set_regen_braking_for_test(False)
-
-    panda.heartbeat_engaged = True
-    for _ in range(6):
-      stream.tick(moving=condition not in ("stopped", "stop_at_release"))
-      assert not panda.get_controls_allowed() and not tx_scc()
-
-    # Physical RES after CANCEL clears cruise_cancelled and allows a later gas tap after pausing.
-    if condition in ("cancel_before", "cancel_then_lfa"):
-      panda.heartbeat_engaged = False
-      stream.tick(1)
-      stream.tick()
-      assert panda.get_controls_allowed()
-      stream.tick(brake=True)
-      assert not panda.get_controls_allowed()
-      stream.tick()
-      for _ in range(2):
-        stream.tick(gas=True)
-      stream.tick()
-      panda.heartbeat_engaged = True
-      stream.tick()
-      assert panda.get_controls_allowed() and tx_scc()
+    elif blocked != "startup":
+      stream.tick(**{"brake": dict(brake=True), "gear": dict(gear=6), "disengage_on_gas": dict(gas=True),
+                     "cancel": dict(button=4), "main": dict(button=8)}[blocked])
+    for mode in (1, 2, 4):
+      assert not tx_scc(mode=mode) and not panda.get_controls_allowed()
   finally:
     panda.set_regen_braking_for_test(False)
+
+
+@pytest.mark.parametrize("value,raw", [(251, 0), (0, 251), (-401, 0), (0, -401)])
+def test_rejected_acceleration_does_not_leave_a_grant(value, raw):
+  stream = Inputs()
+  stream.tick()
+  assert not tx_scc(value, raw) and not panda.get_controls_allowed()
+
+
+@pytest.mark.parametrize("param", [EV4 | ALWAYS, OTHER])
+def test_brake_ends_cruise_until_the_host_engages_again(param):
+  stream = Inputs(param)
+  stream.tick()
+  assert tx_scc() and tx_scc()
+  stream.tick(brake=True)
+  assert not panda.get_controls_allowed()
+  camera = make_CANPacket(0x1A0, 2, bytes(32))
+  assert panda.safety_fwd_hook_packet(camera) == 0 and not any(camera[0].data[16:19])
+  stream.tick()
+  assert not panda.get_controls_allowed()
+  assert tx_scc() and panda.get_controls_allowed()

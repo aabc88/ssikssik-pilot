@@ -26,6 +26,10 @@ pub struct Status {
     pub head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staged_head: Option<String>,
+    // A completed download can still be the comparison base when a newer
+    // commit arrives. Import is only possible while its advertised tip matches.
+    #[serde(skip)]
+    pub download: Option<(String, bool)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_head: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,6 +44,14 @@ pub struct Status {
 }
 
 impl Status {
+    pub(crate) fn comparison_head(&self) -> Option<&str> {
+        self.download
+            .as_ref()
+            .map(|(sha, _)| sha.as_str())
+            .or(self.staged_head.as_deref())
+            .or(self.head.as_deref())
+    }
+
     pub(super) fn error(message: impl Into<String>, now: f64) -> Result<Self, super::Failure> {
         Ok(Self {
             available: false,
@@ -52,6 +64,7 @@ impl Status {
             error: message.into(),
             head: None,
             staged_head: None,
+            download: None,
             target_head: None,
             remote: None,
             remote_branch: None,

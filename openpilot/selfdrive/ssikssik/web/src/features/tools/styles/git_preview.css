@@ -23,7 +23,43 @@
   padding: 0 16px;
 }
 
-.git-preview li { padding: 16px 0; line-height: 1.45; }
+#gitPreviewReady {
+  margin: 0;
+  padding: 13px 16px 0;
+  color: var(--tl-accent);
+  font-size: 14px;
+  font-weight: 700;
+}
+#gitPreviewReady:not([hidden]) + ol > li:first-child { padding-top: 10px; }
+
+#gitPreviewWaiting { background: var(--tl-fill); }
+#gitPreviewList:not(:empty) + #gitPreviewWaiting { border-top: 1px solid var(--tl-line); }
+#gitPreviewWaitingLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 46px;
+  margin: 0;
+  padding: 10px 16px;
+  color: var(--tl-ink);
+  list-style: none;
+}
+#gitPreviewWaitingLabel::-webkit-details-marker { display: none; }
+#gitPreviewWaitingLabel::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+#gitPreviewWaiting[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+#gitPreviewWaitingLabel:focus-visible { outline-offset: -4px; }
+#gitPreviewWaitingList li:first-child { border-top: 1px solid var(--tl-line); }
+
+.git-preview li { padding: 16px 0; line-height: 1.45; overflow-wrap: anywhere; }
 .git-preview li + li { border-top: 1px solid var(--tl-line); }
 .git-preview strong { font-size: 16px; font-weight: 650; }
 .git-preview summary {
@@ -175,3 +211,44 @@
 }
 #gitHistorySwitch { background: var(--tl-ink); color: var(--tl-card); }
 #gitHistory footer button { padding: 0 16px; }
+
+.git-pull-progress {
+  padding: 0 18px 16px;
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.git-pull-progress .tools-progress { margin: 8px 0 0; }
+.git-pull-progress .tools-progress__bar { background: var(--tl-accent); }
+
+.git-transfer-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3px 10px;
+}
+
+.git-transfer-percent {
+  color: var(--tl-accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.git-transfer-bytes {
+  margin-top: 5px;
+  font-size: 12px;
+  color: var(--tl-ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+#gitPreviewProgress[hidden],
+#gitPullProgressTrack[hidden] { display: none; }
+
+#gitPreviewProgress .tools-progress__bar,
+#gitPullProgressBar { transition: width 750ms ease; }
+@media (prefers-reduced-motion: reduce) {
+  #gitPreviewProgress .tools-progress__bar,
+  #gitPullProgressBar { transition: none; }
+}

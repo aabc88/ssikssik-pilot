@@ -110,6 +110,15 @@ pub(crate) fn validate(id: &str, bundle: &Bundle) -> Result<(), Error> {
     Ok(())
 }
 
+/// The packaged Scarab, K-model and DTR6 graphs only accept C4 frames.
+/// Keep a native full-resolution standby even when eGPU starts successfully.
+pub fn standby(selected: &'static Model, camera: [u32; 2]) -> &'static Model {
+    match (camera, selected.id) {
+        ([1928, 1208], "scarab" | "k-model" | "dtr6") => &internal_model::CD210,
+        _ => selected,
+    }
+}
+
 pub fn load_scarab(base: &Path) -> Result<openpilot_model_runtime::qcom::QcomBundle, Error> {
     if base.file_name() != Some(std::ffi::OsStr::new(internal_model::CD210.directory)) {
         return Err(Error::Contract("expected driving-models base"));
@@ -150,6 +159,18 @@ mod tests {
     use crate::{parameters, runtime::Decoder, usb_model::Controls};
     use openpilot_model_runtime::catalog::Descriptor;
     use serde_json::json;
+
+    #[test]
+    fn standby_respects_packaged_resolutions() {
+        for model in &internal_model::MODELS {
+            assert_eq!(standby(model, [1344, 760]).id, model.id);
+            let expected = match model.id {
+                "scarab" | "k-model" | "dtr6" => "cd210",
+                id => id,
+            };
+            assert_eq!(standby(model, [1928, 1208]).id, expected);
+        }
+    }
 
     #[test]
     fn only_current_boot_and_supported_models_are_accepted() {

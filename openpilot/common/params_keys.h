@@ -59,6 +59,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"GithubUsername", {PERSISTENT, STRING}},
     {"GitRemote", {PERSISTENT, STRING}},
     {"GsmApn", {PERSISTENT, STRING}},
+    {"GsmEnabled", {PERSISTENT, BOOL, "1"}},
     {"GsmMetered", {PERSISTENT, BOOL, "1"}},
     {"GsmRoaming", {PERSISTENT, BOOL}},
     {"HardwareSerial", {PERSISTENT, STRING}},
@@ -99,7 +100,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ObdMultiplexingChanged", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"ObdMultiplexingEnabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, BOOL}},
     {"Offroad_CarUnrecognized", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION, JSON}},
-    {"Offroad_CarrotAutoUpdateFailed", {PERSISTENT, JSON}},
+    {"Offroad_SsikssikAutoUpdateFailed", {PERSISTENT, JSON}},
     {"Offroad_ConnectivityNeeded", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ConnectivityNeededPrompt", {CLEAR_ON_MANAGER_START, JSON}},
     {"Offroad_ExcessiveActuation", {CLEAR_ON_MANAGER_START, JSON}},
@@ -156,11 +157,11 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LongitudinalPersonalityMax", {PERSISTENT, INT, "3"}},
     {"NetworkAddress", {CLEAR_ON_MANAGER_START, STRING}},
     {"ScreenRecord", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL} },
-    {"CarrotNaviDebug", {CLEAR_ON_MANAGER_START, STRING} },
-    {"CarrotNaviImage", {CLEAR_ON_MANAGER_START, STRING} },
-    {"CarrotNaviWebBootstrapRequest", {CLEAR_ON_MANAGER_START, STRING} },
-    {"CarrotNaviHudMapProfile", {CLEAR_ON_MANAGER_START, INT} },
-    {"CarrotVisionActive", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL} },
+    {"SsikssikNaviDebug", {CLEAR_ON_MANAGER_START, STRING} },
+    {"SsikssikNaviImage", {CLEAR_ON_MANAGER_START, STRING} },
+    {"SsikssikNaviWebBootstrapRequest", {CLEAR_ON_MANAGER_START, STRING} },
+    {"SsikssikNaviHudMapProfile", {CLEAR_ON_MANAGER_START, INT} },
+    {"SsikssikVisionActive", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, BOOL} },
     {"TrafficLight", {CLEAR_ON_MANAGER_START, STRING} },
 
     {"ApiCache_NavDestinations", {PERSISTENT, STRING}},
@@ -186,6 +187,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SupportedCars_tesla", {PERSISTENT, STRING}},
     {"NewUi", {PERSISTENT, INT, "1"}},
     {"NewUiLeadInfo", {PERSISTENT, BOOL, "1"}},
+    {"ShowStopTimer", {PERSISTENT, BOOL, "1"}},
     {"ShowDateTime", {PERSISTENT, INT, "1"}},
     {"ShowRadarInfo", {PERSISTENT, INT, "0"}},
     {"ParallaxHorn", {PERSISTENT, BOOL, "0"}},
@@ -200,11 +202,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RobotFaceTest", {PERSISTENT, INT, "0"}},
     {"TimezoneName", {PERSISTENT, STRING, ""}},                // 로컬 타임존 IANA 이름 (예: "Asia/Seoul"), 앱/WiFi/GPS로 해석되면 기록
     {"TimezoneSource", {PERSISTENT, STRING, ""}},              // 타임존 출처 우선순위 추적 ("app" > "wifi" > "gps")
-    {"CarrotTireTrajectory", {PERSISTENT, INT, "0"}},
+    {"SsikssikTireTrajectory", {PERSISTENT, INT, "0"}},
     {"ShowCustomBrightness", {PERSISTENT, INT, "100"}},
     {"ScreenOn", {PERSISTENT, BOOL, "1"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
     {"ShowCameraWithCluster", {PERSISTENT, INT, "0"}},
+    {"ExternalHudEnabled", {PERSISTENT, BOOL, "1"}},
     {"ClusterHud", {PERSISTENT, INT, "0"}},
     {"ClusterHudConnected", {CLEAR_ON_MANAGER_START, BOOL}},
     {"ClusterHudDebug", {PERSISTENT, INT, "0"}},
@@ -246,14 +249,14 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoCruiseControl", {PERSISTENT, INT, "0"}},
     {"SoftHoldOnCancel", {PERSISTENT, BOOL, "0"}},
     {"CruiseEcoControl", {PERSISTENT, INT, "2"}},
-    {"CarrotCruiseMode", {PERSISTENT, INT, "0"}},
-    {"CarrotResearchMode", {PERSISTENT | DONT_LOG, BOOL, "0"}},
+    {"SsikssikCruiseMode", {PERSISTENT, INT, "0"}},
+    {"SsikssikResearchMode", {PERSISTENT | DONT_LOG, BOOL, "0"}},
     {"ParallaxLaneAssist", {PERSISTENT, BOOL, "1"}},
-    {"CarrotCruiseDecel", {PERSISTENT, INT, "-1"}},
+    {"SsikssikCruiseDecel", {PERSISTENT, INT, "-1"}},
     {"CruiseCoastingPercent", {PERSISTENT, INT, "0"}},
     {"SmoothLeadStop", {PERSISTENT, BOOL, "0"}},
     {"SmoothFinalStop", {PERSISTENT, BOOL, "0"}},
-    {"CarrotCruiseAtcDecel", {PERSISTENT, INT, "-1"}},
+    {"SsikssikCruiseAtcDecel", {PERSISTENT, INT, "-1"}},
 
     {"AutoGasCancelSpeed", {PERSISTENT, INT, "30"}},
     {"AutoGasSyncSpeed", {PERSISTENT, INT, "0"} },
@@ -330,7 +333,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoSpeedUptoRoadSpeedLimit", {PERSISTENT, INT, "0"}},
     {"AutoRoadSpeedAdjust", {PERSISTENT, INT, "0"}},
 
-    {"StopDistanceCarrot", {PERSISTENT, INT, "600"}},
+    {"StopDistanceSsikssik", {PERSISTENT, INT, "600"}},
     {"StoppingAccel", {PERSISTENT, INT, "-50"}},
     {"CancelButtonMode", {PERSISTENT, INT, "0"}},
     {"LfaButtonMode", {PERSISTENT, INT, "0"}},
@@ -350,13 +353,23 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ModelVSignalDecel", {PERSISTENT, BOOL, "0"}},
     {"LeadBrakeLights", {PERSISTENT, BOOL, "0"}},
 
-    {"SteerActuatorDelay", {PERSISTENT, INT, "30"}},
+    {"SteerActuatorDelay", {PERSISTENT, INT, "0"}},
+    {"SteerActuatorDelayAutoMigrated", {PERSISTENT, BOOL}},  // Migration only
     {"CenterToFrontRatioEnabled", {PERSISTENT, BOOL}},  // Retired: migration only
     {"CenterToFrontRatio", {PERSISTENT, INT, "0"}},
     {"LatSmoothSec", {PERSISTENT, INT, "13"}},
     {"LatSuspendAngleDeg", {PERSISTENT, INT, "300"}},
     {"CruiseOnDist", {PERSISTENT, INT, "0"}},
 
+
+    {"CruiseMaxVals0", {PERSISTENT, INT, "160"}},
+    {"CruiseMaxVals1", {PERSISTENT, INT, "160"}},
+    {"CruiseMaxVals2", {PERSISTENT, INT, "120"}},
+    {"CruiseMaxVals3", {PERSISTENT, INT, "100"}},
+    {"CruiseMaxVals4", {PERSISTENT, INT, "80"}},
+    {"CruiseMaxVals5", {PERSISTENT, INT, "70"}},
+    {"CruiseMaxVals6", {PERSISTENT, INT, "60"}},
+    {"CruiseAccelDefaultsMigrated", {PERSISTENT, BOOL}},  // Migration only
 
     {"LongTuningKpV", {PERSISTENT, INT, "100"}},
     {"LongTuningKiV", {PERSISTENT, INT, "0"}},
@@ -450,7 +463,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LatAccelMaxLow", {PERSISTENT, INT, "45"}},
     {"LatAccelMaxHigh", {PERSISTENT, INT, "30"}},
     {"LatJerkMax", {PERSISTENT, INT, "50"}},
-    {"LatEntryLead", {PERSISTENT, INT, "0"}},
 
     {"CameraOffset", {PERSISTENT, INT, "0"}},
 
@@ -488,13 +500,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"DriverMonitoringEnabled", {PERSISTENT, BOOL, "1"}},
     {"DriverMonitoringSessionDisabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON, BOOL}},
     {"DriverMonitoringMode", {PERSISTENT, INT, "0"}},
-    {"CarrotVisionEnabled", {PERSISTENT, BOOL, "0"}},
+    {"SsikssikVisionEnabled", {PERSISTENT, BOOL, "0"}},
     {"MuteDoor", {PERSISTENT, INT, "0"}},
     {"MuteSeatbelt", {PERSISTENT, INT, "0"}},
 
-    {"CarrotException", {CLEAR_ON_MANAGER_START, STRING}},
-    {"CarrotExceptionSent", {CLEAR_ON_MANAGER_START, BOOL}},
-    {"CarrotExceptionDiscordWebhookUrl", {PERSISTENT, STRING}},
+    {"SsikssikException", {CLEAR_ON_MANAGER_START, STRING}},
+    {"SsikssikExceptionSent", {CLEAR_ON_MANAGER_START, BOOL}},
+    {"SsikssikExceptionDiscordWebhookUrl", {PERSISTENT, STRING}},
     {"CwebPushRecoveryBoot", {PERSISTENT, BOOL, "0"}},
 
     {"CarName", {PERSISTENT, STRING}},
@@ -517,8 +529,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     {"CommaPedalEnabled", {PERSISTENT, INT, "0"}},
     {"HardwareC3xLite", {PERSISTENT, INT, "0"}},
-    {"CpuClockMode", {PERSISTENT, INT, "0"}},
-    {"GpuClockMode", {PERSISTENT, INT, "0"}},
     {"ShareData", {PERSISTENT, INT, "0"}},
     {"OnnxBsdEnabled", {PERSISTENT, INT, "0"}},
     {"OnnxLaneThreshold", {PERSISTENT, INT, "25"}},

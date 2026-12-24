@@ -40,11 +40,21 @@ fn timeout_condition(detail: &str, phase: &str, prefix: &str) -> bool {
 
 #[must_use]
 pub fn gpu_bootloader_timeout(detail: &str, phase: &str) -> bool {
-    timeout_condition(detail, phase, "TimeoutError: BL not ready. Timed out after ")
+    timeout_condition(
+        detail,
+        phase,
+        "TimeoutError: BL not ready. Timed out after ",
+    )
 }
 
 #[must_use]
 pub fn gpu_mapping_timeout(detail: &str, phase: &str) -> bool {
+    // Native flush_tlb waits 10 seconds for the masked VMID 0 acknowledgement.
+    if matches!(phase, "load" | "boot_validation")
+        && terminal(detail) == "flush_tlb timeout: timed out after 10000 ms (Some(0) != 1)"
+    {
+        return true;
+    }
     timeout_condition(
         detail,
         phase,
@@ -65,9 +75,45 @@ pub fn gpu_unreachable(detail: &str) -> bool {
         || line.starts_with("TLP error after retries")
 }
 
+/// The startup check of the faster image upload failed. The next worker of
+/// this boot skips it, so this is not evidence against the model.
+#[must_use]
+pub fn gpu_upload_check_failure(detail: &str) -> bool {
+    runtime_terminal(detail) == crate::gpu::CHECK_FAILED
+}
+
 #[must_use]
 pub fn gpu_worker_busy(detail: &str) -> bool {
     runtime_terminal(detail) == "previous eGPU worker is still exiting"
+}
+
+// Parse usb3::bulk_out diagnostics into transferred and requested bytes.
+fn native_bulk_out(operation: &str) -> Option<(usize, usize)> {
+    let (attempts, bytes) = operation
+        .strip_prefix("bulk out 0x02 failed after ")?
+        .strip_suffix(" bytes)")?
+        .split_once(" attempts (")?;
+    let (sent, requested) = bytes.split_once('/')?;
+    if !decimal(attempts)
+        || !matches!(attempts.parse::<u8>(), Ok(1..=10))
+        || !decimal(sent)
+        || !decimal(requested)
+    {
+        return None;
+    }
+    let (sent, requested) = (sent.parse().ok()?, requested.parse().ok()?);
+    (sent < requested).then_some((sent, requested))
+}
+
+// Main retries a bulk OUT I/O failure once during cold start. The native
+// bridge also reports the byte count, so never replay a partial transfer.
+pub(super) fn bulk_out_io_failure(detail: &str) -> bool {
+    let lower = runtime_terminal(detail).to_ascii_lowercase();
+    lower
+        .strip_suffix(": input/output error")
+        .is_some_and(|op| {
+            op == "bulk out 0x02 failed" || native_bulk_out(op).is_some_and(|(sent, _)| sent == 0)
+        })
 }
 
 #[must_use]
@@ -77,6 +123,10 @@ pub fn gpu_transport_failure(detail: &str) -> bool {
     let Some((operation, error)) = line.split_once(": ") else {
         return false;
     };
+    // F0 reports raw libusb status. Positive counts are short transfers.
+    if matches!(operation, "f0 in failed" | "f0 out failed") {
+        return matches!(error, "-1" | "-4" | "-6" | "-7" | "-9" | "-10");
+    }
     let operation_matches = matches!(
         operation,
         "libusb_control_transfer"
@@ -84,13 +134,19 @@ pub fn gpu_transport_failure(detail: &str) -> bool {
             | "libusb_interrupt_transfer"
             | "libusb_open"
             | "libusb_claim_interface"
-    ) || operation
-        .strip_prefix("bulk out 0x")
-        .or_else(|| operation.strip_prefix("bulk in 0x"))
-        .and_then(|tail| tail.strip_suffix(" failed"))
-        .is_some_and(|address| {
-            !address.is_empty() && address.bytes().all(|v| v.is_ascii_hexdigit())
-        });
+            | "bulk in failed"
+            | "f3 pcie power failed"
+            | "f2 setup failed"
+            | "f2 read arm failed" // An unplugged cable can stop a transfer midway. That worker is never
+                                   // resumed: a retry reloads the model and its state from the beginning.
+    ) || native_bulk_out(operation).is_some()
+        || operation
+            .strip_prefix("bulk out 0x")
+            .or_else(|| operation.strip_prefix("bulk in 0x"))
+            .and_then(|tail| tail.strip_suffix(" failed"))
+            .is_some_and(|address| {
+                !address.is_empty() && address.bytes().all(|v| v.is_ascii_hexdigit())
+            });
     operation_matches
         && matches!(
             error,
@@ -133,7 +189,9 @@ pub fn gpu_restart_failure(detail: &str, runtime_sha256: &str) -> bool {
 
 #[must_use]
 pub fn gpu_pcie_link_down(detail: &str) -> bool {
-    runtime_terminal(detail)
+    let line = runtime_terminal(detail);
+    line.strip_suffix(", custom firmware not ready")
+        .unwrap_or(line)
         .strip_prefix("PCIe link not up (LTSSM=0x")
         .and_then(|tail| tail.strip_suffix(')'))
         .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|v| v.is_ascii_hexdigit()))
@@ -172,7 +230,10 @@ mod tests {
                 "RuntimeError: AMD:0 failed with 1",
                 "traceback\nRuntimeError: AMD:2 failed with -1\n",
             ] {
-                assert!(gpu_usb_link_failure(link_err, runtime), "{runtime}: {link_err}");
+                assert!(
+                    gpu_usb_link_failure(link_err, runtime),
+                    "{runtime}: {link_err}"
+                );
             }
             for restart_err in [
                 "AMD failed with -7",
@@ -191,13 +252,25 @@ mod tests {
                 "ValueError: quoted RuntimeError: AMD failed with -7",
                 "ValueError: invalid precompiled model output",
             ] {
-                assert!(!gpu_restart_failure(rejected, runtime), "{runtime}: {rejected}");
+                assert!(
+                    !gpu_restart_failure(rejected, runtime),
+                    "{runtime}: {rejected}"
+                );
             }
         }
         let unknown = "0".repeat(64);
-        assert!(!gpu_usb_link_failure("RuntimeError: AMD failed with -1", &unknown));
-        assert!(!gpu_restart_failure("RuntimeError: AMD failed with -7", &unknown));
-        assert!(!gpu_restart_failure("RuntimeError: Device hang detected", &unknown));
+        assert!(!gpu_usb_link_failure(
+            "RuntimeError: AMD failed with -1",
+            &unknown
+        ));
+        assert!(!gpu_restart_failure(
+            "RuntimeError: AMD failed with -7",
+            &unknown
+        ));
+        assert!(!gpu_restart_failure(
+            "RuntimeError: Device hang detected",
+            &unknown
+        ));
     }
 
     #[test]
@@ -229,6 +302,7 @@ mod tests {
     fn pcie_link_down_matches_only_terminal_ltssm_hex_error() {
         for matched in [
             "PCIe link not up (LTSSM=0x00)",
+            "PCIe link not up (LTSSM=0x48), custom firmware not ready",
             "RuntimeError: PCIe link not up (LTSSM=0x1a2B)",
             "traceback\nRuntimeError: PCIe link not up (LTSSM=0x0)\n",
         ] {

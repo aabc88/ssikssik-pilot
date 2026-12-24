@@ -120,6 +120,17 @@ jobs:
             --repo . \
             --state "$CARGO_TARGET_DIR/.source-mtimes.json"
 
+      # Patches only shrink device downloads; a failure here must not block the release.
+      - name: Build binary patches from recent releases
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 rust/tools/ssikssik_release_patches.py \
+            --repo "${{ github.repository }}" \
+            --release-out "$RELEASE_OUT"
+
       - name: Publish shared companions release if changed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -301,6 +312,16 @@ jobs:
             "$RELEASE_OUT/runtime-manifest.json" \
             --clobber \
             --repo "${{ github.repository }}"
+
+          # The index goes last, so devices only see patches whose parts are all live.
+          if [[ -f "$RELEASE_OUT/patches-upload/runtime-patches.json" ]]; then
+            if ! { retry_gh gh release upload "$TAG" "$RELEASE_OUT"/patches-upload/runtime-patch-*.bin \
+                     --clobber --repo "${{ github.repository }}" &&
+                   retry_gh gh release upload "$TAG" "$RELEASE_OUT/patches-upload/runtime-patches.json" \
+                     --clobber --repo "${{ github.repository }}"; }; then
+              echo "::warning::Binary patches were not published; devices will download complete files."
+            fi
+          fi
 
           retry_gh gh release upload "$TAG" \
             "$RELEASE_OUT/runtime-release.json" \

@@ -41,9 +41,13 @@ def params(settings):
   return settings["params"]
 
 
-def test_fixed_acceleration_is_not_configurable(settings):
-  assert "CruiseMaxVals" not in json.dumps(settings)
-  assert "CruiseMaxVals" not in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+def test_speed_acceleration_defaults_match_registry_and_planner(params):
+  registry = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  by_name = {p["name"]: p for p in params}
+  for i, default in enumerate((160, 160, 120, 100, 80, 70, 60)):
+    item = by_name[f"CruiseMaxVals{i}"]
+    assert (item["min"], item["max"], item["default"], item["unit"]) == (1, 250, default, 5)
+    assert f'{{"CruiseMaxVals{i}", {{PERSISTENT, INT, "{default}"}}}}' in registry
 
 
 def test_c4_screen_modes_keep_their_saved_values(settings, params):
@@ -64,8 +68,9 @@ def test_c4_only_hides_unused_display_and_lite_settings(settings, device_type):
   filtered, _, menu, hidden = filter_settings_catalog_for_brand(
     groups, counts, categories, "", hda1_ccnc=True, device_type=device_type,
   )
-  expected = {"ShowTpms", "ShowDeviceState", "CarrotTireTrajectory", "HardwareC3xLite"}
-  assert hidden == (expected if device_type == "mici" else set())
+  expected = {"ShowTpms", "ShowDeviceState", "SsikssikTireTrajectory", "HardwareC3xLite"}
+  # tici/tizi have no stop timer to switch.
+  assert hidden == {"mici": expected, "tici": {"ShowStopTimer"}}.get(device_type, set())
   names = {p["name"] for items in filtered.values() for p in items}
   menu_names = {k for cat in menu for g in cat["groups"] for section in g["sections"] for k in section["items"]}
   assert names == menu_names == set(by_name) - hidden
@@ -849,27 +854,20 @@ def test_wide_camera_fallback_setting_is_exposed(settings, params):
 
   system = next(category for category in settings["menu"] if category["id"] == "SYSTEM")
   camera = next(group for group in system["groups"] if group["id"] == "SYS_CAMERA")
-  assert camera["params"] == ["UseWideCamera", "CarrotVisionEnabled"]
+  assert camera["params"] == ["UseWideCamera", "SsikssikVisionEnabled"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"UseWideCamera", {PERSISTENT, BOOL, "1"}}' in params_keys
 
 
-def test_cpu_and_gpu_clock_mode_settings_are_exposed_independently(settings, params):
-  by_name = {p["name"]: p for p in params}
-  for name in ("CpuClockMode", "GpuClockMode"):
-    item = by_name[name]
-    assert (item["min"], item["max"], item["default"]) == (0, 2, 0)
-    assert item["control"] == "segmented"
-    assert all(len(item["options"][lang]) == 3 for lang in ("ko", "en", "zh"))
-
+def test_removed_clock_limit_settings_are_absent(settings, params):
   system = next(category for category in settings["menu"] if category["id"] == "SYSTEM")
-  perf = next(group for group in system["groups"] if group["id"] == "SYS_PERF")
-  assert perf["params"] == ["CpuClockMode", "GpuClockMode"]
-
+  assert "SYS_PERF" not in {group["id"] for group in system["groups"]}
+  names = {p["name"] for p in params}
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
-  assert '{"CpuClockMode", {PERSISTENT, INT, "0"}}' in params_keys
-  assert '{"GpuClockMode", {PERSISTENT, INT, "0"}}' in params_keys
+  for name in ("CpuClockMode", "GpuClockMode"):
+    assert name not in names
+    assert f'"{name}"' not in params_keys
 
 
 def test_driver_monitoring_setting_is_default_on_search_only_and_session_state_is_internal(settings, params):
@@ -1060,6 +1058,46 @@ def test_usb2can_only_settings_follow_the_developer_switch(settings, shown):
   assert count == len(filtered_groups["방향지시등"])
   # The cached source catalogue keeps every definition, so saved values remain readable.
   assert USB2CAN_ONLY <= {item["name"] for item in groups["방향지시등"]}
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_external_hud_settings_follow_the_device_switch(settings, shown):
+  groups, by_name, groups_list = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  hud = {item["name"] for item in groups["외부 HUD"]}
+  assert {"ClusterHud", "ClusterHudDebug", "ClusterNaviMapTheme", "ShowCameraWithCluster"} <= hud
+  filtered_groups, filtered_list, filtered_categories, hidden_names = filter_settings_catalog_for_brand(
+    groups, groups_list, categories, "hyundai", fingerprint="KIA_EV4", angle_control=True, hda1_ccnc=True,
+    show_external_hud=shown,
+  )
+  visible = {item["name"] for items in filtered_groups.values() for item in items}
+  menu = {name for category in filtered_categories for group in category["groups"] for section in group["sections"]
+          for name in section["items"]}
+  menu_groups = {group["id"] for category in filtered_categories for group in category["groups"]}
+  assert hud.isdisjoint(visible) != shown and hud.isdisjoint(menu) != shown
+  assert ("DISP_HUD" in menu_groups) == shown and ("외부 HUD" in {g["group"] for g in filtered_list}) == shown
+  assert (hud <= hidden_names) != shown
+  # Vehicle cluster options and the device screen settings are not external HUD settings.
+  assert {"ShowModelView", "ShowCustomBrightness", "HyundaiCanfdClusterDirectTx"} <= visible
+  # The cached source catalogue keeps every definition, so saved values remain readable.
+  assert hud == {item["name"] for item in groups["외부 HUD"]}
+
+
+def test_external_hud_switch_is_on_unless_explicitly_off():
+  from openpilot.common.external_hud import external_hud_enabled
+
+  class Fake:
+    def __init__(self, value):
+      self.value = value
+
+    def get(self, key):
+      assert key == "ExternalHudEnabled"
+      return self.value
+
+  assert '{"ExternalHudEnabled", {PERSISTENT, BOOL, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert all(external_hud_enabled(Fake(value)) for value in (True, None, b"1"))
+  assert not any(external_hud_enabled(Fake(value)) for value in (False, b"0"))
+  assert external_hud_enabled(object())  # an unreadable store keeps the HUD
 
 
 def test_usb2can_switch_reads_params():
@@ -1525,12 +1563,12 @@ def test_pre_lane_web_distances_are_persistent_integers(params):
 
 def test_carrot_cruise_mode(params):
   assert all(p['name'] != 'CarrotParallaxV4' for p in params)
-  item = next(p for p in params if p['name'] == 'CarrotCruiseMode')
+  item = next(p for p in params if p['name'] == 'SsikssikCruiseMode')
   assert (item['min'], item['default'], item['max'], item['unit']) == (0, 0, 3, 1)
-  assert item['related'] == ['LfaButtonMode', 'ParallaxLaneAssist', 'CarrotCruiseDecel', 'CarrotCruiseAtcDecel']
+  assert item['related'] == ['LfaButtonMode', 'ParallaxLaneAssist', 'SsikssikCruiseDecel', 'SsikssikCruiseAtcDecel']
   assist = next(p for p in params if p['name'] == 'ParallaxLaneAssist')
   assert (assist['min'], assist['default'], assist['max'], assist['control']) == (0, 1, 1, 'toggle')
-  assert assist['related'] == ['CarrotCruiseMode']
+  assert assist['related'] == ['SsikssikCruiseMode']
   assert '{"ParallaxLaneAssist", {PERSISTENT, BOOL, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding='utf-8')
   assert 'PX 레디' in item['descr'] and '부팅 시 꺼짐' in item['descr']
   assert 'PX READY' in item['edescr'] and 'PX READY' in item['cdescr']

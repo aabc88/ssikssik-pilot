@@ -1,6 +1,6 @@
 use super::{abi, io, Device};
 use crate::Error;
-use std::os::fd::AsRawFd;
+use rustix::event::{PollFd, PollFlags, Timespec};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Event {
@@ -93,31 +93,28 @@ impl Device {
     fn poll_events(&self, timeout_ms: i32, priority: bool) -> Result<Option<Ready>, Error> {
         let started = std::time::Instant::now();
         let mut remaining_ms = timeout_ms;
-        let mut descriptor = libc::pollfd {
-            fd: self.fd.as_raw_fd(),
-            events: libc::POLLIN
-                | libc::POLLOUT
-                | libc::POLLERR
-                | if priority { libc::POLLPRI } else { 0 },
-            revents: 0,
-        };
+        let mut events = PollFlags::IN | PollFlags::OUT | PollFlags::ERR;
+        events.set(PollFlags::PRI, priority);
+        let mut descriptor = [PollFd::new(&self.fd, events)];
         loop {
-            // SAFETY: one live pollfd is valid for this synchronous kernel call.
-            let count = unsafe { libc::poll(&mut descriptor, 1, remaining_ms) };
-            if count == 0 {
-                return Ok(None);
-            }
-            if count > 0 {
-                return Ok(Some(Ready {
-                    input: descriptor.revents & libc::POLLIN != 0,
-                    output: descriptor.revents & libc::POLLOUT != 0,
-                    priority: descriptor.revents & libc::POLLPRI != 0,
-                    error: descriptor.revents & libc::POLLERR != 0,
-                }));
-            }
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::Interrupted {
-                return Err(error.into());
+            // A negative timeout waits indefinitely, as in poll(2).
+            let timeout = u64::try_from(remaining_ms).ok().map(|ms| Timespec {
+                tv_sec: (ms / 1000) as _,
+                tv_nsec: (ms % 1000 * 1_000_000) as _,
+            });
+            match rustix::event::poll(&mut descriptor, timeout.as_ref()) {
+                Ok(0) => return Ok(None),
+                Ok(_) => {
+                    let ready = descriptor[0].revents();
+                    return Ok(Some(Ready {
+                        input: ready.contains(PollFlags::IN),
+                        output: ready.contains(PollFlags::OUT),
+                        priority: ready.contains(PollFlags::PRI),
+                        error: ready.contains(PollFlags::ERR),
+                    }));
+                }
+                Err(rustix::io::Errno::INTR) => {}
+                Err(error) => return Err(std::io::Error::from(error).into()),
             }
             if !priority && timeout_ms >= 0 {
                 let duration =
@@ -140,7 +137,6 @@ impl Device {
 mod tests {
     use super::*;
     use std::{
-        os::fd::FromRawFd,
         process::Command,
         sync::{
             atomic::{AtomicBool, Ordering},
@@ -148,7 +144,6 @@ mod tests {
         },
         time::{Duration, Instant},
     };
-    extern "C" fn interrupted(_: libc::c_int) {}
     #[test]
     fn repeated_interruptions_do_not_extend_original_poll_deadline() {
         if std::env::var_os("OPENPILOT_POLL_CHILD").is_none() {
@@ -171,25 +166,12 @@ mod tests {
             );
             return;
         }
-        let mut fds = [-1; 2];
-        // SAFETY: the isolated child owns both returned pipe descriptors.
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        // SAFETY: the read descriptor is exclusively owned after pipe succeeds.
-        let device = Device {
-            fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[0]) },
-        };
-        // SAFETY: pipe returned a distinct, exclusively owned write descriptor.
-        let _write = unsafe { std::os::fd::OwnedFd::from_raw_fd(fds[1]) };
-        // SAFETY: only this isolated test child installs the non-restarting handler.
-        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
-        action.sa_sigaction = interrupted as *const () as usize;
-        assert_eq!(unsafe { libc::sigemptyset(&mut action.sa_mask) }, 0);
-        assert_eq!(
-            unsafe { libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut()) },
-            0
-        );
-        // SAFETY: pthread_self identifies this live test thread until join below.
-        let target = unsafe { libc::pthread_self() };
+        let (read, _write) = rustix::pipe::pipe().unwrap();
+        let device = Device { fd: read };
+        // poll(2) reports every handled signal as EINTR, even with SA_RESTART.
+        let handled = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(signal_hook::consts::SIGUSR1, handled.clone()).unwrap();
+        let target = nix::sys::pthread::pthread_self();
         let stop = Arc::new(AtomicBool::new(false));
         let signal_stop = stop.clone();
         let sender = std::thread::spawn(move || {
@@ -199,8 +181,7 @@ mod tests {
                 && start.elapsed() < Duration::from_millis(500)
             {
                 std::thread::sleep(Duration::from_millis(1));
-                // SAFETY: the target test thread is still live and handles SIGUSR1.
-                assert_eq!(unsafe { libc::pthread_kill(target, libc::SIGUSR1) }, 0);
+                nix::sys::pthread::pthread_kill(target, nix::sys::signal::Signal::SIGUSR1).unwrap();
                 sent += 1;
             }
             sent
@@ -212,6 +193,7 @@ mod tests {
         let signals = sender.join().unwrap();
         assert!(ready.is_none());
         assert!(signals > 0);
+        assert!(handled.load(Ordering::Relaxed));
         assert!(
             elapsed < Duration::from_millis(300),
             "interrupts extended30ms poll to{elapsed:?}"

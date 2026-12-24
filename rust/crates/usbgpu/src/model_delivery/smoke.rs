@@ -71,7 +71,7 @@ fn run_inner(
             worker,
             model,
             camera,
-            timeout: crate::client::LOAD_INACTIVITY,
+            timeout: crate::client::LOAD_TIMEOUT,
             cancelled: Arc::clone(cancelled),
         };
         let client = match binding {

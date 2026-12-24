@@ -187,7 +187,7 @@ def test_cluster_navi_map_params_and_receiver_updates_next_manifest():
       "ClusterNaviMapTheme": 2,
       "ClusterNaviMapType": 1,
       "ClusterNaviMapFps": 3,
-      "CarrotNaviHudMapProfile": 1,
+      "SsikssikNaviHudMapProfile": 1,
     }
 
     def get_int(self, key):

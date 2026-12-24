@@ -199,12 +199,6 @@ class HardwareBase(ABC):
   def set_power_save(self, powersave_enabled):
     pass
 
-  def set_cpu_thermal_cap(self, capped: bool):
-    pass
-
-  def apply_clock_modes(self, cpu_mode: int, gpu_mode: int, thermal_capped: bool = False):
-    pass
-
   def get_gpu_usage_percent(self):
     return 0
 

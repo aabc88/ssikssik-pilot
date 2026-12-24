@@ -152,7 +152,7 @@ def test_journey_timeout_does_not_rearm_same_turn():
   assert advance(journey, 1201, distance=100) == 0
 
 
-def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_update():
+def modeld_turn_context():
   path = Path(__file__).parents[2] / "modeld/modeld.py"
   tree = ast.parse(path.read_text(encoding='utf8'))
   init = next(node for node in ast.walk(tree) if isinstance(node, ast.Assign) and
@@ -174,6 +174,43 @@ def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_updat
                "modelv2_send": NS(modelV2=log.ModelDataV2.new_message()), "lane_change_prob": .5}
   block = next(node.body for node in ast.walk(tree) if isinstance(getattr(node, 'body', None), list) and init in node.body)
   code = compile(ast.Module(body=block[block.index(init):block.index(call) + 1], type_ignores=[]), str(path), "exec")
+  return code, namespace, sm, received
+
+
+def test_modeld_kick_hold_requires_live_turn_and_control_permission():
+  code, namespace, sm, received = modeld_turn_context()
+  helper = namespace['DH']
+  helper.tesla_auto_signals, helper.kick_model, helper.tbt_turn_blinker_side = False, True, 1
+  sm['carState'].vEgo = .2
+
+  def allowed():
+    exec(code, namespace)
+    assert received[-1]['turn_pose'] is None
+    return received[-1]['turn_hold_allowed']
+
+  assert allowed()
+  for service in ('selfdriveState', 'carrotMan'):
+    for flag in (sm.valid, sm.alive):
+      flag[service] = False
+      assert not allowed()
+      flag[service] = True
+    for stamp in (9.6, 10.1):
+      sm.recv_time[service] = stamp
+      assert not allowed()
+    sm.recv_time[service] = 10.
+  sm['selfdriveState'].active = False
+  assert not allowed()
+  namespace['params'].get_bool = lambda key: key == "AlwaysLateral"
+  assert allowed()
+  helper.tbt_turn_blinker_side = 0
+  assert not allowed()
+  helper.tbt_turn_blinker_side = 1
+  namespace['indicator_valid'] = False
+  assert not allowed()
+
+
+def test_modeld_passes_validated_pose_and_hold_permission_to_actual_desire_update():
+  code, namespace, sm, received = modeld_turn_context()
   exec(code, namespace)
   assert received[-1]["turn_hold_allowed"]
   assert received[-1]["turn_pose"] == (N, .5)

@@ -136,25 +136,15 @@ def test_case_a_scc_gas_pressed_disengage_on_gas_emits_idle_mode0(monkeypatch):
   assert scc["StopReq"] == 0
 
 
-def test_case_a_scc_engage_transition_waits_for_panda_controls_allowed(monkeypatch):
+@pytest.mark.parametrize("panda_allowed", [None, False, True])
+def test_case_a_scc_engages_without_waiting_for_panda_like_other_cars(monkeypatch, panda_allowed):
+  # Panda grants cruise from this command, so waiting for its status would never engage.
   ctrl, cs, cc = make_ev4_controller(monkeypatch)
-  # Engage transition: CC.enabled/longActive=True, but Panda hasn't set controlsAllowed yet.
-  cs.panda_controls_allowed = False
-  _, msgs0 = ctrl.update(cc.as_reader(), cs, 10_000_000)
-  scc0 = decode_scc(msgs0)
-  assert scc0["ACCMode"] == 0
-  assert scc0["aReqRaw"] == pytest.approx(0.0)
-  assert scc0["aReqValue"] == pytest.approx(0.0)
-  assert scc0["StopReq"] == 0
-  assert ctrl.accel_value_last == 0.0
-
-  # Once Panda grants controlsAllowed=True, 0x1A0 activates cleanly.
-  cs.panda_controls_allowed = True
-  ctrl.frame = 2
-  _, msgs2 = ctrl.update(cc.as_reader(), cs, 30_000_000)
-  scc2 = decode_scc(msgs2)
-  assert scc2["ACCMode"] == 1
-  assert scc2["aReqRaw"] == pytest.approx(0.4, abs=0.01)
+  cs.panda_controls_allowed = panda_allowed
+  _, msgs = ctrl.update(cc.as_reader(), cs, 10_000_000)
+  scc = decode_scc(msgs)
+  assert scc["ACCMode"] == 1
+  assert scc["aReqRaw"] == pytest.approx(0.4, abs=0.01)
 
 
 def test_case_a_scc_preserves_ev4_soft_hold_and_clears_on_brake_or_gas(monkeypatch):
@@ -214,7 +204,7 @@ def test_case_b_spas_assist_blocked_when_braking_or_disengaged_and_exits_neutral
   cs.out.brakePressed = False
   cc.enabled = True
   cs.panda_controls_allowed = True
-  for i in range(45):
+  for i in range(60):
     _, msgs = ctrl.update(cc.as_reader(), cs, (i + 2) * 10_000_000)
   assert ctrl.spas_assist_active
   assert ctrl.spas_assist_sending
@@ -275,7 +265,7 @@ def test_case_c_ev4_lfa_alt_brake_continuation_and_synchronous_drop(monkeypatch)
   assert decode_lfa_alt(msgs_stay_off) == (1, 0)
 
 
-@pytest.mark.parametrize("reason", ["standstill", "non_drive", "main_button", "can_invalid", "regen_braking"])
+@pytest.mark.parametrize("reason", ["standstill", "non_drive", "can_invalid", "regen_braking"])
 def test_case_c_ev4_lfa_alt_drops_synchronously_on_revocation(monkeypatch, reason):
   ctrl, cs, cc = make_ev4_controller(monkeypatch)
   cc.enabled = False
@@ -291,8 +281,6 @@ def test_case_c_ev4_lfa_alt_drops_synchronously_on_revocation(monkeypatch, reaso
     cs.out.wheelSpeeds = structs.CarState.WheelSpeeds(fl=0.0, fr=0.0, rl=0.0, rr=0.0)
   elif reason == "non_drive":
     cs.out.gearShifter = structs.CarState.GearShifter.neutral
-  elif reason == "main_button":
-    cs.out.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.mainCruise, pressed=True)]
   elif reason == "can_invalid":
     cs.out.canValid = False
   elif reason == "regen_braking":
@@ -303,46 +291,20 @@ def test_case_c_ev4_lfa_alt_drops_synchronously_on_revocation(monkeypatch, reaso
   assert decode_lfa_alt(msgs_off) == (1, 0)
 
 
-def test_ev4_cancel_button_keeps_always_lateral_stream(monkeypatch):
-  # origin/main parity: CANCEL ends cruise only; the 0xCB stream stays active.
+@pytest.mark.parametrize("button", ["cancel", "mainCruise"])
+def test_ev4_cruise_off_buttons_keep_always_lateral_stream(monkeypatch, button):
+  # Like other Hyundai/Kia cars, CANCEL and MAIN end cruise only; the 0xCB stream stays active.
   ctrl, cs, cc = make_ev4_controller(monkeypatch)
   cc.enabled = False
   cc.latActive = True
   cs.panda_controls_allowed = False
   _, msgs_on = ctrl.update(cc.as_reader(), cs, 10_000_000)
   assert decode_lfa_alt(msgs_on)[0] == 2
-  cs.out.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.cancel, pressed=True)]
-  _, msgs_press = ctrl.update(cc.as_reader(), cs, 20_000_000)
-  assert decode_lfa_alt(msgs_press)[0] == 2
-  cs.out.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.cancel, pressed=False)]
-  _, msgs_release = ctrl.update(cc.as_reader(), cs, 30_000_000)
-  assert decode_lfa_alt(msgs_release)[0] == 2
-  assert not ctrl.ev4_lateral_cancelled
-
-
-def test_ev4_main_button_not_cleared_by_stale_panda_controls_allowed(monkeypatch):
-  ctrl, cs, cc = make_ev4_controller(monkeypatch)
-  cc.enabled = False
-  cc.latActive = True
-  cs.panda_controls_allowed = True
-  ctrl.update(cc.as_reader(), cs, 10_000_000)
-  assert not ctrl.ev4_lateral_cancelled
-
-  # MAIN pressed while Panda still reports True (1-frame lag) must latch cancellation.
-  cs.out.buttonEvents = [structs.CarState.ButtonEvent(type=structs.CarState.ButtonEvent.Type.mainCruise, pressed=True)]
-  ctrl.update(cc.as_reader(), cs, 20_000_000)
-  assert ctrl.ev4_lateral_cancelled
-
-  # Staying True on the next tick must not clear it; only False -> True rising edge clears it.
-  cs.out.buttonEvents = []
-  ctrl.update(cc.as_reader(), cs, 30_000_000)
-  assert ctrl.ev4_lateral_cancelled
-  cs.panda_controls_allowed = False
-  ctrl.update(cc.as_reader(), cs, 40_000_000)
-  assert ctrl.ev4_lateral_cancelled
-  cs.panda_controls_allowed = True
-  ctrl.update(cc.as_reader(), cs, 50_000_000)
-  assert not ctrl.ev4_lateral_cancelled
+  kind = getattr(structs.CarState.ButtonEvent.Type, button)
+  for i, pressed in enumerate([True, False]):
+    cs.out.buttonEvents = [structs.CarState.ButtonEvent(type=kind, pressed=pressed)]
+    _, msgs = ctrl.update(cc.as_reader(), cs, (i + 2) * 10_000_000)
+    assert decode_lfa_alt(msgs)[0] == 2
 
 
 def test_spas_assist_fails_closed_without_fresh_mdps_and_keeps_angle_on_cancel(monkeypatch):
@@ -353,7 +315,7 @@ def test_spas_assist_fails_closed_without_fresh_mdps_and_keeps_angle_on_cancel(m
   cc.actuators.steeringAngleDeg = 175.0
   cs.panda_controls_allowed = True
   # Enter SPAS assist with missing cp/0xEA: after the echo window, LKAS 0xCB must stay active (fail-closed).
-  for i in range(45):
+  for i in range(60):
     _, msgs = ctrl.update(cc.as_reader(), cs, (i + 1) * 10_000_000)
   assert ctrl.spas_assist_active and ctrl.spas_assist_sending
   assert decode_lfa_alt(msgs)[0] == 2

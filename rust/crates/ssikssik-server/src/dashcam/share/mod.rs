@@ -296,7 +296,8 @@ fn monotonic() -> f64 {
     t.tv_sec as f64 + t.tv_nsec as f64 / 1e9
 }
 
-fn offroad(params: &Path) -> bool {
+/// Only when the comma says for sure that the car is off; anything unreadable counts as on.
+pub(super) fn offroad(params: &Path) -> bool {
     let flag = |name: &str, expected: u8| {
         let mut bytes = Vec::with_capacity(4);
         fs::File::open(params.join(name))

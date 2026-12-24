@@ -104,7 +104,7 @@ void encoder_thread(EncoderdState *s, const LogCameraInfo &cam_info, bool encode
 
       // Prime VIDC with one frame so firmware loading, DMA mapping, and codec
       // headers are complete before a user requests ssikssik Vision.
-      const bool session_active = !encode_on_demand || params.getBool("CarrotVisionActive");
+      const bool session_active = !encode_on_demand || params.getBool("SsikssikVisionActive");
       const bool idle = !session_active && !prewarm_pending;
       for (auto &e : encoders) {
         e->set_idle(idle);

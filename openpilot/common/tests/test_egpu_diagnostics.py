@@ -116,7 +116,8 @@ def test_main_web_capture_upload_file_contains_report(tmp_path, monkeypatch):
   imports = [n for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == 'openpilot.common.egpu_diagnostics']
   function.returns = None
   path = tmp_path / 'tmux.log'
-  namespace = {'os': os, 'subprocess': SimpleNamespace(run=lambda *a, **kw: SimpleNamespace(returncode=0, stdout='pane', stderr='')),
+  namespace = {'os': os, 'subprocess': SimpleNamespace(run=lambda *a, **kw: SimpleNamespace(returncode=0, stdout=b'pane', stderr=b''),
+                                                          TimeoutExpired=subprocess.TimeoutExpired),
                'TMUX_LOG_PATH': str(path)}
   monkeypatch.setattr(diag, 'collect_report', lambda *a: {'test': 'attached'})
   exec(compile(ast.Module(body=imports + [function], type_ignores=[]), str(source), 'exec'), namespace)
@@ -161,7 +162,7 @@ def test_startup_report_request_without_gpu_work(present, compiled, failed, pend
               if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and isinstance(n.value.func, ast.Name)
               and n.value.func.id == 'config_realtime_process')
   main.body = main.body[:stop]
-  values = {'CarrotException': pending, 'UsbGpuStartupFailed': failed}
+  values = {'SsikssikException': pending, 'UsbGpuStartupFailed': failed}
   class Params:
     def get(self, key, **kwargs):
       return values.get(key)
@@ -175,5 +176,5 @@ def test_startup_report_request_without_gpu_work(present, compiled, failed, pend
                'usbgpu_compiled_path': lambda: 'model.pkl' if compiled else None}
   exec(compile(ast.Module(body=[queue, main], type_ignores=[]), str(source), 'exec'), namespace)
   namespace['main']()
-  assert values['CarrotException'] == expected
+  assert values['SsikssikException'] == expected
   assert values['UsbGpuActive'] is False

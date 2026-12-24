@@ -214,7 +214,7 @@ class FakeParams:
   def __init__(self):
     self.values = {
       "ShowRadarInfo": 0,
-      "CarrotTireTrajectory": 1,
+      "SsikssikTireTrajectory": 1,
     }
     self.calls = []
 
@@ -250,7 +250,7 @@ def test_ssikssik_params_failed_refresh_retries(monkeypatch):
 
   def fail_once(key):
     nonlocal failed
-    if key == "CarrotTireTrajectory" and not failed:
+    if key == "SsikssikTireTrajectory" and not failed:
       failed = True
       raise OSError("temporary params read failure")
     return original_get_int(key)

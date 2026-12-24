@@ -8,9 +8,10 @@ use super::{platform, publisher::VideoPublisher, Mapping};
 use crate::{config::Settings, profile::EncoderInfo, Error};
 use openpilot_logging::{log_site, record::Level};
 use openpilot_msgq::VisionMetadata;
+use rustix::event::{PollFd, PollFlags, Timespec};
 use std::{
     collections::VecDeque,
-    os::fd::{AsRawFd, OwnedFd},
+    os::fd::OwnedFd,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
@@ -260,23 +261,21 @@ fn dequeue_worker(
     let mut exit = false;
     let debug = platform::debug_encoder();
     while !exit {
-        let mut poll = libc::pollfd {
-            fd: fd.as_raw_fd(),
-            events: libc::POLLIN | libc::POLLOUT,
-            revents: 0,
+        let mut poll = [PollFd::new(&fd, PollFlags::IN | PollFlags::OUT)];
+        let second = Timespec {
+            tv_sec: 1,
+            tv_nsec: 0,
         };
-        // SAFETY: [FFI boundary] one initialized descriptor lives across poll.
-        let result = unsafe { libc::poll(&mut poll, 1, 1000) };
-        if result < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::Interrupted {
-                failure(format!(
-                    "poll failed ({result} - {})",
-                    error.raw_os_error().unwrap_or(0)
-                ));
+        let result = match rustix::event::poll(&mut poll, Some(&second)) {
+            Ok(result) => result,
+            Err(error) => {
+                if error != rustix::io::Errno::INTR {
+                    failure(format!("poll failed (-1 - {})", error.raw_os_error()));
+                }
+                continue;
             }
-            continue;
-        }
+        };
+        let ready = poll[0].revents();
         if result == 0 {
             let should_log = {
                 let queues = shared.lock()?;
@@ -295,11 +294,11 @@ fn dequeue_worker(
         if debug >= 2 {
             println!(
                 "{service:>20} poll {:x} at {:.2} ms",
-                poll.revents,
+                ready.bits(),
                 super::publisher::nanos(rustix::time::ClockId::Boottime)? as f64 / 1e6
             );
         }
-        if poll.revents & libc::POLLIN != 0 {
+        if ready.contains(PollFlags::IN) {
             let packet = io::dequeue(&fd, abi::V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)?;
             let buffer = resources
                 .capture
@@ -353,7 +352,7 @@ fn dequeue_worker(
                 0,
             )?;
         }
-        if poll.revents & libc::POLLOUT != 0 {
+        if ready.contains(PollFlags::OUT) {
             let returned = io::dequeue(&fd, abi::V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)?;
             let mut queues = shared.lock()?;
             let input = queues

@@ -4,7 +4,7 @@ pub const DELAYS: [f64; 3] = [10., 30., 60.];
 pub const HEALTH_SECONDS: f64 = 3.;
 pub const MAX_PUBLICATION_GAP: f64 = 0.1;
 pub const MAX_INTERNAL_WORK: f64 = 0.05;
-pub const TASK_SECONDS: f64 = openpilot_usbgpu::client::MAX_LOAD.as_secs() as f64 + 40.;
+pub const TASK_SECONDS: f64 = 150.;
 pub const READY_SECONDS: f64 = 30.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

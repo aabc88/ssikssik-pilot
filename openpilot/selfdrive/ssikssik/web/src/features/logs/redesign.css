@@ -48,11 +48,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-#pageLogs .dashcam-route-media-info {
-  border-top: 0;
-  background: transparent;
-}
-
 /* segments: soft rows on the shared fill instead of outlined boxes; pill buttons in the selection column */
 #pageLogs .dashcam-segment-tile {
   border: 0;
@@ -79,6 +74,23 @@
   font-weight: 650;
 }
 
+#pageLogs .dashcam-selection-row .smallBtn:disabled {
+  opacity: var(--state-disabled-opacity);
+}
+
 #pageLogs .dashcam-selection-count {
   color: var(--md-on-surface-var);
+}
+
+/* player: a round button on the picture, like the round buttons of the page */
+.dashcam-player-top .dashcam-player-close {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.62);
+  color: #fff;
+  box-shadow: none;
+}
+
+.dashcam-player-top .dashcam-player-close:is(:hover, :focus-visible) {
+  background: rgba(60, 60, 58, 0.78);
 }

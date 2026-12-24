@@ -4,7 +4,7 @@ use openpilot_cereal::{
     log_capnp::{self, event},
 };
 use openpilot_messaging::{
-    driving_gear,
+    driving_gear, lead_entry,
     state::{State, Topic},
 };
 
@@ -209,6 +209,11 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
     let car = service!(state, "carState", CarState);
     let cruise = car.get_cruise_state()?;
     let gear = car.get_gear_shifter();
+    let lead_entry = if lead_entry::fresh(state, "carState", now)? {
+        lead_entry::decode(state, car, now)?
+    } else {
+        None
+    };
     let narrow_road = (4.0..40. / 3.6).contains(&f64::from(car.get_v_ego()))
         && car.get_vehicle_navi_available()
         && !car.get_navi_motorway()
@@ -456,6 +461,7 @@ pub fn decode_with_model(state: &State, now: f64, model: Model) -> Result<Inputs
             lead_speed: f64::from(lead.get_v_lead()),
             lead_accel: f64::from(lead.get_a_lead_k()),
         },
+        lead_entry,
         early_route_fresh,
         curve_clear,
         narrow_clear: narrow_clear && (carrot.turn_info <= 0 || carrot.turn_distance > 60.),

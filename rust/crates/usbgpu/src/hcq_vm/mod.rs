@@ -79,6 +79,12 @@ pub(super) struct Node {
     pub pointer: bool,
 }
 impl Node {
+    /// tinygrad types a loop that repeats until its `End` condition clears as
+    /// a void range. Its source only orders the loop, possibly through `After`
+    /// nodes, and never holds a trip count.
+    fn conditional_loop(&self) -> bool {
+        matches!(self.op, Op::Range) && self.bits == 0
+    }
     fn normalize(&self, value: u64) -> u64 {
         if self.pointer || self.bits == 0 || self.bits == 64 {
             return value;

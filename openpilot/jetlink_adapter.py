@@ -97,6 +97,12 @@ def _adapter_class():
       # needs a positive signal, or a fresh stationary, disengaged P sample.
       return ((params.raw("IsOffroad") == b"1" and params.raw("IsOnroad") == b"0") or park.in_park())
 
+    @staticmethod
+    def park_update():
+      if park.in_park():
+        from openpilot.jetlink_update import request_in_park
+        request_in_park(adapter())
+
     park_service = staticmethod(park.servicing)
     park_request = staticmethod(park.pending)
     park_done = staticmethod(park.complete)
@@ -112,8 +118,8 @@ def _adapter_class():
               and self.get("IsOnroad") is False and self.get("IsEngaged") is False)
 
     def observe_server(self, hello):
-      from openpilot.jetlink_update import observe_version
-      observe_version(self, hello.get("ssikssik_update_v1"))
+      from openpilot.jetlink_update import observe_version, trt11_peer
+      observe_version(self, hello.get("ssikssik_update_v1"), trt11_peer(hello))
 
     def update_server(self, client, hello, stopped, progress):
       from openpilot.jetlink_update import update
@@ -247,7 +253,8 @@ def diagnostics():
         health = {"addresses": addresses}
   return {"label": "jetSON", "state": "ready" if status.active or status.ready else status.phase,
           "active": status.active, "severity": "error" if status.reason else "ok" if status.active else "unknown",
-          "reason": status.reason or "", "sha256": status.running_sha256, "fresh": bool(health) and not parked_ip, "parked_ip": parked_ip,
+          "reason": status.reason or "", "sha256": status.running_sha256,
+          "noo_v8": getattr(status, "running_noo_v8", False), "fresh": bool(health) and not parked_ip, "parked_ip": parked_ip,
           "addresses": health.get("addresses", []), "reports_ip": "addresses" in health,
           "temp_c": health.get("temp_c"), "gpu_load_pct": health.get("gpu_load_pct"),
           "power_w": health.get("power_w"), "fan_rpm": health.get("fan_rpm")}

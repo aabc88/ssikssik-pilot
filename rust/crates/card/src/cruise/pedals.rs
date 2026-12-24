@@ -2,11 +2,6 @@ use super::{CruiseCarrot, Number};
 use crate::core::Error;
 use openpilot_cereal::car_capnp::car_state;
 
-// Positive like an ordinary request, but identifies the EV4 brake-release and
-// short gas-tap resume paths to selfdrived. Neither value grants authority by itself.
-const EV4_BRAKE_RESUME: i16 = 2;
-const EV4_GAS_RESUME: i16 = 3;
-
 #[derive(Clone, Copy)]
 pub(super) enum CancelTimer {
     Bypass,
@@ -69,7 +64,7 @@ impl CruiseCarrot {
         }
     }
     fn soft_hold_stationary(&self, cs: car_state::Reader<'_>) -> Result<bool, Error> {
-        if self.ev4_lateral_lock.is_none() {
+        if !self.ev4_alt2 {
             return Ok(cs.get_v_ego() < 0.1);
         }
         // EV4 standstill can include creep. Match the CAN-FD stopping speed inputs.
@@ -97,7 +92,6 @@ impl CruiseCarrot {
         .all(|v| v.abs() <= 0.05_f32))
     }
     pub(super) fn prepare_brake_gas(&mut self, cs: car_state::Reader<'_>) -> Result<(), Error> {
-        self.s.ev4_hold_rejected = false;
         if cs.get_gas_pressed() {
             let start = self.s._gas_pressed_count <= 0;
             let cancel = start && self.s._soft_hold_active > 0 && self.s._cruise_cancel_state;
@@ -175,10 +169,9 @@ impl CruiseCarrot {
             self.s._brake_pressed_count = (self.s._brake_pressed_count - 1).min(-1);
             // Only a pending handoff needs rechecking. Preserve engaged holds.
             if self.s._soft_hold_active == 1
-                && self.ev4_lateral_lock.is_some()
+                && self.ev4_alt2
                 && (!self.soft_hold_stationary(cs)? || self.s._steering_interlock_active)
             {
-                self.s.ev4_hold_rejected = true;
                 self.s._soft_hold_active = 0;
             }
         }
@@ -192,11 +185,6 @@ impl CruiseCarrot {
     ) -> Result<Number, Error> {
         let ego = Number::int(self.s.v_ego_kph_set);
         let v = f64::from(cs.get_v_ego());
-        let brake_request = if self.ev4_lateral_lock.is_some() {
-            EV4_BRAKE_RESUME
-        } else {
-            1
-        };
         if !enabled {
             self.s._paddle_resume_kph = 0.;
         }
@@ -204,7 +192,7 @@ impl CruiseCarrot {
             if self.s._brake_pressed_count == -1 && self.s._soft_hold_active > 0 {
                 self.s._soft_hold_active = 2;
                 self.control(
-                    brake_request,
+                    1,
                     CancelTimer::Bypass,
                     "Cruise on (soft hold)",
                     self.s.soft_hold_on_cancel,
@@ -212,37 +200,14 @@ impl CruiseCarrot {
                 );
             } else if self.params.get_bool("ActivateCruiseAfterBrake")? {
                 self.put("ActivateCruiseAfterBrake", "0".to_owned());
-                if !self.s.ev4_hold_rejected {
-                    self.control(1, CancelTimer::Bypass, "Cruise on (brake)", false, false);
-                }
+                self.control(1, CancelTimer::Bypass, "Cruise on (brake)", false, false);
             } else if self.s.v_cruise_kph.value < ego.value {
                 self.s.v_cruise_kph = ego;
             }
         }
         if !self.s.disengage_on_accelerator && self.s._gas_tok && ego.value >= 0. {
             if !enabled {
-                let gas_request = if self.ev4_lateral_lock.is_none() {
-                    1
-                } else if !cs.get_standstill()
-                    && !cs.get_brake_pressed()
-                    && cs.get_can_valid()
-                    && !cs.get_can_timeout()
-                    && v.is_finite()
-                    && v > 0.3
-                {
-                    EV4_GAS_RESUME
-                } else {
-                    0
-                };
-                if gas_request != 0 {
-                    self.control(
-                        gas_request,
-                        CancelTimer::Bypass,
-                        "Cruise on (gas tok)",
-                        false,
-                        false,
-                    );
-                }
+                self.control(1, CancelTimer::Bypass, "Cruise on (gas tok)", false, false);
                 if ego.value > speed.value {
                     speed = ego;
                 }
@@ -310,45 +275,32 @@ impl CruiseCarrot {
             }
         } else if self.s._brake_pressed_count == -1 && self.s._soft_hold_active == 0 {
             if !cs.get_left_blinker() && !cs.get_right_blinker() {
-                // Preserve the set-speed update even when the EV4 release cannot engage.
-                let allow_resume = self.ev4_lateral_lock.is_none()
-                    || (!self.s.ev4_hold_rejected
-                        && !cs.get_gas_pressed()
-                        && !cs.get_standstill()
-                        && cs.get_can_valid()
-                        && !cs.get_can_timeout()
-                        && v.is_finite()
-                        && v > 0.3);
                 if ego.value > 0. {
                     speed = ego;
-                    if allow_resume {
-                        self.control(
-                            brake_request,
-                            if self.s.a_target > 0. {
-                                CancelTimer::Bypass
-                            } else {
-                                CancelTimer::Immediate
-                            },
-                            "Cruise on (speed)",
-                            false,
-                            false,
-                        );
-                    }
+                    self.control(
+                        1,
+                        if self.s.a_target > 0. {
+                            CancelTimer::Bypass
+                        } else {
+                            CancelTimer::Immediate
+                        },
+                        "Cruise on (speed)",
+                        false,
+                        false,
+                    );
                 } else if cs.get_steering_angle_deg().abs() < 20. {
                     if [3, 5].contains(&self.s.x_state) {
                         if self.s.x_state == 3 {
                             speed = ego;
                         }
-                        if allow_resume {
-                            self.control(
-                                1,
-                                CancelTimer::Immediate,
-                                "Cruise on (traffic sign)",
-                                false,
-                                false,
-                            );
-                        }
-                    } else if allow_resume && 0. < self.s.d_rel && self.s.d_rel < 20. {
+                        self.control(
+                            1,
+                            CancelTimer::Immediate,
+                            "Cruise on (traffic sign)",
+                            false,
+                            false,
+                        );
+                    } else if 0. < self.s.d_rel && self.s.d_rel < 20. {
                         self.control(
                             1,
                             if ego.value < 1. {
@@ -375,6 +327,14 @@ impl CruiseCarrot {
                                 1,
                                 CancelTimer::Immediate,
                                 "Cruise on (fcw dist)",
+                                false,
+                                false,
+                            );
+                        } else if self.preview_accel.is_some() && self.s._activate_cruise == 0 {
+                            self.control(
+                                1,
+                                CancelTimer::Immediate,
+                                "Cruise on (lead preview)",
                                 false,
                                 false,
                             );
@@ -597,7 +557,6 @@ impl CruiseCarrot {
 pub(super) mod tests {
     use super::super::{
         assistant_speed::AssistantSpeed, number::Number, state::CruiseState, CruiseCarrot,
-        Ev4LateralLock,
     };
     use openpilot_cereal::car_capnp::car_state;
     use openpilot_desire::command::CommandReader;
@@ -609,7 +568,9 @@ pub(super) mod tests {
             parallax: Default::default(),
             auto_state: 0,
             s: CruiseState::new(0, false, false),
-            ev4_lateral_lock: None,
+            ev4_alt2: false,
+            lead_entry: None,
+            preview_accel: None,
             params: openpilot_params::Params::open(&root, "d").unwrap(),
             pcm_cruise: false,
             brand: "hyundai".into(),
@@ -625,11 +586,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn only_ev4_speed_and_soft_hold_tag_brake_release() {
+    fn brake_release_engages_the_same_on_ev4() {
         for ev4 in [true, false] {
             for stopped in [false, true] {
                 let mut c = cruise();
-                c.ev4_lateral_lock = ev4.then(Ev4LateralLock::default);
+                c.ev4_alt2 = ev4;
                 c.s.auto_cruise_control = 1.;
                 c.s._cruise_available = true;
                 c.s.v_ego_kph_set = if stopped { 0. } else { 41. };
@@ -652,7 +613,7 @@ pub(super) mod tests {
                     .unwrap();
                 c.project(cs.reborrow()).unwrap();
                 let output = cs.reborrow_as_reader();
-                assert_eq!(output.get_activate_cruise(), if ev4 { 2 } else { 1 });
+                assert_eq!(output.get_activate_cruise(), 1);
                 assert_eq!(output.get_soft_hold_active(), if stopped { 2 } else { 0 });
                 assert_eq!(speed.value, if stopped { 70. } else { 41. });
                 c.s._activate_cruise = 0;
@@ -668,7 +629,7 @@ pub(super) mod tests {
         for at_release in [false, true] {
             for fault in 0..14 {
                 let mut c = cruise();
-                c.ev4_lateral_lock = Some(Ev4LateralLock::default());
+                c.ev4_alt2 = true;
                 c.s.auto_cruise_control = 1.;
                 c.s._cruise_available = true;
                 c.s.x_state = 3;
@@ -712,7 +673,8 @@ pub(super) mod tests {
                 if at_release {
                     c.update_cruise_state(cs.reborrow_as_reader(), false, Number::int(60.))
                         .unwrap();
-                    assert_eq!(c.s._activate_cruise, if fault == 9 { -1 } else { 0 });
+                    // Without the hold, the release follows the ordinary stopped-traffic rule.
+                    assert_eq!(c.s._activate_cruise, if fault == 9 { -1 } else { 1 });
                 } else if fault == 1 {
                     cs.reborrow().get_wheel_speeds().unwrap().set_fr(0.);
                     for _ in 0..60 {
@@ -725,7 +687,7 @@ pub(super) mod tests {
                     c.prepare_brake_gas(cs.reborrow_as_reader()).unwrap();
                     c.update_cruise_state(cs.reborrow_as_reader(), false, Number::int(60.))
                         .unwrap();
-                    assert_eq!((c.s._activate_cruise, c.s._soft_hold_active), (2, 2));
+                    assert_eq!((c.s._activate_cruise, c.s._soft_hold_active), (1, 2));
                     cs.reborrow().get_wheel_speeds().unwrap().set_rr(0.08);
                     c.prepare_brake_gas(cs.reborrow_as_reader()).unwrap();
                     assert_eq!(c.s._soft_hold_active, 2);
@@ -735,12 +697,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn ev4_brake_resume_keeps_interlocks_and_other_request_sources() {
+    fn ev4_brake_release_keeps_the_common_interlocks() {
         let mut message = capnp::message::Builder::new_default();
         let cs = message.init_root::<car_state::Builder<'_>>();
         let run = |setup: fn(&mut CruiseState)| {
             let mut c = cruise();
-            c.ev4_lateral_lock = Some(Ev4LateralLock::default());
+            c.ev4_alt2 = true;
             c.s.auto_cruise_control = 1.;
             c.s._cruise_available = true;
             c.s.v_ego_kph_set = 41.;
@@ -759,38 +721,44 @@ pub(super) mod tests {
         assert_eq!(run(|s| s._hold_interlock_active = true), 0);
         assert_eq!(run(|s| s._cruise_available = false), 0);
         assert_eq!(run(|s| s._gas_pressed_count = -1), 1);
-        // Standstill / invalid CAN gas tap must not emit an EV4 resume request.
-        assert_eq!(run(|s| s._gas_tok = true), 0);
+        assert_eq!(run(|s| s._gas_tok = true), 1);
     }
 
     #[test]
-    fn ev4_gas_tok_tags_moving_valid_resume_only() {
-        for (ev4, standstill, can_valid, v_ego, expected) in [
-            (false, false, true, 10., 1),
-            (false, true, false, 0., 1),
-            (true, false, true, 10., 3),
-            (true, false, true, 0.2, 0),
-            (true, true, true, 10., 0),
-            (true, false, false, 10., 0),
+    fn gas_pedal_engages_the_same_on_ev4() {
+        // (counted gas frames, speed m/s, expected request) after the release.
+        for (held, v_ego, expected) in [
+            (10, 0., 1), // a short tap engages even while stopped
+            (10, 10., 1),
+            (60, 15., 1), // a longer press engages from AutoGasCancelSpeed only
+            (60, 5., -1),
+            (60, 0., -1),
         ] {
-            let mut c = cruise();
-            c.ev4_lateral_lock = ev4.then(Ev4LateralLock::default);
-            c.s.auto_cruise_control = 1.;
-            c.s._cruise_available = true;
-            c.s.v_ego_kph_set = 30.;
-            c.s._gas_tok = true;
-            c.s._gas_pressed_count = -1;
-            let mut message = capnp::message::Builder::new_default();
-            let mut cs = message.init_root::<car_state::Builder<'_>>();
-            cs.set_standstill(standstill);
-            cs.set_can_valid(can_valid);
-            cs.set_v_ego(v_ego);
-            c.update_cruise_state(cs.reborrow_as_reader(), false, Number::int(50.))
-                .unwrap();
-            assert_eq!(
-                c.s._activate_cruise, expected,
-                "ev4={ev4} standstill={standstill} valid={can_valid} v={v_ego}"
-            );
+            for ev4 in [false, true] {
+                let mut c = cruise();
+                c.ev4_alt2 = ev4;
+                c.s.auto_cruise_control = 1.;
+                c.s.auto_gas_cancel_speed = 30.;
+                c.s._cruise_available = true;
+                c.s.v_ego_kph_set = (v_ego * 3.6) as _;
+                let mut message = capnp::message::Builder::new_default();
+                let mut cs = message.init_root::<car_state::Builder<'_>>();
+                cs.set_standstill(v_ego == 0.);
+                cs.set_can_valid(true);
+                cs.set_v_ego(v_ego as f32);
+                cs.set_gas_pressed(true);
+                for _ in 0..held {
+                    c.prepare_brake_gas(cs.reborrow_as_reader()).unwrap();
+                }
+                cs.set_gas_pressed(false);
+                c.prepare_brake_gas(cs.reborrow_as_reader()).unwrap();
+                c.update_cruise_state(cs.reborrow_as_reader(), false, Number::int(50.))
+                    .unwrap();
+                assert_eq!(
+                    c.s._activate_cruise, expected,
+                    "ev4={ev4} held={held} v={v_ego}"
+                );
+            }
         }
     }
 
@@ -894,5 +862,48 @@ pub(super) mod tests {
             assert_eq!(c.auto_speed_up(Number::float(88.)).value, 88.);
         }
         assert!((c.auto_speed_up(Number::float(88.)).value - 65.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_lead_preview_only_adds_a_cruise_request_outside_the_safe_distance_rules() {
+        // (preview, gap, cruise-on distance, pending request) -> request, reason
+        for (preview, gap, on_dist, pending, expected) in [
+            (Some(-0.3), 12., 4., 0, (1, "Cruise on (lead preview)")),
+            (None, 12., 4., 0, (0, "")),
+            (Some(-0.3), 12., 4., -1, (-1, "")),
+            (Some(-0.3), 12., 15., 0, (1, "Cruise on (fcw dist)")),
+            (Some(-0.3), 3., 4., 0, (1, "Cruise on (fcw)")),
+        ] {
+            let mut c = cruise();
+            c.s.auto_cruise_control = 1.;
+            c.s._cruise_available = true;
+            c.s._brake_pressed_count = -10;
+            c.s._gas_pressed_count = -10;
+            c.s.v_ego_kph_set = 7.;
+            c.s.desired_speed = 250.;
+            c.s.d_rel = gap;
+            c.s.v_rel = -0.6;
+            c.s.cruise_on_dist = on_dist;
+            c.s._activate_cruise = pending;
+            c.preview_accel = preview;
+            let mut message = capnp::message::Builder::new_default();
+            let mut cs = message.init_root::<car_state::Builder<'_>>();
+            cs.reborrow().init_cruise_state().set_available(true);
+            cs.set_gear_shifter(car_state::GearShifter::Drive);
+            cs.set_v_ego(2.);
+            cs.set_can_valid(true);
+            c.update_cruise_state(cs.reborrow_as_reader(), false, Number::int(30.))
+                .unwrap();
+            assert_eq!(
+                c.s._activate_cruise, expected.0,
+                "{preview:?} {gap} {on_dist}"
+            );
+            assert_eq!(
+                c.s.log.contains("lead preview"),
+                expected.1.contains("lead preview"),
+                "{}",
+                c.s.log
+            );
+        }
     }
 }

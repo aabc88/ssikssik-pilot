@@ -24,6 +24,7 @@ pub fn secret_param(name: &str) -> bool {
         name,
         "AccessToken"
             | "AssistNowToken"
+            | "SsikssikExceptionDiscordWebhookUrl"
             | "CarrotExceptionDiscordWebhookUrl"
             | "CarrotDiscordWebhookUrl"
             | "CarrotDiscordWebhookURL"
@@ -48,24 +49,41 @@ pub fn backup_excluded(name: &str) -> bool {
                 | "LaneCenterThreshold"
                 | "LaneCenterGain"
                 | "LaneAvoidanceMode"
+                | "LatEntryLead"
+                | "SteerActuatorDelayAutoMigrated"
+                | "CruiseAccelDefaultsMigrated"
+                | "CpuClockMode"
+                | "GpuClockMode"
         )
 }
 
 pub(crate) const LEGACY_USB: &str = "SsikJetlinkUSB";
 
-/// Only backups accept this previous name. Keep an explicit current value,
-/// even when it is false, and never apply both spellings.
+pub(crate) fn canonical_ssikssik_key(name: Vec<u32>) -> Vec<u32> {
+    openpilot_params::legacy_ssikssik_keys()
+        .find(|(old, _)| name.iter().copied().eq(old.chars().map(u32::from)))
+        .map_or(name, |(_, new)| new.chars().map(u32::from).collect())
+}
+
+pub(crate) fn backup_aliases() -> impl Iterator<Item = (&'static str, &'static str)> {
+    openpilot_params::legacy_ssikssik_keys().chain([(LEGACY_USB, USB)])
+}
+
+/// Keep an explicit current value, even when it is false.
 pub(crate) fn canonical_backup(mut values: Cow<'_, Value>) -> Cow<'_, Value> {
-    if values.has(LEGACY_USB) {
-        let has_current = values.has(USB);
+    for (old, new) in backup_aliases() {
+        if !values.has(old) {
+            continue;
+        }
+        let has_current = values.has(new);
         if let Value::Object(fields) = values.to_mut() {
             if let Some(index) = fields
                 .iter()
-                .position(|(key, _)| key.iter().copied().eq(LEGACY_USB.chars().map(u32::from)))
+                .position(|(key, _)| key.iter().copied().eq(old.chars().map(u32::from)))
             {
                 let (_, legacy) = fields.remove(index);
                 if !has_current {
-                    fields.push((USB.chars().map(u32::from).collect(), legacy));
+                    fields.push((new.chars().map(u32::from).collect(), legacy));
                 }
             }
         }
@@ -278,7 +296,7 @@ impl Backend {
                     .map_err(|_| Error::Source("value too large to convert to int".into()))?;
                 number.to_string()
             }
-            Some(3) => native::float_text(python_float(value)? as f32)?,
+            Some(3) => native::float_text(python_float(value)? as f32),
             Some(4) => {
                 return Err(crate::param_native::mismatch(
                     name,

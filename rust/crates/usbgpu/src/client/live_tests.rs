@@ -19,7 +19,14 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN)
 with open(sys.argv[2],'r+b') as f:
     f.truncate(int(os.environ['SIZE']))
 print(os.environ['INFO'], flush=True)
-if os.environ['MODE']=='stall':
+if os.environ['MODE']=='finish':
+    for _ in range(5):
+        assert sys.stdin.buffer.read(1)==b'r'
+        print('1',flush=True)
+    assert sys.stdin.buffer.read(1)==b''
+    with open(sys.argv[2],'r+b') as f:
+        f.write(b'finished')
+elif os.environ['MODE']=='stall':
     assert sys.stdin.buffer.read(1)==b'r'
     with open(os.environ['USBGPU_PROGRESS_PATH'],'wb') as f:
         f.write(struct.pack('<QQQddQ',2,7,1,time.clock_gettime(time.CLOCK_MONOTONIC),0.,0))
@@ -78,4 +85,20 @@ fn confirmed_first_warp_stops_early_even_if_worker_ignores_term() {
         "{elapsed:?}"
     );
     assert!(!client.alive());
+}
+
+#[test]
+fn successful_validation_closes_input_and_waits_for_worker_cleanup() {
+    use std::os::unix::fs::FileExt;
+
+    let mut client = mock("finish");
+    let shared = client.shared.as_file().try_clone().unwrap();
+    let image = vec![0; client.info.frame_size];
+    for _ in 0..5 {
+        client.run(frame(&image)).unwrap();
+    }
+    drop(client);
+    let mut marker = [0; 8];
+    shared.read_exact_at(&mut marker, 0).unwrap();
+    assert_eq!(&marker, b"finished");
 }

@@ -69,6 +69,10 @@ msgid "Tethering Password"
 msgstr ""
 
 #: openpilot/system/ui/widgets/network.py
+msgid "Enable Cellular"
+msgstr ""
+
+#: openpilot/system/ui/widgets/network.py
 msgid "Enable Roaming"
 msgstr ""
 

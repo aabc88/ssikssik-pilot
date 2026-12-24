@@ -26,7 +26,9 @@ impl Preference {
         match self {
             Self::Units => {
                 let mut units = Vec::new();
-                if let Value::Object(fields) = raw.get("units") {
+                let values =
+                    crate::params::canonical_backup(std::borrow::Cow::Borrowed(raw.get("units")));
+                if let Value::Object(fields) = values.as_ref() {
                     for (key, value) in fields {
                         let name = state::trim(key);
                         if name.is_empty() {
@@ -63,10 +65,11 @@ impl Preference {
                             }
                         };
                         let name = state::trim(&name);
-                        if name.is_empty() || !seen.insert(name.to_vec()) {
+                        let name = crate::params::canonical_ssikssik_key(name.to_vec());
+                        if name.is_empty() || !seen.insert(name.clone()) {
                             continue;
                         }
-                        favorites.push(Value::Text(name.to_vec()));
+                        favorites.push(Value::Text(name));
                         if favorites.len() >= 200 {
                             break;
                         }

@@ -49,6 +49,7 @@ const DEVICE_TOGGLES = [
   { param: "RecordFront", labelKey: "record_front", defaultLabel: "Record Driver Camera" },
   { param: "RecordAudio", labelKey: "record_audio", defaultLabel: "Record Microphone Audio" },
   { param: "IsMetric", labelKey: "is_metric", defaultLabel: "Use Metric System" },
+  { param: "ExternalHudEnabled", labelKey: "external_hud_enabled", defaultLabel: "Use external HUD", descrKey: "external_hud_enabled_desc" },
 ];
 
 const DEVICE_DEVELOPER_TOGGLES = [

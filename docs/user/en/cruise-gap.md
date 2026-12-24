@@ -1,7 +1,5 @@
 # Cruise and Following-Gap Settings
 
-Rust limits following response to 3 in Safe mode. The Python cruise re-entry adjustment for a slowing lead and extra gap adjustment in queues do not apply to Rust controls.
-
 [한국어](../ko/cruise-gap.md)
 
 > [!NOTE]
@@ -36,7 +34,7 @@ Change them in **ssikssik Web → Settings → Driving control → Cruise and fo
 
 The same symptom can therefore have different causes. A slow launch might come from the low-speed acceleration table, start acceleration-change cost, PID gains, or a vehicle limit.
 
-Catalog defaults and initial Params values currently differ for `StopDistanceCarrot`. Use the value shown on your device as the baseline.
+Catalog defaults and initial Params values currently differ for `StopDistanceSsikssik`. Use the value shown on your device as the baseline.
 
 <a id="driving-mode"></a>
 ## 1. Driving mode
@@ -50,11 +48,11 @@ Modes set maximum acceleration, braking allowance and base time gap, and cap the
 | Value | Mode | Max acceleration | `comfort_brake` | Time gap | Lead response cap |
 |---:|---|---:|---:|---:|---:|
 | 1 | Eco | ×0.9 | ×1.0 | ×1.1 | 2 |
-| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | 3 |
+| 2 | Safe | ×0.8 | ×0.9 | ×1.2 | 5 |
 | 3 | Normal | ×1.0 | ×1.0 | ×1.0 | Selected value |
 | 4 | High | ×1.2 | ×1.0 | ×1.0 | Selected value |
 
-Eco caps the common response at 2 and Safe caps it at 3. Lower selections and zero are never increased.
+Eco caps the common response at 2. Safe retains the selected value. Lower selections and zero are never increased.
 
 A smaller `comfort_brake` increases the calculated stopping-distance term. Every response level retains user TF, `SpeedTFFactor` and the mode gap multiplier; temporary gap-recovery headroom and deceleration allowance remain separate.
 
@@ -80,34 +78,50 @@ Acceleration spikes shorter than about 0.5 seconds do not release Safe. A change
 Manually changing the stored `MyDrivingMode` suspends automatic selection until the planner restarts. The displayed actual mode can differ from the stored choice during automatic operation.
 
 <a id="acceleration-table"></a>
-## 2. Fixed acceleration curve
+## 2. Speed-based acceleration table
 
-In normal ACC the planner interpolates linearly between these fixed limits. Earlier per-speed overrides no longer apply.
+`CruiseMaxVals0` through `6` are maximum acceleration values at each speed, not accelerator-pedal percentages. Multiply the stored value by `0.01 m/s²`; intermediate speeds are linearly interpolated.
 
-| Speed (km/h) | Base limit (m/s²) |
-|---:|---:|
-| 0 | 1.60 |
-| 10 | 1.60 |
-| 40 | 1.20 |
-| 60 | 1.00 |
-| 80 | 0.80 |
-| 110 | 0.70 |
-| 140 | 0.60 |
+| Setting | Reference speed | Default | Effective acceleration |
+|---|---:|---:|---:|
+| `CruiseMaxVals0` | 0 km/h | 160 | 1.60 m/s² |
+| `CruiseMaxVals1` | 10 km/h | 160 | 1.60 m/s² |
+| `CruiseMaxVals2` | 40 km/h | 120 | 1.20 m/s² |
+| `CruiseMaxVals3` | 60 km/h | 100 | 1.00 m/s² |
+| `CruiseMaxVals4` | 80 km/h | 80 | 0.80 m/s² |
+| `CruiseMaxVals5` | 110 km/h | 70 | 0.70 m/s² |
+| `CruiseMaxVals6` | 140 km/h | 60 | 0.60 m/s² |
+
+All range from 1 to 250 in steps of 5, so one step is 0.05 m/s². Changes apply within a few seconds, even while driving; no restart is needed.
+
+The defaults equal the fixed values used while these settings were unavailable. Original carrot starts from the stronger `160, 200, 160, 130, 110, 95, 80`. If those automatically stored values are still untouched, the update replaces them once with the defaults above. If you changed any of them, your values apply as they are.
 
 With the table above, 50 km/h interpolates to about 1.10 m/s². Driving-mode multipliers make that about 0.99 Eco, 0.88 Safe, 1.10 Normal, or 1.32 m/s² High.
 
 This is a ceiling, not the final command. Curve limits, the vehicle interface, safety limits, or a lower desired speed can take priority. The experimental blended planner uses a separate acceleration range; stock-SCC vehicles may see little or no direct effect.
 
+Tune the speed band containing the symptom instead of changing the whole table. Large jumps between adjacent points can produce an abrupt change in acceleration feel while crossing a speed band.
+
 <a id="stop-resume"></a>
 ## 3. Stopping and restarting
 
+### Returning to cruise behind a slowing vehicle
+
+With openpilot longitudinal control and a consistent radar track, the controller projects the gap 0.45 seconds ahead using closing speed and lead deceleration. This calculation sends no acceleration or brake command while longitudinal control is off.
+
+- At about 3–11 km/h, early engagement can occur with lateral assistance already active, both pedals released, Auto Cruise set to 1 and CruiseOnDist above zero. This requires openpilot to handle cruise engagement.
+- At 10.8–144 km/h, the engagement timing stays unchanged. The controller can observe the lead during accelerator override. When the pedal is released and longitudinal control resumes, it reduces initial acceleration if the projected gap falls below the speed-dependent following target.
+- The correction lasts up to 0.3 seconds and preserves stronger braking requests. Braking, a track change, cut-in risk, a signal stop or stale inputs end the correction.
+
+Vehicle response can vary. This experimental feature cannot guarantee braking for sudden stops or cut-ins. Stay ready to brake.
+
 | Setting | Stored-value interpretation | Direction when increased or moved toward zero |
 |---|---|---|
-| `StopDistanceCarrot` | `600` → 6.00 m | Increases fixed clearance to a stopped lead |
+| `StopDistanceSsikssik` | `600` → 6.00 m | Increases fixed clearance to a stopped lead |
 | `VEgoStopping` | `50` → 0.50 m/s | Higher values enter stopping state at a higher planned speed |
 | `AChangeCostStarting` | MPC acceleration-change cost | Higher values smooth initial acceleration changes |
 
-### `StopDistanceCarrot`
+### `StopDistanceSsikssik`
 
 Range 400–1000 cm, step 10 cm. The code divides by 100 and uses it as the fixed-distance term:
 
@@ -291,7 +305,7 @@ Acceleration boost at every level requires normal ACC, no accelerator override o
 
 Boost ends immediately at the TF target distance, when lead acceleration ends, or when closing-speed conditions fail. A changed lead restarts gradual entry at levels 1–4. Level 5 retains the −0.2 m/s relative-speed floor and 0.5-second prediction condition. All levels disable boost during lane-change starting/finishing, blended mode, and vision-only lead tracking.
 
-Every response level uses TF with speed and driving-mode adjustments. The former levels 4–5 speed-TF bypass is removed. Fixed speed-based acceleration limits, curve, cut-in, lead-distance and danger-distance limits, and deceleration preview remain active. No acceleration is added after MPC. This setting does not change `AChangeCostStarting` or PID gains. Lower levels do not delay braking required by an urgent approach.
+Every response level uses TF with speed and driving-mode adjustments. The former levels 4–5 speed-TF bypass is removed. `CruiseMaxVals`, curve, cut-in, lead-distance and danger-distance limits, and deceleration preview remain active. No acceleration is added after MPC. This setting does not change `AChangeCostStarting` or PID gains. Lower levels do not delay braking required by an urgent approach.
 
 Deceleration preview operates independently of the response level. During active control, remaining correction releases progressively when relative acceleration eases or the lead switches between radar and vision or disappears. Accelerator or brake intervention and longitudinal control exit clear it immediately. Crossing zero relative acceleration does not remove the correction in one step. New hard-deceleration requests retain the existing preview attack rate and braking bounds.
 
@@ -318,7 +332,7 @@ Within 1.2D, lead speed at or below 0.3m/s holds extra TF. From 0.3 to 5m/s, rec
 
 Capture uses actual distance minus the base target distance, with a 1m/s minimum divisor at low ego speed. Without excess over the base target including braking-distance terms, there is no new extra TF. Only the MPC comfort reference changes; physical lead positions, base TF, danger constraints and braking limits stay unchanged. Temporary TF does not guarantee a particular braking onset or ride quality. Ego-deceleration `TFollowDecelBoost` remains separate existing TF processing.
 
-Lead response uses the final level after the mode cap. A selected 5 uses level 3 in Safe or level 2 in Eco, including that level’s gap-recovery headroom. No separate mode-specific jerk adjustment or former Safe-only acceleration taper is stacked on top. Level 5 in Normal and High retains maximum response.
+Lead response uses the final level after the mode cap. Level 5 in Safe bypasses additional gap-recovery headroom. Eco caps the level at 2. No separate mode-specific jerk adjustment or former Safe-only acceleration taper is stacked on top. Level 5 in Normal and High retains maximum response.
 
 ### Adjustment sequence
 
@@ -346,13 +360,13 @@ Relaxes cruise braking that would bring a small overspeed back to the set speed.
 - Applies only to ordinary cruise with openpilot longitudinal control, a reference above 10km/h, and the set speed, margin setting and eligibility unchanged for at least one second. The physical-speed reference is fixed using the conversion ratio at entry; later ratio changes neither restart the wait nor raise the reference.
 - Leads, cut-in candidates, stopping, curve acceleration limiting, ATC, lane changes, and Experimental Mode prevent relief. A changed set speed or margin, or loss of eligibility, requires a new reference and another one-second wait.
 - Navigation or other speed caps at or below the coasting ceiling prevent relief. External deceleration, pedal input, target changes, or invalid inputs give priority to normal control.
-- Does not apply while `CruiseEcoControl` raises the target or the existing ssikssik Cruise acceleration-limiting mode is active. This setting is separate from `CarrotCruiseDecel`.
+- Does not apply while `CruiseEcoControl` raises the target or the existing ssikssik Cruise acceleration-limiting mode is active. This setting is separate from `SsikssikCruiseDecel`.
 
 Adjust under Settings > Driving > Cruise & Gap > ssikssik Cruise. Changes are read approximately once per second while running. Increase the margin to allow more overspeed before normal braking returns, or select 0% to restore existing control.
 
 A zero SCC acceleration request does not guarantee zero regeneration or braking. Actual regeneration and ride comfort depend on the vehicle; driving validation has not yet been completed.
 
-### ssikssik Cruise Mode (CarrotCruiseMode)
+### ssikssik Cruise Mode (SsikssikCruiseMode)
 
 While ssikssik Cruise is active, 0 (default) keeps standard control. Mode 1 uses Parallax for acceleration, braking and stopping. Mode 2 also uses its steering curvature. Mode 3 starts off. With LFA button mode 2 selected, tap LFA to toggle PX READY. This does not engage cruise. With cruise engaged and suitable inputs, it assists with steering and speed during signal stops, straight departures, guided turns and forks. It only adds deceleration on approaches to curves or stopped vehicles. Curve assistance requires TurnSpeedControlMode 1 or 2.
 
@@ -364,15 +378,15 @@ On comma four running Rust in mode 3, a short press of LFA in button mode 2 togg
 
 Under Cruise, **Parallax highway lane centering** defaults to on. The switch is checked about once a second. Turning it off gradually removes only the correction.
 
-V4.2.9 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.9 does not predict horn use. The display preference is retained for compatible data.
+V4.2.13 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.13 does not predict horn use. The display preference is retained for compatible data.
 
 Watch for highway drift and missed stops for pedestrians.
 
 In modes 1–3, JetLink V3 processes microphone features on the comma. V2 sends them over USB to Jetson. It sends no raw audio and can run without microphone input. V2 requires matching Parallax versions on both devices.
 
-**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.9 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.13 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 
-[V4.2.9](https://github.com/commaai/openpilot/commit/2617789f65baaf916b45d3f8d729dcf3b8a1e13c) uses the V4.2.7 base and data. During personal training, driver takeovers make up one third of each batch. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
+[V4.2.13](https://github.com/commaai/openpilot/commit/00b8f4c9cde3f708a8fe002dbc7932f98809e361) was retrained on the V4.2.12 drives. ssikssik runs Parallax without a map. NOO v8 keeps its separate route input. The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. ssikssik does not issue blinker or reverse requests. Assisted driving is excluded from the personal dataset. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
 
 On comma four, when Parallax is steering, a single turn signal shows **Blinker seen** with a directional icon. This acknowledges the signal. It does not authorize a lane change or indicate that the lane is clear. Existing alerts and lane change prompts take priority. At 30 km/h or above, a blind spot warning replaces the acknowledgment when a vehicle is detected on that side.
 
@@ -382,11 +396,11 @@ Enabled by default under Cruise → Carrot Cruise. The setting is read about onc
 
 [Highway lane centering](https://github.com/commaai/openpilot/commit/a599a5bb21ae4132b524f4ac7d62031ce8c66c70) applies only when Parallax steering is eligible. Above 72 km/h, lane geometry and confidence gradually increase the correction up to 0.3 m/s² of additional lateral acceleration. It fades with a blinker and cannot build again for three seconds after cancellation. Lane changes and driver steering clear the correction. Mode 1 and deceleration-only sections never use it.
 
-The [upstream model card](https://github.com/commaai/openpilot/blob/2617789f65baaf916b45d3f8d729dcf3b8a1e13c/openpilot/selfdrive/modeld/parallax/heads/model_card.json) warns of highway lane drift and failure to stop for pedestrians. Modes 1–3 send available microphone features over USB to Jetson. Audio is optional. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late.
+The [upstream model card](https://github.com/commaai/openpilot/blob/00b8f4c9cde3f708a8fe002dbc7932f98809e361/openpilot/selfdrive/modeld/parallax/heads/model_card.json) warns of highway lane drift and failure to stop for pedestrians. Modes 1–3 send available microphone features over USB to Jetson. Audio is optional. Parallax commands are withheld during warm-up and when inputs are invalid or results arrive late.
 
 Valid Parallax commands replace the Hyundai/Kia fixed deceleration settings below. Stronger braking and stop requests from the planner remain in effect. Keep this experiment off public roads pending validation.
 
-### Conditions for `CarrotCruiseDecel` and `CarrotCruiseAtcDecel`
+### Conditions for `SsikssikCruiseDecel` and `SsikssikCruiseAtcDecel`
 
 These are currently implemented only in the **Hyundai/Kia controller** and require all of the following:
 
@@ -397,7 +411,7 @@ These are currently implemented only in the **Hyundai/Kia controller** and requi
 
 Button, LFA, or paddle settings can activate the state.
 
-### `CarrotCruiseDecel`
+### `SsikssikCruiseDecel`
 
 Range -1–200, step 10. Non-negative values are scaled by `0.01 m/s²`.
 
@@ -411,11 +425,11 @@ Range -1–200, step 10. Non-negative values are scaled by `0.01 m/s²`.
 
 For a positive value, the stronger deceleration of the planner command and override is selected. Command change is rate-limited to about 1.0 m/s² per second. The `-1` description can look like a global cruise-off option, but it is specifically a coasting path inside ssikssik cruise conditions. If both planned and requested values are already below about -0.1 m/s², normal planning remains active.
 
-### `CarrotCruiseAtcDecel`
+### `SsikssikCruiseAtcDecel`
 
 This override applies only when an ATC turn point is 0–500 m ahead. Range -1–200, step 10:
 
-- `-1`: leave `CarrotCruiseDecel` unchanged.
+- `-1`: leave `SsikssikCruiseDecel` unchanged.
 - `0–200`: use the numerically larger deceleration magnitude of the base and ATC values.
 
 For base 50 and ATC 100, the turn section uses about -1.00 m/s². For base 100 and ATC 50, it retains the stronger base value.

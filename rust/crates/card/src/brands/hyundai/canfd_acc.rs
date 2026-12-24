@@ -35,8 +35,6 @@ pub struct AccInput {
     pub ev4_alt2: bool,
     #[serde(default = "default_true")]
     pub ev4_keep_on_gas: bool,
-    #[serde(default)]
-    pub panda_controls_allowed: Option<bool>,
 }
 
 pub struct SccState<'a> {
@@ -132,8 +130,7 @@ pub fn camera_acc(
             && state.drive
             && !state.brake
             && !state.regen_braking
-            && (input.ev4_keep_on_gas || !state.gas)
-            && input.panda_controls_allowed.unwrap_or(true));
+            && (input.ev4_keep_on_gas || !state.gas));
     let soft_hold = state.soft_hold && state.available && !state.gas;
     let control_enabled = (input.enabled || soft_hold)
         && state.available

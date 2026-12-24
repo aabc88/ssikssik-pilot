@@ -7,42 +7,6 @@ use std::collections::BTreeMap;
 /// ssikssik-pilot's receiver (tools/ssikssik_upload_server). Logs from devices
 /// running this port must not land on legacy or original-project servers.
 pub const DEFAULT_WEB_UPLOAD_URL: &str = "https://logs.ssikssik.synology.me";
-/// Carrot Logs is the original project's forum; it is only used when
-/// CARROT_TMUX_WEB_UPLOAD_URL names a destination.
-pub const DEFAULT_TMUX_WEB_UPLOAD_URL: &str = "";
-/// Saved settings holding one of these are moved to the current default.
-pub const LEGACY_WEB_UPLOAD_URLS: [&str; 4] = [
-    "https://op.wjcloud.kr",
-    "https://shind0.synology.me",
-    "https://upload.shind0.synology.me",
-    "https://lunabox.myqnapcloud.com:18443",
-];
-
-#[derive(Debug, Default, serde::Deserialize)]
-pub struct Environment {
-    #[serde(default)]
-    pub upload_url: String,
-    #[serde(default)]
-    pub upload_token: String,
-    #[serde(default)]
-    pub tmux_url: String,
-}
-impl Environment {
-    pub fn for_runtime() -> Result<Self, std::env::VarError> {
-        fn optional(name: &str) -> Result<String, std::env::VarError> {
-            match std::env::var(name) {
-                Ok(value) => Ok(value),
-                Err(std::env::VarError::NotPresent) => Ok(String::new()),
-                Err(error) => Err(error),
-            }
-        }
-        Ok(Self {
-            upload_url: optional("CARROT_WEB_UPLOAD_URL")?,
-            upload_token: optional("CARROT_WEB_UPLOAD_TOKEN")?,
-            tmux_url: optional("CARROT_TMUX_WEB_UPLOAD_URL")?,
-        })
-    }
-}
 #[derive(Debug, serde::Serialize)]
 pub struct Target {
     pub url: String,
@@ -58,29 +22,6 @@ pub fn normalize_base_url(value: &str, default: &str) -> Result<String, Error> {
         return Err(Error::InvalidBaseUrl);
     }
     Ok(value.into())
-}
-pub fn web_settings(
-    settings: &Fields,
-    environment: &Environment,
-) -> Result<(String, String), Error> {
-    let current = or_empty(settings.get("web_upload_url"))?;
-    let legacy = or_empty(settings.get("toss_upload_url"))?;
-    let base = [
-        strip(&environment.upload_url),
-        strip(&current),
-        strip(&legacy),
-        DEFAULT_WEB_UPLOAD_URL,
-    ]
-    .into_iter()
-    .find(|value| !value.is_empty())
-    .unwrap_or(DEFAULT_WEB_UPLOAD_URL);
-    let base = normalize_base_url(base, "")?;
-    let base = if LEGACY_WEB_UPLOAD_URLS.contains(&base.to_lowercase().as_str()) {
-        DEFAULT_WEB_UPLOAD_URL.into()
-    } else {
-        base
-    };
-    Ok((base, strip(&environment.upload_token).into()))
 }
 pub fn api_url(base: &str, parts: &[&str]) -> Result<String, Error> {
     let base = normalize_base_url(base, "")?;
@@ -102,40 +43,17 @@ pub fn api_url(base: &str, parts: &[&str]) -> Result<String, Error> {
     }
     Ok(format!("{base}/api/v1/{}", quoted.join("/")))
 }
-pub fn tmux_target(
-    settings: &Fields,
-    environment: &Environment,
-    session_token: &str,
-) -> Result<Target, Error> {
-    let (base, token) = web_settings(settings, environment)?;
-    let token = if session_token.is_empty() {
-        &token
-    } else {
-        session_token
-    };
-    let token = strip(token);
+pub fn tmux_target(session_token: &str) -> Result<Target, Error> {
+    let token = strip(session_token);
     if token.is_empty() {
-        carrot_logs_target(environment)
-    } else {
-        Ok(Target {
-            url: api_url(&base, &["tmux", "upload"])?,
-            headers: BTreeMap::from([("Authorization".into(), format!("Bearer {token}"))]),
-        })
-    }
-}
-pub fn carrot_logs_configured(environment: &Environment) -> bool {
-    !strip(&environment.tmux_url).is_empty() || !DEFAULT_TMUX_WEB_UPLOAD_URL.is_empty()
-}
-pub fn carrot_logs_target(environment: &Environment) -> Result<Target, Error> {
-    let url = normalize_base_url(&environment.tmux_url, DEFAULT_TMUX_WEB_UPLOAD_URL)?;
-    if url.is_empty() {
-        return Err(Error::MissingBaseUrl);
+        return Err(Error::MissingToken);
     }
     Ok(Target {
-        url,
-        headers: BTreeMap::new(),
+        url: api_url(DEFAULT_WEB_UPLOAD_URL, &["tmux", "upload"])?,
+        headers: BTreeMap::from([("Authorization".into(), format!("Bearer {token}"))]),
     })
 }
+
 pub fn device_id(metadata: &Fields) -> Result<String, Error> {
     for key in [
         "dongleId",
@@ -206,16 +124,6 @@ mod tests {
     }
 
     #[test]
-    fn default_and_legacy_urls_align_with_ssikssik_nas() {
-        assert_eq!(DEFAULT_WEB_UPLOAD_URL, "https://logs.ssikssik.synology.me");
-        assert!(LEGACY_WEB_UPLOAD_URLS.contains(&"https://op.wjcloud.kr"));
-        assert!(LEGACY_WEB_UPLOAD_URLS.contains(&"https://shind0.synology.me"));
-        assert!(LEGACY_WEB_UPLOAD_URLS.contains(&"https://upload.shind0.synology.me"));
-        assert!(LEGACY_WEB_UPLOAD_URLS.contains(&"https://lunabox.myqnapcloud.com:18443"));
-        assert!(!LEGACY_WEB_UPLOAD_URLS.contains(&DEFAULT_WEB_UPLOAD_URL));
-    }
-
-    #[test]
     fn normalize_base_url_trims_slashes_applies_default_and_validates_scheme() {
         assert_eq!(
             normalize_base_url("  https://upload.example///  ", "").unwrap(),
@@ -237,54 +145,9 @@ mod tests {
     }
 
     #[test]
-    fn web_settings_migrates_legacy_urls_and_preserves_custom_urls() {
-        let empty = Fields::new();
-        let env = Environment::default();
-        assert_eq!(
-            web_settings(&empty, &env).unwrap(),
-            (DEFAULT_WEB_UPLOAD_URL.to_owned(), String::new())
-        );
-
-        for legacy in [
-            "https://op.wjcloud.kr",
-            "https://shind0.synology.me",
-            "https://SHIND0.synology.me/",
-            "https://upload.shind0.synology.me///",
-            "https://lunabox.myqnapcloud.com:18443",
-            "https://LUNABOX.myqnapcloud.com:18443/",
-        ] {
-            for key in ["web_upload_url", "toss_upload_url"] {
-                let settings = fields(&[(key, legacy)]);
-                let (base, token) = web_settings(&settings, &env).unwrap();
-                assert_eq!(base, DEFAULT_WEB_UPLOAD_URL, "key={key} legacy={legacy}");
-                assert!(token.is_empty());
-            }
-            let legacy_env = Environment {
-                upload_url: legacy.to_owned(),
-                upload_token: " tok ".to_owned(),
-                tmux_url: String::new(),
-            };
-            let (base, token) = web_settings(&empty, &legacy_env).unwrap();
-            assert_eq!(base, DEFAULT_WEB_UPLOAD_URL, "env legacy={legacy}");
-            assert_eq!(token, "tok");
-        }
-
-        let custom_settings = fields(&[("web_upload_url", "https://custom.example/")]);
-        assert_eq!(
-            web_settings(&custom_settings, &env).unwrap(),
-            ("https://custom.example".to_owned(), String::new())
-        );
-        let custom_env = Environment {
-            upload_url: "http://127.0.0.1:8080/".to_owned(),
-            upload_token: "env-token".to_owned(),
-            tmux_url: String::new(),
-        };
-        assert_eq!(
-            web_settings(&custom_settings, &custom_env).unwrap(),
-            ("http://127.0.0.1:8080".to_owned(), "env-token".to_owned())
-        );
-
-        let target = tmux_target(&empty, &env, "session-token").unwrap();
+    fn tmux_only_uses_a_session_for_the_fixed_nas() {
+        assert!(tmux_target("  ").is_err());
+        let target = tmux_target("session-token").unwrap();
         assert_eq!(
             target.url,
             "https://logs.ssikssik.synology.me/api/v1/tmux/upload"

@@ -136,7 +136,7 @@ def get_status() -> dict[str, Any]:
   try:
     params = _params()
     device = {
-      "carrot_vision_enabled": int(params.get_int("CarrotVisionEnabled")),
+      "carrot_vision_enabled": int(params.get_int("SsikssikVisionEnabled")),
       "is_offroad": bool(params.get_bool("IsOffroad")),
       "is_onroad": bool(params.get_bool("IsOnroad")),
     }

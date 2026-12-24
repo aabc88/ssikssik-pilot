@@ -18,7 +18,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) const NAS: &str = "https://logs.ssikssik.synology.me";
+pub(crate) use openpilot_web_upload::DEFAULT_WEB_UPLOAD_URL as NAS;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -32,6 +32,25 @@ pub struct Settings {
     pub private_upload: Option<PathBuf>,
 }
 impl Settings {
+    fn check_receiver(&self) -> Result<(), Error> {
+        // The CLI can also receive serialized settings from an older manager.
+        // Reject obsolete routes before opening any files or requesting a session.
+        if self.private_upload.is_none() && self.webhook.is_empty() && self.token.is_empty() {
+            if self.base_url == NAS {
+                return Ok(());
+            }
+            #[cfg(feature = "test-receiver")]
+            if self
+                .base_url
+                .strip_prefix("http://127.0.0.1:")
+                .is_some_and(|port| port.parse::<u16>().is_ok())
+            {
+                return Ok(());
+            }
+        }
+        Err(Error::Runtime("only the ssikssik NAS is supported".into()))
+    }
+
     pub fn for_runtime(logger: &mut openpilot_logging::producer::Logger) -> Result<Self, Error> {
         let params = openpilot_params::Params::for_runtime()
             .map_err(|error| Error::Runtime(error.to_string()))?;
@@ -195,6 +214,7 @@ pub fn run() -> Result<(), Error> {
         .settings
         .map_or_else(|| Settings::for_runtime(&mut logger), Ok)
         .and_then(|mut settings| {
+            settings.check_receiver()?;
             settings.root = request.root;
             crate::engine::run(
                 settings,
@@ -225,6 +245,18 @@ pub fn run() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn worker_rejects_legacy_destinations_even_in_serialized_settings() {
+        let defaults = Settings::nas(serde_json::json!({}), &BTreeMap::new());
+        assert!(defaults.check_receiver().is_ok());
+        for override_field in ["base_url", "token", "webhook", "private_upload"] {
+            let mut request = serde_json::to_value(&defaults).unwrap();
+            request[override_field] = serde_json::json!("https://legacy.invalid");
+            let settings: Settings = serde_json::from_value(request).unwrap();
+            assert!(settings.check_receiver().is_err());
+        }
+    }
+
     #[test]
     fn runtime_does_not_honor_alternate_receivers_or_reuse_tokens() {
         let settings = Settings::nas(

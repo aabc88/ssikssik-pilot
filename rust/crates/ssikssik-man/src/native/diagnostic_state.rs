@@ -1,6 +1,6 @@
 use super::super::{
     parameters::{self, Writes},
-    upload::{self, Upload},
+    upload::Upload,
 };
 use super::queue_exception;
 use crate::Error;
@@ -121,9 +121,7 @@ pub(super) fn idle(
                 }
             }
             if state.captured && network && now >= state.next_onroad {
-                let web = upload.web("onroad", true);
-                let logs = upload.carrot_logs("onroad", true);
-                if upload::ok(web.as_ref()) || upload::ok(logs.as_ref()) {
+                if upload.send_to_nas("onroad", true) {
                     state.sent = true;
                 } else {
                     state.next_onroad = now + 60.;
@@ -131,10 +129,10 @@ pub(super) fn idle(
             }
         }
     }
-    let mut exception = parameters::text(upload.params, "CarrotException");
+    let mut exception = parameters::text(upload.params, "SsikssikException");
     if !onroad && (exception == "can_error" || state.pending.as_deref() == Some("can_error")) {
         if exception == "can_error" {
-            upload.params.put("CarrotException", b"")?;
+            upload.params.put("SsikssikException", b"")?;
         }
         state.pending = None;
         state.next_pending = 0.;
@@ -161,16 +159,11 @@ pub(super) fn idle(
     }
     if let Some(reason) = state.pending.clone() {
         if network && now >= state.next_pending {
-            let web = upload.web(&reason, false);
-            let web_ok = upload::ok(web.as_ref());
-            let logs = upload.carrot_logs(&reason, false);
-            let logs_ok = upload::ok(logs.as_ref());
-            let discord_ok = upload.discord(&reason, web_ok, web.as_ref(), false);
-            if web_ok || logs_ok || discord_ok {
+            if upload.send_to_nas(&reason, false) {
                 if reason == "exception" {
-                    upload.params.put_bool("CarrotExceptionSent", true)?;
+                    upload.params.put_bool("SsikssikExceptionSent", true)?;
                 }
-                upload.params.put("CarrotException", b"")?;
+                upload.params.put("SsikssikException", b"")?;
                 state.pending = None;
                 state.next_pending = 0.;
             } else {

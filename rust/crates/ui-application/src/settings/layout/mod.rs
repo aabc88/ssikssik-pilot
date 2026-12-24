@@ -50,6 +50,13 @@ impl Settings {
         let prime = context.prime.clone();
         network.advanced.show_cell_settings =
             openpilot_ui_framework::widget::Property::Dynamic(Box::new(move || {
+                matches!(prime.get(), -1 | 0 | 2)
+            }));
+        network.advanced.cellular_switch =
+            !openpilot_runtime_core::uses_qmi_modem(&context.device_type);
+        let prime = context.prime.clone();
+        network.advanced.share_cellular =
+            openpilot_ui_framework::widget::Property::Dynamic(Box::new(move || {
                 matches!(prime.get(), 0 | 2)
             }));
         let definitions = [

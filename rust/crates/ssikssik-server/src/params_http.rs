@@ -323,11 +323,19 @@ mod tests {
             "LaneCenterThreshold",
             "LaneCenterGain",
             "LaneAvoidanceMode",
+            "LatEntryLead",
         ] {
             assert!(crate::params::backup_excluded(name), "{name}");
         }
-        for name in ["ClampEnable", "CameraOffset", "LatEntryLead"] {
+        for name in ["ClampEnable", "CameraOffset"] {
             assert!(!crate::params::backup_excluded(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn old_backups_cannot_restore_removed_clock_limits() {
+        for name in ["CpuClockMode", "GpuClockMode"] {
+            assert!(crate::params::backup_excluded(name), "{name}");
         }
     }
 
@@ -336,7 +344,7 @@ mod tests {
         for name in [
             "AccessToken",
             "AssistNowToken",
-            "CarrotExceptionDiscordWebhookUrl",
+            "SsikssikExceptionDiscordWebhookUrl",
             "CarrotParamValueCfId",
             "CarrotParamValueCfSecret",
             "GithubSshKeys",

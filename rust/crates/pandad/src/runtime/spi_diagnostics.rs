@@ -37,19 +37,19 @@ pub fn run(shared: &Shared) -> Result<(), Error> {
                 }
             }
             if pending && tracker.ready(now_ms) {
-                let reason = params.get("CarrotException")?.unwrap_or_default();
+                let reason = params.get("SsikssikException")?.unwrap_or_default();
                 if reason.is_empty() {
-                    params.put("CarrotException", b"spi_error")?;
+                    params.put("SsikssikException", b"spi_error")?;
                     shared.logs.write(
                         Level::Warning,
-                        "spi_tmux_trigger: queued CarrotException=spi_error",
+                        "spi_tmux_trigger: queued SsikssikException=spi_error",
                     );
                     tracker.mark_capture_requested();
                     pending = false;
                 } else if reason == b"spi_error" {
                     shared.logs.write(
                         Level::Warning,
-                        "spi_tmux_trigger: coalesced with CarrotException=spi_error",
+                        "spi_tmux_trigger: coalesced with SsikssikException=spi_error",
                     );
                     tracker.mark_capture_requested();
                     pending = false;

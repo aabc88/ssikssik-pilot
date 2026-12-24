@@ -204,8 +204,7 @@
               "zh": "横向加速度限制",
               "params": [
                 "LatAccelMaxLow",
-                "LatAccelMaxHigh",
-                "LatEntryLead"
+                "LatAccelMaxHigh"
               ]
             }
           ]
@@ -313,6 +312,21 @@
                     "MyDrivingMode",
                     "MyDrivingModeAuto"
                   ]
+                },
+                {
+                  "id": "CRUISE_ACCEL_TABLE",
+                  "ko": "속도별 가속값",
+                  "en": "Speed Accel Table",
+                  "zh": "速度加速表",
+                  "params": [
+                    "CruiseMaxVals0",
+                    "CruiseMaxVals1",
+                    "CruiseMaxVals2",
+                    "CruiseMaxVals3",
+                    "CruiseMaxVals4",
+                    "CruiseMaxVals5",
+                    "CruiseMaxVals6"
+                  ]
                 }
               ]
             },
@@ -322,7 +336,7 @@
               "en": "Stop & Resume",
               "zh": "停车与再起步",
               "params": [
-                "StopDistanceCarrot",
+                "StopDistanceSsikssik",
                 "StoppingAccel",
                 "VEgoStopping",
                 "AChangeCostStarting",
@@ -366,12 +380,12 @@
               "params": [
                 "CruiseEcoControl",
                 "CruiseCoastingPercent",
-                "CarrotCruiseMode",
+                "SsikssikCruiseMode",
                 "ParallaxLaneAssist",
                 "JetlinkOrinNooV8",
-                "CarrotResearchMode",
-                "CarrotCruiseDecel",
-                "CarrotCruiseAtcDecel"
+                "SsikssikResearchMode",
+                "SsikssikCruiseDecel",
+                "SsikssikCruiseAtcDecel"
               ]
             },
             {
@@ -627,6 +641,7 @@
           "params": [
             "NewUi",
             "NewUiLeadInfo",
+            "ShowStopTimer",
             "ShowPathEnd",
             "ShowTpms",
             "ShowDateTime",
@@ -637,7 +652,7 @@
             "RobotFaceUI",
             "RobotFaceTest",
             "ScreenOn",
-            "CarrotTireTrajectory"
+            "SsikssikTireTrajectory"
           ]
         },
         {
@@ -738,7 +753,7 @@
           "zh": "摄像头",
           "params": [
             "UseWideCamera",
-            "CarrotVisionEnabled"
+            "SsikssikVisionEnabled"
           ]
         },
         {
@@ -763,16 +778,6 @@
             "SoundVolumeAdjust",
             "SoundVolumeAdjustEngage",
             "AutoNaviCountDownMode"
-          ]
-        },
-        {
-          "id": "SYS_PERF",
-          "ko": "성능·클럭",
-          "en": "Performance & Clock",
-          "zh": "性能与频率",
-          "params": [
-            "CpuClockMode",
-            "GpuClockMode"
           ]
         },
         {
@@ -1094,10 +1099,7 @@
       "name": "PreferSecondLane",
       "title": "EV4 본선 2차로 우선 주행",
       "descr": "편도 3차로 이상 고속도로·자동차전용도로 본선에서 60km/h 이상일 때 2차로를 향해 한 차로씩 이동함. 복귀 대기 시간 후 흰색 점선과 주변 여유를 3초간 확인함. 진출·합류와 추월 우선. 대기 시간 0이면 사용 안 함.",
-      "related": [
-        "KeepRightLaneTime",
-        "LaneChangeNeedTorque"
-      ],
+      "related": ["KeepRightLaneTime", "LaneChangeNeedTorque"],
       "egroup": "LATSET",
       "etitle": "EV4 prefer lane 2 on mainlines",
       "edescr": "On freeway and expressway mainlines with at least three lanes at 60 km/h or more, move one lane at a time toward lane 2. Wait for the return delay and 3 s of clear traffic and white dashes. Zero delay disables this feature.",
@@ -1610,7 +1612,7 @@
       "cdescr": "0: 自动学习（LiveDelay）\n延迟越长，越早补偿转向响应。",
       "min": 0,
       "max": 300,
-      "default": 30,
+      "default": 0,
       "unit": 1,
       "display_unit": "timeSec",
       "display_decimals": 2,
@@ -1685,13 +1687,13 @@
       "group": "크루즈",
       "name": "CruiseOnDist",
       "title": "크루즈ON거리",
-      "descr": "페달을 놓고 앞차와의 거리가 설정값 이내가 되면 크루즈를 켬.",
+      "descr": "0보다 크면 페달을 놓고 앞차가 설정 거리 안에 들어올 때 크루즈를 켬. 오토크루즈 1에서는 서행 중 감속하는 앞차에 접근할 때 더 일찍 켜질 수 있음.",
       "egroup": "CRUISE",
       "etitle": "Cruise activation distance",
-      "edescr": "Engage cruise after pedal release when the lead vehicle is within range.",
+      "edescr": "A positive distance enables cruise within that range after pedal release. With Auto Cruise 1, cruise may resume earlier when approaching a slowing lead at low speed.",
       "cgroup": "巡航设置",
       "ctitle": "巡航开启距离",
-      "cdescr": "松开踏板后，前车进入设定距离时开启巡航。",
+      "cdescr": "设为正值时，松开踏板且前车进入设定距离后可开启巡航。自动巡航为1时，低速接近减速的前车可提前恢复巡航。",
       "min": 0,
       "max": 2500,
       "default": 0,
@@ -1734,14 +1736,14 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseMode",
+      "name": "SsikssikCruiseMode",
       "title": "씩씩 크루즈 모드",
       "descr": "씩씩크루즈 활성 중 Parallax 적용 범위\n0: 기존 방식\n1: 가감속만\n2: 가감속과 조향\n3: 부팅 시 꺼짐. LFA버튼작동모드 2에서 짧게 눌러 PX 레디 켜기·끄기. 레디 상태로 크루즈 주행 중 신호 정지·출발 후 직진·회전·분기에서 가감속과 조향, 커브·정지차량 접근은 감속 보조만\n차로 변경 진행 중이나 운전자 조향이 감지되면 기본 조향을 사용함.\n모드 1~3에서 마이크 특징값은 JetLink V3는 콤마에서 처리하고 V2는 USB로 Jetson에 전송. 소리 입력 없이도 작동함.\nSpringbok 선택 후 콤마와 Jetson 모두 재부팅 필요. 첫 준비 시 인터넷 필요. 준비 전과 오류 시 기존 방식으로 작동함. 실험용.",
       "related": [
         "LfaButtonMode",
         "ParallaxLaneAssist",
-        "CarrotCruiseDecel",
-        "CarrotCruiseAtcDecel"
+        "SsikssikCruiseDecel",
+        "SsikssikCruiseAtcDecel"
       ],
       "egroup": "CRUISE",
       "etitle": "ssikssik Cruise Mode",
@@ -1756,7 +1758,7 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotResearchMode",
+      "name": "SsikssikResearchMode",
       "title": "조향 연구 참여 (Jetson)",
       "descr": "기본 꺼짐. 콤마4 + Jetson Springbock NOO v8, 당근크루즈모드 1~3, 로깅 허용 필요. 같은 네트워크의 당근웹에서 직접 켠 뒤 두 기기 재시작 필요. 수동 조향 3.6~36km/h에서 영상 특징으로 예측만 비교함. 차량 제어와 자동 전송 없음. 시동을 끈 뒤 도구 → Settings에서 요약 저장 가능. 끄면 수집을 중단하고 최근 통계 최대 8개는 유지함.",
       "egroup": "CRUISE",
@@ -1777,9 +1779,7 @@
       "name": "ParallaxLaneAssist",
       "title": "Parallax 고속 차로 중앙 보정",
       "descr": "고속에서 Parallax 조향이 허용될 때 차선을 이용해 차로 중앙 쪽으로 조금 보정함. 끄면 보정만 서서히 사라지고 기존 조향은 유지됨. 약 1초마다 설정 확인.",
-      "related": [
-        "CarrotCruiseMode"
-      ],
+      "related": ["SsikssikCruiseMode"],
       "egroup": "CRUISE",
       "etitle": "Parallax highway lane centering",
       "edescr": "Uses lane lines to help center the car at highway speed when Parallax steering is active. Switching off fades out the correction and keeps the underlying steering. Checked about once per second.",
@@ -1797,17 +1797,17 @@
       "group": "크루즈",
       "name": "JetlinkOrinNooV8",
       "title": "JetLink V3 · Springbok NOO v8 (실험)",
-      "descr": "Jetson에서 Springbok 선택 시 내비 경로 보정을 요청함. 기본 꺼짐. 씩씩 크루즈 모드가 0이어도 사용 가능하며 Parallax 제어 설정은 그대로 유지함.\nJetLink V3 서버 0.9.2a에서 NOO v8 r2 통합 모델 자동 준비 및 120초 검사. 두 기기 모두 인터넷 연결 필요. 검증 실패 시 기존 V3로 복귀. 일반 회전 명령은 ‘내비 모델 안내 명령’ 1에서 전달함.\n조향이 달라질 수 있으며 실차 미검증. 주차 후 시동을 끈 상태에서만 변경하고 콤마를 재시작할 것.",
+      "descr": "Jetson에서 Springbok 선택 시 내비 경로 보정을 요청함. 기본 꺼짐. 씩씩 크루즈 모드가 0이어도 사용 가능하며 Parallax 제어 설정은 그대로 유지함.\nJetLink V3 최신 서버에서 NOO v8 r2 통합 모델 자동 준비 및 120초 검사. 두 기기 모두 인터넷 연결 필요. 검증 실패 시 기존 V3로 복귀. 일반 회전 명령은 ‘내비 모델 안내 명령’ 1에서 전달함.\n조향이 달라질 수 있으며 실차 미검증. 주차 후 시동을 끈 상태에서만 변경하고 콤마를 재시작할 것.",
       "related": [
-        "CarrotCruiseMode",
+        "SsikssikCruiseMode",
         "NavModelCommand"
       ],
       "egroup": "CRUISE",
       "etitle": "JetLink V3 · Springbok NOO v8 (experimental)",
-      "edescr": "Request navigation corrections for Springbok on Jetson. Off by default. Works with ssikssik Cruise Mode 0 and leaves Parallax controls unchanged.\nJetLink V3 server 0.9.2a automatically prepares the integrated NOO v8 r2 model and runs a 120-second test. Keep both devices online. Failed verification restores ordinary V3. Set Navigation model guidance commands to 1 for ordinary turn commands.\nSteering may change. Road performance is unverified. Park and switch off the ignition before changing this setting, then restart the comma.",
+      "edescr": "Request navigation corrections for Springbok on Jetson. Off by default. Works with ssikssik Cruise Mode 0 and leaves Parallax controls unchanged.\nThe latest JetLink V3 server automatically prepares the integrated NOO v8 r2 model and runs a 120-second test. Keep both devices online. Failed verification restores ordinary V3. Set Navigation model guidance commands to 1 for ordinary turn commands.\nSteering may change. Road performance is unverified. Park and switch off the ignition before changing this setting, then restart the comma.",
       "cgroup": "巡航设置",
       "ctitle": "JetLink V3 · Springbok NOO v8（实验）",
-      "cdescr": "在 Jetson 上选择 Springbok 时请求导航路线修正。默认关闭。ssikssik 巡航模式为 0 时也可用，Parallax 控制设置保持不变。\nJetLink V3 服务器 0.9.2a 自动准备 NOO v8 r2 集成模型并测试 120 秒。两台设备均需联网。验证失败时恢复普通 V3。将“导航模型引导指令”设为 1 可传递普通转弯指令。\n可能改变转向，尚未进行实车验证。仅在停车熄火后更改，然后重启 comma。",
+      "cdescr": "在 Jetson 上选择 Springbok 时请求导航路线修正。默认关闭。ssikssik 巡航模式为 0 时也可用，Parallax 控制设置保持不变。\n最新的 JetLink V3 服务器自动准备 NOO v8 r2 集成模型并测试 120 秒。两台设备均需联网。验证失败时恢复普通 V3。将“导航模型引导指令”设为 1 可传递普通转弯指令。\n可能改变转向，尚未进行实车验证。仅在停车熄火后更改，然后重启 comma。",
       "min": 0,
       "max": 1,
       "default": 0,
@@ -1817,7 +1817,7 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseDecel",
+      "name": "SsikssikCruiseDecel",
       "title": "씩씩 크루즈 감속도",
       "descr": "씩씩크루즈 감속도를 설정함.\n-1: 씩씩크루즈 끔",
       "egroup": "CRUISE",
@@ -1833,11 +1833,11 @@
     },
     {
       "group": "크루즈",
-      "name": "CarrotCruiseAtcDecel",
+      "name": "SsikssikCruiseAtcDecel",
       "title": "씩씩 크루즈 ATC 감속도",
       "descr": "ATC 작동 중 씩씩크루즈 감속도를 설정함.\n-1: 기존 값 유지",
       "related": [
-        "CarrotCruiseDecel"
+        "SsikssikCruiseDecel"
       ],
       "egroup": "CRUISE",
       "etitle": "ssikssik cruise ATC deceleration",
@@ -1930,7 +1930,7 @@
     },
     {
       "group": "주행튜닝",
-      "name": "StopDistanceCarrot",
+      "name": "StopDistanceSsikssik",
       "title": "정차 거리",
       "descr": "앞차 뒤에 정차할 때의 기준 거리를 설정함.",
       "egroup": "LONG",
@@ -3278,76 +3278,6 @@
       "risk": "high"
     },
     {
-      "group": "시스템",
-      "name": "CpuClockMode",
-      "title": "CPU 클럭 제한",
-      "descr": "0: 순정 (1.69 GHz, 기본)\n1: Big 코어 2.2 GHz (Little 최대)\n2: 제한 해제 (최대 클럭)\n1·2 모드에서 80°C 이상 또는 비-green 발열 시 순정(1.69 GHz)으로 자동 복귀하며 70°C 이하에서 재적용됨(약 0.5초 내 반영).\n주의: C3/C3X 기기는 심한 발열 가능. 순정 외 설정 책임은 사용자 부담.",
-      "egroup": "SYSTEM",
-      "etitle": "CPU clock limit",
-      "edescr": "0: Stock cap (1.69 GHz, default)\n1: Big cluster 2.2 GHz (Little max)\n2: Unlocked (hardware max)\nIn modes 1 and 2, high temperature (>= 80C) or non-green thermal status automatically falls back to 1.69 GHz until <= 70C. Applies live in about 0.5 seconds without rebooting.\nWarning: C3 series devices (C3/C3X) may run very hot. Use of non-stock settings is at your own risk, and the user is solely responsible for any issues.",
-      "cgroup": "系统",
-      "ctitle": "CPU 频率限制",
-      "cdescr": "0：原厂限制（1.69 GHz，默认）\n1：大核 2.2 GHz（小核最大）\n2：解除限制（硬件最大频率）\n在模式 1 和 2 下，温度达到 80°C 或热状态非 green 时会自动回退到 1.69 GHz，降至 70°C 以下恢复。无需重启，约 0.5 秒生效。\n注意：C3 系列设备（C3/C3X）可能会出现非常严重的发热。使用非原厂设置所产生的任何问题均由用户自行承担责任。",
-      "min": 0,
-      "max": 2,
-      "default": 0,
-      "unit": 1,
-      "control": "segmented",
-      "options": {
-        "ko": [
-          "순정 (1.69GHz)",
-          "2.2GHz",
-          "제한 해제"
-        ],
-        "en": [
-          "Stock (1.69GHz)",
-          "2.2GHz",
-          "Unlocked"
-        ],
-        "zh": [
-          "原厂 (1.69GHz)",
-          "2.2GHz",
-          "解除限制"
-        ]
-      },
-      "risk": "medium"
-    },
-    {
-      "group": "시스템",
-      "name": "GpuClockMode",
-      "title": "GPU 클럭 제한",
-      "descr": "0: 순정 (596 MHz 고정, 기본)\n1: 자동 부스트 (596~710 MHz, 부하 시 710 MHz)\n2: 제한 해제 (710 MHz 고정)\n1·2 모드에서 80°C 이상 또는 비-green 발열 시 순정(596 MHz)으로 자동 복귀하며 70°C 이하에서 재적용됨(약 0.5초 내 반영).\n주의: C3/C3X 기기는 심한 발열 가능. 순정 외 설정 책임은 사용자 부담.",
-      "egroup": "SYSTEM",
-      "etitle": "GPU clock limit",
-      "edescr": "0: Stock cap (596 MHz fixed, default)\n1: Auto boost (596-710 MHz dynamic)\n2: Unlocked (710 MHz fixed)\nIn modes 1 and 2, high temperature (>= 80C) or non-green thermal status automatically falls back to 596 MHz until <= 70C. Applies live in about 0.5 seconds without rebooting.\nWarning: C3 series devices (C3/C3X) may run very hot. Use of non-stock settings is at your own risk, and the user is solely responsible for any issues.",
-      "cgroup": "系统",
-      "ctitle": "GPU 频率限制",
-      "cdescr": "0：原厂限制（固定 596 MHz，默认）\n1：自动加速（596~710 MHz 动态）\n2：解除限制（固定 710 MHz）\n在模式 1 和 2 下，温度达到 80°C 或热状态非 green 时会自动回退到 596 MHz，降至 70°C 以下恢复。无需重启，约 0.5 秒生效。\n注意：C3 系列设备（C3/C3X）可能会出现非常严重的发热。使用非原厂设置所产生的任何问题均由用户自行承担责任。",
-      "min": 0,
-      "max": 2,
-      "default": 0,
-      "unit": 1,
-      "control": "segmented",
-      "options": {
-        "ko": [
-          "순정 (596MHz)",
-          "자동 (596~710)",
-          "제한 해제 (710)"
-        ],
-        "en": [
-          "Stock (596MHz)",
-          "Auto (596-710)",
-          "Unlocked (710)"
-        ],
-        "zh": [
-          "原厂 (596MHz)",
-          "自动 (596-710)",
-          "解除限制 (710)"
-        ]
-      },
-      "risk": "medium"
-    },
-    {
       "group": "시작",
       "name": "DriverMonitoringEnabled",
       "title": "운전자 감시 사용 (예외 설정)",
@@ -3406,7 +3336,7 @@
     },
     {
       "group": "시작",
-      "name": "CarrotVisionEnabled",
+      "name": "SsikssikVisionEnabled",
       "title": "씩씩비전 사용",
       "descr": "전방 영상을 웹으로 전송함.\n외부 HUD와 함께 쓰면 기기 부하가 커질 수 있음.",
       "egroup": "START",
@@ -3609,6 +3539,27 @@
     },
     {
       "group": "화면",
+      "name": "ShowStopTimer",
+      "title": "정차 타이머 표시",
+      "descr": "주차 브레이크나 오토홀드로 멈춰 있는 시간을 C4 화면에 표시함.\n끄면 타이머와 그 자리의 주차·홀드 안내가 나오지 않음. 다른 경고는 그대로 표시됨.",
+      "egroup": "DISP",
+      "etitle": "Show stop timer",
+      "edescr": "Show how long the car has been held by the parking brake or auto hold on the C4 screen.\nOff: hides the timer and the parking or hold notice it covers. Other alerts still show.",
+      "cgroup": "显示设置",
+      "ctitle": "显示停车计时",
+      "cdescr": "在 C4 屏幕上显示驻车制动或自动驻车的停车时间。\n关闭后，不显示计时和该位置的驻车提示。其他警告照常显示。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "hidden_devices": [
+        "tici",
+        "tizi"
+      ]
+    },
+    {
+      "group": "화면",
       "name": "ShowPathEnd",
       "title": "목표 차간거리 표시",
       "descr": "웹 주행 화면의 경로 위에 목표 차간거리를 표시함.",
@@ -3676,7 +3627,7 @@
     },
     {
       "group": "화면패스",
-      "name": "CarrotTireTrajectory",
+      "name": "SsikssikTireTrajectory",
       "title": "타이어 궤적",
       "descr": "차선 이탈 정도를 타이어 궤적 색상(초록→빨강)으로 표시함.\n하단에 좌우 편차를 m 단위로 표시함.",
       "egroup": "DISP",
@@ -4628,16 +4579,16 @@
       "group": "차량간격",
       "name": "LeadAccelResponse",
       "title": "추종 반응",
-      "descr": "0: 추가 가속 없음\n1~5: 높을수록 앞차에 빠르게 반응함.\n에코는 최대 2, 안전은 최대 3으로 제한함.",
+      "descr": "0: 추가 가속 없음\n1~5: 높을수록 앞차에 빠르게 반응함.\n에코만 최대 2로 제한함.",
       "related": [
         "MyDrivingMode"
       ],
       "egroup": "FDIST",
       "etitle": "Following response",
-      "edescr": "0: No acceleration boost\n1–5: Higher values follow more quickly\nCapped at 2 in Eco and 3 in Safe mode.",
+      "edescr": "0: No acceleration boost\n1–5: Higher values follow more quickly\nCapped at 2 in Eco only.",
       "cgroup": "跟车距离",
       "ctitle": "跟车响应",
-      "cdescr": "0: 不增强加速\n1–5: 值越大，跟车响应越快\n经济模式最高 2，安全模式最高 3。",
+      "cdescr": "0: 不增强加速\n1–5: 值越大，跟车响应越快\n仅经济模式最高 2。",
       "min": 0,
       "max": 5,
       "default": 0,
@@ -4902,6 +4853,139 @@
       "unit": 1
     },
     {
+      "group": "가속설정",
+      "name": "CruiseMaxVals0",
+      "title": "가속도설정 0 : 0km/h",
+      "descr": "0km/h에서 허용하는 최대 가속도.\n160 = 1.60m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 0: 0 km/h",
+      "edescr": "Maximum acceleration at 0 km/h.\n160 = 1.60 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 0: 0km/h",
+      "cdescr": "0 km/h 时允许的最大加速度。\n160 = 1.60 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 160,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals1",
+      "title": "가속도설정 1 : 10km/h",
+      "descr": "10km/h에서 허용하는 최대 가속도.\n160 = 1.60m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 1: 10 km/h",
+      "edescr": "Maximum acceleration at 10 km/h.\n160 = 1.60 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 1: 10km/h",
+      "cdescr": "10 km/h 时允许的最大加速度。\n160 = 1.60 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 160,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals2",
+      "title": "가속도설정 2 : 40km/h",
+      "descr": "40km/h에서 허용하는 최대 가속도.\n120 = 1.20m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 2: 40 km/h",
+      "edescr": "Maximum acceleration at 40 km/h.\n120 = 1.20 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 2: 40km/h",
+      "cdescr": "40 km/h 时允许的最大加速度。\n120 = 1.20 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 120,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals3",
+      "title": "가속도설정 3 : 60km/h",
+      "descr": "60km/h에서 허용하는 최대 가속도.\n100 = 1.00m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 3: 60 km/h",
+      "edescr": "Maximum acceleration at 60 km/h.\n100 = 1.00 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 3: 60km/h",
+      "cdescr": "60 km/h 时允许的最大加速度。\n100 = 1.00 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 100,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals4",
+      "title": "가속도설정 4 : 80km/h",
+      "descr": "80km/h에서 허용하는 최대 가속도.\n80 = 0.80m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 4: 80 km/h",
+      "edescr": "Maximum acceleration at 80 km/h.\n80 = 0.80 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 4: 80km/h",
+      "cdescr": "80 km/h 时允许的最大加速度。\n80 = 0.80 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 80,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals5",
+      "title": "가속도설정 5 : 110km/h",
+      "descr": "110km/h에서 허용하는 최대 가속도.\n70 = 0.70m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 5: 110 km/h",
+      "edescr": "Maximum acceleration at 110 km/h.\n70 = 0.70 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 5: 110km/h",
+      "cdescr": "110 km/h 时允许的最大加速度。\n70 = 0.70 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 70,
+      "unit": 5
+    },
+    {
+      "group": "가속설정",
+      "name": "CruiseMaxVals6",
+      "title": "가속도설정 6 : 140km/h",
+      "descr": "140km/h에서 허용하는 최대 가속도.\n60 = 0.60m/s². 높을수록 힘차게 가속함.\n설정 속도 사이는 이웃한 두 값을 이어서 계산함.",
+      "related": [
+        "MyDrivingMode"
+      ],
+      "egroup": "ACCEL",
+      "etitle": "Acceleration setting 6: 140 km/h",
+      "edescr": "Maximum acceleration at 140 km/h.\n60 = 0.60 m/s². Higher values accelerate harder.\nSpeeds in between blend the two nearest settings.",
+      "cgroup": "加速设置",
+      "ctitle": "加速度设置 6: 140km/h",
+      "cdescr": "140 km/h 时允许的最大加速度。\n60 = 0.60 m/s²。数值越高，加速越强。\n中间速度按相邻两个设置值平滑计算。",
+      "min": 1,
+      "max": 250,
+      "default": 60,
+      "unit": 5
+    },
+    {
       "group": "감속제어",
       "name": "LeadBrakeLights",
       "title": "앞차 브레이크등 관찰 (실험)",
@@ -4942,10 +5026,7 @@
       "name": "ModelVSignalDecel",
       "title": "모델 속도 감속 보조 (시험)",
       "descr": "커브에서 적색 신호와 모델 감속 예측이 겹치면 최대 3초 감속 보조.\n폐쇄 코스 전용. openpilot 가감속 제어, 신호보조 2, 신호감지 켜기 필요.\n직접 끌 때까지 다음 주행에도 유지. 공도 진입 전 끄기.\n오감속 가능. 정지는 직접 제동 필요.",
-      "related": [
-        "SignalAssistMode",
-        "TrafficLightDetectMode"
-      ],
+      "related": ["SignalAssistMode", "TrafficLightDetectMode"],
       "egroup": "SPEED",
       "etitle": "Model Speed Deceleration Assist (Trial)",
       "edescr": "Helps slow for up to 3 seconds on bends when a red light and predicted slowing coincide.\nClosed courses only. Requires openpilot longitudinal control, Signal Assist 2 and traffic light detection.\nStays on across drives until switched off. Turn off before public roads.\nMay slow unnecessarily. Brake to stop.",
@@ -6239,22 +6320,6 @@
       "default": 1,
       "unit": 1,
       "control": "toggle"
-    },
-    {
-      "group": "차량 조향",
-      "name": "LatEntryLead",
-      "title": "커브 진입 선행 조향",
-      "descr": "커브 진입 시 목표 회전 증가량만큼 미리 더 조향함(0.01초 단위, 0: 끔).\n일정 커브·탈출 구간은 미영향. EV4 기준 25~35부터 시험 권장, 높으면 안쪽으로 파고들 수 있음. 저장 후 0.5초 내 적용.",
-      "egroup": "Steering",
-      "etitle": "Early steering into curves",
-      "edescr": "Steers ahead only while the target curvature is growing at a curve entry. Units of 1/100 s, 0 disables. Steady curve sections and curve exits are unchanged. Start testing at 25-35 (EV4 logs). Too high may cut into the inside on entry. Applies within 0.5 s after saving.",
-      "cgroup": "转向",
-      "ctitle": "入弯前提前转向",
-      "cdescr": "仅在进入弯道、目标曲率增大时提前多转一些。单位1/100秒，0为关闭。稳定弯道段和出弯不受影响。EV4建议从25~35开始测试。过高可能在入弯时切入内侧。保存后0.5秒内生效。",
-      "min": 0,
-      "max": 50,
-      "default": 0,
-      "unit": 1
     },
     {
       "group": "조향일반",

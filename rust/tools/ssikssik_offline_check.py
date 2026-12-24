@@ -102,11 +102,11 @@ async def check_peer(root, env, params, vision):
         if vision:
           other = await asyncio.to_thread(requests.post, url, json={**body, "client_id": "other"}, timeout=3)
           assert other.status_code == 409 and other.json()["code"] == "carrot_vision_busy"
-          assert (params / "CarrotVisionActive").read_bytes() == b"1"
+          assert (params / "SsikssikVisionActive").read_bytes() == b"1"
       finally:
         await pc.close()
   if vision:
-    assert (params / "CarrotVisionActive").read_bytes() == b"0"
+    assert (params / "SsikssikVisionActive").read_bytes() == b"0"
 
 
 def check_logs(root, env, frame):

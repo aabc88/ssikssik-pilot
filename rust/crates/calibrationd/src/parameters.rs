@@ -23,20 +23,9 @@ pub fn parse_float(bytes: &[u8]) -> Result<f64, Error> {
     if bytes.is_empty() {
         return Ok(0.0);
     }
-    let mut terminated = bytes.to_vec();
-    terminated.push(0);
-    let start = terminated.as_ptr().cast();
-    let mut end = std::ptr::null_mut();
-    // SAFETY: the NUL-terminated buffer and writable end pointer outlive strtof; errno is thread-local.
-    let (value, error) = unsafe {
-        *libc::__errno_location() = 0;
-        let value = libc::strtof(start, &mut end);
-        (value, *libc::__errno_location())
-    };
-    if start == end || error == libc::ERANGE {
-        return Err(Error::Contract("invalid float parameter"));
-    }
-    Ok(f64::from(value))
+    openpilot_platform::number::strtof(bytes)
+        .map(f64::from)
+        .ok_or(Error::Contract("invalid float parameter"))
 }
 
 pub fn yaw_trim(params: &Params) -> Result<f64, Error> {

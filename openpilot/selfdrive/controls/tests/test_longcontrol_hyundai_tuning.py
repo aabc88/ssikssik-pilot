@@ -181,6 +181,43 @@ def test_live_setting_refresh_keeps_retry_independent(monkeypatch, stored, expec
   assert control.stopping_accel == pytest.approx(expected)
 
 
+def test_reengaging_at_standstill_seeds_holding_deceleration(monkeypatch):
+  monkeypatch.setattr(longcontrol_module, "Params", lambda: DictParams({"StoppingAccel": -50}))
+  cp = make_cp()
+  cp.flags = HyundaiFlags.CANFD
+  cp.stopAccel = -2.0
+
+  # Standstill off -> stopping without softHold starts at stopping_accel (-0.5).
+  control = LongControl(cp)
+  cs, plan, radar = stop_inputs(soft_hold=0)
+  cs.standstill = True
+  cs.vEgo = 0.0
+  accel, _, _ = control.update(True, cs, plan, (-3.5, 2.), 0., radar)
+  assert control.long_control_state == longcontrol_module.LongCtrlState.stopping
+  assert accel == pytest.approx(-0.5)
+
+  # Stronger previous deceleration is never unwound.
+  stronger = LongControl(cp)
+  stronger.last_output_accel = -0.8
+  accel_stronger, _, _ = stronger.update(True, cs, plan, (-3.5, 2.), 0., radar)
+  assert accel_stronger == pytest.approx(-0.8)
+
+  # Moving off -> stopping retains the existing ramp from 0.0.
+  moving = LongControl(cp)
+  cs.standstill = False
+  cs.vEgo = 0.1
+  accel_moving, _, _ = moving.update(True, cs, plan, (-3.5, 2.), 0., radar)
+  assert accel_moving == pytest.approx(-cp.stoppingDecelRate * longcontrol_module.DT_CTRL)
+
+  # Active softHold still uses CP.stopAccel (-2.0).
+  soft = LongControl(cp)
+  cs.standstill = True
+  cs.vEgo = 0.0
+  cs.softHoldActive = 2
+  accel_soft, _, _ = soft.update(True, cs, plan, (-3.5, 2.), 0., radar)
+  assert accel_soft == pytest.approx(-2.0)
+
+
 def test_stopping_setting_catalog_bounds_and_menu():
   root = Path(__file__).resolve().parents[4]
   catalog = json.loads((root / 'openpilot/selfdrive/ssikssik_settings.json').read_text(encoding='utf-8'))

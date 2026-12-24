@@ -10,12 +10,12 @@ publish = false
 # cluster renderer, with no device services: it also builds for Android, where
 # the Jetlink app renders the cluster HUD from USB snapshots.
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 openpilot-params = { path = "../params" }
-libc = "0.2"
+openpilot-platform = { path = "../platform" }
 num-traits = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

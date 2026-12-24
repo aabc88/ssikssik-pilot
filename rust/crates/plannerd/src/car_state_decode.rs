@@ -32,6 +32,8 @@ pub fn state(value: car_state::Reader<'_>) -> CarState {
         v_cruise: f64::from(value.get_v_cruise()),
         v_cruise_cluster: f64::from(value.get_v_cruise_cluster()),
         parking_brake: value.get_parking_brake(),
+        brake_hold_active: value.get_brake_hold_active(),
+        can_valid: value.get_can_valid(),
         non_forward_gear: !is_forward_gear(value.get_gear_shifter()),
     }
 }

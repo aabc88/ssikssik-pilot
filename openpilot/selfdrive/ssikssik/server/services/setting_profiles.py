@@ -8,6 +8,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from openpilot.common.ssikssik_param_aliases import canonical_param_values
+
 from ..config import SSIKSSIK_SETTING_PROFILES_PATH
 from .params import (
   BACKUP_EXCLUDED_PARAMS,
@@ -97,7 +99,7 @@ def _clean_values(values: Any) -> Dict[str, Any]:
   }
   return {
     str(key): value
-    for key, value in values.items()
+    for key, value in canonical_param_values(values).items()
     if str(key) in allowed
   }
 

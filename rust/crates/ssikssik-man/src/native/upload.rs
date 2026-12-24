@@ -1,16 +1,13 @@
-use super::{config::Config, parameters};
+use super::config::Config;
 use crate::Error;
 use openpilot_params::Params;
-use openpilot_web_upload::{Environment, Fields, Response, SessionMode, TmuxUpload, Value};
+use openpilot_web_upload::{post_tmux_to_nas, tmux_payload, Fields, Value};
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom},
     process::{Command, Stdio},
 };
 #[path = "upload_build.rs"]
 mod build;
-#[path = "upload_discord.rs"]
-mod discord;
 #[path = "upload_snapshot.rs"]
 mod snapshot;
 
@@ -34,7 +31,7 @@ impl Upload<'_> {
                 .stderr(Stdio::piped())
                 .output()?
                 .status;
-            if !status.success() {
+            if !status.success() || fs::metadata(&path)?.len() == 0 {
                 return Err(Error::Contract("tmux capture failed"));
             }
             // Evidence only: a report without it is still a report.
@@ -64,30 +61,14 @@ impl Upload<'_> {
         }
     }
     fn payload(&self, why: &str) -> Fields {
-        let mut payload = Fields::new();
-        payload.insert("tmux_why".into(), Value::Text(why.into()));
-        for (field, key) in [
-            ("car_name", "CarName"),
-            ("git_branch", "GitBranch"),
-            ("github_id", "GithubUsername"),
-            ("git_remote", "GitRemote"),
-            ("git_commit", "GitCommit"),
-            ("git_commit_date", "GitCommitDate"),
-            ("dongle_id", "DongleId"),
-            ("device_serial", "HardwareSerial"),
-        ] {
-            payload.insert(
-                field.into(),
-                Value::Text(
-                    self.params
-                        .get(key)
-                        .ok()
-                        .flatten()
-                        .map(|b| snapshot::utf8_ignore(&b))
-                        .unwrap_or_default(),
-                ),
-            );
-        }
+        let mut payload = tmux_payload(why, |key| {
+            self.params
+                .get(key)
+                .ok()
+                .flatten()
+                .map(|b| snapshot::utf8_ignore(&b))
+                .unwrap_or_default()
+        });
         let ip = nix::ifaddrs::getifaddrs().ok().and_then(|mut interfaces| {
             interfaces.find_map(|i| {
                 let ip = i.address.as_ref()?.as_sockaddr_in()?.ip();
@@ -97,120 +78,19 @@ impl Upload<'_> {
         payload.insert("local_ip".into(), ip.map_or(Value::Null, Value::Text));
         payload
     }
-    fn post(
-        &self,
-        target: &openpilot_web_upload::Target,
-        payload: &Fields,
-        settings: bool,
-    ) -> Result<Response, Error> {
+    pub fn send_to_nas(&self, why: &str, settings: bool) -> bool {
+        let payload = self.payload(why);
         if settings {
             self.save_toggles();
         }
         let tmux = self.config.data_root.join("media/tmux.log");
         let toggles = self.config.data_root.join("toggle_values.json");
-        Ok(TmuxUpload {
-            target,
-            payload,
-            tmux_path: &tmux,
-            settings_path: settings.then_some(toggles.as_path()),
-        }
-        .post()?)
-    }
-    pub fn web(&self, why: &str, settings: bool) -> Option<Response> {
-        let result = (|| {
-            let private = self
-                .config
-                .web_settings
-                .with_file_name("private_upload.json");
-            if let Some(webdav) = openpilot_web_upload::WebDav::load(&private)
-                .map_err(openpilot_web_upload::Error::from)?
-            {
-                if settings {
-                    snapshot::toggles(self.params, &self.config.data_root)?;
-                }
-                return Ok(webdav.upload_tmux(
-                    &self.payload(why),
-                    &self.config.data_root.join("media/tmux.log"),
-                    settings
-                        .then_some(self.config.data_root.join("toggle_values.json"))
-                        .as_deref(),
-                )?);
-            }
-            let values = snapshot::web_settings(&self.config.web_settings);
-            let environment = Environment::for_runtime()
-                .map_err(|_| Error::Contract("upload environment encoding"))?;
-            let payload = self.payload(why);
-            let (base, token) = openpilot_web_upload::web_settings(&values, &environment)?;
-            let token = if token.is_empty() {
-                openpilot_web_upload::create_session(&base, &payload, SessionMode::Sync)?
-            } else {
-                token
-            };
-            self.post(
-                &openpilot_web_upload::tmux_target(&values, &environment, &token)?,
-                &payload,
-                settings,
-            )
-        })();
-        match result {
-            Ok(response) => Some(response),
+        match post_tmux_to_nas(&payload, &tmux, settings.then_some(toggles.as_path())) {
+            Ok(()) => true,
             Err(error) => {
-                eprintln!("carrot_man web tmux sending error: {error}");
-                None
+                eprintln!("ssikssik_man NAS tmux upload failed: {error}");
+                false
             }
         }
     }
-    pub fn carrot_logs(&self, why: &str, settings: bool) -> Option<Response> {
-        let result = (|| {
-            let environment = Environment::for_runtime()
-                .map_err(|_| Error::Contract("upload environment encoding"))?;
-            if !openpilot_web_upload::carrot_logs_configured(&environment) {
-                return Ok(None);
-            }
-            self.post(
-                &openpilot_web_upload::carrot_logs_target(&environment)?,
-                &self.payload(why),
-                settings,
-            )
-            .map(Some)
-        })();
-        match result {
-            Ok(response) => response,
-            Err(error) => {
-                eprintln!("carrot_man carrot_logs tmux sending error: {error}");
-                None
-            }
-        }
-    }
-    pub fn discord(
-        &self,
-        why: &str,
-        web_ok: bool,
-        response: Option<&Response>,
-        settings: bool,
-    ) -> bool {
-        discord::send(self, why, web_ok, response, settings)
-    }
 }
-pub fn ok(response: Option<&Response>) -> bool {
-    response.is_some_and(|r| r.status < 400)
-}
-
-fn attachment(path: &std::path::Path) -> Result<Vec<u8>, Error> {
-    let mut file = fs::File::open(path)?;
-    let size = file.metadata()?.len();
-    let limit = 8 * 1024 * 1024_u64;
-    if size <= limit {
-        return Ok(fs::read(path)?);
-    }
-    let mut output = Vec::new();
-    file.by_ref().take(limit / 2).read_to_end(&mut output)?;
-    output.extend_from_slice(b"\n\n===== DISCORD TMUX TRUNCATED =====\n\n");
-    file.seek(SeekFrom::Start(size.saturating_sub(limit / 2)))?;
-    file.take(limit / 2).read_to_end(&mut output)?;
-    Ok(output)
-}
-
-#[cfg(test)]
-#[path = "upload_tests.rs"]
-mod tests;

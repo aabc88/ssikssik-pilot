@@ -11,24 +11,26 @@ fn report(record: &Value) -> Option<Value> {
     let checked = record["checked"]
         .as_u64()
         .filter(|v| (1..100_000_000_000).contains(v))?;
-    let state = if version == TARGET {
+    let trt11 = record["trt11"] == true;
+    let target = jetson_version::target(trt11);
+    let state = if version == target {
         if record["automatic"] == true {
             "updated"
         } else {
             "installed"
         }
-    } else if let Some(next) = jetson_version::next(version) {
+    } else if let Some(next) = jetson_version::next_for_runtime(version, trt11) {
         if record["queued"] == next {
             "confirming"
         } else {
             "pending"
         }
-    } else if jetson_version::newer(version) {
+    } else if jetson_version::newer_for_runtime(version, trt11) {
         "newer"
     } else {
         "unsupported"
     };
-    Some(json!({"state": state, "target": TARGET, "version": version, "checked": checked}))
+    Some(json!({"state": state, "target": target, "version": version, "checked": checked}))
 }
 
 pub(super) fn read(path: Option<&Path>) -> Value {
@@ -41,8 +43,17 @@ pub(super) fn read(path: Option<&Path>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jetson_version::{BRIDGE, LETTER_BRIDGE, PATCH_BRIDGE};
+    use jetson_version::{BRIDGE, LETTER_BRIDGE, PATCH_BRIDGE, PREFIX_BRIDGE};
     const LEGACY: &str = "0.10.4-ssikssik-n16.4";
+
+    #[test]
+    fn trt11_uses_its_own_status_target() {
+        let target = jetson_version::target(true);
+        let record = json!({"version": target, "trt11": true, "checked": 1, "automatic": true});
+        let result = report(&record).unwrap();
+        assert_eq!(result["target"], target);
+        assert_eq!(result["state"], "updated");
+    }
 
     #[test]
     fn popup_uses_only_the_last_report_while_usb_is_enabled() {
@@ -93,13 +104,21 @@ mod tests {
             ("0.10.4-ssikssik-0.8.1", "", false, "pending"),
             ("0.10.4-ssikssik-0.8", TARGET, false, "pending"),
             (PATCH_BRIDGE, "", true, "pending"),
-            (PATCH_BRIDGE, LETTER_BRIDGE, false, "confirming"),
+            (PATCH_BRIDGE, PREFIX_BRIDGE, false, "confirming"),
             ("0.10.4-ssikssik-0.9.1", "", true, "pending"),
-            ("0.10.4-ssikssik-0.9.1", LETTER_BRIDGE, false, "confirming"),
+            ("0.10.4-ssikssik-0.9.1", PREFIX_BRIDGE, false, "confirming"),
             (LETTER_BRIDGE, "", true, "pending"),
-            (LETTER_BRIDGE, TARGET, false, "confirming"),
-            ("0.10.4-ssikssik-0.9.2b", "", false, "newer"),
-            ("0.10.4-ssikssik-0.9.3", "", false, "newer"),
+            // The old receiver needs the 0.9.4 bridge before it accepts the new prefix.
+            (LETTER_BRIDGE, TARGET, false, "pending"),
+            (LETTER_BRIDGE, PREFIX_BRIDGE, false, "confirming"),
+            ("0.10.4-ssikssik-0.9.2a", PREFIX_BRIDGE, false, "confirming"),
+            ("0.10.4-ssikssik-0.9.2b", "", false, "pending"),
+            ("0.10.4-ssikssik-0.9.2b", PREFIX_BRIDGE, false, "confirming"),
+            (PREFIX_BRIDGE, "", true, "pending"),
+            (PREFIX_BRIDGE, TARGET, false, "confirming"),
+            ("0.11.2-ssikssik-0.9.3b", "", false, "pending"),
+            ("0.11.2-ssikssik-0.9.4c", "", false, "pending"),
+            ("0.11.2-ssikssik-0.9.5b", "", false, "newer"),
             ("0.10.4-ssikssik-0.10", "", false, "newer"),
             ("0.10.4-ssikssik-0.4", "", false, "unsupported"),
             ("0.10.4-ssikssik-n16.9", "", false, "unsupported"),
@@ -107,7 +126,8 @@ mod tests {
             let raw = json!({"version":version,"checked":42,"queued":queued,"automatic":automatic,"private":"omit"});
             assert_eq!(
                 report(&raw),
-                Some(json!({"state":expected,"version":version,"checked":42,"target":TARGET}))
+                Some(json!({"state":expected,"version":version,"checked":42,"target":TARGET})),
+                "observed {version}, queued {queued}, automatic {automatic}"
             );
         }
     }

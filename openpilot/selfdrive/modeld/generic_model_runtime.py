@@ -238,14 +238,18 @@ class GenericModelRuntime:
     progress('model_call')
     self.run_model(output_buffers=self.outputs, **self.queues)
     dispatched, cpu_dispatched = time.monotonic(), time.thread_time()
-    progress('output_read')
-    result = self.copy_outputs().numpy().reshape(-1)
+    if (reader := getattr(self, 'n16_reader', None)) is not None:
+      result, transfer = reader.read(progress)
+    else:
+      progress('output_read')
+      result, transfer = self.copy_outputs().numpy().reshape(-1), {}
     finished, cpu_finished = time.monotonic(), time.thread_time()
-    # Call boundaries only: GPU work may finish in a later call. Do not insert
-    # synchronizations that change pipelining or label these as kernel timings.
+    # Dispatch is not kernel time. Only the pinned N16 reader measures a
+    # completion fence separately, immediately before the blocking download.
     # In particular, generic output download is inside adapter.run(), whereas
     # the worker's result_sync_ms only measures validation/shared-output copy.
     self.last_timings = {
+      **transfer,
       'input_upload_ms': (uploaded - started) * 1000,
       'input_upload_cpu_ms': (cpu_uploaded - cpu_started) * 1000,
       'warp_call_ms': (warped - uploaded) * 1000,

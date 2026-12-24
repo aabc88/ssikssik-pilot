@@ -11,6 +11,7 @@ use openpilot_ssikssik::jetson_version::known as known_server_version;
 use serde_json::{json, Value};
 use std::{fs::File, io::Read, time::Duration};
 mod boot;
+pub mod jetpack;
 mod model_cache;
 mod update;
 mod upload;
@@ -104,7 +105,7 @@ pub struct Client<T: Transport> {
     ncm_active: bool,
     /// Injectable base directory for `server-version.json` (defaults to AGNOS model root or cache).
     server_version_dir: Option<std::path::PathBuf>,
-    /// V2 peer negotiated `carrot_parallax_v429_bsd` and runs Parallax server-side (8487->2214).
+    /// V2 peer negotiated `carrot_parallax_v4213_bsd` and runs Parallax server-side (8487->2214).
     parallax_v2: bool,
     /// V3 Swift peer returns raw 22,040 floats and this client runs Parallax host-side (12->22040->2214).
     parallax_host: Option<crate::parallax::HostPolicy>,
@@ -127,6 +128,18 @@ struct AppSelection {
     /// `at` of the comma's pick named in the last hello; a new pick made
     /// while parked reconnects so the App hears it.
     pick_at: Option<f64>,
+}
+/// The host's own part of preparing a model. Reading the ONNX is a few seconds
+/// before the build; loading a finished engine has no useful fraction.
+fn model_progress(payload: &[u8]) -> Option<(&'static str, f64)> {
+    let value: Value = serde_json::from_slice(payload).ok()?;
+    let fraction = value["frac"].as_f64().filter(|v| (0. ..=1.).contains(v))?;
+    match value["stage"].as_str()? {
+        "download" => Some(("download", fraction)),
+        "patch" | "parse" => Some(("build", 0.)),
+        "build" => Some(("build", fraction)),
+        _ => None,
+    }
 }
 fn parked() -> bool {
     let read = |name: &str| std::fs::read_to_string(format!("/data/params/d/{name}"));
@@ -273,11 +286,17 @@ impl<T: Transport> Client<T> {
         let Some(dir) = self.server_version_root() else {
             return;
         };
-        observe_server_version_in(&dir, hello.get("ssikssik_update_v1"));
+        observe_server_version_in(
+            &dir,
+            hello.get("ssikssik_update_v1"),
+            update::trt11_peer(hello),
+        );
     }
     fn report(&self, state: &str, stage: &str, peer: Option<&Value>, telemetry: Option<&Value>) {
         if let Ok(mut value) = self.status.lock() {
             value["state"] = json!(state);
+            let noo_v8 = self.session.as_ref().is_some_and(|session| session.noo_v8);
+            value["noo_v8"] = json!(noo_v8);
             if let Some(sha256) = self
                 .session
                 .as_ref()
@@ -285,8 +304,8 @@ impl<T: Transport> Client<T> {
                 .or_else(|| self.app.is_none().then_some(contract::SHA256))
             {
                 value["sha256"] = json!(sha256);
-                value["model"] = if self.session.as_ref().is_some_and(|s| s.noo_v8) {
-                    json!("Springbok NOO v8 / Parallax V4.2.9")
+                value["model"] = if noo_v8 {
+                    json!("Springbok NOO v8 / Parallax V4.2.13")
                 } else {
                     json!(crate::status::model_name(sha256))
                 };
@@ -499,11 +518,18 @@ impl<T: Transport> Client<T> {
             {
                 self.probe_server_version()?;
             }
+            if self.jetpack_due() {
+                return Err(Error::Contract("JetPack update requested"));
+            }
             self.release_app_request()?;
         } else if self.picked_in_park() {
             return Err(Error::Contract("model picked on the comma"));
         } else if self.orin_switch_pending() {
             return Err(Error::Contract("Orin model changed while parked"));
+        } else if self.update_due_in_park() {
+            return Err(Error::Contract("Jetson update due in Park"));
+        } else if self.jetpack_due() {
+            return Err(Error::Contract("JetPack update requested"));
         }
         // Jetson TelemetrySampler expires samples after 1.0 s; poll under that bound.
         let idle_interval_ns = if self.orin_peer {
@@ -634,7 +660,25 @@ impl<T: Transport> Client<T> {
             match self.transport.receive(poll) {
                 Err(Error::Deadline) => continue,
                 Ok(message) if self.deliver_aux(&message) => continue,
+                Ok(message) => {
+                    if message.header.kind == 7 {
+                        self.observe_model_progress(&message.payload);
+                    }
+                    return Ok(message);
+                }
                 result => return result,
+            }
+        }
+    }
+    /// Display only. A NOO v8 preparation or server update reports its own steps.
+    fn observe_model_progress(&self, payload: &[u8]) {
+        let Some((stage, fraction)) = model_progress(payload) else {
+            return;
+        };
+        if let Ok(mut value) = self.status.lock() {
+            let item = &value["preparation"];
+            if value["state"] == "loading" && item["stage"] != "noo-v8" && item["step"].is_null() {
+                value["preparation"] = json!({"stage":stage,"fraction":fraction});
             }
         }
     }
@@ -1140,7 +1184,7 @@ impl<T: Transport> Client<T> {
             && self.transport.version() == wire::Version::V2
             && !parallax_v2
         {
-            return Err(Error::Contract("Jetson Parallax V4.2.9 unavailable"));
+            return Err(Error::Contract("Jetson Parallax V4.2.13 unavailable"));
         }
         let preloaded = hello["loaded"] == selected;
         if !preloaded {
@@ -1253,7 +1297,7 @@ impl<T: Transport> Client<T> {
         if session.spec.is_parallax() {
             if self.transport.version() == wire::Version::V2 {
                 if !parallax_v2 {
-                    return Err(Error::Contract("Jetson Parallax V4.2.9 unavailable"));
+                    return Err(Error::Contract("Jetson Parallax V4.2.13 unavailable"));
                 }
                 self.parallax_v2 = true;
                 self.parallax_host = None;
@@ -1753,6 +1797,14 @@ impl<T: Transport> Backend for Client<T> {
                 self.close();
                 return Err(Error::Contract("Orin model changed while parked"));
             }
+            if self.update_due_in_park() {
+                self.close();
+                return Err(Error::Contract("Jetson update due in Park"));
+            }
+            if self.jetpack_due() {
+                self.close();
+                return Err(Error::Contract("JetPack update requested"));
+            }
         }
         self.pump_aux()
     }
@@ -1849,15 +1901,20 @@ fn write_server_version(path: &std::path::Path, record: &Value) -> std::io::Resu
     Ok(())
 }
 
-pub(crate) fn observe_server_version_in(base_dir: &std::path::Path, value: Option<&Value>) {
+fn observe_server_version_in(base_dir: &std::path::Path, value: Option<&Value>, trt11: bool) {
     let checked = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0);
-    observe_server_version_at(base_dir, value, checked);
+    observe_server_version_at(base_dir, value, checked, trt11);
 }
 
-fn observe_server_version_at(base_dir: &std::path::Path, value: Option<&Value>, checked: u64) {
+fn observe_server_version_at(
+    base_dir: &std::path::Path,
+    value: Option<&Value>,
+    checked: u64,
+    trt11: bool,
+) {
     let path = base_dir.join("server-version.json");
     let old = read_server_version(&path);
     let version = value
@@ -1873,6 +1930,9 @@ fn observe_server_version_at(base_dir: &std::path::Path, value: Option<&Value>, 
         "checked": checked,
         "automatic": automatic,
     });
+    if trt11 {
+        record["trt11"] = json!(true);
+    }
     // The original service may still answer during systemd's installation window.
     if version.is_some()
         && old["version"] == record["version"]
@@ -3007,6 +3067,55 @@ mod tests {
         );
     }
     #[test]
+    fn model_progress_from_the_host_is_shown_unless_another_step_owns_the_status() {
+        let cache = tempfile::tempdir().unwrap();
+        let progress =
+            |stage: &str, frac: f64| json_reply(7, 0, json!({"stage":stage,"frac":frac,"msg":"x"}));
+        let mut client = Client::app(
+            AppWire {
+                version: wire::Version::V3,
+                replies: [].into(),
+                sent: vec![],
+                closed: false,
+            },
+            cache.path().to_owned(),
+        );
+        let mut show = |before: Value, reply: Message| {
+            client.transport.replies = [reply, json_reply(4, 9, json!({}))].into();
+            *client.status.lock().unwrap() = before;
+            client
+                .expect_setup(4, 9, Deadline::after(Duration::from_secs(1)).unwrap())
+                .unwrap();
+            let value = client.status.lock().unwrap()["preparation"].clone();
+            value
+        };
+        let loading = json!({"state":"loading","preparation":{"stage":"hello"}});
+        for (stage, frac, expected) in [
+            (
+                "download",
+                0.42,
+                json!({"stage":"download","fraction":0.42}),
+            ),
+            ("parse", 1., json!({"stage":"build","fraction":0.0})),
+            ("build", 0.35, json!({"stage":"build","fraction":0.35})),
+            ("load", 1., json!({"stage":"hello"})),
+            ("build", 1.5, json!({"stage":"hello"})),
+        ] {
+            assert_eq!(show(loading.clone(), progress(stage, frac)), expected);
+        }
+        for kept in [
+            json!({"state":"loading","preparation":{"stage":"noo-v8"}}),
+            json!({"state":"loading","preparation":{"stage":"upload","step":"server-upload"}}),
+            json!({"state":"ready","preparation":{"stage":"ready"}}),
+        ] {
+            assert_eq!(
+                show(kept.clone(), progress("build", 0.35)),
+                kept["preparation"]
+            );
+        }
+        assert_eq!(model_progress(b"not json"), None);
+    }
+    #[test]
     fn app_model_selection_onroad_validates_and_persists_new_session() {
         let cache = tempfile::tempdir().unwrap();
         let approved =
@@ -3242,7 +3351,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("server-version.json");
 
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 100);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 100, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3261,15 +3370,15 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 110);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.5")), 110, false);
         assert_eq!(read_server_version(&path)["queued"], "0.10.4-ssikssik-0.6");
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 200);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 200, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
             json!({"version": "0.10.4-ssikssik-0.6", "checked": 200, "automatic": true})
         );
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 250);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 250, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3277,7 +3386,12 @@ mod tests {
         );
 
         // Switching to a different valid version resets `automatic: false`.
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-n16.5")), 300);
+        observe_server_version_at(
+            dir.path(),
+            Some(&json!("0.10.4-ssikssik-n16.5")),
+            300,
+            false,
+        );
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3296,7 +3410,7 @@ mod tests {
             Some(json!("0.10.4-ssikssik-0.6\n")),
         ];
         for case in &invalid_cases {
-            observe_server_version_at(dir.path(), case.as_ref(), 400);
+            observe_server_version_at(dir.path(), case.as_ref(), 400, false);
             let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             assert_eq!(
                 saved,
@@ -3307,7 +3421,7 @@ mod tests {
 
         // Corrupt existing file recovers cleanly.
         std::fs::write(&path, b"\xff{").unwrap();
-        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 450);
+        observe_server_version_at(dir.path(), Some(&json!("0.10.4-ssikssik-0.6")), 450, false);
         let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(
             saved,
@@ -3317,7 +3431,7 @@ mod tests {
         // Unwritable path (blocked by a regular file) is non-fatal.
         let blocked = dir.path().join("blocked");
         std::fs::write(&blocked, b"not-a-dir").unwrap();
-        observe_server_version_at(&blocked, Some(&json!("0.10.4-ssikssik-0.6")), 500);
+        observe_server_version_at(&blocked, Some(&json!("0.10.4-ssikssik-0.6")), 500, false);
     }
 
     fn connect_orin_v3(
@@ -3944,7 +4058,7 @@ mod tests {
             2214
         );
 
-        // V3 HELLO must NOT advertise carrot_parallax_v429_bsd.
+        // V3 HELLO must NOT advertise carrot_parallax_v4213_bsd.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V3,
@@ -4105,7 +4219,7 @@ mod tests {
         crate::jetson_pick::save(&cache, crate::parallax::PARALLAX_SHA).unwrap();
         let spec_val: Value = serde_json::from_slice(crate::parallax::PARALLAX_SPEC_JSON).unwrap();
 
-        // Older hosts share the graph SHA but cannot serve the V4.2.9 policy.
+        // Older hosts share the graph SHA but cannot serve the V4.2.13 policy.
         let mut bad_replies = VecDeque::new();
         bad_replies.push_back(json_reply(
             2,
@@ -4141,10 +4255,10 @@ mod tests {
         }
         assert!(matches!(
             bad_client.connect(),
-            Err(Error::Contract("Jetson Parallax V4.2.9 unavailable"))
+            Err(Error::Contract("Jetson Parallax V4.2.13 unavailable"))
         ));
 
-        // V2 server WITH carrot_parallax_v429_bsd connects, sends 8487 floats, and decodes 2214 directly.
+        // V2 server WITH carrot_parallax_v4213_bsd connects, sends 8487 floats, and decodes 2214 directly.
         let mut replies = VecDeque::new();
         replies.push_back(json_reply(
             2,
@@ -4195,7 +4309,7 @@ mod tests {
             2214
         );
 
-        // V2 HELLO advertised carrot_parallax_v429_bsd == PARALLAX_SPEC_SHA.
+        // V2 HELLO advertised carrot_parallax_v4213_bsd == PARALLAX_SPEC_SHA.
         let h_hello = Header::decode_version(
             client.transport.sent[0][..32].try_into().unwrap(),
             wire::Version::V2,
@@ -4205,7 +4319,7 @@ mod tests {
             serde_json::from_slice(&client.transport.sent[0][32..32 + h_hello.length as usize])
                 .unwrap();
         assert_eq!(
-            hello_json["client"]["carrot_parallax_v429_bsd"],
+            hello_json["client"]["carrot_parallax_v4213_bsd"],
             crate::parallax::PARALLAX_SPEC_SHA
         );
 
@@ -4351,8 +4465,9 @@ mod tests {
             );
             assert_eq!(
                 client.status.lock().unwrap()["model"],
-                "Springbok NOO v8 / Parallax V4.2.9"
+                "Springbok NOO v8 / Parallax V4.2.13"
             );
+            assert_eq!(client.status.lock().unwrap()["noo_v8"], true);
             assert!(!client.orin_model_changed());
             let size = 32 + 8 + contract::WARPED_BYTES + crate::noo_v8::PIXELS * 4;
             assert_eq!(size_of(client.transport.sent.last().unwrap()), size);
@@ -4502,7 +4617,7 @@ mod tests {
         proxy.close();
         server.stop(Duration::from_secs(2)).unwrap();
 
-        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v429_bsd`.
+        // ProxyClient rejects a Parallax Hello that lacks `carrot_parallax_v4213_bsd`.
         let (mut server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
         let handle = std::thread::spawn(move || {
             let dl = Deadline::after(Duration::from_secs(2)).unwrap();

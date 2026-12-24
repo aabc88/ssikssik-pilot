@@ -17,6 +17,8 @@ pub(crate) struct Vehicle {
     pub(super) hidden: Vec<&'static str>,
     /// Developer `ShowUsb2canSettings`: list the `usb2can_only` settings.
     pub(super) usb2can: bool,
+    /// Device tab `ExternalHudEnabled` is explicitly off: drop the HUD menu.
+    pub(super) external_hud_off: bool,
 }
 
 const CANFD: u32 = 1 << 13;
@@ -91,8 +93,14 @@ impl Vehicle {
             .ok()
             .flatten()
             .is_some_and(|value| value == b"1");
+        let external_hud_off = native
+            .get("ExternalHudEnabled")
+            .ok()
+            .flatten()
+            .is_some_and(|value| value == b"0");
         Self {
             usb2can,
+            external_hud_off,
             ..Self::identify(params, native)
         }
     }
@@ -166,6 +174,7 @@ impl Vehicle {
             torque,
             hidden: Vec::new(),
             usb2can: false,
+            external_hud_off: false,
         };
         if !vehicle.fingerprint.is_empty() {
             vehicle.hide_unavailable(cp);

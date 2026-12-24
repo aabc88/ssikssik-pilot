@@ -201,6 +201,8 @@ pub struct TransitionInputs {
 
 #[derive(Default)]
 pub struct Inputs {
+    /// Closing-lead preview inputs, while all of them are fresh.
+    pub lead_entry: Option<openpilot_messaging::lead_entry::Frame>,
     pub transition: TransitionInputs,
     pub times: InputTimes,
     pub clamp_time: Option<f64>,

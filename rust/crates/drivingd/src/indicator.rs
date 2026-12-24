@@ -261,6 +261,28 @@ pub fn inputs(
             }
             None => (false, None),
         }
+    } else if helper.config.ev4.kick_model
+        && helper.auto_turn_signal != 0
+        && !helper.auto_turn_signal_lane_change
+        && valid
+        && !control.get_lat_active()
+        && fresh(state, "carrotMan", now, 0.35)?
+        && fresh(state, "selfdriveState", now, 0.35)?
+    {
+        // Wheel standstill and latActive can change on different frames.
+        // TurnSignal checks the owned side and speed, independently of radar.
+        let allowed = match (
+            state.topic("carState")?.event()?.which()?,
+            state.topic("selfdriveState")?.event()?.which()?,
+        ) {
+            (event::CarState(car), event::SelfdriveState(sd)) => {
+                !car?.get_standstill()
+                    && (sd?.get_active()
+                        || parameters::bool_or_default(params, "AlwaysLateral", true)?)
+            }
+            _ => false,
+        };
+        (allowed, None)
     } else {
         (false, None)
     };
@@ -476,6 +498,118 @@ mod tests {
             cc.set_right_blinker(true);
         }
         Ok((state, cc_msg))
+    }
+
+    #[test]
+    fn kick_keeps_the_same_turn_through_stop_and_restart() -> Result<(), Error> {
+        use openpilot_desire::{
+            ev4::Road,
+            types::{Config, Input, State as LaneState},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "ind").unwrap();
+        for (kind, side) in [
+            ("turn left", 1),
+            ("turn right", 2),
+            ("atc left", 1),
+            ("atc right", 2),
+        ] {
+            let mut helper = DesireHelper::new(true, None).with_kick(true).with_ev4(true);
+            helper.frame = 99;
+            let mut cfg = Config::default();
+            cfg.ev4.kick_model = true;
+            let mut i = Input::default();
+            i.ev4 = Some(Road {
+                lat_enabled: true,
+                ..Road::default()
+            });
+            i.navigation.atc_type = kind.into();
+            i.navigation.x_turn_info = side.into();
+            i.navigation.x_dist_to_turn = 39.;
+            let mut now = 10.;
+            for (speed, stopped, active) in [
+                (1., false, true),
+                (0.288, false, false),
+                (0., true, false),
+                (0.145, false, false),
+                (0.408, false, false),
+                (1., false, true),
+            ] {
+                now += 0.05;
+                let (mut state, mut cc) = build_state(&[
+                    ("carControl", now, true),
+                    ("selfdriveState", now, true),
+                    ("carrotMan", now, true),
+                ])?;
+                let mut msg = capnp::message::Builder::new_default();
+                let mut ev = msg.init_root::<event::Builder<'_>>();
+                ev.set_valid(true);
+                ev.init_car_state().set_standstill(stopped);
+                state.update(now, &[capnp::serialize::write_message_to_words(&msg)])?;
+                cc.get_root::<car_control::Builder<'_>>()?
+                    .set_lat_active(active);
+                i.indicator = inputs(
+                    &state,
+                    cc.get_root_as_reader()?,
+                    &params,
+                    &helper,
+                    false,
+                    now,
+                )?;
+                i.lateral_active = active;
+                i.car.standstill = stopped;
+                i.car.v_ego = speed;
+                helper.update(&i, || cfg.clone(), |_| None).unwrap();
+                assert_eq!(helper.auto_turn_signal, side, "{kind} at {speed}");
+                assert!(!helper.auto_turn_signal_lane_change);
+                assert_eq!(helper.lane_change_state, LaneState::Off);
+                if !active {
+                    assert_eq!(helper.desire, 0, "{kind} at {speed}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn kick_hold_needs_fresh_navigation_and_control_permission() -> Result<(), Error> {
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "ind").unwrap();
+        let mut helper = DesireHelper::new(false, None).with_kick(true);
+        helper.config.ev4.kick_model = true;
+        let topics = [
+            ("carState", 9.95, true),
+            ("carControl", 9.95, true),
+            ("carrotMan", 9.95, true),
+            ("selfdriveState", 9.95, true),
+        ];
+        let (mut state, cc) = build_state(&topics)?;
+        let read = |state: &State, helper: &DesireHelper| {
+            inputs(state, cc.get_root_as_reader()?, &params, helper, false, 10.)
+        };
+        assert!(!read(&state, &helper)?.turn_hold_allowed);
+        helper.auto_turn_signal = 1;
+        let out = read(&state, &helper)?;
+        assert!(out.turn_hold_allowed);
+        assert!(out.turn_pose.is_none());
+        for n in 0..topics.len() {
+            for stamp in [(9.5, true), (10.1, true), (9.95, false)] {
+                let mut bad = topics;
+                bad[n] = (topics[n].0, stamp.0, stamp.1);
+                assert!(!read(&build_state(&bad)?.0, &helper)?.turn_hold_allowed);
+            }
+        }
+        params.put("AlwaysLateral", b"0").unwrap();
+        assert!(!read(&state, &helper)?.turn_hold_allowed);
+        let mut msg = capnp::message::Builder::new_default();
+        let mut ev = msg.init_root::<event::Builder<'_>>();
+        ev.set_valid(true);
+        ev.init_selfdrive_state().set_active(true);
+        state.update(10., &[capnp::serialize::write_message_to_words(&msg)])?;
+        assert!(read(&state, &helper)?.turn_hold_allowed);
+        helper.auto_turn_signal_lane_change = true;
+        assert!(!read(&state, &helper)?.turn_hold_allowed);
+        Ok(())
     }
 
     #[test]

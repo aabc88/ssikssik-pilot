@@ -1,7 +1,4 @@
-use crate::{
-    AmplifierAction, Command, CommandOutput, Error, Platform, CPU_CLOCK_MODE_STOCK,
-    GPU_CLOCK_MODE_STOCK,
-};
+use crate::{AmplifierAction, Command, CommandOutput, Error, Platform};
 use openpilot_amplifier::{Amplifier, LinuxPlatform as AmplifierPlatform};
 use openpilot_process_supervision::CapturedCommand;
 use std::{
@@ -169,28 +166,6 @@ impl<C: Commands> Platform for LinuxPlatform<C> {
             }
         };
         result.map_err(|error| Error::Other(error.to_string()))
-    }
-    fn clock_modes(&mut self) -> Result<(i32, i32), Error> {
-        let params = if self.root == Path::new("/") {
-            openpilot_params::Params::for_runtime()
-        } else {
-            let dir = self.path("/data/params");
-            if !dir.exists() {
-                return Ok((CPU_CLOCK_MODE_STOCK, GPU_CLOCK_MODE_STOCK));
-            }
-            openpilot_params::Params::open(&dir, "d")
-        };
-        let Ok(params) = params else {
-            return Ok((CPU_CLOCK_MODE_STOCK, GPU_CLOCK_MODE_STOCK));
-        };
-        let read_mode = |key: &str| {
-            params
-                .get(key)
-                .ok()
-                .flatten()
-                .map_or(0, |bytes| crate::parse_clock_mode(&bytes))
-        };
-        Ok((read_mode("CpuClockMode"), read_mode("GpuClockMode")))
     }
 }
 

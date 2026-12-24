@@ -1,4 +1,3 @@
-#![allow(unsafe_code)]
 use crate::{config::Mode, profile::Recording, Error};
 use openpilot_logging::{native::Logger, record::Level, site::Site};
 use openpilot_params::Params;
@@ -28,14 +27,7 @@ pub fn close() {
 pub fn schedule(mode: Mode) -> Result<(), Error> {
     let policy = mode.schedule(is_pc());
     if let Some(priority) = policy.priority {
-        // SAFETY: GNU/MUSL sched_param contains only C integers, integer timespecs,
-        // and reserved storage; all-zero is valid for every field.
-        let mut parameter: libc::sched_param = unsafe { std::mem::zeroed() };
-        parameter.sched_priority = priority;
-        // SAFETY: the initialized scheduling parameter is borrowed only by this syscall.
-        if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &parameter) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        openpilot_platform::scheduler::fifo(priority)?;
     }
     if let Some(core) = policy.core {
         let mut cores = rustix::thread::CpuSet::new();
@@ -51,12 +43,7 @@ pub fn name(name: &str) -> Result<(), Error> {
     rustix::thread::set_name(&name).map_err(std::io::Error::from)?;
     Ok(())
 }
-pub fn atoi(bytes: &[u8]) -> i32 {
-    let bytes = bytes.split(|&byte| byte == 0).next().unwrap_or_default();
-    let text = CString::new(bytes).expect("prefix excludes NUL");
-    // SAFETY: a live NUL-terminated string is passed to the source's C parser.
-    unsafe { libc::atoi(text.as_ptr()) }
-}
+pub use openpilot_platform::number::atoi;
 pub fn stream_bitrate() -> i32 {
     use std::os::unix::ffi::OsStrExt;
     std::env::var_os("STREAM_BITRATE").map_or(600_000, |value| atoi(value.as_bytes()))

@@ -231,7 +231,7 @@ class FakeParams:
     return self.get_int(name) == 1
 
   def put(self, name, value):
-    expected = {'DriverMonitoringMode': int, 'DisableDM': int, 'CarrotVisionEnabled': bool}[name]
+    expected = {'DriverMonitoringMode': int, 'DisableDM': int, 'SsikssikVisionEnabled': bool}[name]
     if type(value) is not expected:
       raise TypeError(f'{name} requires {expected.__name__}, got {type(value).__name__}')
     self.values[name] = value
@@ -248,23 +248,23 @@ def test_legacy_modes_never_migrate_to_experimental(old):
   params, env = FakeParams({'DisableDM': old}), {}
   configure_monitoring(params, env)
   assert params.get_int('DriverMonitoringMode') == 0
-  assert params.get_bool('CarrotVisionEnabled') == (old == 2)
+  assert params.get_bool('SsikssikVisionEnabled') == (old == 2)
   assert 'CARROT_DM_MODE' not in env
-  params.put_bool('CarrotVisionEnabled', False)
+  params.put_bool('SsikssikVisionEnabled', False)
   params.put('DriverMonitoringMode', 1)
   configure_monitoring(params, env)
-  assert not params.get_bool('CarrotVisionEnabled')
+  assert not params.get_bool('SsikssikVisionEnabled')
   assert 'CARROT_DM_MODE' not in env
 
 
 @pytest.mark.parametrize('existing_video', [None, False, True])
 def test_first_boot_uses_typed_defaults_and_preserves_existing_video(existing_video):
-  params = FakeParams({} if existing_video is None else {'CarrotVisionEnabled': existing_video})
+  params = FakeParams({} if existing_video is None else {'SsikssikVisionEnabled': existing_video})
   env = {}
   configure_monitoring(params, env)
   assert params.get('DriverMonitoringMode') == 0
   assert type(params.get('DriverMonitoringMode')) is int
-  assert params.get('CarrotVisionEnabled') is bool(existing_video)
+  assert params.get('SsikssikVisionEnabled') is bool(existing_video)
   saved = params.values.copy()
   configure_monitoring(params, env)
   assert params.values == saved and 'CARROT_DM_MODE' not in env

@@ -11,7 +11,13 @@ final class NooV8 {
   static func isIntegrated(_ sha: String) -> Bool { sha == integrated || sha == previous }
   static let bytes: Int64 = 840876760
   static let stockBytes: Int64 = 766236295
-  static let trt = "10.16.2.10"
+  static func marker(for runtime: String?) -> String? {
+    switch runtime {
+    case "10.16.2.10": return "verified-version"
+    case "11.4.1.31": return "verified-version-trt11"
+    default: return nil
+    }
+  }
   static let stock = 22_040
   static let reply = stock + 166
   static let outputs = reply + 1 + 33
@@ -46,9 +52,10 @@ final class NooV8 {
       outputSlices: spec.outputSlices.filter { !$0.name.hasPrefix("noo_") && $0.name != "parallax_vision" }, checkpoint: spec.checkpoint)
   }
 
-  static func verified() -> Bool {
+  static func verified(runtime: String?) -> Bool {
+    guard let name = marker(for: runtime) else { return false }
     let root = "/opt/ssikssik-noo-v8"
-    let marker = root + "/verified-version"
+    let marker = root + "/" + name
     for (path, type) in [(root, FileAttributeType.typeDirectory), (marker, .typeRegular)] {
       guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
             attrs[.type] as? FileAttributeType == type,

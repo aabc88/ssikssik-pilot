@@ -74,6 +74,9 @@ pub struct ClusterInput<'a> {
     pub lane_change_double: bool,
     /// `CanfdHazardTest`: 1 held / 2 fast flash -> 0x1ea bit 104.
     pub hazard_mode: i32,
+    /// EV4 display-only fallback: fill empty `ADRV_0x1ea` LF/RF/LR/RR slots when stock HDA is off.
+    pub ev4_side_display: bool,
+    pub(super) ev4_rear_display: [Option<super::ev4_rear_objects::RearDisplay>; 2],
 }
 
 /// The camera's SCC output is replaced only with openpilot longitudinal control.
@@ -88,6 +91,27 @@ pub(super) fn keep_stock_scc_main(i: &ClusterInput<'_>, source: &ClusterMessages
         && !i.interlock
 }
 
+/// The EV4 HDA icon (0x161/0x1e0) follows openpilot engagement, but the
+/// camera can leave 0x1ea in OFF while the display-only side slots are filled.
+/// Use only the gray/standby display state; never manufacture OEM green,
+/// blinking, lane-change or fault states. Read fault bits before HUD filtering.
+fn ev4_side_view_ready(i: &ClusterInput<'_>, source: &ClusterMessages<'_>) -> bool {
+    i.ev4_side_display
+        && i.hud.ev4
+        && i.hud.enabled
+        && i.hud.main_enabled
+        && i.scc_main_ready
+        && !i.interlock
+        && source
+            .adrv1ea
+            .is_some_and(|data| data.get("HDA_MODE2") == Some(&0.))
+        && source.ccnc162.is_some_and(|data| {
+            ["FAULT_HDA", "FAULT_LCA", "FAULT_SCC", "FAULT_DAS"]
+                .iter()
+                .all(|name| data.get(*name) == Some(&0.))
+        })
+}
+
 pub use super::cluster_buttons::alt2_request;
 
 pub fn messages(
@@ -100,6 +124,7 @@ pub fn messages(
         return Ok(Vec::new());
     }
     let frame = i.hud.frame;
+    let side_view_ready = ev4_side_view_ready(i, source);
     let hda = match source.lfahda {
         Some(data) => get(data, "HDA_CntrlModSta")?,
         None => 0.,
@@ -197,6 +222,9 @@ pub fn messages(
             let mut data = original.clone();
             let counter = remove_counter(&mut data)?;
             cluster_hud::hud(&mut data, &i.hud, &mut state.display)?;
+            if side_view_ready {
+                data.insert("CENTERLINE".into(), 1.);
+            }
             state.tunnel_refusal.apply(&mut data, &i.hud, i.tunnel)?;
             super::cluster_extras::adrv161(&mut data, i.extras)?;
             result.push(writer.frame("ADRV_0x161", i.bus.ecan, &data, counter)?);
@@ -228,6 +256,32 @@ pub fn messages(
                 (i.hud.steering_angle, i.hud.active, i.hud.desire),
             );
             cluster_fields::normalize_corner(&mut data, false)?;
+            if i.ev4_side_display {
+                state
+                    .side_radar
+                    .apply_adrv1ea(&mut data, i.side_leads, i.speed)?;
+                for (slot, target) in ["LR", "RR"].into_iter().zip(i.ev4_rear_display) {
+                    let Some(target) = target else {
+                        continue;
+                    };
+                    let detect = format!("{slot}_DETECT");
+                    let distance = format!("{slot}_DETECT_DISTANCE");
+                    if get(&data, &detect)? != 0. || get(&data, &distance)? != 0. {
+                        continue;
+                    }
+                    set(
+                        &mut data,
+                        &[
+                            (&detect, target.detect),
+                            (&distance, target.distance),
+                            (&format!("{slot}_DETECT_LATERAL"), target.lateral),
+                        ],
+                    );
+                }
+            }
+            if side_view_ready {
+                data.insert("HDA_MODE2".into(), 1.);
+            }
             if i.lane_change_double {
                 data.insert("AUTOLANECHANGE_MSG".into(), 3.);
             }
@@ -485,6 +539,8 @@ mod tests {
             tunnel: false,
             lane_change_double: true,
             hazard_mode: 1,
+            ev4_side_display: false,
+            ev4_rear_display: [None, None],
         };
 
         let frames = messages(&mut writer, &mut state, &input, &source).unwrap();
@@ -511,5 +567,216 @@ mod tests {
             0.
         );
         assert_eq!(off[0].data[HAZARD_REQUEST_BIT / 8] & 1, 0);
+    }
+
+    #[test]
+    fn ev4_adrv_1ea_fills_empty_side_slots_and_preserves_stock_slots() {
+        use crate::brands::hyundai::{ev4_rear_objects::RearDisplay, side_radar::SideLead};
+        let mut writer = writer();
+        let mut state = ClusterState::default();
+        let mut adrv1ea = zero_msg(&writer, "ADRV_0x1ea");
+        let adrv161 = zero_msg(&writer, "ADRV_0x161");
+        let ccnc162 = zero_msg(&writer, "CCNC_0x162");
+        // Stock RF slot populated (e.g., HDA active) must never be overwritten.
+        adrv1ea.insert("RF_DETECT".into(), 1.);
+        adrv1ea.insert("RF_DETECT_DISTANCE".into(), 22.5);
+        adrv1ea.insert("RF_DETECT_LATERAL".into(), 2.9);
+        let extras = ExtrasInput {
+            display: false,
+            probe: None,
+            nav: None,
+            v_ego_kph: 80.,
+            set_kph: 80.,
+            cruise: true,
+            fcw: false,
+            lane_y: None,
+            lane_probs: None,
+            lane_change: false,
+            second_lead: None,
+        };
+        let source = ClusterMessages {
+            adrv1ea: Some(&adrv1ea),
+            adrv161: Some(&adrv161),
+            ccnc162: Some(&ccnc162),
+            ..Default::default()
+        };
+        let left = Some(SideLead {
+            d_rel: 18.0,
+            d_path: 3.2,
+            v_lead: 22.0,
+        });
+        let right = Some(SideLead {
+            d_rel: 11.0,
+            d_path: -3.1,
+            v_lead: 21.0,
+        });
+        let mut input = ClusterInput {
+            bus: CanBus {
+                ecan: 0,
+                acan: 1,
+                cam: 2,
+            },
+            flags: f::CANFD | f::CAMERA_SCC,
+            hud: HudInput {
+                frame: 5,
+                ev4: true,
+                enabled: true,
+                main_enabled: true,
+                active: true,
+                ..Default::default()
+            },
+            main_mode: true,
+            acc_mode: 1.,
+            speed: 22.,
+            stopping: false,
+            interlock: false,
+            button_name: "CRUISE_BUTTONS",
+            lane_changing: 0,
+            corner_radar: 2,
+            debug: 0,
+            leads: &[],
+            path: (&[], &[]),
+            hud_lateral: None,
+            lane_warnings: [false; 2],
+            scc_main_ready: true,
+            set_kph: 80.,
+            v_ego_cluster: 22.,
+            metric: true,
+            front_radar_side: 0,
+            side_leads: [left, right],
+            extras: &extras,
+            tunnel: false,
+            lane_change_double: false,
+            hazard_mode: 0,
+            ev4_side_display: true,
+            ev4_rear_display: [
+                Some(RearDisplay {
+                    distance: 12.5,
+                    lateral: 3.5,
+                    detect: 1.0,
+                }),
+                Some(RearDisplay {
+                    distance: 8.0,
+                    lateral: 3.2,
+                    detect: 2.0,
+                }),
+            ],
+        };
+        // First 2 frames warm up SideRadar hysteresis for LF; LR/RR show immediately.
+        let mut last = None;
+        for _ in 0..3 {
+            last = messages(&mut writer, &mut state, &input, &source)
+                .unwrap()
+                .into_iter()
+                .find(|f| f.address == 0x1ea);
+        }
+        let frame = last.unwrap();
+        // HDA icon is on but camera HDA and side-view mode are off in the report.
+        // Display fallback uses gray/standby, never a green/blinking lane-change mode.
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "HDA_MODE2"), 1.);
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "SET_ME_FF"), 0.);
+        let crc = super::super::cluster_buttons::checksum(frame.address, &frame.data);
+        assert_eq!(&frame.data[..2], &crc.to_le_bytes());
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "LF_DETECT"), 1.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LF_DETECT_DISTANCE") - 18.0).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LF_DETECT_LATERAL") - 3.2).abs() < 0.11
+        );
+        // Stock RF stays intact.
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "RF_DETECT"), 1.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RF_DETECT_DISTANCE") - 22.5).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RF_DETECT_LATERAL") - 2.9).abs() < 0.11
+        );
+        // Rear slots filled from EV4_RX_1DB..1DE + 0x1BA stage.
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "LR_DETECT"), 1.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LR_DETECT_DISTANCE") - 12.5).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "LR_DETECT_LATERAL") - 3.5).abs() < 0.11
+        );
+        assert_eq!(signal_val(&writer, &frame, "ADRV_0x1ea", "RR_DETECT"), 2.);
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RR_DETECT_DISTANCE") - 8.0).abs() < 0.11
+        );
+        assert!(
+            (signal_val(&writer, &frame, "ADRV_0x1ea", "RR_DETECT_LATERAL") - 3.2).abs() < 0.11
+        );
+
+        let frames = messages(&mut writer, &mut state, &input, &source).unwrap();
+        let hud = frames.iter().find(|f| f.address == 0x161).unwrap();
+        assert_eq!(signal_val(&writer, hud, "ADRV_0x161", "HDA_ICON"), 2.);
+        assert_eq!(signal_val(&writer, hud, "ADRV_0x161", "CENTERLINE"), 1.);
+
+        // Preserve every nonzero OEM state, including check/fault and reserved states.
+        for mode in 1..=7 {
+            let mut original = adrv1ea.clone();
+            original.insert("HDA_MODE2".into(), f64::from(mode));
+            original.insert("SET_ME_FF".into(), 0x24 as f64);
+            let source = ClusterMessages {
+                adrv1ea: Some(&original),
+                ..source
+            };
+            let frames = messages(&mut writer, &mut state, &input, &source).unwrap();
+            let frame = frames.iter().find(|f| f.address == 0x1ea).unwrap();
+            assert_eq!(
+                signal_val(&writer, frame, "ADRV_0x1ea", "HDA_MODE2"),
+                f64::from(mode)
+            );
+            assert_eq!(signal_val(&writer, frame, "ADRV_0x1ea", "SET_ME_FF"), 36.);
+        }
+        // Disengagement, invalid CAN/gear/brake readiness, interlock and other cars
+        // must not manufacture a side-view display state or centerline.
+        for gate in 0..6 {
+            input.hud.enabled = gate != 0;
+            input.hud.main_enabled = gate != 1;
+            input.scc_main_ready = gate != 2;
+            input.interlock = gate == 3;
+            input.ev4_side_display = gate != 4;
+            input.hud.ev4 = gate != 4;
+            let source = ClusterMessages {
+                ccnc162: if gate == 5 { None } else { Some(&ccnc162) },
+                ..source
+            };
+            let frames = messages(&mut writer, &mut state, &input, &source).unwrap();
+            let frame = frames.iter().find(|f| f.address == 0x1ea).unwrap();
+            let hud = frames.iter().find(|f| f.address == 0x161).unwrap();
+            assert_eq!(
+                signal_val(&writer, frame, "ADRV_0x1ea", "HDA_MODE2"),
+                0.,
+                "gate {gate}"
+            );
+            assert_eq!(
+                signal_val(&writer, hud, "ADRV_0x161", "CENTERLINE"),
+                0.,
+                "gate {gate}"
+            );
+        }
+        input.hud.enabled = true;
+        input.hud.main_enabled = true;
+        input.scc_main_ready = true;
+        input.interlock = false;
+        input.ev4_side_display = true;
+        input.hud.ev4 = true;
+        for fault in ["FAULT_HDA", "FAULT_LCA", "FAULT_SCC", "FAULT_DAS"] {
+            let mut faults = ccnc162.clone();
+            faults.insert(fault.into(), 1.);
+            let source = ClusterMessages {
+                ccnc162: Some(&faults),
+                ..source
+            };
+            let frames = messages(&mut writer, &mut state, &input, &source).unwrap();
+            let frame = frames.iter().find(|f| f.address == 0x1ea).unwrap();
+            assert_eq!(
+                signal_val(&writer, frame, "ADRV_0x1ea", "HDA_MODE2"),
+                0.,
+                "{fault}"
+            );
+        }
     }
 }

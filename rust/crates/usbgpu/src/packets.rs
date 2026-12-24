@@ -513,10 +513,16 @@ impl<'a> CopyPackets<'a> {
         Ok(())
     }
     pub fn wait(&mut self, address: u64, value: u32) -> Result<(), Error> {
+        self.poll(address, value, 5)
+    }
+    pub(crate) fn wait_equal(&mut self, address: u64, value: u32) -> Result<(), Error> {
+        self.poll(address, value, 3)
+    }
+    fn poll(&mut self, address: u64, value: u32, function: u32) -> Result<(), Error> {
         let pair = words64(address);
         self.append(&[
             self.constant("SDMA_OP_POLL_REGMEM")?
-                | self.field("SDMA_PKT_POLL_REGMEM_HEADER_FUNC", 5)?
+                | self.field("SDMA_PKT_POLL_REGMEM_HEADER_FUNC", function)?
                 | self.field("SDMA_PKT_POLL_REGMEM_HEADER_MEM_POLL", 1)?,
             pair[0],
             pair[1],

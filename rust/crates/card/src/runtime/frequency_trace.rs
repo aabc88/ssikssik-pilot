@@ -192,13 +192,9 @@ fn fence_due(path: &Path, frame: i64, limit: u64) -> std::io::Result<bool> {
     Ok(frame == target)
 }
 
-#[allow(unsafe_code)]
+/// Suspend this diagnostic fixture until its owning harness resumes it.
 fn stop_fixture() -> std::io::Result<()> {
-    // SAFETY: SIGSTOP has no handler or pointer argument and suspends this
-    // diagnostic fixture process until its owning harness explicitly resumes it.
-    if unsafe { libc::raise(libc::SIGSTOP) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    nix::sys::signal::raise(nix::sys::signal::Signal::SIGSTOP)?;
     Ok(())
 }
 

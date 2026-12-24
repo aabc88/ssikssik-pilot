@@ -20,8 +20,8 @@ def test_hud_map_profile_is_reference_counted() -> None:
   bridge.set_hud_map_profile(False)
 
   assert params.writes == [
-    ("CarrotNaviHudMapProfile", 1),
-    ("CarrotNaviHudMapProfile", 1),
-    ("CarrotNaviHudMapProfile", 1),
-    ("CarrotNaviHudMapProfile", 0),
+    ("SsikssikNaviHudMapProfile", 1),
+    ("SsikssikNaviHudMapProfile", 1),
+    ("SsikssikNaviHudMapProfile", 1),
+    ("SsikssikNaviHudMapProfile", 0),
   ]

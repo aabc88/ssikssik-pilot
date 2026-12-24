@@ -23,7 +23,7 @@ impl Settings {
             return Ok(());
         }
         self.radar_info = params.integer("ShowRadarInfo")?;
-        self.tire_trajectory = params.integer("CarrotTireTrajectory")?;
+        self.tire_trajectory = params.integer("SsikssikTireTrajectory")?;
         self.next_refresh = now + 1.;
         Ok(())
     }

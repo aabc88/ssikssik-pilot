@@ -58,20 +58,7 @@ class NarrowCurveEntry:
     self._growth = deque(maxlen=6)
     self.reset()
 
-  def scale_lead(self, lead, weight, speed, dt):
-    # Never change the sign or add lead. Restore the original anticipation
-    # over at most 200 ms when evidence disappears during the same entry.
-    if not lead or not 4. <= speed < 40./3.6 or self.lead_reduction * lead < 0.:
-      self.lead_reduction = 0.
-      return lead
-    step = dt / .20
-    previous = abs(self.lead_reduction)
-    reduction = max(0., previous - step, min(1., weight, previous + step))
-    self.lead_reduction = math.copysign(reduction, lead)
-    return lead * (1. - reduction)
-
   def reset(self):
-    self.lead_reduction = 0.
     self._reset_detection()
 
   def _reset_detection(self):

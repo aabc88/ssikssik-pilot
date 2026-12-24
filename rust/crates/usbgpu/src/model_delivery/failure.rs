@@ -4,8 +4,8 @@ mod terminal;
 pub use retry::retry_rejection;
 pub use terminal::{
     gpu_bootloader_timeout, gpu_mapping_timeout, gpu_pcie_link_down, gpu_restart_failure,
-    gpu_transport_failure, gpu_unreachable, gpu_usb_link_failure, gpu_worker_busy,
-    VERIFIED_USB_RUNTIMES,
+    gpu_transport_failure, gpu_unreachable, gpu_upload_check_failure, gpu_usb_link_failure,
+    gpu_worker_busy, VERIFIED_USB_RUNTIMES,
 };
 
 use crate::Error;
@@ -22,14 +22,27 @@ pub enum Kind {
 
 #[must_use]
 pub fn pcie_not_ready(detail: &str) -> bool {
-    let lower = detail.to_lowercase();
+    if terminal::bulk_out_io_failure(detail) {
+        return true;
+    }
+    let lower = detail
+        .trim_end()
+        .rsplit('\n')
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "f0 out failed: -1" | "runtimeerror: f0 out failed: -1"
+    ) {
+        return true;
+    }
     [
         "pcie link not up",
         "pcie power off failed",
         "pcie power on failed",
         "usb bridge reset failed",
         "read(0xb450",
-        "f0 out failed: -1",
         "libusb_open: no such device",
         "amd:0 does not exist",
     ]
@@ -119,6 +132,7 @@ pub fn record_with_worker(
         || gpu_bootloader_timeout(detail, phase)
         || gpu_mapping_timeout(detail, phase)
         || gpu_worker_busy(detail)
+        || gpu_upload_check_failure(detail)
         || gpu_transport_failure(detail)
         || gpu_unreachable(detail)
         || gpu_usb_link_failure(detail, runtime_sha));
@@ -207,6 +221,90 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn only_complete_zero_progress_bulk_io_errors_retry_immediately() {
+        for text in [
+            "RuntimeError: bulk OUT 0x02 failed: Input/Output Error",
+            "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error",
+            "F0 OUT failed: -1",
+        ] {
+            assert!(pcie_not_ready(text));
+            assert!(!pcie_not_ready(&format!("{text}\nchecksum mismatch")));
+        }
+        for text in [
+            "bulk OUT 0x02 failed after 1 attempts (4/4096 bytes): Input/Output Error",
+            "bulk OUT 0x02 failed after 1 attempts (0/4096 bytes): Operation timed out",
+            "F0 OUT failed: -10",
+        ] {
+            assert!(!pcie_not_ready(text));
+        }
+    }
+
+    #[test]
+    fn native_worker_errors_invalidate_validation_without_blocking_the_model() {
+        for error in [
+            Error::UsbApi {
+                operation: "F3 PCIe power failed",
+                code: -7,
+                message: "Operation timed out".into(),
+            },
+            Error::UsbApi {
+                operation: "F2 setup failed",
+                code: -1,
+                message: "Input/Output Error".into(),
+            },
+            Error::Protocol("F0 IN failed: -7".into()),
+            Error::Timeout {
+                operation: "flush_tlb timeout".into(),
+                milliseconds: 10000,
+                last: Some(0),
+                expected: 1,
+            },
+            Error::UsbApi {
+                operation: "bulk IN failed",
+                code: -7,
+                message: "Operation timed out".into(),
+            },
+            Error::Protocol(
+                "bulk OUT 0x02 failed after 10 attempts (0/4096 bytes): Input/Output Error".into(),
+            ),
+            // The hub was unplugged during a frame (EV6, 2026-12-23).
+            Error::Protocol(
+                "bulk OUT 0x02 failed after 1 attempts (186368/262144 bytes): Input/Output Error"
+                    .into(),
+            ),
+            Error::Protocol(format!(
+                "Device hang detected\n{}",
+                crate::gpu::CHECK_FAILED
+            )),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let model = dir.path().join("model.pkl");
+            fs::write(
+                dir.path().join("installed.json"),
+                json!({"pickle":{"sha256":"a".repeat(64)}}).to_string(),
+            )
+            .unwrap();
+            let mut wire = Vec::new();
+            crate::worker::report_error(&error, &mut wire).unwrap();
+            let detail: String =
+                serde_json::from_slice(wire.strip_prefix(b"ERROR ").unwrap()).unwrap();
+            for phase in ["load", "boot_validation", "inference"] {
+                if phase == "inference" && matches!(error, Error::Timeout { .. }) {
+                    continue;
+                }
+                let receipt = dir.path().join("boot_validation.json");
+                fs::write(&receipt, b"old").unwrap();
+                assert!(
+                    !record_error(&model, &Error::Protocol(detail.clone()), phase, 1.).unwrap(),
+                    "{detail}"
+                );
+                assert!(!receipt.exists());
+                assert!(!dir.path().join("rejected").exists());
+            }
+        }
+    }
+
+    #[test]
     fn missing_worker_invalidates_receipt_without_quarantining_model() {
         let dir = tempfile::tempdir().unwrap();
         let model = dir.path().join("model.pkl");
@@ -276,7 +374,14 @@ mod tests {
                 json!({"pickle": {"sha256": &digest}, "runtime": {"sha256": sha}}).to_string(),
             )
             .unwrap();
-            assert!(!record(&p, "RuntimeError: AMD:0 failed with -1", Kind::Detail, "load", 3.0).unwrap());
+            assert!(!record(
+                &p,
+                "RuntimeError: AMD:0 failed with -1",
+                Kind::Detail,
+                "load",
+                3.0
+            )
+            .unwrap());
             assert!(!sub.path().join("rejected").exists());
             // -7 / Device hang stays rejected for the current boot, classified as device_restart_required.
             assert!(record(

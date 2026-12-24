@@ -42,7 +42,10 @@ extension N16Tests {
     #expect(wire.inputShapes.count == 4 && wire.outputShapes.count == 1)
     #expect(wire.outputSlices.count == 1)
     #expect(NooV8.packed == 64 * 4 + 65536)
-    #expect(NooV8.trt == "10.16.2.10")
+    #expect(NooV8.marker(for: "10.16.2.10") == "verified-version")
+    #expect(NooV8.marker(for: "11.4.1.31") == "verified-version-trt11")
+    #expect(NooV8.marker(for: "11.4.1.30") == nil)
+    #expect(NooV8.marker(for: nil) == nil)
 
     let engine = StagingEngine(graph().inputShapes.map { TensorSpec(name: $0.name, type: .float, shape: $0.shape) })
     let loop = try StateLoop(spec: graph(), engine: engine)

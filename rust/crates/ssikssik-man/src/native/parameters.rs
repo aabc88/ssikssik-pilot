@@ -33,8 +33,8 @@ impl Writes {
                 let result = match write {
                     Write::Traffic(TrafficAction::Put { distance, lamp, remain, source, ts }) => memory.put("TrafficLight", serde_json::json!({"distance":distance,"lamp":lamp,"remain":remain,"source":source,"ts":ts}).to_string().as_bytes()),
                     Write::Traffic(TrafficAction::Remove) => memory.remove("TrafficLight"),
-                    Write::Debug(value) => memory.put("CarrotNaviDebug", value.as_bytes()), Write::Image(value) => memory.put("CarrotNaviImage", value.as_bytes()),
-                    Write::Network(value) => memory.put("NetworkAddress", value.as_bytes()), Write::Exception(value)=>normal.put("CarrotException",value.as_bytes()), Write::Finish => break,
+                    Write::Debug(value) => memory.put("SsikssikNaviDebug", value.as_bytes()), Write::Image(value) => memory.put("SsikssikNaviImage", value.as_bytes()),
+                    Write::Network(value) => memory.put("NetworkAddress", value.as_bytes()), Write::Exception(value)=>normal.put("SsikssikException",value.as_bytes()), Write::Finish => break,
                 };
                 if let Err(error) = result { if !matches!(error, openpilot_params::Error::Io(ref e) if e.kind()==std::io::ErrorKind::NotFound) { eprintln!("carrot_man Params: {error}"); } }
             }

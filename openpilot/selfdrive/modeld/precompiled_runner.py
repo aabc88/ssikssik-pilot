@@ -69,6 +69,9 @@ class PrecompiledModelState:
       self.vision_input_names = [name for name in self.input_shapes if 'img' in name]
       self.frame_size = info['frame_size']
       self.checkpoint = info['checkpoint']
+      self.n16 = info.get('n16', False)
+      self.live_frame_time = None
+      self.last_late = None
     except BaseException as exc:
       self.failed = True
       self.close()
@@ -122,7 +125,27 @@ class PrecompiledModelState:
     self.last_good_time = None
     self.held_output = False
 
+  def _late_live_output(self, started, first):
+    # No change to worker deadlines. A completed late frame has already
+    # advanced recurrent history. Discard it without replaying its desire.
+    from openpilot.selfdrive.modeld.egpu_events import log_event
+    now = time.monotonic()
+    elapsed, age = now - started, now - self.live_frame_time
+    if not first and elapsed >= INFERENCE_TIMEOUT:
+      raise TimeoutError('precompiled eGPU worker timed out')
+    if 0 <= age < INFERENCE_TIMEOUT and elapsed < MAX_HOLD_SECONDS:
+      return False
+    repeated = self.held_output or (self.last_late is not None and now - self.last_late < 1.)
+    log_event('late_output', frame_age_ms=round(age * 1000, 2), elapsed_ms=round(elapsed * 1000, 2),
+              repeated=repeated, cold=first)
+    if repeated:
+      raise TimeoutError('precompiled eGPU worker timed out')
+    self.last_late = now
+    self.held_output = True
+    return True
+
   def run(self, bufs, transforms, inputs, prepare_only):
+    started = time.monotonic()
     for name in ('img', 'big_img'):
       data = np.frombuffer(bufs[name].data, dtype=np.uint8, count=self.frame_size)
       np.copyto(self.views[name], data)
@@ -149,10 +172,12 @@ class PrecompiledModelState:
         return None
       if response != b'1\n':
         raise RuntimeError('invalid model worker response')
-      self.first_run = False
+      first, self.first_run = self.first_run, False
       result = self.output.copy()
       if not np.isfinite(result).all():
         raise ValueError('non-finite model output')
+      if getattr(self, 'live_frame_time', None) is not None and self._late_live_output(started, first):
+        return None
       self.last_good_time = time.monotonic()
       self.held_output = False
     except BaseException as exc:
@@ -188,7 +213,7 @@ class PrecompiledModelState:
         else:
           self.process.terminate()
         try:
-          self.process.wait(timeout=.1 if failed else 2)
+          self.process.wait(timeout=0 if failed else 2)
         except subprocess.TimeoutExpired:
           if not failed:
             self.process.kill()

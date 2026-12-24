@@ -19,7 +19,7 @@ pub const MAX_SIZE: u64 = 4 << 30;
 pub const FAIRY_SHA: &str = "be6030a8b0c6a5a0d8b77675c6f1bd652ccfc32c818fbb914b2bc4a8799345b7";
 pub const SPRINGBOCK_SHA: &str = "833d8f965c5db6dcfdf4ef6a5ac29e1470283b3e10bb6c0fd9094c3cca5b6432";
 pub const PARALLAX_SHA: &str = "74830595ed4276e9b897b3a38bb214f93fa58e684e1d1ccd3ee47241813e8be9";
-pub const PARALLAX_NAME: &str = "Springbok + Parallax V4.2.9";
+pub const PARALLAX_NAME: &str = "Springbok + Parallax V4.2.13";
 pub const PARALLAX_SIZE: u64 = 766_236_295;
 // V3 still runs the same camera graph. The policy and its weights live on the comma.
 pub const PARALLAX_URL: &str =
@@ -57,7 +57,7 @@ pub fn parallax_graph_requested(p: &Params) -> bool {
 
 #[must_use]
 pub fn parallax_requested(p: &Params) -> bool {
-    let Ok(Some(bytes)) = p.get("CarrotCruiseMode") else {
+    let Ok(Some(bytes)) = p.get("SsikssikCruiseMode") else {
         return false;
     };
     std::str::from_utf8(bytes.trim_ascii())
@@ -689,14 +689,14 @@ mod tests {
         assert_eq!(effective_sha(&p, FAIRY_SHA), FAIRY_SHA);
 
         for mode in [b"1".as_slice(), b"2", b"3"] {
-            p.put("CarrotCruiseMode", mode).unwrap();
+            p.put("SsikssikCruiseMode", mode).unwrap();
             assert!(parallax_requested(&p));
             assert_eq!(effective_sha(&p, SPRINGBOCK_SHA), PARALLAX_SHA);
             assert_eq!(effective_sha(&p, PARALLAX_SHA), PARALLAX_SHA);
             assert_eq!(effective_sha(&p, FAIRY_SHA), FAIRY_SHA);
         }
         for mode in [b"0".as_slice(), b"4", b"bad"] {
-            p.put("CarrotCruiseMode", mode).unwrap();
+            p.put("SsikssikCruiseMode", mode).unwrap();
             assert!(!parallax_requested(&p));
             assert_eq!(effective_sha(&p, SPRINGBOCK_SHA), SPRINGBOCK_SHA);
         }

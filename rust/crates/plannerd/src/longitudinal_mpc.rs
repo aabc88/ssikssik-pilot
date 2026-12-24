@@ -45,6 +45,8 @@ pub struct Input<'a> {
     pub tesla_stop_distance: Option<f64>,
     /// Extra following time (seconds) from lead2 predecel.
     pub t_follow_offset: f64,
+    /// Queue-follow comfort distance (metres), 0 when ineligible.
+    pub rolling_relief: f64,
 }
 
 pub struct LongitudinalMpc {

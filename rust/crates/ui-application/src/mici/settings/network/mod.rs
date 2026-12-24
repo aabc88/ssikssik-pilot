@@ -10,7 +10,11 @@ mod model;
 mod scanning;
 mod top_button;
 pub mod wifi;
-use crate::{context::Context, mici::widgets::big_button::Kind, params::binding::Binding};
+use crate::{
+    context::Context,
+    mici::widgets::big_button::{BigButton, Kind},
+    params::binding::Binding,
+};
 use menu_control::{Control, ControlKind};
 use menu_model::MenuModel;
 use openpilot_ui_framework::{
@@ -108,13 +112,16 @@ impl Network {
         }));
         scroller.add(Box::new(password))?;
         for (title, key) in [
+            ("enable cellular", Some("GsmEnabled")),
             ("enable roaming", Some("GsmRoaming")),
             ("apn settings", None),
             ("cellular metered", Some("GsmMetered")),
         ] {
             let mut button = assets.button(title)?;
             let gate = model.clone();
-            button.state.visible = Property::Dynamic(Box::new(move || gate.cellular_visible()));
+            if key != Some("GsmEnabled") {
+                button.state.visible = Property::Dynamic(Box::new(move || gate.cellular_visible()));
+            }
             if let Some(key) = key {
                 button.kind = Kind::Toggle(false);
                 button.binding = Some(Binding {
@@ -164,6 +171,15 @@ impl Widget for Network {
         &mut self.state
     }
     fn show(&mut self, frame: &Frame<'_>) {
+        // The cellular settings can also be changed from the web.
+        for index in 0..self.scroller.len() {
+            let item = self.scroller.item_mut(index);
+            if let Some(button) =
+                item.and_then(|item| (item as &mut dyn std::any::Any).downcast_mut::<BigButton>())
+            {
+                self.model.report(button.refresh_param());
+            }
+        }
         self.scroller.show(frame);
         self.model
             .report(self.model.session.send(Command::SetActive(true)));
@@ -180,7 +196,7 @@ impl Widget for Network {
     fn update(&mut self, _: &Frame<'_>, _: &mut dyn Draw) -> Result<(), Error> {
         self.model
             .session
-            .send(Command::SetIpv4Forward(self.model.cellular_visible()))
+            .send(Command::SetIpv4Forward(self.model.cellular_shared()))
     }
     fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
         self.scroller.state.enabled = self.state.enabled.get().into();

@@ -58,6 +58,9 @@ pub struct Input<'a> {
     pub closing_merge_checks: bool,
     /// `radarState` valid and all checks of carState, carControl and radarState.
     pub smooth_lead_checks: bool,
+    /// `carControl.longActive`, all checks of the queue-follow inputs, and
+    /// radarState published within 150 ms of carState.
+    pub queue_checks: bool,
     /// Vehicle pitch in radians from `carControl.orientationNED[1]` when len == 3.
     pub pitch_rad: Option<f64>,
     /// Decoded `liveTracks` points when seen, valid and alive.
@@ -189,6 +192,7 @@ pub struct LongitudinalPlanner {
     pub coasting_target: f64,
     lead2_predecel: crate::lead2_predecel::Lead2PreDecelTracker,
     pub lead2_predecel_decision: crate::lead2_predecel::Lead2PreDecelDecision,
+    queue_follow: crate::queue_follow::QueueFollow,
     since_standstill: f64,
     signal_constraints: crate::signal::longitudinal::Constraints,
     pub model_course_active: bool,
@@ -265,6 +269,7 @@ impl LongitudinalPlanner {
             coasting_target: 0.,
             lead2_predecel: crate::lead2_predecel::Lead2PreDecelTracker::default(),
             lead2_predecel_decision: crate::lead2_predecel::Lead2PreDecelDecision::default(),
+            queue_follow: Default::default(),
             // No standstill seen yet: StopGo departure assist needs a real stop first.
             since_standstill: f64::INFINITY,
             signal_constraints: crate::signal::longitudinal::Constraints::default(),

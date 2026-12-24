@@ -32,6 +32,7 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
             "시동 상태가 변경되었습니다. 새로고침 후 다시 시도하세요.",
         ));
     }
+    context.progress("Downloading update", 0, 0)?;
     let args = ["nice", "-n", "15", "bash", SCRIPT, "get"].map(str::to_owned);
     let result = context.bounded(&args, 180).await?;
     if result.code != 0 {
@@ -45,6 +46,7 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
     let Some((sha, count)) = receipt.filter(|(sha, _)| valid_target(sha)) else {
         return Ok(Reply::error(409, "Invalid download result"));
     };
+    context.progress("Checking downloaded update", 0, 0)?;
     let root = &context.config.paths.repository;
     let mut effective_sha = sha.to_owned();
     let mut effective_count = count;
@@ -133,6 +135,16 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
             Err(error) => return Ok(Reply::error(409, &error)),
         }
     }
+    context.progress("Saving download state", 0, 0)?;
+    // A fetch can contain commits whose runtime is still building. Only mark
+    // the revision the installer actually resolved, and never the raw tip.
+    if effective_count > 0 && git_status::is_prebuilt_runtime_repo(root) {
+        let args = ["bash", SCRIPT, "applicable", sha, &effective_sha].map(str::to_owned);
+        let saved = context.bounded(&args, 15).await?;
+        if saved.code != 0 {
+            return Ok(Reply::error(409, &saved.output));
+        }
+    }
     context.clear_cache()?;
     let body = if prebuilt_pending {
         Value::object([
@@ -153,11 +165,7 @@ pub(super) async fn get(context: &Context) -> Result<Reply, Failure> {
     Ok(Reply::ok(body))
 }
 
-async fn run_command(
-    context: &Context,
-    args: &[&str],
-    timeout: u64,
-) -> Result<Completed, Failure> {
+async fn run_command(context: &Context, args: &[&str], timeout: u64) -> Result<Completed, Failure> {
     let argv = args.iter().copied().map(str::to_owned).collect::<Vec<_>>();
     context
         .runner
@@ -213,20 +221,7 @@ pub(super) async fn apply(context: &Context, body: &Value) -> Result<Reply, Fail
         }
         Err(error) => return Ok(Reply::error(409, &error)),
     };
-    let stage = run_command(
-        context,
-        &[
-            &installer,
-            "--stage-update",
-            "--root",
-            &root,
-            "--target",
-            &effective_target,
-            "--ff-only",
-        ],
-        900,
-    )
-    .await?;
+    let stage = context.stage_update_manual(&effective_target, None, false, true).await?;
     if stage.code != 0 {
         return Ok(Reply::error(409, &stage.output));
     }

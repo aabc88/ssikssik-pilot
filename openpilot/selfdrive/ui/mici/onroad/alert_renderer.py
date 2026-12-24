@@ -160,10 +160,16 @@ class AlertRenderer(Widget):
       # NewUi 2/3 (clock, robot face): no parking/hold timer over the face, and not the low-priority notice it
       # would have covered either. The timers keep counting; other and critical alerts still show.
       alert = timer = None
+      self._prev_alert = None
     elif (timer is not None and ui_state.new_ui_mode == NEW_UI_WAYON
           and ui_state.sm['carState'].gearShifter == car.CarState.GearShifter.park):
       # Keep the Wayon camera visible in Park. A pending vehicle alert still renders normally.
       timer = None
+    elif timer is not None and not getattr(ui_state, "show_stop_timer", True):
+      # ShowStopTimer off: drop the timer and its parking/hold notice, but not the low-speed steering warning.
+      timer = None
+      if alert is None or alert.alert_type != 'belowSteerSpeed/warning':
+        alert = self._prev_alert = None
     if (alert is not None and getattr(ui_state, "robot_ui", False) and alert.status == AlertStatus.normal and
         alert.alert_type not in ('autoOvertake/warning', 'autoOvertakeReturn/warning', 'keepRightLane/warning')):
       # The face conveys routine notices. Driver prompts and critical alerts keep their normal priority.

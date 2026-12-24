@@ -50,15 +50,11 @@ test("master switches remain outside their disclosures, independent of current v
   }
 });
 
-test("clock and volume pairs start expanded with their own original settings", () => {
-  for (const [group, keys] of [
-    ["SYS_PERF", ["CpuClockMode", "GpuClockMode"]],
-    ["SYS_SOUND", ["SoundVolumeAdjust", "SoundVolumeAdjustEngage"]],
-  ]) {
-    const { button, names } = renderGroup(group, keys[0]);
-    assert.deepEqual(names, keys);
-    assert.equal(button["aria-expanded"], "true");
-  }
+test("volume pair starts expanded with its own original settings", () => {
+  const keys = ["SoundVolumeAdjust", "SoundVolumeAdjustEngage"];
+  const { button, names } = renderGroup("SYS_SOUND", keys[0]);
+  assert.deepEqual(names, keys);
+  assert.equal(button["aria-expanded"], "true");
 });
 
 test("auto cruise keeps the accelerator tap step without a start speed setting", () => {
@@ -69,7 +65,7 @@ test("auto cruise keeps the accelerator tap step without a start speed setting",
 });
 
 test("removed ej centering controls are absent from the entire menu and setting registry", () => {
-  const retired = new Set(["LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode"]);
+  const retired = new Set(["LaneCenterEnable", "LaneCenterMinSpeed", "LaneCenterThreshold", "LaneCenterGain", "LaneAvoidanceMode", "LatEntryLead"]);
   const visit = group => {
     assert.notEqual(group.id, "EJ_CENTER");
     for (const key of group.params || []) assert.ok(!retired.has(key), key);
@@ -77,7 +73,7 @@ test("removed ej centering controls are absent from the entire menu and setting 
   };
   menu.forEach(visit);
   for (const { name } of settings) assert.ok(!retired.has(name), name);
-  for (const key of ["ClampEnable", "CameraOffset", "LatEntryLead"]) assert.ok(settings.some(s => s.name === key), key);
+  for (const key of ["ClampEnable", "CameraOffset"]) assert.ok(settings.some(s => s.name === key), key);
 });
 
 test("collapsible sections start open and remember an independent collapse", () => {

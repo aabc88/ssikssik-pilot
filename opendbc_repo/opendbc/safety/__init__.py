@@ -9,6 +9,5 @@ class ALTERNATIVE_EXPERIENCE:
   DISABLE_STOCK_AEB = 2
   RAISE_LONGITUDINAL_LIMITS_TO_ISO_MAX = 8
   ALLOW_AEB = 16
-  EV4_BRAKE_RESUME = 32
   ALWAYS_ON_LATERAL = 64
-  EV4_GAS_RESUME = 128
+  # 32 and 128 were the retired EV4 pedal resume handshakes; do not reuse them.

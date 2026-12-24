@@ -173,6 +173,7 @@
   margin-right: 7px;
   background: currentColor;
 }
+.model-guide p { white-space: pre-line; }
 .model-guide { padding: 0 16px; }
 .model-guide summary {
   display: flex;
@@ -188,6 +189,9 @@
 .model-guide summary::-webkit-details-marker { display: none; }
 .model-guide[open] summary::after { transform: rotate(225deg); }
 .model-guide[open] { padding-bottom: 12px; }
+.model-guide.model-caution { padding: 0; }
+.model-guide.model-caution[open] { padding-bottom: 4px; }
+.model-caution p { margin-top: 0; }
 
 #modelLibraryDialog .egpu-model-card { margin: 8px 0 0; padding: 15px 18px; }
 #modelLibraryDialog .egpu-model-card__heading,
@@ -196,23 +200,29 @@
 #pageTools #modelLibraryDialog .egpu-model-card[data-state="compiled"] .egpu-model-card__state { color: var(--tl-ink2); }
 #pageTools #modelLibraryDialog .egpu-model-card__heading strong { color: var(--tl-ink); font-size: 15px; font-weight: 650; }
 #modelLibraryDialog #jetlinkHealth { font-size: 13px; font-weight: 400; color: var(--tl-ink2); overflow-wrap: anywhere; }
-#jetlinkVersion {
+#jetlinkVersion, #jetpackVersion {
   margin-top: 7px;
   padding-top: 12px;
   border-top: 1px solid var(--tl-line);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-#jetlinkVersion > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
-#jetlinkVersionName { color: var(--tl-ink); font-weight: 650; }
-#jetlinkVersionState { color: var(--tl-ink2); font-weight: 600; }
+#jetlinkVersion > div, #jetpackVersion > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+#jetlinkVersionProgress:not([hidden]), #jetpackVersionProgress:not([hidden]) { display: block; margin-top: 8px; }
+#jetlinkVersionName, #jetpackVersionName { color: var(--tl-ink); font-weight: 650; }
+#jetlinkVersionState, #jetpackVersionState { color: var(--tl-ink2); font-weight: 600; }
 #jetlinkVersion:is([data-state="installed"], [data-state="updated"], [data-state="newer"]) #jetlinkVersionState {
   color: var(--md-success);
 }
 #jetlinkVersion:is([data-state="pending"], [data-state="confirming"], [data-state="unsupported"]) #jetlinkVersionState {
   color: var(--tl-accent);
 }
-#jetlinkVersionDetail { display: block; margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--tl-ink2); }
+#jetlinkVersionDetail, #jetpackVersionDetail { display: block; margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--tl-ink2); }
+#jetpackVersion[data-state="current"] #jetpackVersionState { color: var(--md-success); }
+#jetpackVersion:is([data-state="pending"], [data-state="available"]) #jetpackVersionState { color: var(--tl-accent); }
+#jetpackVersion:is([data-state="failed"], [data-state="lost"]) #jetpackVersionState { color: var(--md-danger); }
+#jetpackVersionDetail:empty { display: none; }
+#btnJetpackUpdate:not([hidden]) { margin-top: 10px; }
 #jetlinkStats:not([hidden]) {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));

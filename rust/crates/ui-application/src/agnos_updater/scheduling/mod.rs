@@ -1,5 +1,4 @@
 use std::{collections::BTreeSet, io};
-#[expect(unsafe_code, reason = "audited CXX scalar scheduler syscall boundary")]
 mod bridge;
 pub trait Platform {
     fn fifo(&mut self, priority: i32) -> io::Result<()>;

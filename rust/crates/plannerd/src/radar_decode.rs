@@ -39,6 +39,7 @@ pub fn radar(value: radar_state::Reader<'_>) -> Result<Radar, Error> {
         leads_left: value.get_leads_left()?.iter().map(lead).collect(),
         leads_right: value.get_leads_right()?.iter().map(lead).collect(),
         lead_cut_in_risk: lead(value.get_lead_cut_in_risk()?),
+        cut_in: !value.get_leads_cut_in()?.is_empty(),
         closing_merge: value.get_closing_merge(),
         radar_fault: !healthy(value.get_radar_errors()?),
     })

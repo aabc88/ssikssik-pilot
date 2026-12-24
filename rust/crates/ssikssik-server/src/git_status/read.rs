@@ -145,7 +145,16 @@ impl Context<'_> {
         });
         let (0, Some(target), None) = (code, tips.next(), tips.next()) else {
             status.state = State::FetchError;
-            status.error = if code != 0 && !output.is_empty() {
+            status.error = if code == 124
+                && self
+                    .text(&["remote", "get-url", "--", &tracking.remote])
+                    .await?
+                    .to_ascii_lowercase()
+                    .starts_with("https://github.com/")
+            {
+                // The transfer watchdog drops the host from its timeout message.
+                "Connection to github.com timed out".into()
+            } else if code != 0 && !output.is_empty() {
                 output
             } else {
                 format!("Remote branch {} not found", status.upstream)
@@ -158,7 +167,11 @@ impl Context<'_> {
         if head != target {
             status.staged_head = self.staged_base(&head, &status.branch, target).await?;
         }
-        let head = status.staged_head.as_deref().unwrap_or(&head);
+        let base = status.staged_head.as_deref().unwrap_or(&head);
+        if base != target && head != target {
+            status.download = super::commands::downloaded_base(self, target, base).await?;
+        }
+        let head = status.comparison_head().unwrap_or(&head);
         if head == target {
             status.counts_known = true;
             return Ok(status);
@@ -412,6 +425,32 @@ mod tests {
         assert!(matches!(recovered.state, State::Ok));
         assert_eq!(recovered.target_head.as_deref(), Some(c3.as_str()));
         assert_eq!(recovered.retry_at, None);
+
+        // A network transition must also bypass a cached failure without a browser.
+        fs::write(&fetch_head, b"unchanged").unwrap();
+        run_git(
+            &device,
+            &["remote", "set-url", "origin", "/missing-local-remote"],
+        );
+        assert!(matches!(
+            service.get(true).await.unwrap().state,
+            State::FetchError
+        ));
+        run_git(
+            &device,
+            &["remote", "set-url", "origin", remote.to_str().unwrap()],
+        );
+        let now = std::time::Instant::now();
+        let mut schedule =
+            super::super::reconnect::Schedule::new(now, std::time::Duration::from_secs(60), None);
+        let check = schedule
+            .check(now, Some("192.0.2.2".parse().unwrap()), false)
+            .unwrap();
+        let recovered = service.get_with_completion(check, None).await.unwrap();
+        assert!(matches!(recovered.state, State::Ok));
+        assert_eq!(recovered.target_head.as_deref(), Some(c3.as_str()));
+        assert_eq!(recovered.retry_at, None);
+        assert_eq!(fs::read(&fetch_head).unwrap(), b"unchanged");
         assert!(!marker.exists());
     }
 }

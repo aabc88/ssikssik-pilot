@@ -13,12 +13,14 @@ const EN = {
   host_running: "Jetlink host running", app_pick: "Sent to Jetlink host",
   noo: "NOO supported", no_noo: "NOO not supported", shared: "N16 models, LS2 Nav and the internal K-model Nav accept navigation inputs. LS2 Nav requires a Jetson server with N16 support. NOO v8 needs a signed JetLink V2 host. V3 keeps the Orin selection. eGPU runs standard Springbok.",
   px_changes: "Training changes",
-  px_summary: "The personal training stage uses V4.2.7 data with driver takeovers fixed at one third of each batch. Steering and speed predictions may change. The model reads forward and side camera features together. Parallax steering can use highway lane centering assistance.",
-  px_watch: "Watch for · The model may drift on highways and does not reliably stop for pedestrians.",
+  px_summary: "The model was retrained on the same drives as V4.2.12. ssikssik runs Parallax without a map. NOO v8 keeps its separate route input. Steering and speed predictions may change.",
+  px_watch: "Watch for · The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. It may drift on highways and does not reliably stop for pedestrians.",
   v8_warning: "⚠ Caution", v8_confirm: "Experimental Jetson choice for signed JetLink V2 hosts. For V3, choose Springbok in Jetson models and enable the V3 option under ssikssik Cruise. eGPU runs standard Springbok. Steering and speed changes are unverified on the road. Change only while parked.",
+  orin_v8_active: "NOO v8 running",
   orin_v8_requested: "NOO v8 requested",
   orin_v8_off: "NOO v8 off",
-  orin_v8_help: "Experimental. For JetLink V3, choose Springbok on Jetson and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise. Park, turn the ignition off and keep both devices online and connected by USB. Server 0.9.2a prepares and tests the NOO v8 r2 integrated model automatically. Failed verification restores ordinary V3. This label shows the request only.",
+  caution: "Precautions",
+  orin_v8_help: "Experimental.\n1. Choose Springbok and enable Springbok NOO v8 under Cruise & Gap → ssikssik Cruise.\n2. Park, turn the ignition off and keep both devices powered, online and connected by USB.\n3. Check the current step and percentage on this card.\nIf it fails, ordinary V3 is restored.\nA server update alone also works in Park with the ignition on.",
   orin_label: "Jetson models", orin_default: "Existing connection",
   orin_usb_off: "Stop in Park or turn off the ignition, then enable Jetlink USB in Setting → Device → Jetson.",
   orin_locked: "Stop in Park or turn off the ignition to select a Jetson model.",
@@ -137,6 +139,8 @@ export function renderLibrary(library, force = false, host = null) {
   const card = document.getElementById("egpuModelCard");
   const internalName = library.internal || "Cheddar";
   const hostReady = host?.state === "ready" && host.severity !== "error" && !String(host.reason || "").includes("[adb-handoff:");
+  // The option and the model SHA cannot tell. Only the live session says v8 is on.
+  const v8Running = sha => hostReady && host.noo_v8 === true && String(host.sha256 || "").toLowerCase() === sha;
   const runningHost = hostReady ? hostModel(library, host) : "";
   const hostText = runningHost ? `${t("host_running")}: ${runningHost}` : "";
   const state = card && !card.hidden ? document.getElementById("egpuModelState").textContent : `${t("internal")}: ${internalName}`;
@@ -150,11 +154,11 @@ export function renderLibrary(library, force = false, host = null) {
   document.getElementById("btnCloseModelLibrary").setAttribute("aria-label", t("close"));
   const signature = JSON.stringify([library.models, library.selected, library.effective,
     library.effective_name, library.effective_noo, library.reboot_required, internalName, library.internal_selection, library.internal_noo, library.internal_failed,
-    library.orin_models, library.orin_noo, library.orin_noo_v8, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, hostReady, host?.severity, t("title")]);
+    library.orin_models, library.orin_noo, library.orin_noo_v8, library.orin_model, library.orin_next_model, library.orin_can_schedule, library.orin_enabled, library.orin_editable, library.orin_progress, host?.sha256, host?.noo_v8, hostReady, host?.severity, t("title")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
-  const guideOpen = editor.querySelector("details")?.open;
-  const parallaxOpen = editor.querySelectorAll("details")[1]?.open;
+  // Polls rebuild the editor. Keep whatever the user has expanded.
+  const opened = new Set(Array.from(editor.querySelectorAll("details")).filter(el => el.open).map(el => el.className));
   editor.replaceChildren();
 
   async function save(kind, model) {
@@ -188,7 +192,7 @@ export function renderLibrary(library, force = false, host = null) {
     for (const [id, name, sha] of choices) {
       const label = id === "default" ? t("orin_default") : id === "n16-kr-v8" ? `${name} (${t("orin_trial")})` : name;
       const badge = v8Choice(library, sha)
-        ? (id === displayChoice[0] && library.orin_enabled ? t(library.orin_noo_v8 ? "orin_v8_requested" : "orin_v8_off") : "")
+        ? (id === displayChoice[0] && library.orin_enabled ? t(!library.orin_noo_v8 ? "orin_v8_off" : v8Running(sha) ? "orin_v8_active" : "orin_v8_requested") : "")
         : jetsonBadge(library, sha);
       const option = text("option", badge ? `${label} · ${badge}` : label);
       option.value = id;
@@ -203,7 +207,10 @@ export function renderLibrary(library, force = false, host = null) {
     orin.addEventListener("change", () => save("orin", orin.value));
     jetsonCard = modelCard(t("orin_label"), orin, choiceName, { badge: choiceBadge });
     if (v8Choice(library, displayChoice[2])) {
-      note(jetsonCard, t("orin_v8_help"));
+      const caution = part("details", "model-guide model-caution");
+      caution.open = opened.has(caution.className);
+      caution.append(text("summary", t("caution")), text("p", t("orin_v8_help")));
+      jetsonCard.append(caution);
       showV8Guide = false;
     }
     if (orin.disabled) note(jetsonCard, t(library.orin_enabled ? "orin_locked" : "orin_usb_off"));
@@ -278,7 +285,7 @@ export function renderLibrary(library, force = false, host = null) {
   }
 
   const guide = part("details", "model-guide");
-  guide.open = !!guideOpen;
+  guide.open = opened.has(guide.className);
   guide.append(text("summary", t("guide")), text("p", t("help")), text("p", t("shared")));
   if (showV8Guide) {
     guide.append(text("p", t("orin_v8_help")));
@@ -289,8 +296,8 @@ export function renderLibrary(library, force = false, host = null) {
     choices.some(([key, name]) => key === id && /Springboc?k|Parallax/i.test(name)));
   if (orinParallax || [library.selected, library.effective].some(id => id === V8_ID || id === "springbock")) {
     const card = part("details", "model-parallax");
-    card.open = !!parallaxOpen;
-    card.append(text("summary", "Jetson Parallax V4.2.9 · c32f37ca468e · " + t("px_changes")),
+    card.open = opened.has(card.className);
+    card.append(text("summary", "Jetson Parallax V4.2.13 · 67ed24b8aad8 · " + t("px_changes")),
       text("p", t("px_summary")));
     editor.append(card, text("p", t("px_watch")));
   }

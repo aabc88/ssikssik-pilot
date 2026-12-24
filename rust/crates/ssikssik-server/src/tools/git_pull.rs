@@ -6,6 +6,7 @@ use crate::{json_fields::set, Value};
 use std::sync::Arc;
 
 pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
+    context.progress("Preparing update", 0, 0)?;
     let (prepared, target) = context.prepare_pull().await?;
     if prepared.code != 0 {
         return context.result(prepared, None);
@@ -16,6 +17,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
     }
     let before_sha = before.output.trim();
     let upstream_sha = target.trim();
+    context.progress("Checking runtime build", 0, 0)?;
     let mut prebuilt_note = String::new();
     let effective_target = if before_sha != upstream_sha
         && crate::git_status::is_prebuilt_runtime_repo(&context.config.paths.repository)
@@ -72,6 +74,7 @@ pub(super) async fn run(context: &Context) -> Result<Reply, Failure> {
     } else {
         upstream_sha.to_owned()
     };
+    context.progress("Staging update", 0, 0)?;
     let staged = context
         .stage_update_manual(&effective_target, None, false, true)
         .await?;
@@ -168,6 +171,17 @@ mod tests {
         dir.parent().unwrap().join("openpilot-process-child")
     }
 
+    fn read_status(repo: &Path) -> Arc<crate::git_status::Service> {
+        crate::git_status::Service::with_clock(
+            crate::git_status::Repository {
+                directory: repo.to_owned(),
+                lock: repo.parent().unwrap().join("status.lock"),
+                launcher: launcher_path(),
+            },
+            || 1_700_000_000.0,
+        )
+    }
+
     fn make_context(temp: &Path, repo: &Path, launcher: &Path) -> (watch::Sender<bool>, Context) {
         let state = temp.join("state");
         fs::create_dir_all(&state).unwrap();
@@ -206,6 +220,50 @@ mod tests {
                 },
             },
         )
+    }
+
+    #[tokio::test]
+    async fn stages_publish_download_bytes_and_switch_to_applying() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_stop, mut context) = make_context(temp.path(), temp.path(), &launcher_path());
+        let id = context
+            .jobs
+            .create(Value::text("git_pull"), Value::object([]), None)
+            .unwrap();
+        context.id = Some(id.clone());
+        let script = r#"printf 'download 42 120\n' > "$SSIKSSIK_WEB_UPDATE_STATUS"
+            sleep 0.7
+            printf 'applying\n' > "$SSIKSSIK_WEB_UPDATE_STATUS"
+            sleep 0.7"#;
+        let argv = ["bash", "-c", script].map(str::to_owned);
+        let capture = async {
+            let sample = || {
+                super::super::jobs::Store::snapshot(context.jobs.get(&id).unwrap().unwrap())
+                    .get("runtime_transfer")
+                    .clone()
+            };
+            for (phase, expected) in [("download", Some(42)), ("applying", None)] {
+                let progress = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                    loop {
+                        let status = sample();
+                        if status.get("phase").text_eq(phase) {
+                            break status;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                if let Some(expected) = expected {
+                    assert!(progress.get("received").number_eq(expected));
+                    assert!(progress.get("total").number_eq(120));
+                } else {
+                    assert!(!progress.has("received"));
+                }
+            }
+        };
+        let (job, ()) = tokio::join!(context.download_runtime_stage(&argv, true), capture);
+        assert_eq!(job.unwrap().code, 0);
     }
 
     #[tokio::test]
@@ -284,6 +342,18 @@ mod tests {
                 0
             );
         }
+        let service = read_status(&device);
+        let downloaded = service.get(true).await.unwrap();
+        assert_eq!(downloaded.head.as_ref(), Some(&base));
+        assert_eq!(downloaded.download, Some((tip.clone(), true)));
+        assert_eq!(downloaded.behind, 0);
+        assert!(downloaded.counts_known);
+        assert!(service
+            .pending_commits(&downloaded, &0.into())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(!device.join(".git/FETCH_HEAD").exists());
         let (_stop, ctx) = make_context(temp.path(), &device, &launcher_path());
         let (done, pinned) = ctx.prepare_pull().await.unwrap();
         assert_eq!(done.code, 0, "{}", done.output);
@@ -531,7 +601,14 @@ mod tests {
         let base = git(&["rev-parse", "HEAD"]);
         let url = format!("file://{}", source.display());
         run_git(temp.path(), &["clone", "--depth=1", &url, "device"]);
-        git(&["commit", "--allow-empty", "-m", "ready"]);
+        git(&[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "ready",
+            "-m",
+            "Ready changes",
+        ]);
         let ready = git(&["rev-parse", "HEAD"]);
         git(&["commit", "--allow-empty", "-m", "building"]);
         let tip = git(&["rev-parse", "HEAD"]);
@@ -592,6 +669,8 @@ mod tests {
         assert_eq!(pending_dl.value.get("downloaded_head"), &Value::text(&base));
         assert_eq!(pending_dl.value.get("behind"), &Value::integer(0));
         assert_eq!(pending_dl.value.get("prebuilt_pending"), &Value::Bool(true));
+        let service = read_status(&device);
+        assert!(service.get(true).await.unwrap().download.is_none());
 
         let unbuilt = run_action(
             Value::object([
@@ -635,6 +714,36 @@ mod tests {
         assert_eq!(dl_reply.value.get("downloaded_head"), &Value::text(&ready));
         assert_eq!(dl_reply.value.get("behind"), &Value::integer(1));
         assert_eq!(dl_reply.value.get("prebuilt_pending"), &Value::Bool(true));
+
+        let offline = temp.path().join("offline");
+        fs::rename(&source, &offline).unwrap();
+        let request = hyper::Request::get(format!(
+            "/api/tools/git_status?preview=downloaded&target={ready}"
+        ))
+        .body(())
+        .unwrap();
+        let store = crate::git_state::Store::new(temp.path().into());
+        let response = crate::tools_git_status::handle(&request, &service, &store).await;
+        assert_eq!(response.status(), hyper::StatusCode::OK);
+        let (count, commits) = service
+            .downloaded_commits(&ready, 0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(commits[0].subject, "ready");
+        assert_eq!(commits[0].body, "Ready changes");
+        assert!(service.downloaded_commits(&tip, 0).await.unwrap().is_none());
+        fs::rename(&offline, &source).unwrap();
+
+        // Only the actual prebuilt was offered, not the downloaded raw tip.
+        let status = service.get(true).await.unwrap();
+        assert_eq!(status.download, Some((ready.clone(), true)));
+        assert_eq!(status.behind, 1);
+        let commits = service.pending_commits(&status, &0.into()).await.unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "building");
+        assert!(!params.get_bool("DoReboot").unwrap());
 
         // 3a. git_apply_reboot imports and stages prebuilt ancestor `ready` behind unbuilt remote tip.
         let applied = run_action(

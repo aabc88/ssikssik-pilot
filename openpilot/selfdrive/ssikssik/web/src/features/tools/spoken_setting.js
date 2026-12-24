@@ -10,6 +10,7 @@ export function resolveSpokenSetting(items, spoken) {
     if (!item?.name) continue;
     const names = [item.name, item.title, item.etitle].filter(Boolean);
     const aliases = names.flatMap(name => [name, shortTitle(name)]);
+    if (item.name === 'CruiseMaxVals0') aliases.push('가속도 설정 영', '가속도 설정 공', '가속도 설정 제로', 'acceleration setting zero');
     if (aliases.some(name => key(name) === needle)) matches.set(item.name, item);
   }
   return matches.size === 1 ? matches.values().next().value : null;

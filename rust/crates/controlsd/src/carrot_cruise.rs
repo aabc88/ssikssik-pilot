@@ -68,7 +68,7 @@ pub fn candidate(
     {
         return Ok(None);
     }
-    if params.integer("CarrotCruiseMode")? != i32::from(action.mode) {
+    if params.integer("SsikssikCruiseMode")? != i32::from(action.mode) {
         return Ok(None);
     }
     if action.mode == 3 && action.section != SECTION {
@@ -127,7 +127,7 @@ mod tests {
 
     impl Parameters for ModeParams {
         fn integer(&mut self, key: &'static str) -> Result<i32, Error> {
-            assert_eq!(key, "CarrotCruiseMode");
+            assert_eq!(key, "SsikssikCruiseMode");
             self.reads += 1;
             Ok(self.mode)
         }
@@ -326,7 +326,7 @@ mod tests {
             if !expected && condition != "changed" {
                 assert_eq!(
                     params.reads, 0,
-                    "condition={condition} must short-circuit before reading CarrotCruiseMode"
+                    "condition={condition} must short-circuit before reading SsikssikCruiseMode"
                 );
             }
         }

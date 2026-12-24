@@ -9,9 +9,7 @@ pub use git::format_git_source;
 use openpilot_cereal::car_capnp::car_params;
 use openpilot_params::Params;
 
-const ALT_EXP_EV4_BRAKE_RESUME: i16 = 32;
 const ALT_EXP_ALWAYS_ON_LATERAL: i16 = 64;
-const ALT_EXP_EV4_GAS_RESUME: i16 = 128;
 const HYUNDAI_PARAM_CANFD_EV4_MASK: u16 = 8192 | 16384;
 
 fn has_ev4_dedicated_safety(cp: car_params::Reader<'_>) -> Result<bool, Error> {
@@ -41,18 +39,6 @@ fn alternative_experience(
         && always_lateral_enabled(settings)?
     {
         experience |= ALT_EXP_ALWAYS_ON_LATERAL;
-    }
-    // Only an explicit, valid startup setting can opt this EV4 into brake/gas-tap resume.
-    if controller_available
-        && crate::cruise::is_ev4_alt2(cp)?
-        && settings
-            .get("AutoCruiseControl")?
-            .is_some_and(|value| matches!(value.trim_ascii(), b"1" | b"2" | b"3"))
-    {
-        experience |= ALT_EXP_EV4_BRAKE_RESUME;
-        if experience & 1 != 0 {
-            experience |= ALT_EXP_EV4_GAS_RESUME;
-        }
     }
     Ok(experience)
 }
@@ -242,42 +228,25 @@ mod tests {
     use car_params::SafetyModel;
 
     #[test]
-    fn brake_resume_requires_active_ev4_alt2_and_an_explicit_startup_setting() {
+    fn ev4_uses_the_same_gas_setting_as_other_cars_without_extra_bits() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Params::open(dir.path(), "d").unwrap();
-        let read = |car: &str, model: SafetyModel, param: u16, active: bool| {
+        let read = |car: &str| {
             let mut message = Builder::new_default();
             let mut cp = message.init_root::<car_params::Builder<'_>>();
             cp.set_car_fingerprint(car);
             let mut cfg = cp.reborrow().init_safety_configs(1).get(0);
-            cfg.set_safety_model(model);
-            cfg.set_safety_param(param);
-            alternative_experience(&settings, cp.reborrow_as_reader(), active).unwrap()
+            cfg.set_safety_model(SafetyModel::HyundaiCanfd);
+            cfg.set_safety_param(189 | 8192 | 16384);
+            alternative_experience(&settings, cp.reborrow_as_reader(), true).unwrap()
         };
-        let canfd = SafetyModel::HyundaiCanfd;
-        let alt2 = 189 | 8192;
-        let ev4 = || read("KIA_EV4", canfd, alt2, true);
-        assert_eq!(ev4(), 1);
-        for value in ["0", "-1", "4", "1junk", ""] {
+        for value in ["0", "1", "2", "3", "1junk"] {
             settings.put("AutoCruiseControl", value.as_bytes()).unwrap();
-            assert_eq!(ev4(), 1);
+            settings.put_bool("DisengageOnAccelerator", false).unwrap();
+            assert_eq!(read("KIA_EV4"), 1);
+            settings.put_bool("DisengageOnAccelerator", true).unwrap();
+            assert_eq!(read("KIA_EV4"), 0);
         }
-        for value in ["1", "2", "3"] {
-            settings.put("AutoCruiseControl", value.as_bytes()).unwrap();
-            assert_eq!(ev4(), 1 | ALT_EXP_EV4_BRAKE_RESUME | ALT_EXP_EV4_GAS_RESUME);
-            assert_eq!(
-                read("KIA_EV4", canfd, alt2 | 16384, true),
-                1 | ALT_EXP_EV4_BRAKE_RESUME | ALT_EXP_EV4_GAS_RESUME
-            );
-            assert_eq!(read("KIA_EV4", canfd, alt2, false), 1);
-            assert_eq!(read("KIA_EV4", canfd, 189, true), 1);
-            assert_eq!(read("KIA_EV4", SafetyModel::Hyundai, alt2, true), 1);
-            assert_eq!(read("KIA_EV6", canfd, alt2, true), 1);
-        }
-        settings.put_bool("DisengageOnAccelerator", true).unwrap();
-        assert_eq!(ev4(), ALT_EXP_EV4_BRAKE_RESUME);
-        settings.put("AutoCruiseControl", b"0").unwrap();
-        assert_eq!(ev4(), 0);
     }
 
     #[test]

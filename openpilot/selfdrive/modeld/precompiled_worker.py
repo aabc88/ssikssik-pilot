@@ -33,7 +33,7 @@ def watch_parent(parent, progress):
   while os.getppid() == parent:
     stage, frame, started = progress.current
     age = time.monotonic() - started
-    if (frame > 0 and stage in ('input_upload', 'warp', 'model_call', 'output_read') and age > .075
+    if (frame > 0 and stage in ('input_upload', 'warp', 'model_call', 'output_read', 'gpu_wait', 'host_copy') and age > .075
         and frame not in reported and len(reported) < 3):
       reported.add(frame)
       print(json.dumps({'precompiledWorkerStall': {'stage': stage, 'frame': frame, 'age_ms': round(age * 1000)}}),
@@ -94,7 +94,16 @@ def main():
   from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 
   progress.mark('load_model')
-  jits = None if spt else load_artifact(pkl, manifest.get('serialization', 'oob-v1'))
+  from openpilot.selfdrive.modeld import n16_runtime
+  n16 = n16_runtime.enabled(manifest, width, height)
+  if n16 and background_recovery:
+    with pkl.open('rb') as stream:
+      current = os.fstat(stream.fileno())
+      if not os.path.samestat(current, verified_file) or current.st_mtime_ns != verified_file.st_mtime_ns:
+        raise ValueError('N16 file changed after verification')
+      jits = n16_runtime.load_streamed(stream)
+  else:
+    jits = None if spt else load_artifact(pkl, manifest.get('serialization', 'oob-v1'))
   if not generic and ('run_policy' in jits or 'run_model' not in jits):
     raise ValueError('wrong precompiled runtime format')
   if generic:
@@ -150,6 +159,10 @@ def main():
       if generic:
         adapter = bind_runtime(adapter, adapter_args, packed_shared, cloudlog.exception)
         adapter.progress = progress.mark
+        if n16:
+          adapter.n16_reader = n16_runtime.OutputReader(adapter.outputs['outputs'], adapter.device)
+          cloudlog.event('n16TransferReady', streamed_weights=background_recovery,
+                         output_bytes=adapter.n16_reader.host.nbytes)
         cloudlog.event('precompiledWarp', backend='qcom' if isinstance(adapter, LocalWarpRuntime) else 'amd',
                        input_bytes=input_bytes, usb_input_bytes=getattr(adapter, 'upload_bytes', input_bytes))
         from openpilot.selfdrive.modeld.egpu_output_recovery import OutputRecovery
@@ -158,7 +171,7 @@ def main():
         recovery = adapter if spt else OutputRecovery(adapter, count, cloudlog.event)
       else:
         queues['packed_npy_inputs'] = Tensor(packed_shared, device='NPY').realize()
-      info = {'size': total, 'input_bytes': input_bytes, 'output_count': count, 'layout': layout,
+      info = {'n16': n16, 'size': total, 'input_bytes': input_bytes, 'output_count': count, 'layout': layout,
               'input_shapes': metadata['input_shapes'],
               'output_slices': {k: [v.start, v.stop, v.step] for k, v in metadata['output_slices'].items()},
               'checkpoint': metadata['model_checkpoint'], 'frame_size': frame_size}
@@ -196,7 +209,8 @@ def main():
           progress.mark('output_read')
           result = outs.numpy().reshape(-1)
         validate_compiled_output(result, count)
-        progress.mark('publish')
+        progress.mark('host_copy' if n16 else 'publish')
+        copy_start = time.monotonic()
         output[:] = result
         finished, cpu_finished = time.monotonic(), time.thread_time()
         control.write(b'1\n')
@@ -211,6 +225,7 @@ def main():
                                     'model_sha256': manifest['pickle']['sha256']},
                            run_model_ms=(dispatched - started) * 1000,
                            result_sync_ms=(finished - dispatched) * 1000,
+                           host_copy_ms=(finished - copy_start) * 1000,
                            work_ms=(finished - started) * 1000,
                            thread_cpu_ms=(cpu_finished - cpu_started) * 1000,
                            **(adapter.last_timings if generic else {}))

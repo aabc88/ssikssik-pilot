@@ -1,6 +1,7 @@
 mod capture;
 mod clock;
 mod clocks;
+mod egpu;
 mod failure;
 mod model;
 mod paths;

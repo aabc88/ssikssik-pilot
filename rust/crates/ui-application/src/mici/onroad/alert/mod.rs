@@ -5,6 +5,7 @@ use crate::{
     cache::TimedCache,
     context::Context,
     onroad::alert::{policy::Selection, Alert, Input, Policy},
+    params::Read,
     state::messages,
 };
 use icons::Side;
@@ -89,13 +90,27 @@ struct Presentation {
 }
 
 impl Presentation {
-    fn select(alert: Option<Alert>, timer: Option<Display>, mode: i32, parked: bool) -> Self {
+    fn select(
+        alert: Option<Alert>,
+        timer: Option<Display>,
+        mode: i32,
+        parked: bool,
+        show_timer: bool,
+    ) -> Self {
         // Clock and robot faces hide the timer and the notice it would cover.
         if timer.is_some() && matches!(mode, 2 | 3) {
             return Self::default();
         }
         // Wayon keeps the camera visible in Park, retaining vehicle alerts.
         let timer = timer.filter(|_| !parked);
+        // `ShowStopTimer` off drops the timer and its parking/hold notice, but
+        // not the low-speed steering warning.
+        if timer.is_some() && !show_timer {
+            return Self {
+                alert: alert.filter(|alert| alert.alert_type == "belowSteerSpeed/warning"),
+                timer: None,
+            };
+        }
         // Robot face conveys routine normal notices; keep prompts, critical alerts,
         // and overtake / keep-right warnings.
         let alert = alert.filter(|alert| {
@@ -125,6 +140,7 @@ pub struct Alerts {
     pending: Option<Presentation>,
     session: Option<i64>,
     mode: TimedCache<i32>,
+    show_timer: TimedCache<bool>,
     status: Timers,
     timer_renderer: paint::TimerRenderer,
     title: UnifiedLabel,
@@ -162,6 +178,7 @@ impl Alerts {
             pending: None,
             session: None,
             mode: TimedCache::new(1),
+            show_timer: TimedCache::new(true),
             status: Timers::default(),
             timer_renderer: paint::TimerRenderer::new(status_icons),
             title,
@@ -217,8 +234,17 @@ impl Alerts {
                 .map(|value| new_ui_mode(value.as_deref()))
         });
         let had_alert = alert.is_some();
-        let view =
-            Presentation::select(alert, timer, mode, sample.is_some_and(|(_, parked)| parked));
+        let show_timer = *self.show_timer.refresh(now, || {
+            let raw = self.context.params.bytes("ShowStopTimer")?;
+            Ok::<_, Error>(raw.as_deref() != Some(b"0"))
+        });
+        let view = Presentation::select(
+            alert,
+            timer,
+            mode,
+            sample.is_some_and(|(_, parked)| parked),
+            show_timer,
+        );
         if view.timer.is_some()
             || (timer.is_some() && view.alert.is_none())
             || (had_alert && view.alert.is_none())
@@ -432,19 +458,32 @@ mod tests {
             kind: status_timers::Kind::Parking,
             seconds: 10,
         });
-        let parked = Presentation::select(notice.clone(), timer, 1, true);
+        let parked = Presentation::select(notice.clone(), timer, 1, true, true);
         assert_eq!(parked.alert, notice);
         assert!(parked.timer.is_none());
-        assert_eq!(Presentation::select(None, timer, 1, false).timer, timer);
+        assert_eq!(
+            Presentation::select(None, timer, 1, false, true).timer,
+            timer
+        );
+        let off = Presentation::select(notice.clone(), timer, 1, false, false);
+        assert!(off.alert.is_none() && off.timer.is_none());
+        let other = Presentation::select(notice.clone(), None, 1, false, false);
+        assert_eq!(other.alert, notice);
+        let steering = Some(Alert {
+            alert_type: "belowSteerSpeed/warning".into(),
+            ..Default::default()
+        });
+        let kept = Presentation::select(steering.clone(), timer, 1, false, false);
+        assert!(kept.alert == steering && kept.timer.is_none());
         for mode in [2, 3] {
-            let covered = Presentation::select(notice.clone(), timer, mode, false);
+            let covered = Presentation::select(notice.clone(), timer, mode, false, true);
             assert!(covered.alert.is_none() && covered.timer.is_none());
             let critical = Some(Alert {
                 status: 2,
                 ..Default::default()
             });
             assert_eq!(
-                Presentation::select(critical.clone(), None, mode, false).alert,
+                Presentation::select(critical.clone(), None, mode, false, true).alert,
                 critical
             );
         }
@@ -461,21 +500,27 @@ mod tests {
             })
         };
         // Routine normal notices are hidden in robot mode (3) but kept in Wayon (1) and Clock (2).
-        assert!(Presentation::select(normal("preLaneChangeLeft/warning"), None, 3, false)
-            .alert
-            .is_none());
-        assert!(Presentation::select(normal("preLaneChangeLeft/warning"), None, 1, false)
-            .alert
-            .is_some());
-        assert!(Presentation::select(normal("preLaneChangeLeft/warning"), None, 2, false)
-            .alert
-            .is_some());
+        assert!(
+            Presentation::select(normal("preLaneChangeLeft/warning"), None, 3, false, true)
+                .alert
+                .is_none()
+        );
+        assert!(
+            Presentation::select(normal("preLaneChangeLeft/warning"), None, 1, false, true)
+                .alert
+                .is_some()
+        );
+        assert!(
+            Presentation::select(normal("preLaneChangeLeft/warning"), None, 2, false, true)
+                .alert
+                .is_some()
+        );
 
         // Allowed normal alerts still display in robot mode (3).
         for allowed in ROBOT_FACE_ALLOWED_NORMAL_ALERTS {
             let alert = normal(allowed);
             assert_eq!(
-                Presentation::select(alert.clone(), None, 3, false).alert,
+                Presentation::select(alert.clone(), None, 3, false, true).alert,
                 alert
             );
         }
@@ -489,7 +534,7 @@ mod tests {
                 ..Default::default()
             });
             assert_eq!(
-                Presentation::select(prompt.clone(), None, 3, false).alert,
+                Presentation::select(prompt.clone(), None, 3, false, true).alert,
                 prompt
             );
         }

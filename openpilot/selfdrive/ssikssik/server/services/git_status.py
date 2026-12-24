@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import socket
 import time
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,8 @@ from .git_transfer import git_onroad, git_road_known, local_git, run_transfer, t
 REPO_DIR = "/data/openpilot"
 GIT_STATUS_TTL = 600.0
 GIT_STATUS_POLL_INTERVAL = 60.0
+ROUTE_INTERVAL = 1.0
+PROBE_INTERVAL = 5.0
 STATUS_TIMEOUT = 15.0
 MAX_RETRY = 1800.0
 GIT_TIMEOUT = 8.0
@@ -108,6 +111,20 @@ async def _resolve_tracking(branch: str) -> dict[str, str]:
   }
 
 
+async def _downloaded_base(target: str) -> tuple[str, str] | None:
+  # Read the existing cache only. A missing/damaged receipt must not hide updates.
+  ready = Path(REPO_DIR).parent / ".ssikssik-git-download/ready"
+  if os.name == "nt" or not await asyncio.to_thread(ready.is_file):
+    return None
+  try:
+    rc, text = await run_process(["bash", "scripts/ssikssik_git_download.sh", "status", target], cwd=REPO_DIR, timeout=GIT_TIMEOUT)
+  except (OSError, TimeoutError):
+    return None
+  if not rc and (match := re.fullmatch(r"([0-9a-f]{40}) ([0-9a-f]{40})", text.strip())):
+    return match[1], match[2]
+  return None
+
+
 async def _read_status() -> dict[str, Any]:
   rc, inside = await _git(["rev-parse", "--is-inside-work-tree"])
   if rc != 0 or inside.lower() != "true":
@@ -134,12 +151,23 @@ async def _read_status() -> dict[str, Any]:
   rc, output = await _git(["ls-remote", "--exit-code", "--heads", "--", remote, ref], timeout=STATUS_TIMEOUT)
   if rc == 125:
     return _error_state("Git checks require offroad", state="onroad", download_only=git_onroad())
+  if rc == 124 and (await _git_text(["remote", "get-url", "--", remote])).lower().startswith("https://github.com/"):
+    # The transfer watchdog drops the original host from its timeout message.
+    output = "Connection to github.com timed out"
   tips = [fields[0] for fields in map(str.split, output.splitlines()) if fields[1:] == [ref]]
   if rc or len(tips) != 1 or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tips[0]):
     return _error_state((output if rc else "") or "invalid remote branch response", state="fetch_error", **identity)
 
   target = tips[0]
   identity["target_head"] = target
+  if head != target and (download := await _downloaded_base(target)):
+    # The preview and the browser's public history need the same comparison
+    # base. Import still requires the exact advertised tip from this download.
+    head, tip = download
+    identity["active_head"] = identity["head"]
+    identity["head"] = head
+    if tip == target:
+      identity["downloaded_head"] = head
   # Do not compare with the stale remote-tracking ref. With no connected history
   # (missing tip or shallow boundary) only the difference in revisions is known.
   ahead = behind = 0
@@ -166,7 +194,7 @@ async def get_git_status(force: bool = False, *, retry: bool = False) -> dict[st
       cached = dict(_cache)
       if cached.get("state") == "ok":
         cached["download_only"] = git_onroad()
-      # Only a manual Retry bypasses backoff. Share a check completed while we waited.
+      # Retry and reconnect bypass backoff. Share a check completed while we waited.
       if retry:
         if previous is not _cache:
           return cached
@@ -204,12 +232,27 @@ async def history_commit(short_hash: str) -> dict[str, str] | None:
   return next((entry for entry in entries if entry["hash"] == short_hash), None)
 
 
+async def downloaded_commits(target: str, offset: int) -> dict[str, Any] | None:
+  if not re.fullmatch(r"[0-9a-f]{40}", target) or not 0 <= offset <= 9_999_999_999:
+    return None
+  try:
+    rc, output = await run_process(["bash", "scripts/ssikssik_git_download.sh", "preview", target, str(offset)],
+                                   cwd=REPO_DIR, timeout=GIT_TIMEOUT)
+  except (OSError, TimeoutError):
+    return None
+  count, _, log = output.partition("\n")
+  if rc or not re.fullmatch(r"[1-9][0-9]*", count):
+    return None
+  return {"downloaded_head": target, "behind": int(count), "commits": _parse_commit_messages(log)}
+
+
 async def _commit_messages(revisions: str, count: int, offset: int = 0) -> list[dict[str, str]]:
   rc, log = await _git(["log", "--no-color", "--no-show-signature", "-z", "--format=%h%x00%cs%x00%s%x00%b",
                         f"--max-count={count}", f"--skip={offset}", revisions, "--"])
-  if rc:
-    return []
+  return [] if rc else _parse_commit_messages(log)
 
+
+def _parse_commit_messages(log: str) -> list[dict[str, str]]:
   # NUL separators keep multiline messages and tabs intact.
   fields = log.split("\0")
   commits = []
@@ -226,15 +269,80 @@ def clear_git_status_cache() -> None:
   _retry_at = 0.0
 
 
-async def git_status_loop(interval: float = GIT_STATUS_POLL_INTERVAL, initial_delay: float = 8.0) -> None:
-  if initial_delay > 0:
-    await asyncio.sleep(initial_delay)
-
-  while True:
+def _outbound_address() -> str | None:
+  # UDP connect asks the kernel to select a source address. No packets or DNS
+  # requests are sent to these documentation addresses.
+  for family, host in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")):
     try:
-      await get_git_status(force=True)
-    except asyncio.CancelledError:
-      raise
-    except Exception as exc:
-      print(f"[git_status] periodic check failed: {exc}")
-    await asyncio.sleep(interval)
+      with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        sock.connect((host, 443))
+        return sock.getsockname()[0]
+    except OSError:
+      continue
+  return None
+
+
+def _github_unreachable(status: dict[str, Any] | None) -> bool:
+  if not status or status.get("state") != "fetch_error":
+    return False
+  error = status.get("error", "").lower()
+  return "github.com" in error and any(message in error for message in (
+    "resolve host", "failed to connect", "couldn't connect", "timed out", "network is unreachable",
+  ))
+
+
+async def _github_reachable() -> bool:
+  # A phone can lose mobile data without dropping Wi-Fi. Only probe after a
+  # GitHub transport failure. Send no HTTP request, repository name or token.
+  try:
+    _, writer = await asyncio.wait_for(asyncio.open_connection("github.com", 443, happy_eyeballs_delay=0.25), timeout=2)
+    writer.close()
+    return True
+  except OSError:  # Includes TimeoutError.
+    return False
+
+
+async def git_status_loop(interval: float = GIT_STATUS_POLL_INTERVAL, initial_delay: float = 8.0) -> None:
+  address = _outbound_address()
+  due = time.monotonic() + initial_delay
+  reconnect = False
+  probe_at = 0.0
+  while True:
+    current = _outbound_address()
+    if current != address:
+      address = current
+      reconnect = current is not None
+      probe_at = 0.0
+
+    if current is None:
+      # No usable route yet. Do not cache another failure during boot.
+      await asyncio.sleep(ROUTE_INTERVAL)
+      continue
+
+    if not _github_unreachable(_cache):
+      probe_at = 0.0
+    elif not reconnect and time.monotonic() >= probe_at:
+      previous = _cache
+      reachable = await _github_reachable()
+      if reachable and previous is _cache:
+        # Allow one early retry per outage, even if GitHub still rejects Git.
+        probe_at = float("inf")
+        reconnect = True
+      else:
+        probe_at = time.monotonic() + PROBE_INTERVAL
+
+    if reconnect or time.monotonic() >= due:
+      try:
+        status = await get_git_status(force=True, retry=reconnect)
+        # Do not lose the event while another job holds the Git lock or
+        # ignition state is not known yet.
+        if status["state"] not in ("busy", "onroad"):
+          reconnect = False
+      except asyncio.CancelledError:
+        raise
+      except Exception as exc:
+        print(f"[git_status] periodic check failed: {exc}")
+        reconnect = False
+      due = time.monotonic() + interval
+
+    await asyncio.sleep(min(ROUTE_INTERVAL, max(0.0, due - time.monotonic())))

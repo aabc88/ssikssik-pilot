@@ -4,7 +4,7 @@ use crate::{
     usb_model::{Controls, UsbModel},
     Error,
 };
-use openpilot_usbgpu::{client::Launch, worker_artifact};
+use openpilot_usbgpu::{client::Launch, model_delivery::failure, worker_artifact};
 use probe::{Probe, Step};
 use std::{
     fs,
@@ -95,15 +95,6 @@ impl Preparation {
                 "eGPU recovery artifact changed or rejected",
             ));
         }
-        if !startup {
-            let available = mem_available(&fs::read_to_string("/proc/meminfo")?)
-                .ok_or(Error::Contract("recovery MemAvailable missing"))?;
-            if available < memory_floor(self.model.metadata()?.len()) {
-                return Err(Error::Contract(
-                    "insufficient memory for background eGPU recovery",
-                ));
-            }
-        }
         let binding = worker_artifact::bind(&self.model, &self.assets).map_err(|error| {
             openpilot_usbgpu::Error::Protocol(format!("native model assets: {error}"))
         })?;
@@ -117,6 +108,15 @@ impl Preparation {
                 openpilot_usbgpu::client::PYTHON_WORKER_UNAVAILABLE.into(),
             )
             .into());
+        }
+        if !startup {
+            let streamed = !binding.is_python_fallback()
+                || python_loader_streams(self.identity["runtime"]["sha256"].as_str());
+            let available = mem_available(&fs::read_to_string("/proc/meminfo")?)
+                .ok_or(Error::Contract("recovery MemAvailable missing"))?;
+            if available < memory_floor(self.model.metadata()?.len(), streamed) {
+                return Err(Error::Contract(LOW_MEMORY));
+            }
         }
         Ok(binding)
     }
@@ -154,7 +154,7 @@ impl Preparation {
                 worker: &self.worker,
                 model: &self.model,
                 camera: self.camera,
-                timeout: openpilot_usbgpu::client::LOAD_INACTIVITY,
+                timeout: openpilot_usbgpu::client::LOAD_TIMEOUT,
                 cancelled: Arc::clone(&cancelled),
             },
             &binding,
@@ -183,9 +183,7 @@ impl Preparation {
                 elapsed.as_secs_f64() * 1000.
             );
             if step == Step::Failed {
-                return Err(Error::Contract(
-                    "eGPU recovery probe exceeded 50ms three times",
-                ));
+                return Err(Error::Contract("eGPU recovery probe exceeded 50ms"));
             }
             let delay = Instant::now();
             while delay.elapsed() < Duration::from_millis(50) {
@@ -202,8 +200,23 @@ impl Preparation {
         Ok(model)
     }
 }
+/// Retried after the next backoff, like carrot's `RecoveryMemoryLow`.
+pub const LOW_MEMORY: &str = "insufficient memory for background eGPU recovery";
+/// carrot's `CINQUE_V3_RUNTIME_SHA`; its loader reads buffers of at most 32 MiB.
+const CINQUE_V3_RUNTIME: &str = "a25b81e90d5259c27bc49b3a93ab499c1909a33e133cba974cf023cd94727eeb";
+fn python_loader_streams(runtime: Option<&str>) -> bool {
+    runtime.is_some_and(|sha| {
+        sha == CINQUE_V3_RUNTIME || failure::VERIFIED_USB_RUNTIMES.contains(&sha)
+    })
+}
+/// `streamed`: weights reach the eGPU in bounded pieces and never sit in RAM
+/// whole. Every native loader does this (at most 4 MiB at a time). 2 GiB refused
+/// every recovery on a comma four, which has about 1.7 GiB available.
 #[must_use]
-pub fn memory_floor(model_bytes: u64) -> u64 {
+pub fn memory_floor(model_bytes: u64, streamed: bool) -> u64 {
+    if streamed {
+        return 1280 << 20;
+    }
     (2u64 << 30).max(model_bytes.saturating_mul(2).saturating_add(512 << 20))
 }
 #[must_use]
@@ -223,6 +236,23 @@ pub fn mem_available(value: &str) -> Option<u64> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn streamed_loaders_fit_a_comma_four() {
+        let spt = 1711 << 20;
+        assert_eq!(memory_floor(spt, true), 1280 << 20);
+        assert_eq!(memory_floor(spt, false), (2 * 1711 + 512) << 20);
+        assert_eq!(memory_floor(64, false), 2 << 30);
+        for sha in failure::VERIFIED_USB_RUNTIMES {
+            assert!(python_loader_streams(Some(sha)));
+        }
+        assert!(python_loader_streams(Some(CINQUE_V3_RUNTIME)));
+        assert!(!python_loader_streams(Some("unknown")));
+        assert!(!python_loader_streams(None));
+        let error = Error::Contract(LOW_MEMORY).to_string();
+        assert!(crate::recovery::retryable_preparation(&error, ""));
+        assert!(!crate::recovery::retryable(&error, ""));
+    }
 
     #[test]
     fn legacy_generic_captures_for_python_fallback_without_native_hcq_companions() {
@@ -310,7 +340,6 @@ sys.stdin.buffer.read(2)
         };
         assert!(launch(true).is_err());
         let mut live = launch(false).unwrap();
-        live.client.use_live_timeout();
         let frame = vec![0; info.frame_size];
         let output = live
             .client

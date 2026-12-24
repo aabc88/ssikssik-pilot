@@ -113,31 +113,14 @@ pub fn set_defaults(params: &impl Parameters, overwrite: bool) -> Result<(), Err
     Ok(())
 }
 
-pub const AUTO_DISABLE_DM_DONGLE_IDS: &[&str] = &[
-    "c12f3d0cc306ec8d",
-    "e0c2c7a8e704c70d",
-];
-
-pub fn configure_dongle_monitoring_session(params: &impl Parameters) -> Result<(), Error> {
-    let dongle = params.get("DongleId")?;
-    if dongle
-        .as_deref()
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .is_some_and(|value| AUTO_DISABLE_DM_DONGLE_IDS.contains(&value))
-    {
-        params.put_bool("DriverMonitoringSessionDisabled", true)?;
-    }
-    Ok(())
-}
-
 /// One-time migration preserves legacy streaming, never legacy DM disablement.
 /// Run before filling defaults so an absent migration marker remains observable.
 pub fn configure_monitoring(params: &impl Parameters) -> Result<(), Error> {
     if params.get("DriverMonitoringMode")?.is_none() {
-        if params.get("CarrotVisionEnabled")?.is_none() {
+        if params.get("SsikssikVisionEnabled")?.is_none() {
             let old = params.get("DisableDM")?.unwrap_or_default();
             let streaming = openpilot_manager_catalog::integer_value("DisableDM", &old)? == 2;
-            params.put_bool("CarrotVisionEnabled", streaming)?;
+            params.put_bool("SsikssikVisionEnabled", streaming)?;
         }
         params.put("DriverMonitoringMode", b"0")?;
     }
@@ -188,6 +171,49 @@ pub fn migrate_lateral_geometry(params: &impl Parameters) -> Result<(), Error> {
         }
         params.remove(SWITCH)?;
     }
+    Ok(())
+}
+
+/// Switch the legacy fixed 0.30s default to auto LiveDelay (0) once.
+/// Preserves custom values and never overrides a manual 30 set after migration.
+pub fn migrate_steer_actuator_delay(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "SteerActuatorDelayAutoMigrated";
+    if params.get(MARKER)?.is_none() {
+        if parse_int_param(params.get("SteerActuatorDelay")?.as_deref()) == Some(30) {
+            params.put("SteerActuatorDelay", b"0")?;
+        }
+        params.put_bool(MARKER, true)?;
+    }
+    Ok(())
+}
+
+/// Replace the untouched old `CruiseMaxVals` seeds with the current defaults
+/// once. The settings were ignored for a while, so stale seeds would silently
+/// raise acceleration when they became active again. Changed values are kept.
+pub fn migrate_cruise_accel_defaults(params: &impl Parameters) -> Result<(), Error> {
+    const MARKER: &str = "CruiseAccelDefaultsMigrated";
+    const VALUES: [(&str, i64, &[u8]); 7] = [
+        ("CruiseMaxVals0", 160, b"160"),
+        ("CruiseMaxVals1", 200, b"160"),
+        ("CruiseMaxVals2", 160, b"120"),
+        ("CruiseMaxVals3", 130, b"100"),
+        ("CruiseMaxVals4", 110, b"80"),
+        ("CruiseMaxVals5", 95, b"70"),
+        ("CruiseMaxVals6", 80, b"60"),
+    ];
+    if params.get(MARKER)?.is_some() {
+        return Ok(());
+    }
+    let mut untouched = true;
+    for (key, seed, _) in VALUES {
+        untouched &= parse_int_param(params.get(key)?.as_deref()) == Some(seed);
+    }
+    if untouched {
+        for (key, _, value) in VALUES {
+            params.put(key, value)?;
+        }
+    }
+    params.put_bool(MARKER, true)?;
     Ok(())
 }
 
@@ -467,6 +493,86 @@ mod tests {
     }
 
     #[test]
+    fn steer_actuator_delay_migrates_legacy_30_once_and_keeps_custom_values() {
+        let legacy = Store::with(&[("SteerActuatorDelay", b"30")]);
+        migrate_steer_actuator_delay(&legacy).unwrap();
+        assert_eq!(legacy.value("SteerActuatorDelay").as_deref(), Some(&b"0"[..]));
+        assert_eq!(
+            legacy.value("SteerActuatorDelayAutoMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+        // Setting 30 manually after migration must stay 30.
+        legacy.put("SteerActuatorDelay", b"30").unwrap();
+        migrate_steer_actuator_delay(&legacy).unwrap();
+        assert_eq!(legacy.value("SteerActuatorDelay").as_deref(), Some(&b"30"[..]));
+
+        let custom = Store::with(&[("SteerActuatorDelay", b"18")]);
+        migrate_steer_actuator_delay(&custom).unwrap();
+        assert_eq!(custom.value("SteerActuatorDelay").as_deref(), Some(&b"18"[..]));
+        assert_eq!(
+            custom.value("SteerActuatorDelayAutoMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+
+        let unset = Store::with(&[]);
+        migrate_steer_actuator_delay(&unset).unwrap();
+        assert_eq!(unset.value("SteerActuatorDelay"), None);
+        assert_eq!(
+            unset.value("SteerActuatorDelayAutoMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+    }
+
+    #[test]
+    fn untouched_cruise_accel_seeds_migrate_once_and_changed_values_stay() {
+        const KEYS: [&str; 7] = [
+            "CruiseMaxVals0",
+            "CruiseMaxVals1",
+            "CruiseMaxVals2",
+            "CruiseMaxVals3",
+            "CruiseMaxVals4",
+            "CruiseMaxVals5",
+            "CruiseMaxVals6",
+        ];
+        const SEED: [&[u8]; 7] = [b"160", b"200", b"160", b"130", b"110", b"95", b"80"];
+        const CURRENT: [&[u8]; 7] = [b"160", b"160", b"120", b"100", b"80", b"70", b"60"];
+        let write = |store: &Store, values: [&[u8]; 7]| {
+            for (key, value) in KEYS.into_iter().zip(values) {
+                store.put(key, value).unwrap();
+            }
+        };
+        let check = |store: &Store, values: [&[u8]; 7]| {
+            for (key, value) in KEYS.into_iter().zip(values) {
+                assert_eq!(store.value(key).as_deref(), Some(value), "{key}");
+            }
+        };
+
+        let seeded = Store::with(&[]);
+        write(&seeded, SEED);
+        migrate_cruise_accel_defaults(&seeded).unwrap();
+        check(&seeded, CURRENT);
+        // Choosing the old numbers afterwards is a driver setting.
+        write(&seeded, SEED);
+        migrate_cruise_accel_defaults(&seeded).unwrap();
+        check(&seeded, SEED);
+
+        let mut custom = SEED;
+        custom[6] = b"85";
+        let changed = Store::with(&[]);
+        write(&changed, custom);
+        migrate_cruise_accel_defaults(&changed).unwrap();
+        check(&changed, custom);
+
+        let unset = Store::with(&[]);
+        migrate_cruise_accel_defaults(&unset).unwrap();
+        assert_eq!(unset.value("CruiseMaxVals0"), None);
+        assert_eq!(
+            unset.value("CruiseAccelDefaultsMigrated").as_deref(),
+            Some(&b"1"[..])
+        );
+    }
+
+    #[test]
     fn jetlink_join_defaults_off_and_preserves_explicit_opt_in() {
         let new = Store::with(&[]);
         set_defaults(&new, false).unwrap();
@@ -597,6 +703,7 @@ fn ev4_isolated_profile_preserves_opaque_learning_and_operating_copy() {
         configure_monitoring(&trial).unwrap();
         migrate_atc(&trial).unwrap();
         migrate_lateral_geometry(&trial).unwrap();
+        migrate_steer_actuator_delay(&trial).unwrap();
         set_defaults(&trial, false).unwrap();
         assert_eq!(trial.get("AutoTurnControl").unwrap().unwrap(), b"1");
         assert_eq!(trial.get("JetlinkJoinDriving").unwrap().unwrap(), b"0");
@@ -610,29 +717,5 @@ fn ev4_isolated_profile_preserves_opaque_learning_and_operating_copy() {
         .unwrap();
     for &(name, bytes) in keys {
         assert_eq!(old.get(name).unwrap().unwrap(), bytes, "{name}");
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn configure_dongle_monitoring_session_matches_allowlist() {
-    for (dongle_id, auto_disabled) in [
-        (Some("c12f3d0cc306ec8d"), true),
-        (Some("e0c2c7a8e704c70d"), true),
-        (Some("c12f3d0cc306ec8e"), false),
-        (Some("UnregisteredDevice"), false),
-        (None, false),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let params = Params::open(root.path(), "d").unwrap();
-        if let Some(id) = dongle_id {
-            params.put("DongleId", id.as_bytes()).unwrap();
-        }
-        configure_dongle_monitoring_session(&params).unwrap();
-        assert_eq!(
-            Parameters::boolean(&params, "DriverMonitoringSessionDisabled").unwrap(),
-            auto_disabled,
-            "dongle_id={dongle_id:?}"
-        );
     }
 }

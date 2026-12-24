@@ -6,7 +6,7 @@
       "kind": "bundle",
       "source": "src/entries/app.js",
       "path": "js/generated/app.js",
-      "hash": "e7b0610d371fa01d15f2c803e37e96247bc0957fd5ac75ab4aca091e90d19c15"
+      "hash": "f73386f74468867c359dec2ef5bfd8dd850891bdb1f44c4a6bdc1bf8b3986487"
     },
     {
       "id": "drive.runtime",
@@ -41,21 +41,21 @@
       "kind": "bundle",
       "source": "src/entries/settings.js",
       "path": "js/generated/settings.js",
-      "hash": "f5c5cbd082bff55cb1c32d384604ae7ecad9d88dc7cc2efdb2ade634504b51e9"
+      "hash": "8a39c209c1cbcac4699855b416a9faa3a28508d0e3c004887be6f87a40e3f5e2"
     },
     {
       "id": "tools.runtime",
       "kind": "bundle",
       "source": "src/entries/tools.js",
       "path": "js/generated/tools.js",
-      "hash": "63f42c5380a31412a281785dbb9cb4e614daeb99cfb2b0f1fe21f03706ef9691"
+      "hash": "2055d92419ac73cbd9804fd22649069191850dad097f480b31639510f15ad55b"
     },
     {
       "id": "logs.runtime",
       "kind": "bundle",
       "source": "src/entries/logs.js",
       "path": "js/generated/logs.js",
-      "hash": "e92320d29fd08e156b6b65944505f98d9da98713260ea2a600e4fa5626f9bfa6"
+      "hash": "2d94c494cfbfa71c04d475b340a89b9801457351788bcffb585a6a4a32b0b3d7"
     },
     {
       "id": "terminal.runtime",
@@ -125,21 +125,21 @@
       "kind": "bundle",
       "source": "src/entries/settings.css",
       "path": "css/generated/settings.css",
-      "hash": "6664618e0dc5b516b060780f30f39032b1ee0e298173da66a9a852a953650a66"
+      "hash": "0e2fcbd91ffb4f0e7460843202810b1a19d95eb438b0d7e8f0b21842dad3c38a"
     },
     {
       "id": "tools.styles",
       "kind": "bundle",
       "source": "src/entries/tools.css",
       "path": "css/generated/tools.css",
-      "hash": "dd735e8a78bfa7c9b5998d5bbdfdffc8b97dfedbd3caa1778b1bbd1c5f012e24"
+      "hash": "5bf3f99d0c05181b9d2371bb55083e340a3008f009341d54e229fc3e2b792c60"
     },
     {
       "id": "logs.styles",
       "kind": "bundle",
       "source": "src/entries/logs.css",
       "path": "css/generated/logs.css",
-      "hash": "f5a06b36969332e5c84e666a91881c5fefb95b717cd295f5da4e4fcf364dd84d"
+      "hash": "2de1e45e13a64b3a5c902a11f455d0f2009931e4495f034dd06242607564ec66"
     },
     {
       "id": "terminal.styles",

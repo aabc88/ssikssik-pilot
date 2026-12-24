@@ -8,6 +8,7 @@ from typing import Any
 from aiohttp import web
 
 from openpilot.cereal import log, messaging
+from openpilot.common.external_hud import external_hud_enabled
 
 from ...services.params import HAS_PARAMS, Params
 from .client_hub import SsikssikNaviClientHub
@@ -64,7 +65,7 @@ class SsikssikNaviWebBridge:
       self._params = None
     try:
       if self._params is not None:
-        self._params.put_int_nonblocking("CarrotNaviHudMapProfile", 0)
+        self._params.put_int_nonblocking("SsikssikNaviHudMapProfile", 0)
     except Exception:
       pass
 
@@ -76,7 +77,7 @@ class SsikssikNaviWebBridge:
     try:
       self._stream_allowed = bool(
         self._params is not None
-        and self._params.get_int("ClusterHud") != 1
+        and (self._params.get_int("ClusterHud") != 1 or not external_hud_enabled(self._params))
       )
     except Exception:
       self._stream_allowed = False
@@ -132,7 +133,7 @@ class SsikssikNaviWebBridge:
     try:
       if self._params is not None:
         self._params.put_int_nonblocking(
-          "CarrotNaviHudMapProfile",
+          "SsikssikNaviHudMapProfile",
           1 if self._hud_map_profile_clients > 0 else 0,
         )
     except Exception:
@@ -189,7 +190,7 @@ class SsikssikNaviWebBridge:
     self._hud_map_profile_clients = 0
     try:
       if self._params is not None:
-        self._params.put_int_nonblocking("CarrotNaviHudMapProfile", 0)
+        self._params.put_int_nonblocking("SsikssikNaviHudMapProfile", 0)
     except Exception:
       pass
     self._clear_runtime_cache()
@@ -204,7 +205,7 @@ class SsikssikNaviWebBridge:
     try:
       if self._params is not None:
         token = f"{time.time_ns():x}"
-        self._params.put_nonblocking("CarrotNaviWebBootstrapRequest", token)
+        self._params.put_nonblocking("SsikssikNaviWebBootstrapRequest", token)
     except Exception:
       pass
 

@@ -68,6 +68,6 @@
 @@ -227,4 +227,5 @@
    # stripped: the symbol table is a third of the binary
    strip -o "$stage/bin/jetlink-server" "$bin/jetlink-server"
-+  cp "$ROOT/ssikssik_wifi.py" "$ROOT/ssikssik_update.py" "$ROOT/usb-install.sh" "$stage/bin/"
++  cp "$ROOT/ssikssik_wifi.py" "$ROOT/ssikssik_update.py" "$ROOT/ssikssik_jetpack.py" "$ROOT/usb-install.sh" "$stage/bin/"
    # SwiftPM looks for a target's resources in a bundle beside the executable
    cp -R "$bin"/*.resources "$stage/bin/"

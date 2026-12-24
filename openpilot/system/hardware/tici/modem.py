@@ -205,6 +205,9 @@ class Modem:
   def _has_modem_manager() -> bool:
     return os.path.isfile("/lib/systemd/system/ModemManager.service")
 
+  def _is_enabled(self) -> bool:
+    return self._read_param("GsmEnabled") != "0"
+
   def _is_roaming_allowed(self) -> bool:
     if self.S["iccid"].startswith(WEBBING_ICCID_PREFIX):
       return True
@@ -339,7 +342,7 @@ class Modem:
     return {"imei": imei, "iccid": iccid, "mcc_mnc": mcc_mnc, "modem_version": modem_version, "sim_state": sim_state}
 
   def _do_searching(self):
-    if self.S["sim_state"] == "ABSENT":
+    if self.S["sim_state"] == "ABSENT" or not self._is_enabled():
       return self._searching_idle()
 
     new_roaming = self._is_roaming_allowed()
@@ -374,6 +377,8 @@ class Modem:
     return State.SEARCHING
 
   def _do_connecting(self):
+    if not self._is_enabled():
+      return State.SEARCHING
     logging.info("starting pppd")
     self._ppp.reset_fail_counter()
     self._sim_change = False
@@ -381,7 +386,7 @@ class Modem:
     return State.CONNECTED
 
   def _handle_pppd_exit(self):
-    if self._sim_change or not os.path.exists(AT_PORT):
+    if self._sim_change or not os.path.exists(AT_PORT) or not self._is_enabled():
       return State.DISCONNECTING
     give_up = self._ppp.record_fail()
     if give_up:
@@ -395,6 +400,9 @@ class Modem:
     return State.CONNECTED
 
   def _params_changed(self) -> bool:
+    if not self._is_enabled():
+      logging.info("cellular turned off")
+      return True
     new_apn = self._read_param("GsmApn")
     if new_apn != self._apn:
       logging.info(f"GsmApn changed: '{self._apn}' -> '{new_apn}'")

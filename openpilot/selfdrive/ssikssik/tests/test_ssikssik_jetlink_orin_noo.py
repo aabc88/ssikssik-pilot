@@ -72,7 +72,7 @@ def test_v3_uses_the_original_model_and_only_negotiates_when_selected():
   assert registry.orin_noo_v8()
   p.put_bool(OPTION, False)
   assert not registry.orin_noo_v8()
-  p.put_int('CarrotCruiseMode', 2)
+  p.put_int('SsikssikCruiseMode', 2)
   assert models.effective_sha(p, models.SPRINGBOCK) == PARALLAX_SHA
 
 

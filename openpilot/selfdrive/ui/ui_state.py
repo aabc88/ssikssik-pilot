@@ -117,12 +117,14 @@ class UIState:
     self._new_ui_param = TimedSnapshotCache(NEW_UI_WAYON, lambda: new_ui_mode(self.params.get("NewUi", return_default=True)))
     # NewUiLeadInfo: the C4 Wayon HUD's relative speed and distance next to the lead (own cache, like NewUi above).
     self._lead_info_param = TimedSnapshotCache(True, lambda: self.params.get("NewUiLeadInfo", return_default=True))
+    self._stop_timer_param = TimedSnapshotCache(True, lambda: self.params.get("ShowStopTimer", return_default=True))
     self._lane_position_param = TimedSnapshotCache(False, lambda: self.params.get_bool("ShowLanePosition"))
     self.new_ui_mode: int = NEW_UI_WAYON
     self.clock_ui: bool = False
     self.robot_ui: bool = False
     self._apply_new_ui_mode(self._new_ui_param.refresh(time.monotonic()))
     self.lead_info = bool(self._lead_info_param.refresh(time.monotonic()))
+    self.show_stop_timer = bool(self._stop_timer_param.refresh(time.monotonic()))
     self.show_lane_position = self._lane_position_param.refresh(time.monotonic())
     self._record_audio_param: bool = realtime_params.record_audio
     self.started: bool = False
@@ -240,6 +242,7 @@ class UIState:
 
     self._apply_new_ui_mode(self._new_ui_param.refresh(now))
     self.lead_info = bool(self._lead_info_param.refresh(now))
+    self.show_stop_timer = bool(self._stop_timer_param.refresh(now))
     self.show_lane_position = self._lane_position_param.refresh(now)
 
   def _apply_new_ui_mode(self, mode: int) -> None:

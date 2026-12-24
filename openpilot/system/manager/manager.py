@@ -2,11 +2,13 @@
 import datetime
 import importlib
 import os
+from pathlib import Path
 import signal
 import sys
 import time
 import traceback
 
+from openpilot.common.ssikssik_param_aliases import migrate_ssikssik_params
 from openpilot.jetlink_adapter import DriveModelSelection, migrate_jetlink_params
 from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
@@ -16,13 +18,14 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.atc_params import migrate_atc_params
 from openpilot.common.cluster_hud_params import migrate_cluster_hud_fps
-from openpilot.common.lateral_geometry_params import migrate_lateral_geometry_params
+from openpilot.common.cruise_accel_params import migrate_cruise_accel_defaults
+from openpilot.common.lateral_geometry_params import migrate_lateral_geometry_params, migrate_steer_actuator_delay
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.repo_update import release_boot_lock
 from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import HARDWARE
 from openpilot.system.manager.camera_config import configure_wide_camera
-from openpilot.selfdrive.monitoring.config import configure_dongle_monitoring_session, configure_monitoring
+from openpilot.selfdrive.monitoring.config import configure_monitoring
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
@@ -77,6 +80,7 @@ def manager_init() -> UpdateStatus:
   update_status = UpdateStatus(BASEDIR)
 
   params = Params()
+  migrate_ssikssik_params(Path(params.get_param_path()))
   migrate_jetlink_params(params)
   params.clear_all(ParamKeyFlag.CLEAR_ON_MANAGER_START)
   params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
@@ -93,6 +97,8 @@ def manager_init() -> UpdateStatus:
   migrate_atc_params(params)
   migrate_cluster_hud_fps(params)
   migrate_lateral_geometry_params(params)
+  migrate_steer_actuator_delay(params)
+  migrate_cruise_accel_defaults(params)
   # Keep the saved clock and robot modes. Older builds used 0 for the retired C4 layout.
   if params.get("NewUi") == 0:
     params.put_int("NewUi", 1)
@@ -131,7 +137,6 @@ def manager_init() -> UpdateStatus:
     dongle_id = reg_res
   else:
     raise Exception(f"Registration failed for device {serial}")
-  configure_dongle_monitoring_session(params)
   os.environ['DONGLE_ID'] = dongle_id  # Needed for swaglog
   os.environ['GIT_ORIGIN'] = build_metadata.openpilot.git_normalized_origin # Needed for swaglog
   os.environ['GIT_BRANCH'] = build_metadata.channel # Needed for swaglog
@@ -174,7 +179,6 @@ def clear_ignition_on_params(params: Params) -> None:
   # it first so an old-session write cannot land after the ignition reset.
   managed_processes["dmonitoringd"].stop(block=True)
   params.clear_all(ParamKeyFlag.CLEAR_ON_IGNITION_ON)
-  configure_dongle_monitoring_session(params)
 
 
 def read_rss_kb(pid: int) -> int:

@@ -13,10 +13,18 @@ if [[ ${1:-} == "--check-services" || ${1:-} == "--verify-package" ]]; then
   exit 1
 fi
 
-is_comma4_agnos208=0
-if [[ -f /AGNOS ]] && grep -aq 'comma mici' /sys/firmware/devicetree/base/model 2>/dev/null &&
-   [[ -r /VERSION && "$(tr -d ' \t\r\n' < /VERSION 2>/dev/null)" == "20.8" ]]; then
-  is_comma4_agnos208=1
+# Keep in sync with runtime-launcher/bootstrap/system.rs. C3X uses
+# the same 20.8 runtime ABI, but must not run C4's JetLink/OS setup.
+rust_board() {
+  case "$1:$2" in
+    "comma mici:20.8"|mici:20.8) echo mici ;;
+    "comma tizi:20.8"|"comma tizi:20.8-carrot-bt1"|tizi:20.8|tizi:20.8-carrot-bt1) echo tizi ;;
+  esac
+}
+
+board=""
+if [[ -f /AGNOS && -r /sys/firmware/devicetree/base/model && -r /VERSION ]]; then
+  board="$(rust_board "$(tr -d '\000\r\n' </sys/firmware/devicetree/base/model)" "$(tr -d '\r\n' </VERSION)")"
 fi
 
 start_jetlink_usb() {
@@ -65,11 +73,11 @@ prepare_agnos_device() {
   sudo -n chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 >/dev/null 2>&1 || true
   sudo -n chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0 >/dev/null 2>&1 || true
   export AGNOS_UPDATE_CONFIRMATION_FILE="${AGNOS_UPDATE_CONFIRMATION_FILE:-/data/agnos-update-confirmed}"
-  if [[ $is_comma4_agnos208 == 1 ]]; then
+  if [[ $board == mici ]]; then
     rm -f "$AGNOS_UPDATE_CONFIRMATION_FILE" >/dev/null 2>&1 || true
   fi
 
-  if [[ -d /data/params/d ]]; then
+  if [[ $board == mici && -d /data/params/d ]]; then
     if [[ ! -f /data/params/d/GithubSshKeys && -r /usr/comma/setup_keys ]]; then
       echo -n openpilot > /data/params/d/GithubUsername 2>/dev/null || true
       cat /usr/comma/setup_keys > /data/params/d/GithubSshKeys 2>/dev/null || true
@@ -77,9 +85,7 @@ prepare_agnos_device() {
     if [[ "$(cat /data/params/d/SshEnabled 2>/dev/null)" != "1" ]]; then
       echo -n 1 > /data/params/d/SshEnabled 2>/dev/null || true
     fi
-    if [[ $is_comma4_agnos208 == 1 ]]; then
-      start_jetlink_usb /data/params/d
-    fi
+    start_jetlink_usb /data/params/d
   fi
 }
 
@@ -145,6 +151,10 @@ find_verified_local_runtime() {
   for candidate in "${candidates[@]}"; do
     [[ -x "$candidate/rust/bin/openpilot-launch" ]] || continue
     if [[ ! -f "$candidate/rust/runtime-manifest.json" && ! -f "$candidate/rust/.device-built" ]]; then
+      continue
+    fi
+    # Older C4-only packages pass file verification but cannot start C3X.
+    if [[ ${board:-} == tizi ]] && ! LC_ALL=C grep -Fq '/driver-1928x1208/pipeline.json' "$candidate/rust/runtime-manifest.json" 2>/dev/null; then
       continue
     fi
     if "$candidate/rust/bin/openpilot-launch" --verify-package --root "$candidate" >/dev/null 2>&1; then
@@ -272,7 +282,7 @@ PY
 }
 
 if [[ "${SSIKSSIK_RUST_ALLOW_PYTHON:-0}" != "1" ]] &&
-   [[ $is_comma4_agnos208 == 1 || ( ! -f /AGNOS && -x "$DIR/rust/bin/openpilot-launch" && ( -f "$DIR/rust/runtime-manifest.json" || -f "$DIR/rust/.device-built" || -f "$DIR/rust/.device-build-pending" ) ) ]]; then
+   [[ -n $board || ( ! -f /AGNOS && -x "$DIR/rust/bin/openpilot-launch" && ( -f "$DIR/rust/runtime-manifest.json" || -f "$DIR/rust/.device-built" || -f "$DIR/rust/.device-build-pending" ) ) ]]; then
   if [[ -f /AGNOS ]]; then
     prepare_agnos_device
   fi

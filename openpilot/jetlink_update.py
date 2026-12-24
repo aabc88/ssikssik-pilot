@@ -11,6 +11,7 @@ from pathlib import Path
 
 from jetlink import protocol as P
 from jetlink.comma import gadget
+from openpilot import jetlink_park as park
 from openpilot.jetlink_adapter import USB_KEY
 
 # n16.4 authenticates only n16.* releases. Keep its bridge immutable.
@@ -22,22 +23,29 @@ PREFIX = "0.10.4-ssikssik-0."
 # their final hop before the patch-capable metadata channel.
 PATCH_BRIDGE = PREFIX + "9"
 LETTER_BRIDGE = PATCH_BRIDGE + ".2"
-PREFIX_BRIDGE = PATCH_BRIDGE + ".3"
-TARGET = "0.11.2-ssikssik-0.9.3a"
+PREFIX_BRIDGE = PATCH_BRIDGE + ".4"
+TARGET = "0.11.2-ssikssik-0.9.5"
+TRT11_TARGET = "0.11.2-ssikssik-0.9.5a"
+TRT11_SHA256 = "d5bb67d7cb462e56b271018ad65281481925548e239d234eed97c58c5341002e"
 NOO_MODEL = "noo-v8-3"
 NOO_TIMEOUT = 2400.
+PARK_RETRY = 600.
+_park_check = 0.
+# The first server that answers a progress poll. Older ones cancel on an unknown request.
+NOO_PROGRESS_VERSION = "0.11.2-ssikssik-0.9.4b"
+NOO_STAGES = {"download": "모델 다운로드", "build": "엔진 생성", "check": "추론 검사"}
 PATCH_BRIDGE_SHA256 = "6a8f56b22bdef3682cf75e66575dc4968816d9bbc8ceedf3723dc43db595ad28"
 LETTER_BRIDGE_SHA256 = "4fdd7f0e44fcc4a669f74bfd8c52d3b34ae7442107533ef87a04d4099ad14e0c"
-PREFIX_BRIDGE_SHA256 = "2991bd216a1ebb72678f58305d99fe5bb55526ab6bbfe43734b359473c47ccbe"
-SHA256 = "c24be39a4449f4894a06f06a4efeb3f8292cda4d27a3a39bcb9ef2ae0766b33c"
+PREFIX_BRIDGE_SHA256 = "544b879555f88d969b09a0dcce3c7e2980bc0edd0b4f30825fea1948c827f45c"
+SHA256 = "0149d4416c7810ce2efcf00fe4203e917e397b1b894e4cba0882e45d5d51f980"
 HOST = "raw.githubusercontent.com"
 ATTEMPT = Path("/dev/shm/ssikssik-jetlink-upgrade")
 BLOCK = 64 << 10
 
 
 def permitted(op, stopped):
-  return (not stopped() and op.get(USB_KEY) is True and op.get("IsOffroad") is True
-          and op.get("IsOnroad") is False and gadget.pending_shutdown() is None)
+  parked = (op.get("IsOffroad") is True and op.get("IsOnroad") is False) or park.in_park()
+  return not stopped() and op.get(USB_KEY) is True and parked and gadget.pending_shutdown() is None
 
 
 def _revision(version):
@@ -46,17 +54,23 @@ def _revision(version):
   return None
 
 
-def next_release(current):
+def next_release(current, trt11=False):
+  if trt11:
+    revision = _revision(current)
+    if revision and (9, 4, "c") <= revision < _revision(TRT11_TARGET):
+      return TRT11_TARGET, TRT11_SHA256
+    return None
   if current == LEGACY:
     return BRIDGE, BRIDGE_SHA256
   revision = _revision(current)
   if current == BRIDGE or (revision and (5, 0, "") <= revision < _revision(PATCH_BRIDGE)):
     return PATCH_BRIDGE, PATCH_BRIDGE_SHA256
   if revision and _revision(PATCH_BRIDGE) <= revision < _revision(TARGET):
-    if _revision(TARGET)[2] and revision < _revision(LETTER_BRIDGE):
-      return LETTER_BRIDGE, LETTER_BRIDGE_SHA256
+    # These receivers only accept latest_version, which stays at PREFIX_BRIDGE.
     if not TARGET.startswith(PREFIX) and current.startswith(PREFIX) and revision < _revision(PREFIX_BRIDGE):
       return PREFIX_BRIDGE, PREFIX_BRIDGE_SHA256
+    if _revision(TARGET)[2] and revision < _revision(LETTER_BRIDGE):
+      return LETTER_BRIDGE, LETTER_BRIDGE_SHA256
     return TARGET, SHA256
   return None
 
@@ -84,7 +98,12 @@ def _known_version(value):
   return _revision(value) is not None or (isinstance(value, str) and re.fullmatch(r"0\.10\.4-ssikssik-n16\.[1-9][0-9]{0,5}", value) is not None)
 
 
-def observe_version(op, version):
+def trt11_peer(hello):
+  runtime = hello.get("trt_version")
+  return hello.get("device") == "Orin-sm87" and isinstance(runtime, str) and runtime.startswith("11.")
+
+
+def observe_version(op, version, trt11=False):
   """Only a real provisioning HELLO can confirm an installation, including after a reboot."""
   old = _read_version(op)
   version = version if _known_version(version) else None
@@ -92,6 +111,8 @@ def observe_version(op, version):
                                 (old.get("version") == version and old.get("automatic") is True)))
   now = int(time.time())
   report = {"version": version, "checked": now, "automatic": automatic}
+  if trt11:
+    report["trt11"] = True
   # The old process can still answer just before systemd restarts the server.
   queued_at = old.get("queued_at")
   if (version and version == old.get("version") and _known_version(old.get("queued"))
@@ -103,23 +124,26 @@ def observe_version(op, version):
 def server_status(op):
   """Read the last USB report even while modeld owns the link. Never probe the host."""
   record = _read_version(op)
+  trt11 = record.get("trt11") is True
+  target = TRT11_TARGET if trt11 else TARGET
   version = record.get("version")
   checked = record.get("checked")
   if not _known_version(version) or type(checked) is not int or not 0 < checked < 10**11:
-    return {"state": "unknown", "target": TARGET}
-  if version == TARGET:
+    return {"state": "unknown", "target": target}
+  if version == target:
     state = "updated" if record.get("automatic") is True else "installed"
-  elif release := next_release(version):
+  elif release := next_release(version, trt11):
     state = "confirming" if record.get("queued") == release[0] else "pending"
-  elif (revision := _revision(version)) and revision > _revision(TARGET):
+  elif (revision := _revision(version)) and revision > _revision(target):
     state = "newer"
   else:
     state = "unsupported"
-  return {"version": version, "checked": checked, "target": TARGET, "state": state}
+  return {"version": version, "checked": checked, "target": target, "state": state}
 
 
-def download(dest, check, version, digest):
-  url = f"https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-linux-aarch64.tar.gz"
+def download(dest, check, version, digest, trt11=False):
+  flavor = "linux-aarch64-trt11" if trt11 else "linux-aarch64"
+  url = f"https://github.com/ssikssik/ssikssik-jetson/releases/download/v{version}/jetlink-server-{version}-{flavor}.tar.gz"
   sha = hashlib.sha256()
   with urllib.request.urlopen(url, timeout=4) as response:
     if not response.geturl().startswith("https://"):
@@ -183,6 +207,13 @@ def _exchange(client, line):
   return json.loads(bytes(msg.payload))["ssikssik_update"]
 
 
+def _noo_progress(reply):
+  """The label and fraction of "pending <stage> <permille>", or None."""
+  if (match := re.fullmatch(r"pending (download|build|check) ([0-9]{1,4})", reply)) and int(match[2]) <= 1000:
+    return NOO_STAGES[match[1]], int(match[2]) / 1000
+  return None
+
+
 def provision_noo(op, client, hello, stopped, progress, reconnect):
   """Maintain the parked lease for integrated engine preparation, then negotiate a fresh V3 session."""
   from jetlink.client import NOO_INTEGRATED_SHA, NooUnavailable
@@ -207,6 +238,7 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
   started = time.monotonic()
   deadline = started + NOO_TIMEOUT
   command = "start " + NOO_MODEL
+  detailed = revision >= _revision(NOO_PROGRESS_VERSION)
   while True:
     check()
     if time.monotonic() >= deadline:
@@ -217,7 +249,9 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
     if result == "pending":
       if command.startswith("start "):
         progress.report("waiting", 0., "NOO v8 통합 모델 준비 및 추론 검사 중")
-      command = "poll " + NOO_MODEL
+      command = "poll " + NOO_MODEL + (" progress" if detailed else "")
+    elif detailed and command.startswith("poll ") and (step := _noo_progress(result)):
+      progress.report("waiting", step[1], f"NOO v8 {step[0]} {step[1]:.0%}")
     elif result != "busy" or not command.startswith("start ") or time.monotonic() - started >= 60.:
       break
     for _ in range(10):
@@ -247,17 +281,45 @@ def provision_noo(op, client, hello, stopped, progress, reconnect):
   return None
 
 
+def _cooling_down(version):
+  try:
+    delay = {version: 1800, "check " + version: 60}.get(ATTEMPT.read_text(), 0)
+    return 0 <= time.time() - ATTEMPT.stat().st_mtime < delay
+  except FileNotFoundError:
+    return False
+
+
+def request_in_park(op):
+  """Ask modeld for the link when a server update is due in Park with the ignition on.
+
+  modeld holds the link for the whole drive, so nothing else would look again.
+  Each request costs a reconnect. Space them out, also when the update fails."""
+  global _park_check
+  now = time.monotonic()
+  if now < _park_check or not park.in_park() or park.pending():
+    return
+  _park_check = now + 5.
+  if op.get(USB_KEY) is not True or not gadget.host_attached() or gadget.pending_shutdown() is not None:
+    return
+  # No record yet: this server has never been asked for its version.
+  if record := _read_version(op):
+    release = next_release(record.get("version"), record.get("trt11") is True)
+    if release is None or _cooling_down(release[0]):
+      return
+  _park_check = now + PARK_RETRY
+  park.request()
+
+
 def update(op, client, hello, stopped, progress):
-  release = next_release(hello.get("ssikssik_update_v1"))
+  trt11 = trt11_peer(hello)
+  release = next_release(hello.get("ssikssik_update_v1"), trt11)
   if release is None or not permitted(op, stopped):
     return False
   version, digest = release
   if hello.get("engine_state") in ("building", "loading") or client.name != "provision":
     return False
-  if ATTEMPT.exists():
-    delay = {version: 1800, "check " + version: 60}.get(ATTEMPT.read_text(), 0)
-    if 0 <= time.time() - ATTEMPT.stat().st_mtime < delay:
-      return False
+  if _cooling_down(version):
+    return False
 
   def check():
     if not permitted(op, stopped):
@@ -273,7 +335,7 @@ def update(op, client, hello, stopped, progress):
   with tempfile.TemporaryFile(dir=root) as source:
     _mark_attempt("check " + version)
     try:
-      download(source, check, version, digest)
+      download(source, check, version, digest, trt11)
     except Exception:
       if source.tell():
         _mark_attempt(version)

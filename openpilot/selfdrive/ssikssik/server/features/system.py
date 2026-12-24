@@ -17,6 +17,7 @@ from ..services.device_info import (
   get_device_network_snapshot,
   refresh_device_network,
 )
+from ..services.network_control import ChangeError, parse_change, start_change
 from ..services.params import HAS_PARAMS, Params, restore_param_values_validated
 from ..services.settings import get_settings_cached
 from ..services.time_sync import TIME_SYNC_DEBUG_DEFAULT, sync_system_time_from_browser
@@ -306,6 +307,21 @@ async def api_device_network(request: web.Request) -> web.Response:
     return web.json_response({"ok": False, "error": str(e)}, status=500)
 
 
+async def api_device_network_control(request: web.Request) -> web.Response:
+  try:
+    change = parse_change(await request.json())
+  except ChangeError as e:
+    return web.json_response({"ok": False, "error": str(e)}, status=400)
+  except Exception:
+    return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+  try:
+    if not await asyncio.to_thread(start_change, change, refresh_device_network):
+      return web.json_response({"ok": False, "error": "busy"}, status=409)
+    return web.json_response({"ok": True, "network": get_device_network_snapshot()})
+  except Exception as e:
+    return web.json_response({"ok": False, "error": str(e)}, status=500)
+
+
 async def api_calibration_status(request: web.Request) -> web.Response:
   try:
     calibration = await asyncio.to_thread(get_calibration_status)
@@ -431,6 +447,7 @@ def register(app: web.Application) -> None:
   app.router.add_get("/api/heartbeat_status", api_heartbeat_status)
   app.router.add_get("/api/live_runtime", api_live_runtime)
   app.router.add_get("/api/device_network", api_device_network)
+  app.router.add_post("/api/device_network/control", api_device_network_control)
   app.router.add_get("/api/calibration_status", api_calibration_status)
   app.router.add_get("/api/regulatory", api_regulatory)
   app.router.add_post("/api/reboot", api_reboot)

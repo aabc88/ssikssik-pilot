@@ -122,7 +122,8 @@ function getSettingProfileByGroup(group) {
 }
 
 function findSettingItemByName(name) {
-  return getSettingDerivedModel().findItemByName(name);
+  const model = getSettingDerivedModel();
+  return model.findItemByName(name) || model.findItemByName(settingDerivedRuntime.parameterLabel(name));
 }
 
 function getProfileSettingEntries(profile) {
@@ -444,10 +445,25 @@ async function presentSettingsEntry(catalog, options = {}) {
   return catalog;
 }
 
-// ShowUsb2canSettings decides which rows the server lists. Fetch the filtered
-// catalog again so menus and search follow the switch without a page reload.
+// ShowUsb2canSettings and the Device tab's ExternalHudEnabled decide which rows
+// the server lists. Fetch the filtered catalog again so menus and search follow
+// the switch without a page reload.
 function refreshSettingCatalogVisibility() {
-  settingEntryController.prepare({ force: true }).catch(() => {});
+  return settingEntryController.prepare({ force: true }).then(({ catalog }) => {
+    const groupRemoved = CURRENT_GROUP && CURRENT_GROUP !== SETTING_INLINE_SEARCH_GROUP
+      && !getSettingDerivedModel().getGroupMeta(CURRENT_GROUP);
+    if (!isSsikssikSettingTabActive()) {
+      // Returning to this tab must not reopen a group that no longer exists.
+      if (groupRemoved) {
+        CURRENT_GROUP = null;
+        CURRENT_SETTING_DETAIL = null;
+      }
+      return undefined;
+    }
+    if (groupRemoved) return presentSettingsEntry(catalog, { reusePreparedData: true });
+    renderGroups({ animateGroups: false });
+    return undefined;
+  }).catch(() => {});
 }
 
 function loadSettings(options = {}) {
@@ -1162,7 +1178,8 @@ function openSettingSheet(options) {
   if (kicker && kicker !== title) kickerNode.textContent = kicker;
   else kickerNode.remove();
   const keyNode = sheet.querySelector(".setting-sheet__key");
-  if (item.name && item.name !== title) keyNode.textContent = item.name;
+  const keyLabel = settingDerivedRuntime.parameterLabel(item.name);
+  if (keyLabel && keyLabel !== title) keyNode.textContent = keyLabel;
   else keyNode.remove();
   const close = sheet.querySelector(".setting-sheet__close");
   close.setAttribute("aria-label", getUIText("setting_sheet_close", "Close"));
@@ -1366,15 +1383,22 @@ function bindSettingSheetRuler(state, valueNode, commitValue) {
   const max = units.toDisplay(item.max);
   let drag = null;
   let frame = null;
+  let wheelTimer = null;
 
   function stopFrame() {
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
   }
 
+  function stopWheel() {
+    if (wheelTimer !== null) window.clearTimeout(wheelTimer);
+    wheelTimer = null;
+  }
+
   async function finish(cancelled) {
     if (!drag) return;
     stopFrame();
+    stopWheel();
     const { start, preview } = drag;
     drag = null;
     state.rulerPosition = null;
@@ -1464,7 +1488,9 @@ function bindSettingSheetRuler(state, valueNode, commitValue) {
     if (event.button !== 0 || event.isPrimary === false || drag?.id != null || settingSheetState !== state) return;
     const anchor = Number(valueNode?.dataset.rawValue ?? item.default);
     if (!Number.isFinite(anchor)) return;
+    event.preventDefault();
     stopFrame();
+    stopWheel();
     const x = event.clientX;
     drag = {
       id: event.pointerId, x, start: drag?.start ?? anchor, anchor, preview: anchor,
@@ -1477,6 +1503,31 @@ function bindSettingSheetRuler(state, valueNode, commitValue) {
     if (drag?.id === event.pointerId) move(event);
   });
   ruler.addEventListener("pointerup", release);
+  ruler.addEventListener("wheel", event => {
+    // The OS already supplies trackpad momentum as wheel events. Leave normal
+    // vertical scrolling and browser zoom alone.
+    if (settingSheetState !== state || drag?.id != null || event.ctrlKey || event.metaKey) return;
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    const delta = horizontal ? event.deltaX : event.shiftKey ? event.deltaX || event.deltaY : 0;
+    if (!Number.isFinite(delta) || delta === 0) return;
+    if (wheelTimer === null) {
+      const anchor = Number(valueNode?.dataset.rawValue ?? item.default);
+      if (!Number.isFinite(anchor)) return;
+      stopFrame();
+      drag = { id: null, start: drag?.start ?? anchor, anchor, preview: anchor, wheelPx: 0 };
+    }
+    event.preventDefault();
+    const pixelsPerUnit = event.deltaMode === 1 ? SETTING_RULER_PX
+      : event.deltaMode === 2 ? ruler.clientWidth : 1;
+    // Reversing at a limit must move right away, even after a long scroll.
+    const origin = units.toDisplay(drag.anchor);
+    const lower = (min - origin) / step * SETTING_RULER_PX;
+    const upper = (max - origin) / step * SETTING_RULER_PX;
+    drag.wheelPx = Math.min(upper, Math.max(lower, drag.wheelPx + delta * pixelsPerUnit));
+    previewAt(drag.wheelPx);
+    stopWheel();
+    wheelTimer = window.setTimeout(() => finish(false), 180);
+  }, { passive: false });
   for (const type of ["pointercancel", "lostpointercapture"]) {
     ruler.addEventListener(type, (event) => {
       if (drag?.id === event.pointerId) finish(true);
@@ -3266,7 +3317,7 @@ if (btnSettingFabFingerprint) {
         withName: true,
         displayName: (record) => {
           const item = findSettingItemByName(record?.name)?.item;
-          return settingItemTitle(item, record?.name || "") || record?.name || "";
+          return settingItemTitle(item, settingDerivedRuntime.parameterLabel(record?.name));
         },
         formatValue: (value) => String(value ?? ""),
         formatFor: (record, value) => {
@@ -3771,7 +3822,7 @@ async function renderItems(group, options = {}) {
         ${riskBadge}
         ${renderSettingFavoriteMark(name)}
       </div>
-      ${settingMarqueeHtml(name, "name")}
+      ${settingMarqueeHtml(settingDerivedRuntime.parameterLabel(name), "name")}
       ${rangeMetaHtml}
     ` : `
       <div class="setting-title-row">
