@@ -1,0 +1,77 @@
+name: K8 원본 최신화 · 패치 테스트 · ARM64 검증 빌드
+run-name: K8 검증 빌드 · ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/k8-verify.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ssik-k8-verify
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'aabc88/ssikssik-pilot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    env:
+      OPENPILOT_BUILD_STORE: /tmp/ssikssik-store
+      CARGO_TARGET_DIR: /tmp/ssikssik-target
+      RELEASE_OUT: /tmp/ssikssik-release-out
+    steps:
+      - name: 패치 브랜치 가져오기
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ssikK8-patches
+          path: kit
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: 최신 원본에 기능별 패치 적용 및 설정 테스트
+        run: bash kit/prepare.sh
+
+      - name: ARM64 빌드 의존성 설치
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-13 g++-13 libc6-dev binutils pkg-config zstd python3-zstandard \
+            libclang-18-dev libx264-164 libasound2-dev portaudio19-dev \
+            libudev-dev libusb-1.0-0-dev libdbus-1-dev libsystemd-dev \
+            libdrm-dev libgbm-dev libegl-dev libgles-dev libsdl2-dev \
+            libssl-dev libsqlite3-dev libzmq3-dev zlib1g-dev \
+            gcc-arm-none-eabi scons python3-pip
+          python3 -m pip install --break-system-packages --no-cache-dir pycryptodome==3.23.0
+
+      - name: Rust SDK와 모델 캐시 복원
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /tmp/ssikssik-store/sdk
+            /tmp/ssikssik-store/runtime-inputs
+            /tmp/ssikssik-store/egpu-test
+            /tmp/ssikssik-store/ssikssik-models
+            /tmp/ssikssik-store/ssikssik-scarab
+          key: k8-verify-sdk-v1-${{ hashFiles('source/rust/ci/runtime/*.sha256', 'source/rust/tools/ssikssik_toolchain.sh') }}
+
+      - name: Rust 기능 테스트
+        run: bash kit/build.sh tests
+
+      - name: ARM64 패키지 빌드 및 설치기·실행기 검증
+        run: bash kit/build.sh package
+
+      - name: 검증 결과와 바이너리 보관
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: K8-ARM64-check-${{ github.run_id }}-${{ github.run_attempt }}
+          path: result/
+          if-no-files-found: error
+          retention-days: 7
