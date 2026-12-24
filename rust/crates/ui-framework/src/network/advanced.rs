@@ -28,6 +28,7 @@ pub(super) enum Action {
 pub struct AdvancedNetworkSettings {
     pub state: WidgetState,
     pub show_cell_settings: Property<bool>,
+    pub share_cellular: Property<bool>,
     pub keyboard: WidgetHandle,
     pub scroller: Scroller,
     pub(super) context: Context,
@@ -104,7 +105,7 @@ impl Widget for AdvancedNetworkSettings {
         let visible = self.show_cell_settings.get();
         self.context
             .session
-            .send(Command::SetIpv4Forward(visible))?;
+            .send(Command::SetIpv4Forward(self.share_cellular.get()))?;
         for index in [3, 4, 5] {
             self.item(index)?.state.visible = visible.into();
         }

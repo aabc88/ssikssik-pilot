@@ -91,9 +91,10 @@ class NetworkLayoutMici(NavScroller):
   def _update_state(self):
     super()._update_state()
 
-    # If not using prime SIM, show GSM settings and enable IPv4 forwarding
-    show_cell_settings = ui_state.prime_state.get_type() in (PrimeType.NONE, PrimeType.LITE)
-    self._wifi_manager.set_ipv4_forward(show_cell_settings)
+    # Enable IPv4 forwarding only when known not to use the prime SIM; an unpaired device still shows GSM settings
+    prime_type = ui_state.prime_state.get_type()
+    self._wifi_manager.set_ipv4_forward(prime_type in (PrimeType.NONE, PrimeType.LITE))
+    show_cell_settings = prime_type in (PrimeType.UNPAIRED, PrimeType.NONE, PrimeType.LITE)
     self._roaming_btn.set_visible(show_cell_settings)
     self._apn_btn.set_visible(show_cell_settings)
     self._cellular_metered_btn.set_visible(show_cell_settings)

@@ -126,6 +126,7 @@ impl AdvancedNetworkSettings {
         Ok(Self {
             state: WidgetState::default(),
             show_cell_settings: true.into(),
+            share_cellular: true.into(),
             keyboard: WidgetHandle::new(keyboard),
             scroller,
             context,

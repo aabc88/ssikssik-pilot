@@ -180,7 +180,7 @@ impl Widget for Network {
     fn update(&mut self, _: &Frame<'_>, _: &mut dyn Draw) -> Result<(), Error> {
         self.model
             .session
-            .send(Command::SetIpv4Forward(self.model.cellular_visible()))
+            .send(Command::SetIpv4Forward(self.model.cellular_shared()))
     }
     fn paint(&mut self, frame: &Frame<'_>, draw: &mut dyn Draw) -> Result<RenderResult, Error> {
         self.scroller.state.enabled = self.state.enabled.get().into();
