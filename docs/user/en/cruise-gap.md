@@ -378,15 +378,15 @@ On comma four running Rust in mode 3, a short press of LFA in button mode 2 togg
 
 Under Cruise, **Parallax highway lane centering** defaults to on. The switch is checked about once a second. Turning it off gradually removes only the correction.
 
-V4.2.13 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.13 does not predict horn use. The display preference is retained for compatible data.
+V4.2.14 uses front and side views together. Highway centering requires eligible Parallax steering and stays off in mode 1 and in deceleration-only sections. V4.2.14 does not predict horn use. The display preference is retained for compatible data.
 
 Watch for highway drift and missed stops for pedestrians.
 
 In modes 1–3, JetLink V3 processes microphone features on the comma. V2 sends them over USB to Jetson. It sends no raw audio and can run without microphone input. V2 requires matching Parallax versions on both devices.
 
-**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.13 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
+**Springbok NOO v8** is experimental and requires a signed JetLink V2 server and models on L4T 36.4.7 with TensorRT 10.3. JetLink V3 retains the Orin selection and runs Parallax V4.2.14 on the comma. eGPU runs standard Springbok. Road behavior is unverified.
 
-[V4.2.13](https://github.com/commaai/openpilot/commit/00b8f4c9cde3f708a8fe002dbc7932f98809e361) was retrained on the V4.2.12 drives. ssikssik runs Parallax without a map. NOO v8 keeps its separate route input. The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. ssikssik does not issue blinker or reverse requests. Assisted driving is excluded from the personal dataset. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
+[V4.2.14](https://github.com/commaai/openpilot/commit/3b8ffce9ffd4634b9474bbe4ced3de23a582bdd4) was trained with additional recent drives and driver takeovers. ssikssik runs Parallax without a map. NOO v8 keeps its separate route input. The model may change lanes or turn unexpectedly and may take an exit from the wrong lane. ssikssik does not issue blinker or reverse requests. Assisted driving is excluded from the personal dataset. The long-standstill rule applies only to personal training. US samples account for half of the fleet data in base training. The optional steering study still evaluates V4.2.7 separately. The driving model uses the same forward and side camera inputs. Steering and speed predictions may change. For Springbok and NOO v8, park and switch off the ignition before updating the comma device and Jetson together. Settings stay saved. V4.1.3 horn predictions remain inactive.
 
 On comma four, when Parallax is steering, a single turn signal shows **Blinker seen** with a directional icon. This acknowledges the signal. It does not authorize a lane change or indicate that the lane is clear. Existing alerts and lane change prompts take priority. At 30 km/h or above, a blind spot warning replaces the acknowledgment when a vehicle is detected on that side.
 
