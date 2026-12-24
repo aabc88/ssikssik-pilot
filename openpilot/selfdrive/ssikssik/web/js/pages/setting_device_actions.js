@@ -79,6 +79,17 @@ function bindDeviceToggleRows(container) {
             toggle.dataset.confirmed = "1";
           }
         }
+        const confirmOffKey = toggle?.dataset.confirmOffKey || "";
+        if (!event.target.checked && confirmOffKey) {
+          const ok = await appConfirm(getUIText(confirmOffKey, ""), {
+            title: getUIText("confirm_title", "Confirm"),
+            confirmLabel: getUIText("turn_off", "Turn off"),
+          });
+          if (!ok) {
+            event.target.checked = true;
+            return;
+          }
+        }
         await setParam(param, event.target.checked ? 1 : 0);
         if (param === "ExternalHudEnabled") refreshSettingCatalogVisibility();
         if (event.target.checked && (param === "JoystickDebugMode" || param === "LongitudinalManeuverMode")) {

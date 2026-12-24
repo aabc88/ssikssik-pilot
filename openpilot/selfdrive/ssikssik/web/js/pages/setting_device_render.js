@@ -121,6 +121,12 @@ function renderNetworkPanel(network) {
   });
   html += renderDeviceActionRow(getUIText("tethering_password", "Tethering Password"), progress("tethering_password"), getUIText("edit_upper", "EDIT"), "btnDeviceTetheringPassword");
   html += renderDeviceInfoRow(getUIText("ip_address", "IP Address"), network.ip_address || "-");
+  if (typeof network.cellular_enabled === "boolean") {
+    html += renderDeviceToggleRow("GsmEnabled", getUIText("enable_cellular", "Enable Cellular"), network.cellular_enabled, {
+      descr: getUIText("enable_cellular_desc", "Use the SIM for data"),
+      confirmOffKey: "cellular_off_confirm",
+    });
+  }
   html += renderDeviceToggleRow("GsmRoaming", getUIText("enable_roaming", "Enable Roaming"), Boolean(network.roaming_enabled));
   html += renderDeviceActionRow(getUIText("apn_setting", "APN Setting"), network.apn || getUIText("automatic", "automatic"), getUIText("edit_upper", "EDIT"), "btnDeviceApn");
   html += renderDeviceToggleRow("GsmMetered", getUIText("cellular_metered", "Cellular Metered"), Boolean(network.gsm_metered), {
@@ -180,7 +186,7 @@ function renderDeviceToggleRow(param, title, checked, options = {}) {
   return `
     <div class="setting device-setting${disabledClass}" ${disabledAttrs}>
       <div class="settingTop">
-        <label class="device-toggle" data-param="${escapeHtml(param)}" data-confirm-key="${escapeHtml(confirmKey)}" data-confirmed-param="${escapeHtml(confirmedParam)}" data-confirmed="${confirmed}" ${options.network ? `data-network-toggle="${escapeHtml(options.network)}"` : ""}>
+        <label class="device-toggle" data-param="${escapeHtml(param)}" data-confirm-key="${escapeHtml(confirmKey)}" data-confirm-off-key="${escapeHtml(options.confirmOffKey || "")}" data-confirmed-param="${escapeHtml(confirmedParam)}" data-confirmed="${confirmed}" ${options.network ? `data-network-toggle="${escapeHtml(options.network)}"` : ""}>
           <span class="device-toggle__text">
             <span class="title">${escapeHtml(title)}</span>
             ${options.descr ? `<span class="descr">${escapeHtml(options.descr)}</span>` : ""}

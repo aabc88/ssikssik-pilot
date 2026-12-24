@@ -83,6 +83,9 @@ impl Modem {
             .map_err(|error| error.error)?;
         Ok(())
     }
+    fn enabled(&self) -> Result<bool, Error> {
+        Ok(self.config.param("GsmEnabled")? != "0")
+    }
     fn roaming(&self) -> Result<bool, Error> {
         Ok(self.snapshot.iccid.starts_with("8985235") || self.config.param("GsmRoaming")? == "1")
     }
@@ -126,7 +129,7 @@ impl Modem {
         }
     }
     fn searching(&mut self) -> Result<State, Error> {
-        if self.snapshot.sim_state == "ABSENT" {
+        if self.snapshot.sim_state == "ABSENT" || !self.enabled()? {
             return Ok(self.idle());
         }
         self.roaming_allowed = self.roaming()?;
@@ -155,7 +158,7 @@ impl Modem {
     }
     fn connected(&mut self) -> Result<State, Error> {
         if self.session.has_exited()? {
-            if self.sim_change || !self.config.at_port.exists() {
+            if self.sim_change || !self.config.at_port.exists() || !self.enabled()? {
                 return Ok(State::Disconnecting);
             }
             self.session.fails = self.session.fails.saturating_add(1);
@@ -171,6 +174,7 @@ impl Modem {
         }
         if self.sim_change
             || !self.config.at_port.exists()
+            || !self.enabled()?
             || self.config.param("GsmApn")? != self.apn
             || self.roaming()? != self.roaming_allowed
         {
@@ -203,6 +207,9 @@ impl Modem {
             State::Initializing => self.initializing(),
             State::Searching => self.searching(),
             State::Connecting => {
+                if !self.enabled()? {
+                    return Ok(State::Searching);
+                }
                 self.session.fails = 0;
                 self.sim_change = false;
                 self.session.start(&self.config)?;
@@ -282,7 +289,7 @@ impl Modem {
 #[cfg(test)]
 mod tests {
     use super::{configure_commands, Modem, CONFIGURE_COMMON, CONFIGURE_TIZI};
-    use crate::{config::Config, Error};
+    use crate::{config::Config, state::State, Error};
     use std::{fs, sync::atomic::AtomicBool};
 
     #[test]
@@ -314,6 +321,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn turning_cellular_off_hangs_up_and_never_dials() {
+        let dir = tempfile::tempdir().unwrap();
+        let at_port = dir.path().join("at");
+        fs::write(&at_port, b"").unwrap();
+        let mut modem = Modem::new(Config {
+            at_port,
+            params: dir.path().into(),
+            lock: dir.path().join("lock"),
+            state: dir.path().join("state"),
+            device_type: Some("mici".into()),
+            ..Config::default()
+        })
+        .unwrap();
+        modem.snapshot.sim_state = "READY".into();
+        modem.roaming_allowed = false;
+        assert!(modem.enabled().unwrap());
+        fs::write(dir.path().join("GsmEnabled"), b"0").unwrap();
+        assert_eq!(modem.step(State::Connected).unwrap(), State::Disconnecting);
+        assert_eq!(modem.step(State::Searching).unwrap(), State::Searching);
+        assert_eq!(modem.step(State::Connecting).unwrap(), State::Searching);
+        fs::write(dir.path().join("GsmEnabled"), b"1").unwrap();
+        assert!(modem.enabled().unwrap());
     }
 
     #[test]

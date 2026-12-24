@@ -65,6 +65,9 @@ class NetworkLayoutMici(NavScroller):
     self._wifi_button.set_click_callback(lambda: gui_app.push_widget(self._wifi_ui))
 
     # ******** Advanced settings ********
+    # ******** Cellular toggle ********
+    self._cellular_btn = BigParamControl("enable cellular", "GsmEnabled")
+
     # ******** Roaming toggle ********
     self._roaming_btn = BigParamControl("enable roaming", "GsmRoaming")
 
@@ -82,6 +85,7 @@ class NetworkLayoutMici(NavScroller):
       self._tethering_toggle_btn,
       self._tethering_password_btn,
       # /* Advanced settings
+      self._cellular_btn,
       self._roaming_btn,
       self._apn_btn,
       self._cellular_metered_btn,
@@ -102,6 +106,9 @@ class NetworkLayoutMici(NavScroller):
   def show_event(self):
     super().show_event()
     self._wifi_manager.set_active(True)
+    # These can also be changed from the web
+    for button in (self._cellular_btn, self._roaming_btn, self._cellular_metered_btn):
+      button.refresh()
 
     # Process wifi callbacks while at any point in the nav stack
     gui_app.add_nav_stack_tick(self._wifi_manager.process_callbacks)

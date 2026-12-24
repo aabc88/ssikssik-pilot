@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from copy import deepcopy
 from typing import Any, Dict, List
 
+from openpilot.common.modem import uses_qmi_modem
+
 from .network_control import current_job, tethering_active, tethering_ssid
 from .params import HAS_PARAMS, Params, get_param_value, get_param_values
 from .ssh_keys import get_ssh_key_status
@@ -373,9 +375,17 @@ def get_wifi_ip_address() -> str:
   return ""
 
 
+def _cellular_enabled() -> bool | None:
+  """None on C3: ModemManager owns that modem and does not read the switch."""
+  if uses_qmi_modem(current_device_type()):
+    return None
+  return not HAS_PARAMS or Params().get("GsmEnabled") is not False
+
+
 def _network_param_values() -> Dict[str, Any]:
   return {
     "tethering_ssid": tethering_ssid(),
+    "cellular_enabled": _cellular_enabled(),
     "roaming_enabled": get_param_value("GsmRoaming", False),
     "gsm_metered": get_param_value("GsmMetered", False),
     "apn": get_param_value("GsmApn", ""),

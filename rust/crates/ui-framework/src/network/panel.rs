@@ -69,6 +69,7 @@ pub struct NetworkUi {
     pub panel: Rc<Cell<Panel>>,
     navigation: NavButton,
     context: Context,
+    painted: Panel,
 }
 impl NetworkUi {
     pub fn new(
@@ -94,6 +95,7 @@ impl NetworkUi {
             panel,
             navigation,
             context,
+            painted: Panel::Wifi,
         })
     }
 }
@@ -122,7 +124,12 @@ impl Widget for NetworkUi {
             height: rect.height - 140.0,
             ..rect
         };
-        match self.panel.get() {
+        let panel = self.panel.get();
+        if panel == Panel::Advanced && self.painted != panel {
+            self.advanced.refresh_cellular()?;
+        }
+        self.painted = panel;
+        match panel {
             Panel::Wifi => {
                 self.navigation.text = self.context.text("Advanced");
                 self.navigation.set_position(

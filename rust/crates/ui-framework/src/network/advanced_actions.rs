@@ -19,10 +19,11 @@ impl AdvancedNetworkSettings {
                     .session
                     .send(Command::SetTetheringActive(checked))?;
             }
-            Action::Roaming | Action::CellMetered => {
+            Action::Cellular | Action::Roaming | Action::CellMetered => {
                 let (key, index) = match action {
-                    Action::Roaming => ("GsmRoaming", 3),
-                    _ => ("GsmMetered", 5),
+                    Action::Cellular => ("GsmEnabled", 3),
+                    Action::Roaming => ("GsmRoaming", 4),
+                    _ => ("GsmMetered", 6),
                 };
                 let value = self.toggle_value(index)?;
                 self.params
@@ -66,6 +67,7 @@ impl AdvancedNetworkSettings {
                 self.context.session.snapshot().tethering_password,
             ),
             Action::Tether
+            | Action::Cellular
             | Action::Roaming
             | Action::CellMetered
             | Action::WifiMetered(_)

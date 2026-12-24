@@ -3,6 +3,8 @@ from functools import partial
 from typing import cast
 
 import pyray as rl
+from openpilot.common.modem import uses_qmi_modem
+from openpilot.system.hardware import HARDWARE
 from openpilot.system.ui.lib.application import gui_app, TextAlignment
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.lib.scroll_panel import GuiScrollPanel
@@ -101,6 +103,8 @@ class NetworkUI(Widget):
 
   def _set_current_panel(self, panel: PanelType):
     self._current_panel = panel
+    if panel == PanelType.ADVANCED:
+      self._advanced_panel.refresh_cellular()
 
 
 class AdvancedNetworkSettings(Widget):
@@ -119,6 +123,11 @@ class AdvancedNetworkSettings(Widget):
     # Edit tethering password
     self._tethering_password_action = ButtonAction(lambda: tr("EDIT"))
     tethering_password_btn = ListItem(lambda: tr("Tethering Password"), action_item=self._tethering_password_action, callback=self._edit_tethering_password)
+
+    # Cellular toggle; ModemManager owns the C3 modem and does not read it
+    self._cellular_action = ToggleAction(initial_state=self._params.get_bool("GsmEnabled"))
+    self._cellular_btn = ListItem(lambda: tr("Enable Cellular"), action_item=self._cellular_action, callback=self._toggle_cellular)
+    self._cellular_btn.set_visible(not uses_qmi_modem(HARDWARE.get_device_type()))
 
     # Roaming toggle
     roaming_enabled = self._params.get_bool("GsmRoaming")
@@ -145,6 +154,7 @@ class AdvancedNetworkSettings(Widget):
       tethering_btn,
       tethering_password_btn,
       text_item(lambda: tr("IP Address"), lambda: self._wifi_manager.ipv4_address),
+      self._cellular_btn,
       self._roaming_btn,
       self._apn_btn,
       self._cellular_metered_btn,
@@ -173,6 +183,15 @@ class AdvancedNetworkSettings(Widget):
     if checked:
       self._wifi_metered_action.set_enabled(False)
     self._wifi_manager.set_tethering_active(checked)
+
+  def refresh_cellular(self):
+    """These can also be changed from the web."""
+    self._cellular_action.set_state(self._params.get_bool("GsmEnabled"))
+    self._roaming_action.set_state(self._params.get_bool("GsmRoaming"))
+    self._cellular_metered_action.set_state(self._params.get_bool("GsmMetered"))
+
+  def _toggle_cellular(self):
+    self._params.put_bool("GsmEnabled", self._cellular_action.get_state())
 
   def _toggle_roaming(self):
     self._params.put_bool("GsmRoaming", self._roaming_action.get_state())

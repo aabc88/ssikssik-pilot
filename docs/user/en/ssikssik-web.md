@@ -109,6 +109,7 @@ Open **Settings → Device → Network** to change the following.
 
 - **Enable Tethering**: turns the comma hotspot on or off. Turning it on disconnects the current Wi-Fi. Connect your phone to the hotspot shown on the page, then open `http://192.168.43.1:7000`.
 - **Tethering Password**: saves a new password. The current password is not shown on the web. The edit box on the device screen may show the old password until a reboot.
+- **Enable Cellular**: turning it off disconnects SIM data. It stays off after a reboot, although a brief connection right after startup is possible. Without Wi-Fi, the comma loses internet and remote access; turn it back on from the comma screen or over the same Wi-Fi. It is on by default and is not available on C3.
 - **Enable Roaming**, **APN Setting**, **Cellular Metered**: apply to the SIM installed in the comma. Leave the APN blank for automatic. The device screen shows them unless a prime SIM plan is active, including on devices not paired with a comma account.
 - **Hidden Network**: enter a name and password to connect. If it fails, the previous Wi-Fi is restored.
 

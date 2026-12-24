@@ -52,6 +52,29 @@ test("every network row can be changed from the web", () => {
   assert.match(context.renderNetworkPanel({ job: { action: "hidden", state: "running" } }), /network_changing/);
 });
 
+test("cellular can be turned off only where the device supports it, after a confirmation", async () => {
+  const { context } = page();
+  assert.match(context.renderNetworkPanel({ cellular_enabled: false }), /data-param="GsmEnabled"[^>]*data-confirm-off-key="cellular_off_confirm"/);
+  assert.doesNotMatch(context.renderNetworkPanel({ cellular_enabled: null }), /GsmEnabled/);
+
+  vm.runInContext(read("pages/setting_device_actions.js"), context);
+  const saved = [];
+  let answer = false;
+  Object.assign(context, { appConfirm: async () => answer, setParam: async (...args) => { saved.push(args); } });
+  let change;
+  const input = { checked: false, addEventListener: (_type, handler) => { change = handler; } };
+  const toggle = { dataset: { param: "GsmEnabled", confirmOffKey: "cellular_off_confirm" } };
+  input.closest = () => toggle;
+  context.bindDeviceToggleRows({ querySelectorAll: () => [input] });
+  await change({ target: input, currentTarget: input });
+  assert.equal(input.checked, true);
+  assert.deepEqual(saved, []);
+  answer = true;
+  input.checked = false;
+  await change({ target: input, currentTarget: input });
+  assert.deepEqual(saved, [["GsmEnabled", 0]]);
+});
+
 test("tethering says where to reconnect and only starts after a confirmation", async () => {
   const refused = page({ confirm: false });
   refused.tethering.checked = true;
@@ -105,7 +128,7 @@ test("the outcome of this browser's change is announced once", async () => {
 
 test("network messages exist in every language", () => {
   const keys = [...read("pages/setting_device_network.js").matchAll(/getUIText\("([a-z_]+)"/g)].map(match => match[1]);
-  keys.push("network_changing", "network_error_busy", "network_error_invalid_apn", "network_error_invalid_password");
+  keys.push("enable_cellular", "enable_cellular_desc", "cellular_off_confirm", "turn_off", "network_changing", "network_error_busy", "network_error_invalid_apn", "network_error_invalid_password");
   for (const language of ["ko", "en", "zh"]) {
     const strings = read(`translations/${language}.js`);
     for (const key of keys) assert.match(strings, new RegExp(`\\n    ${key}: "[^"]+"`), `${language} ${key}`);

@@ -28,6 +28,7 @@ impl AdvancedNetworkSettings {
             "Enable Tethering",
             "Tethering Password",
             "IP Address",
+            "Enable Cellular",
             "Enable Roaming",
             "APN Setting",
             "Cellular Metered",
@@ -47,11 +48,11 @@ impl AdvancedNetworkSettings {
                     action.state.enabled = Property::Dynamic(Box::new(move || flag.get()));
                     Box::new(action)
                 }
-                1 | 4 | 7 => {
+                1 | 5 | 8 => {
                     let mut action = ButtonAction::new("");
                     let translator = context.translate.clone();
                     action.text = Property::Dynamic(Box::new(move || {
-                        translator(if index == 7 { "CONNECT" } else { "EDIT" })
+                        translator(if index == 8 { "CONNECT" } else { "EDIT" })
                     }));
                     if index == 1 {
                         let flag = password_enabled.clone();
@@ -68,15 +69,20 @@ impl AdvancedNetworkSettings {
                 }
                 3 => Box::new(ToggleAction::new(
                     params
+                        .get_bool("GsmEnabled")
+                        .map_err(|error| Error::Io(std::io::Error::other(error)))?,
+                )),
+                4 => Box::new(ToggleAction::new(
+                    params
                         .get_bool("GsmRoaming")
                         .map_err(|error| Error::Io(std::io::Error::other(error)))?,
                 )),
-                5 => Box::new(ToggleAction::new(
+                6 => Box::new(ToggleAction::new(
                     params
                         .get_bool("GsmMetered")
                         .map_err(|error| Error::Io(std::io::Error::other(error)))?,
                 )),
-                6 => {
+                7 => {
                     let labels = ["default", "metered", "unmetered"]
                         .into_iter()
                         .map(|label| {
@@ -95,10 +101,10 @@ impl AdvancedNetworkSettings {
                 }
                 _ => return Err(Error::Contract("invalid advanced network item")),
             });
-            if matches!(index, 5 | 6) {
+            if matches!(index, 6 | 7) {
                 let tr = context.translate.clone();
                 item.description = Property::Dynamic(Box::new(move || {
-                    tr(if index == 5 {
+                    tr(if index == 6 {
                         "Prevent large data uploads when on a metered cellular connection"
                     } else {
                         "Prevent large data uploads when on a metered Wi-Fi connection"
@@ -108,10 +114,11 @@ impl AdvancedNetworkSettings {
             let action = match index {
                 0 => Some(Action::Tether),
                 1 => Some(Action::Password),
-                3 => Some(Action::Roaming),
-                4 => Some(Action::Apn),
-                5 => Some(Action::CellMetered),
-                7 => Some(Action::Hidden),
+                3 => Some(Action::Cellular),
+                4 => Some(Action::Roaming),
+                5 => Some(Action::Apn),
+                6 => Some(Action::CellMetered),
+                8 => Some(Action::Hidden),
                 _ => None,
             };
             if let Some(action) = action {
@@ -127,6 +134,7 @@ impl AdvancedNetworkSettings {
             state: WidgetState::default(),
             show_cell_settings: true.into(),
             share_cellular: true.into(),
+            cellular_switch: true,
             keyboard: WidgetHandle::new(keyboard),
             scroller,
             context,

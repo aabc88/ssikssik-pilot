@@ -27,6 +27,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.system.memory_trace import FullGCTrace
 from openpilot.system.hardware.power_monitoring import PowerMonitoring
 from openpilot.system.hardware.fan_controller import FanController
+from openpilot.system.hardware.tici.modem_service import ModemService
 from openpilot.system.hardware.tici.pins import GPIO
 from openpilot.system.version import terms_version, training_version
 from openpilot.system.athena.registration import UNREGISTERED_DONGLE_ID
@@ -108,8 +109,16 @@ def hw_state_thread(end_event, hw_queue):
 
   modem_version = None
   modem_missing_count = 0
+  modem_service = ModemService()
 
   while not end_event.is_set():
+    if TICI and (count % max(1, int(2. / DT_HW))) == 0:
+      try:
+        if modem_service.update():
+          cloudlog.event("cellular switch applied")
+      except Exception:
+        cloudlog.exception("Error applying the cellular switch")
+
     # these are expensive calls. update every 10s
     if (count % int(10. / DT_HW)) == 0:
       try:

@@ -702,6 +702,7 @@ window.addEventListener("carrot:paramchange", (event) => {
   if (!name) return;
   const value = event.detail?.value;
   mergeDeviceParamValues({ [name]: value });
+  if (deviceNetworkInfo && name === "GsmEnabled") deviceNetworkInfo.cellular_enabled = isTruthyDeviceFlag(value);
   if (deviceNetworkInfo && name === "GsmRoaming") deviceNetworkInfo.roaming_enabled = isTruthyDeviceFlag(value);
   if (deviceNetworkInfo && name === "GsmMetered") deviceNetworkInfo.gsm_metered = isTruthyDeviceFlag(value);
   DEVICE_GROUPS.forEach((group) => {

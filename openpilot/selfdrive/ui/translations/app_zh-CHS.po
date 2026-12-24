@@ -503,6 +503,10 @@ msgid "Enable Main Switch to Engage"
 msgstr "请打开主开关以接入"
 
 #: openpilot/system/ui/widgets/network.py
+msgid "Enable Cellular"
+msgstr "启用蜂窝网络"
+
+#: openpilot/system/ui/widgets/network.py
 msgid "Enable Roaming"
 msgstr "启用漫游"
 

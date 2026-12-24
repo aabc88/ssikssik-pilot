@@ -168,6 +168,10 @@ impl Network {
                 Value::text(&super::network_change::tethering_ssid(params)),
             ),
             (
+                "cellular_enabled",
+                cellular_enabled(params, &crate::params_http::device_type()),
+            ),
+            (
                 "roaming_enabled",
                 params.get("GsmRoaming", &Value::Bool(false)),
             ),
@@ -184,6 +188,17 @@ impl Network {
         }
         Ok(())
     }
+}
+
+/// Null on C3: ModemManager owns that modem and does not read the switch.
+fn cellular_enabled(params: &Backend, device_type: &str) -> Value {
+    if openpilot_runtime_core::uses_qmi_modem(device_type) {
+        return Value::Null;
+    }
+    let raw = params
+        .native_params()
+        .and_then(|params| params.get("GsmEnabled").ok().flatten());
+    Value::Bool(raw.as_deref() != Some(b"0"))
 }
 
 /// carrot's `common/wifi_coexistence.py`: jetlinkd's Wi-Fi direct helper is
@@ -249,9 +264,12 @@ mod tests {
                 ],
                 "ip_address":"192.0.2.33",
                 "tethering_enabled":true, "tethering_ssid":"weedle-ba67",
-                "roaming_enabled":true, "gsm_metered":true, "apn":"test", "job":null,
+                "cellular_enabled":true, "roaming_enabled":true, "gsm_metered":true, "apn":"test", "job":null,
             })
         );
+        native.put_bool("GsmEnabled", false).unwrap();
+        assert_eq!(snapshot()["cellular_enabled"], false);
+        assert!(matches!(cellular_enabled(&params, "tici"), Value::Null));
         network.refresh(&params).unwrap();
         let offline = snapshot();
         assert_eq!(offline["wifi"], json!([]));

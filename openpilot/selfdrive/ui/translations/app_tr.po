@@ -463,6 +463,10 @@ msgid "Enable Main Switch to Engage"
 msgstr ""
 
 #: openpilot/system/ui/widgets/network.py
+msgid "Enable Cellular"
+msgstr "Hücresel ağı etkinleştir"
+
+#: openpilot/system/ui/widgets/network.py
 msgid "Enable Roaming"
 msgstr "Dolaşımı Etkinleştir"
 
