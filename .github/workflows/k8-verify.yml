@@ -3,6 +3,12 @@ run-name: K8 검증 빌드 · ${{ github.actor }}
 
 on:
   workflow_dispatch:
+    inputs:
+      use_patch_base:
+        description: "시간 비교용으로 패치의 기준 원본 사용 (기본은 최신 원본)"
+        type: boolean
+        required: false
+        default: false
   push:
     branches: [main]
     paths: ['.github/workflows/k8-verify.yml']
@@ -36,7 +42,10 @@ jobs:
         with:
           node-version: '24'
 
-      - name: 최신 원본에 기능별 패치 적용 및 설정 테스트
+      - name: 원본에 기능별 패치 적용 및 설정 테스트
+        # Changes to this workflow self-test on the reproducible base; manual runs follow upstream.
+        env:
+          K8_USE_PATCH_BASE: ${{ github.event_name == 'push' || inputs.use_patch_base }}
         run: bash kit/prepare.sh
 
       - name: ARM64 빌드 의존성 설치
