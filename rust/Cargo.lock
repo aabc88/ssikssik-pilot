@@ -3859,6 +3859,7 @@ dependencies = [
  "openpilot-ssikssik-state",
  "openpilot-usbgpu",
  "openpilot-web-upload",
+ "openpilot-wifi",
  "percent-encoding",
  "regex",
  "reqwest",

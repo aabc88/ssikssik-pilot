@@ -120,3 +120,8 @@ pub(super) fn address(text: &str) -> String {
     }
     String::new()
 }
+
+/// Whether the device's own hotspot profile is up on the Wi-Fi interface.
+pub fn tethering(active: &str) -> bool {
+    active.lines().any(|line| line == "Hotspot:wlan0")
+}

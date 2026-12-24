@@ -17,6 +17,7 @@ function bindDeviceTabEvents(container) {
   }
   bindDeviceDisabledControls(container);
   bindDeviceToggleRows(container);
+  bindDeviceNetworkControls(container);
   bindDevicePersonality(container);
   bindDeviceLanguage(container);
 

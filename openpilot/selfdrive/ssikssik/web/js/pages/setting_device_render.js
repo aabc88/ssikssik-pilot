@@ -112,15 +112,21 @@ function wifiSignalLabel(signal) {
 }
 
 function renderNetworkPanel(network) {
-  let html = renderDeviceActionRow(getUIText("advanced", "Advanced"), "", getUIText("view_upper", "VIEW"), "btnDeviceNetworkAdvanced", "smallBtn", true);
-  html += renderWifiList(network.wifi || []);
-  html += renderDeviceToggleViewRow(getUIText("enable_tethering", "Enable Tethering"), Boolean(network.tethering_enabled));
-  html += renderDeviceInfoRow(getUIText("tethering_password", "Tethering Password"), "********");
+  const changing = network.job?.state === "running" ? network.job.action : "";
+  const progress = (action, text = "") => changing === action ? getUIText("network_changing", "Changing...") : text;
+  let html = renderWifiList(network.wifi || []);
+  html += renderDeviceToggleRow("", getUIText("enable_tethering", "Enable Tethering"), Boolean(network.tethering_enabled), {
+    descr: progress("tethering", network.tethering_ssid || ""),
+    network: "tethering",
+  });
+  html += renderDeviceActionRow(getUIText("tethering_password", "Tethering Password"), progress("tethering_password"), getUIText("edit_upper", "EDIT"), "btnDeviceTetheringPassword");
   html += renderDeviceInfoRow(getUIText("ip_address", "IP Address"), network.ip_address || "-");
-  html += renderDeviceToggleViewRow(getUIText("enable_roaming", "Enable Roaming"), Boolean(network.roaming_enabled));
-  html += renderDeviceActionRow(getUIText("apn_setting", "APN Setting"), network.apn || getUIText("automatic", "automatic"), getUIText("edit_upper", "EDIT"), "btnDeviceApn", "smallBtn", true);
-  html += renderDeviceToggleViewRow(getUIText("cellular_metered", "Cellular Metered"), Boolean(network.gsm_metered), getUIText("cellular_metered_desc", "Prevent large data uploads when on a metered connection"));
-  html += renderDeviceActionRow(getUIText("hidden_network", "Hidden Network"), "", getUIText("connect_upper", "CONNECT"), "btnDeviceHiddenNetwork", "smallBtn", true);
+  html += renderDeviceToggleRow("GsmRoaming", getUIText("enable_roaming", "Enable Roaming"), Boolean(network.roaming_enabled));
+  html += renderDeviceActionRow(getUIText("apn_setting", "APN Setting"), network.apn || getUIText("automatic", "automatic"), getUIText("edit_upper", "EDIT"), "btnDeviceApn");
+  html += renderDeviceToggleRow("GsmMetered", getUIText("cellular_metered", "Cellular Metered"), Boolean(network.gsm_metered), {
+    descr: getUIText("cellular_metered_desc", "Prevent large data uploads when on a metered connection"),
+  });
+  html += renderDeviceActionRow(getUIText("hidden_network", "Hidden Network"), progress("hidden"), getUIText("connect_upper", "CONNECT"), "btnDeviceHiddenNetwork");
   return html;
 }
 
@@ -164,28 +170,6 @@ function renderWifiList(networks) {
   }).join("");
 }
 
-function renderDeviceToggleViewRow(title, checked, descr = "") {
-  return `
-    <div class="setting device-setting device-setting--disabled" data-device-disabled="true">
-      <div class="settingTop">
-        <div>
-          <div class="title">${escapeHtml(title)}</div>
-          ${descr ? `<div class="descr">${escapeHtml(descr)}</div>` : ""}
-        </div>
-        <div class="ctrl">
-          <span class="device-toggle device-toggle--readonly">
-            <span class="ctrl">
-              <span class="c-switch">
-                <input type="checkbox" class="c-switch__input" ${checked ? "checked" : ""} disabled />
-                <span class="c-switch__track" aria-hidden="true"></span>
-              </span>
-            </span>
-          </span>
-        </div>
-      </div>
-    </div>`;
-}
-
 function renderDeviceToggleRow(param, title, checked, options = {}) {
   const disabled = options.disabled === true;
   const disabledAttrs = disabled ? "data-device-disabled=\"true\"" : "";
@@ -196,7 +180,7 @@ function renderDeviceToggleRow(param, title, checked, options = {}) {
   return `
     <div class="setting device-setting${disabledClass}" ${disabledAttrs}>
       <div class="settingTop">
-        <label class="device-toggle" data-param="${escapeHtml(param)}" data-confirm-key="${escapeHtml(confirmKey)}" data-confirmed-param="${escapeHtml(confirmedParam)}" data-confirmed="${confirmed}">
+        <label class="device-toggle" data-param="${escapeHtml(param)}" data-confirm-key="${escapeHtml(confirmKey)}" data-confirmed-param="${escapeHtml(confirmedParam)}" data-confirmed="${confirmed}" ${options.network ? `data-network-toggle="${escapeHtml(options.network)}"` : ""}>
           <span class="device-toggle__text">
             <span class="title">${escapeHtml(title)}</span>
             ${options.descr ? `<span class="descr">${escapeHtml(options.descr)}</span>` : ""}

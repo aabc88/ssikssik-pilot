@@ -103,6 +103,17 @@ The Settings page is divided into `Device` and `ssikssik pilot` tabs.
 - Risky settings display a warning, and some settings take effect only after reboot.
 - Resetting defaults changes many values; make a backup first.
 
+### Network settings
+
+Open **Settings → Device → Network** to change the following.
+
+- **Enable Tethering**: turns the comma hotspot on or off. Turning it on disconnects the current Wi-Fi. Connect your phone to the hotspot shown on the page, then open `http://192.168.43.1:7000`.
+- **Tethering Password**: saves a new password. The current password is not shown on the web. The edit box on the device screen may show the old password until a reboot.
+- **Enable Roaming**, **APN Setting**, **Cellular Metered**: apply to the SIM installed in the comma. Leave the APN blank for automatic.
+- **Hidden Network**: enter a name and password to connect. If it fails, the previous Wi-Fi is restored.
+
+Changing tethering or a hidden network can briefly disconnect this page. Reconnect your phone to the same network as the comma.
+
 See [Understanding Settings](settings.md) for ranges, units, and a safe tuning order.
 
 ## Tools page

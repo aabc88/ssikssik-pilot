@@ -201,6 +201,7 @@ async function loadDeviceNetwork(useCache = true) {
   deviceNetworkLoadPromise = requestJson("/api/device_network", { cache: "no-store" })
     .then((payload) => {
       deviceNetworkInfo = payload.network || {};
+      announceDeviceNetworkChange(deviceNetworkInfo.job);
       return deviceNetworkInfo;
     })
     .catch((err) => {
@@ -701,6 +702,8 @@ window.addEventListener("carrot:paramchange", (event) => {
   if (!name) return;
   const value = event.detail?.value;
   mergeDeviceParamValues({ [name]: value });
+  if (deviceNetworkInfo && name === "GsmRoaming") deviceNetworkInfo.roaming_enabled = isTruthyDeviceFlag(value);
+  if (deviceNetworkInfo && name === "GsmMetered") deviceNetworkInfo.gsm_metered = isTruthyDeviceFlag(value);
   DEVICE_GROUPS.forEach((group) => {
     if (getDeviceGroupParamNames(group.id).includes(name)) {
       deviceValueRepository?.setValue?.(name, value, `${DEVICE_VALUE_CACHE_PREFIX}${group.id}`);

@@ -223,12 +223,6 @@
   flex: 1 1 auto;
 }
 
-.device-toggle--readonly {
-  width: auto;
-  cursor: default;
-  pointer-events: none;
-}
-
 .device-setting--disabled {
   cursor: pointer;
 }

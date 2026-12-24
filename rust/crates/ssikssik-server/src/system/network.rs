@@ -10,11 +10,22 @@ use std::{
 pub struct Network {
     pub program: PathBuf,
     cache: Mutex<Option<Value>>,
+    job: Mutex<Option<Job>>,
+}
+
+/// The last requested change. The browser usually loses its connection while
+/// one runs and reads the outcome after it is back.
+#[derive(Clone, Copy)]
+struct Job {
+    id: i64,
+    action: &'static str,
+    state: &'static str,
 }
 
 pub struct Probe {
     wifi: Value,
     address: String,
+    tethering: bool,
 }
 
 impl Default for Network {
@@ -28,6 +39,7 @@ impl Network {
         Self {
             program,
             cache: Mutex::new(None),
+            job: Mutex::new(None),
         }
     }
 
@@ -58,9 +70,10 @@ impl Network {
                 Value::object([
                     ("wifi", Value::Array(Vec::new())),
                     ("ip_address", Value::text("")),
+                    ("tethering_enabled", Value::Bool(false)),
                 ])
             });
-        Self::parameters(&mut value, params);
+        self.current(&mut value, params)?;
         Ok(value)
     }
 
@@ -86,18 +99,49 @@ impl Network {
         }
         let wifi = self.output(&arguments, 3);
         let address = self.output(&["-t", "-f", "IP4.ADDRESS", "dev", "show", "wlan0"], 2);
+        let active = self.output(&["-t", "-f", "NAME,DEVICE", "con", "show", "--active"], 2);
         Probe {
             wifi: wifi::networks(&wifi),
             address: wifi::address(&address),
+            tethering: wifi::tethering(&active),
         }
+    }
+
+    /// Claims the single change slot; `None` while another change runs.
+    pub fn begin(&self, action: &'static str) -> Result<Option<i64>, Error> {
+        let mut job = self.job()?;
+        if job.is_some_and(|job| job.state == "running") {
+            return Ok(None);
+        }
+        let id = job.map_or(1, |job| job.id + 1);
+        *job = Some(Job {
+            id,
+            action,
+            state: "running",
+        });
+        Ok(Some(id))
+    }
+
+    pub fn finish(&self, succeeded: bool) -> Result<(), Error> {
+        if let Some(job) = self.job()?.as_mut() {
+            job.state = if succeeded { "done" } else { "failed" };
+        }
+        Ok(())
+    }
+
+    fn job(&self) -> Result<std::sync::MutexGuard<'_, Option<Job>>, Error> {
+        self.job
+            .lock()
+            .map_err(|_| Error::Source("network job lock poisoned".into()))
     }
 
     pub fn publish(&self, probe: Probe, params: &Backend) -> Result<Value, Error> {
         let mut value = Value::object([
             ("wifi", probe.wifi),
             ("ip_address", Value::text(&probe.address)),
+            ("tethering_enabled", Value::Bool(probe.tethering)),
         ]);
-        Self::parameters(&mut value, params);
+        self.current(&mut value, params)?;
         *self
             .cache
             .lock()
@@ -106,23 +150,39 @@ impl Network {
         Ok(value)
     }
 
-    fn parameters(value: &mut Value, params: &Backend) {
+    /// Settings and the change in progress are never served from the cache.
+    fn current(&self, value: &mut Value, params: &Backend) -> Result<(), Error> {
         let Value::Object(fields) = value else {
-            return;
+            return Ok(());
         };
-        for (name, key, default) in [
-            ("tethering_enabled", "HotspotOnBoot", Value::Bool(false)),
-            ("roaming_enabled", "GsmRoaming", Value::Bool(false)),
-            ("gsm_metered", "GsmMetered", Value::Bool(false)),
-            ("apn", "GsmApn", Value::text("")),
+        let job = self.job()?.map_or(Value::Null, |job| {
+            Value::object([
+                ("id", Value::integer(job.id)),
+                ("action", Value::text(job.action)),
+                ("state", Value::text(job.state)),
+            ])
+        });
+        for (name, current) in [
+            (
+                "tethering_ssid",
+                Value::text(&super::network_change::tethering_ssid(params)),
+            ),
+            (
+                "roaming_enabled",
+                params.get("GsmRoaming", &Value::Bool(false)),
+            ),
+            ("gsm_metered", params.get("GsmMetered", &Value::Bool(false))),
+            ("apn", params.get("GsmApn", &Value::text(""))),
+            ("job", job),
         ] {
             let points: Vec<_> = name.chars().map(u32::from).collect();
             if let Some((_, previous)) = fields.iter_mut().find(|(key, _)| *key == points) {
-                *previous = params.get(key, &default);
+                *previous = current;
             } else {
-                fields.push((points, params.get(key, &default)));
+                fields.push((points, current));
             }
         }
+        Ok(())
     }
 }
 
@@ -170,9 +230,10 @@ mod tests {
                 "no:guest:--:77\nyes:foo:WPA3:0\ninvalid\nno::test:20\n",
             )),
             address: wifi::address("IP4.ADDRESS[1]:192.0.2.33/24\n"),
+            tethering: wifi::tethering("home:wlan0\nHotspot:wlan0\n"),
         };
         network.publish(scan, &params).unwrap();
-        native.put("HotspotOnBoot", b"1").unwrap();
+        native.put("DongleId", b"ba6764154a28e13a").unwrap();
         native.put_bool("GsmRoaming", true).unwrap();
         native.put_bool("GsmMetered", true).unwrap();
         native.put("GsmApn", b"test").unwrap();
@@ -187,7 +248,8 @@ mod tests {
                     {"ssid":"hidden","connected":false,"security":"","signal":null,"secure":false}
                 ],
                 "ip_address":"192.0.2.33",
-                "tethering_enabled":1, "roaming_enabled":true, "gsm_metered":true, "apn":"test",
+                "tethering_enabled":true, "tethering_ssid":"weedle-ba67",
+                "roaming_enabled":true, "gsm_metered":true, "apn":"test", "job":null,
             })
         );
         network.refresh(&params).unwrap();
@@ -195,5 +257,17 @@ mod tests {
         assert_eq!(offline["wifi"], json!([]));
         assert_eq!(offline["ip_address"], "");
         assert_eq!(offline["apn"], "test");
+        assert_eq!(offline["tethering_enabled"], false);
+
+        // One change at a time; its outcome stays readable afterwards.
+        assert_eq!(network.begin("hidden").unwrap(), Some(1));
+        assert_eq!(network.begin("tethering").unwrap(), None);
+        assert_eq!(
+            snapshot()["job"],
+            json!({"id":1, "action":"hidden", "state":"running"})
+        );
+        network.finish(false).unwrap();
+        assert_eq!(snapshot()["job"]["state"], "failed");
+        assert_eq!(network.begin("tethering").unwrap(), Some(2));
     }
 }

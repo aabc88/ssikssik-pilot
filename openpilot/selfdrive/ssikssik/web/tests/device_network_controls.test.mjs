@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const read = path => readFileSync(new URL(`../js/${path}`, import.meta.url), "utf8");
+
+function page({ confirm = true, answers = [], reply = {}, error = null } = {}) {
+  const calls = { posts: [], toasts: [], confirms: [], dialogs: [] };
+  const context = vm.createContext({
+    window: { location: { port: "7000" }, clearTimeout, setTimeout },
+    console,
+    deviceNetworkInfo: { tethering_ssid: "weedle-ba67", apn: "lte.example" },
+    deviceParamValues: {},
+    escapeHtml: String,
+    getUIText: (key, fallback, vars = {}) => key === "network_error_unknown" ? fallback
+      : Object.entries(vars).reduce((text, [name, value]) => `${text} ${name}=${value}`, key),
+    appConfirm: async message => { calls.confirms.push(message); return confirm; },
+    showAppToast: (message, { tone }) => calls.toasts.push([tone, message]),
+    renderDeviceItems: async () => {},
+    postJson: async (url, body) => {
+      calls.posts.push([url, { ...body }]);
+      if (error) throw new Error(error);
+      return { network: reply };
+    },
+    openSettingFormDialog: async options => {
+      calls.dialogs.push(options);
+      if (!answers.length) return null;
+      return options.onSave(answers.shift());
+    },
+  });
+  vm.runInContext(read("pages/setting_device_render.js"), context);
+  vm.runInContext(read("pages/setting_device_network.js"), context);
+  const nodes = {};
+  const node = selector => nodes[selector] ??= {
+    checked: false, addEventListener(_type, handler) { this.fire = handler; },
+  };
+  context.bindDeviceNetworkControls({ querySelector: node });
+  return { calls, context, node, tethering: node('[data-network-toggle="tethering"] .c-switch__input') };
+}
+
+test("every network row can be changed from the web", () => {
+  const { context } = page();
+  const html = context.renderNetworkPanel({
+    tethering_enabled: true, tethering_ssid: "weedle-ba67", roaming_enabled: false, gsm_metered: true, apn: "",
+  });
+  assert.doesNotMatch(html, /data-device-disabled|disabled/);
+  assert.match(html, /data-network-toggle="tethering"/);
+  assert.match(html, /data-param="GsmRoaming"/);
+  assert.match(html, /data-param="GsmMetered"/);
+  for (const id of ["btnDeviceTetheringPassword", "btnDeviceApn", "btnDeviceHiddenNetwork"]) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(context.renderNetworkPanel({ job: { action: "hidden", state: "running" } }), /network_changing/);
+});
+
+test("tethering says where to reconnect and only starts after a confirmation", async () => {
+  const refused = page({ confirm: false });
+  refused.tethering.checked = true;
+  await refused.tethering.fire();
+  assert.equal(refused.tethering.checked, false);
+  assert.deepEqual(refused.calls.posts, []);
+
+  const accepted = page();
+  accepted.tethering.checked = true;
+  await accepted.tethering.fire();
+  assert.match(accepted.calls.confirms[0], /weedle-ba67.*http:\/\/192\.168\.43\.1:7000/);
+  assert.deepEqual(accepted.calls.posts, [["/api/device_network/control", { action: "tethering", enabled: true }]]);
+
+  const busy = page({ error: "busy" });
+  busy.tethering.checked = true;
+  await busy.tethering.fire();
+  assert.equal(busy.tethering.checked, false);
+  assert.deepEqual(busy.calls.toasts, [["error", "network_error_busy"]]);
+});
+
+test("a hidden network asks for its name, then its password", async () => {
+  const { calls, node } = page({ answers: ["우리집", ""] });
+  await node("#btnDeviceHiddenNetwork").fire();
+  assert.deepEqual(calls.posts, [["/api/device_network/control", { action: "hidden", ssid: "우리집", password: "" }]]);
+  const cancelled = page();
+  await cancelled.node("#btnDeviceHiddenNetwork").fire();
+  assert.equal(cancelled.calls.dialogs.length, 1);
+});
+
+test("the APN dialog starts from the saved value and the password dialog does not", async () => {
+  const { calls, node } = page({ answers: ["", "12345678"] });
+  await node("#btnDeviceApn").fire();
+  await node("#btnDeviceTetheringPassword").fire();
+  assert.equal(calls.dialogs[0].defaultValue, "lte.example");
+  assert.equal(calls.dialogs[1].defaultValue, undefined);
+  assert.deepEqual(calls.posts.map(([, body]) => body), [
+    { action: "apn", apn: "" }, { action: "tethering_password", password: "12345678" },
+  ]);
+});
+
+test("the outcome of this browser's change is announced once", async () => {
+  const { calls, context } = page({ reply: { job: { id: 4, action: "tethering", state: "running" } } });
+  context.announceDeviceNetworkChange({ id: 3, state: "failed" });
+  await context.changeDeviceNetwork({ action: "tethering", enabled: false });
+  context.announceDeviceNetworkChange({ id: 4, state: "running" });
+  assert.deepEqual(calls.toasts, []);
+  context.announceDeviceNetworkChange({ id: 4, state: "failed" });
+  context.announceDeviceNetworkChange({ id: 4, state: "failed" });
+  assert.deepEqual(calls.toasts, [["error", "network_change_failed"]]);
+});
+
+test("network messages exist in every language", () => {
+  const keys = [...read("pages/setting_device_network.js").matchAll(/getUIText\("([a-z_]+)"/g)].map(match => match[1]);
+  keys.push("network_changing", "network_error_busy", "network_error_invalid_apn", "network_error_invalid_password");
+  for (const language of ["ko", "en", "zh"]) {
+    const strings = read(`translations/${language}.js`);
+    for (const key of keys) assert.match(strings, new RegExp(`\\n    ${key}: "[^"]+"`), `${language} ${key}`);
+  }
+});

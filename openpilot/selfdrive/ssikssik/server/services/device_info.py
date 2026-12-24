@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from copy import deepcopy
 from typing import Any, Dict, List
 
+from .network_control import current_job, tethering_active, tethering_ssid
 from .params import HAS_PARAMS, Params, get_param_value, get_param_values
 from .ssh_keys import get_ssh_key_status
 
@@ -374,10 +375,11 @@ def get_wifi_ip_address() -> str:
 
 def _network_param_values() -> Dict[str, Any]:
   return {
-    "tethering_enabled": get_param_value("HotspotOnBoot", False),
+    "tethering_ssid": tethering_ssid(),
     "roaming_enabled": get_param_value("GsmRoaming", False),
     "gsm_metered": get_param_value("GsmMetered", False),
     "apn": get_param_value("GsmApn", ""),
+    "job": current_job(),
   }
 
 
@@ -392,6 +394,7 @@ def get_device_network_snapshot() -> Dict[str, Any]:
   return {
     "wifi": [],
     "ip_address": "",
+    "tethering_enabled": False,
     **_network_param_values(),
   }
 
@@ -401,6 +404,7 @@ def refresh_device_network() -> Dict[str, Any]:
   data = {
     "wifi": get_wifi_networks(),
     "ip_address": get_wifi_ip_address(),
+    "tethering_enabled": tethering_active(),
     **_network_param_values(),
   }
   with _network_cache_lock:
