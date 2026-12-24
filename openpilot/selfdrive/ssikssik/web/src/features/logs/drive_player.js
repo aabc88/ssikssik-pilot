@@ -319,7 +319,7 @@ export function openDrivePlayer({
         <time>${escapeHtml(clockLabel(epochAt(drive, event.start)) || formatElapsed(event.start, drive.duration))}</time>
         <span class="drive-item__text"><strong>${escapeHtml(eventTitle(event))}</strong>${note ? `<small>${escapeHtml(note)}</small>` : ""}</span>
       </button></li>`;
-    }).join("") || (drive.pending || drive.failed ? "" : `<li class="drive-list__none">${text("drive_nothing", "Nothing came up on this drive.")}</li>`);
+    }).join("") || (drive.pending || drive.recording || drive.failed ? "" : `<li class="drive-list__none">${text("drive_nothing", "Nothing came up on this drive.")}</li>`);
     paint();
   }
 
@@ -588,7 +588,14 @@ export function openDrivePlayer({
     const item = place && drive.segments.find((candidate) => candidate.segment === place.item.segment);
     if (item) time = item.start + Math.min(place.offset, item.duration);
     paintDrive();
-  }, { first: true });
+  }, {
+    first: true,
+    onError() {
+      const notice = $("[data-pending]");
+      notice.textContent = getUIText("drive_timeline_retrying", "No response while loading the timeline. Retrying…");
+      notice.hidden = false;
+    },
+  });
   requestAnimationFrame(() => root.classList.add("is-open"));
   panel.focus({ preventScroll: true });
   return Object.freeze({ close, isOpen: () => !closed });

@@ -65,7 +65,9 @@ export function createDriveVideos({ host, videoUrl, onTime, onEnd, onState }) {
     if (video.readyState < 1) { player.seek = offset; return; }
     player.seek = null;
     const end = Number.isFinite(video.duration) ? Math.max(0, video.duration - 0.05) : offset;
-    video.currentTime = Math.min(offset, end);
+    const next = Math.min(offset, end);
+    // Assigning the current position again needlessly waits for a seek event.
+    if (Math.abs(video.currentTime - next) > 0.001) video.currentTime = next;
   }
 
   function reveal(player) {
@@ -91,7 +93,8 @@ export function createDriveVideos({ host, videoUrl, onTime, onEnd, onState }) {
     };
     video.addEventListener("loadeddata", ready);
     video.addEventListener("seeked", ready);
-    ["waiting", "playing", "canplay"].forEach((name) => video.addEventListener(name, () => { if (player === shown) report(); }));
+    video.addEventListener("canplay", ready);
+    ["waiting", "playing"].forEach((name) => video.addEventListener(name, () => { if (player === shown) report(); }));
     video.addEventListener("pause", () => {
       // paused from outside (a phone call, the lock screen); the end of a minute pauses too, just before "ended"
       if (player !== shown || coming || video.ended || !wantsPlay) return;
@@ -130,7 +133,7 @@ export function createDriveVideos({ host, videoUrl, onTime, onEnd, onState }) {
       load(player, segment);
       coming = { player };
       seekTo(player, offset);
-      if (player.video.readyState >= 2 && !player.video.seeking) reveal(player);
+      if (player.seek === null && player.video.readyState >= 2 && !player.video.seeking) reveal(player);
       else report();
     },
     // Moves inside the minute on screen while a finger drags; another minute waits for the finger to lift.

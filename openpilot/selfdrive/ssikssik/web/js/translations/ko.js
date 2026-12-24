@@ -1732,6 +1732,8 @@ window.SsikssikTranslations.register("ko", {
     drive_no_warnings: "경고 없음",
     drive_wait_off: "시동을 끄면 표시가 채워집니다",
     drive_unreadable: "{minutes}분은 로그를 읽지 못했습니다",
+    drive_timeline_retrying: "타임라인 응답이 늦어 다시 불러오는 중입니다.",
+    drive_recording: "녹화 중인 구간은 녹화가 끝나면 표시됩니다.",
     drive_read_failed: "로그를 읽지 못했습니다. 잠시 뒤 다시 읽습니다.",
     drive_reading: "로그 읽는 중 {done}/{total}",
     drive_send_all: "이 주행 전부 보내기",

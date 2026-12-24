@@ -139,3 +139,19 @@ test("the speed stays through the minutes", () => {
   videos.show("r--1", 0, { play: true });
   assert.equal(made[1].playbackRate, 2);
 });
+
+
+test("canplay takes over a new minute when loadeddata did not fire", () => {
+  const { videos, made, shown } = harness();
+  videos.show("r--0", 0, { play: true });
+  made[0].arrive();
+  videos.show("r--1", 0);
+  made[1].duration = 60;
+  made[1].readyState = 1;
+  made[1].emit("loadedmetadata");
+  assert.equal(made[1].seeking, false);
+  made[1].readyState = 4;
+  made[1].emit("canplay");
+  assert.deepEqual(shown(), [made[1]]);
+  assert.equal(videos.state().waiting, false);
+});

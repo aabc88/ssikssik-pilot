@@ -292,6 +292,7 @@ fn build(
     let mut previous_end = 0;
     let mut missing = Vec::new();
     let mut out = Vec::new();
+    let mut recording = 0;
     for segment in segments {
         let (start, end) = times
             .next_if(|(name, _, _)| *name == segment)
@@ -322,7 +323,7 @@ fn build(
                         item["pending"] = json!(true);
                     }
                     Log::Missing => item["error"] = json!(true),
-                    Log::Recording => {}
+                    Log::Recording => recording += 1
                 }
             }
         }
@@ -336,6 +337,9 @@ fn build(
         out.push(item);
     }
     let mut payload = json!({"ok":true, "route":route, "segments":out, "pending":missing.len()});
+    if recording > 0 {
+        payload["recording"] = json!(recording);
+    }
     if !missing.is_empty() {
         match params {
             None => payload["waiting"] = json!("driving"),

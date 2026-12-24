@@ -8,7 +8,7 @@ function harness() {
   const asked = [];
   const timers = [];
   const feed = createTimelineFeed({
-    load: (route) => new Promise((resolve, reject) => asked.push({ route, resolve, reject })),
+    load: (route, signal) => new Promise((resolve, reject) => asked.push({ route, signal, resolve, reject })),
     setTimer: (fn, ms) => timers.push({ fn, ms }),
     clearTimer: (id) => { if (id) timers[id - 1].fn = null; },
   });
@@ -107,4 +107,39 @@ test("a drive with logs that did not read is asked for again when it is looked a
   assert.equal(asked.length, 2);
   await answer(1, 0, failed);
   assert.deepEqual([asked.length, live().length], [2, 0]);
+});
+
+
+test("one stalled route is aborted and a late reply cannot replace the newer route", async () => {
+  const { asked, feed, answer, settle, live } = harness();
+  const seen = [], errors = [];
+  feed.watch("stalled", () => seen.push("stalled"), { onError: () => errors.push("stalled") });
+  feed.watch("opened", () => seen.push("opened"), { first: true });
+  const deadline = live()[0];
+  assert.equal(deadline.ms, 8000);
+  deadline.fn();
+  await settle();
+  assert.equal(asked[0].signal.aborted, true);
+  assert.deepEqual(errors, ["stalled"]);
+  assert.deepEqual(asked.map(item => item.route), ["stalled", "opened"]);
+  await answer(1);
+  await answer(0);
+  assert.deepEqual(seen, ["opened"]);
+});
+
+test("the final recording segment is read again even without a new segment", async t => {
+  let now = 100_000;
+  t.mock.method(Date, "now", () => now);
+  const { asked, feed, answer, live } = harness();
+  const seen = [];
+  feed.watch("a", drive => seen.push(drive.recording));
+  await answer(0, 0, { recording: 1 });
+  const retry = live()[0];
+  assert.equal(retry.ms, 15000);
+  now += retry.ms;
+  retry.fn();
+  assert.equal(asked.length, 2);
+  await answer(1, 0);
+  assert.deepEqual(seen, [1, 0]);
+  assert.equal(live().length, 0);
 });

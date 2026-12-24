@@ -1552,6 +1552,8 @@ window.SsikssikTranslations.register("zh", {
     drive_no_warnings: "没有警告",
     drive_wait_off: "熄火后会显示其余部分",
     drive_unreadable: "有 {minutes} 分钟的日志无法读取",
+    drive_timeline_retrying: "时间轴加载超时，正在重试…",
+    drive_recording: "当前片段将在录像结束后显示。",
     drive_read_failed: "无法读取日志，稍后重试。",
     drive_reading: "正在读取日志 {done}/{total}",
     drive_send_all: "发送整段行程",

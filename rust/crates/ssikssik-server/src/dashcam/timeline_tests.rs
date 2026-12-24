@@ -125,6 +125,7 @@ fn a_recording_segment_is_neither_pending_nor_broken() {
     disk.ready(1, minute(60.));
     let payload = disk.get();
     assert_eq!(payload["pending"], 0);
+    assert_eq!(payload["recording"], 1);
     assert_eq!(
         payload["segments"][0],
         json!({"segment":format!("{ROUTE}--0"), "index":0})

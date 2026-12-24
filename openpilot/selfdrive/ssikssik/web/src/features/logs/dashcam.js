@@ -59,7 +59,7 @@ let dashcamReadStateInteracted = false;
 let dashcamPlayerSeq = 0;
 
 const dashcamTimelines = createTimelineFeed({
-  load: (route) => getJson(`/api/dashcam/timeline/${encodeURIComponent(route)}`),
+  load: (route, signal) => requestJson(`/api/dashcam/timeline/${encodeURIComponent(route)}`, { cache: "no-store", signal }),
 });
 const dashcamCardWatches = new Map();     // route -> what stops its card from being kept up to date
 

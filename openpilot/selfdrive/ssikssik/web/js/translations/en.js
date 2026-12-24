@@ -1720,6 +1720,8 @@ window.SsikssikTranslations.register("en", {
     drive_no_warnings: "No warnings",
     drive_wait_off: "The rest shows up once the car is off",
     drive_unreadable: "{minutes} min of the logs could not be read",
+    drive_timeline_retrying: "No response while loading the timeline. Retrying…",
+    drive_recording: "The current segment will appear after recording ends.",
     drive_read_failed: "The logs could not be read. Trying again soon.",
     drive_reading: "Reading the logs… {done}/{total}",
     drive_send_all: "Send this whole drive",

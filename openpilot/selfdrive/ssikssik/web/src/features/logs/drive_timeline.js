@@ -93,6 +93,7 @@ export function buildDrive(payload) {
     events,
     duration: start,
     pending: number(payload?.pending),
+    recording: number(payload?.recording),
     failed: segments.filter((item) => item.failed).length,
     waiting: String(payload?.waiting || ""),
   });

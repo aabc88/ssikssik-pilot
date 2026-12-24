@@ -100,13 +100,14 @@ export function driveCountsHtml(drive) {
   const counts = countGroups(drive.events);
   const shown = GROUPS.filter((group) => group !== "info" && group !== "cruise" && counts[group]);
   const parts = shown.map((group) => `<span class="drive-count"><b class="drive-mark drive-mark--${group}"></b>${escapeHtml(groupLabel(group))} ${counts[group]}</span>`);
-  if (!parts.length && drive.pending === 0 && !drive.failed) return `<span class="drive-count drive-count--none">${escapeHtml(getUIText("drive_no_warnings", "No warnings"))}</span>`;
+  if (!parts.length && drive.pending === 0 && !drive.recording && !drive.failed) return `<span class="drive-count drive-count--none">${escapeHtml(getUIText("drive_no_warnings", "No warnings"))}</span>`;
   return parts.join("");
 }
 
 export function pendingText(drive) {
   if (!drive) return "";
   if (!drive.pending) {
+    if (drive.recording) return getUIText("drive_recording", "The current segment will appear after recording ends.");
     return drive.failed ? getUIText("drive_unreadable", "{minutes} min of the logs could not be read", { minutes: drive.failed }) : "";
   }
   if (drive.waiting === "driving") return getUIText("drive_wait_off", "The rest shows up once the car is off");

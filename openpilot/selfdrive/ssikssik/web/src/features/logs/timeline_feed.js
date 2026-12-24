@@ -7,6 +7,7 @@ import { buildDrive } from "./drive_timeline.js";
 // One request at a time, the drive asked for last first: the open player comes before the cards behind it.
 
 const POLL_MS = 2000;
+const REQUEST_TIMEOUT_MS = 8000;
 const WAIT_MS = 15000;          // while the car is driving the comma does not read logs
 const FAIL_MS = 6000;
 const FAILED_AGAIN_MS = 30 * 60000;   // a drive with logs that did not read, when it is looked at again
@@ -23,7 +24,7 @@ export function createTimelineFeed({ load, setTimer = (fn, ms) => setTimeout(fn,
 
   const complete = (route) => {
     const drive = drives.get(route);
-    return drive?.pending === 0 && !grown.has(route) && !(drive.failed && Date.now() - answeredAt.get(route) > FAILED_AGAIN_MS);
+    return drive?.pending === 0 && !drive.recording && !grown.has(route) && !(drive.failed && Date.now() - answeredAt.get(route) > FAILED_AGAIN_MS);
   };
 
   function due(now = Date.now()) {
@@ -45,18 +46,38 @@ export function createTimelineFeed({ load, setTimer = (fn, ms) => setTimeout(fn,
   async function run(route) {
     busy = true;
     let wait = FAIL_MS;
-    grown.delete(route);
+    const refreshing = grown.delete(route);
+    const controller = new AbortController();
+    let timeout;
     try {
-      const drive = buildDrive(await load(route));
+      const deadline = new Promise((_, reject) => {
+        timeout = setTimer(() => {
+          controller.abort();
+          reject(new Error("Timeline request timed out"));
+        }, REQUEST_TIMEOUT_MS);
+      });
+      const data = await Promise.race([load(route, controller.signal), deadline]);
+      if (data?.route !== route || !Array.isArray(data.segments) || !data.segments.length) {
+        throw new Error("Invalid timeline response");
+      }
+      const drive = buildDrive(data);
       drives.delete(route);
       drives.set(route, drive);
       answeredAt.set(route, Date.now());
-      while (drives.size > KEEP_DRIVES) drives.delete(drives.keys().next().value);
-      wait = drive.waiting ? WAIT_MS : POLL_MS;
+      while (drives.size > KEEP_DRIVES) {
+        const oldest = drives.keys().next().value;
+        drives.delete(oldest);
+        grown.delete(oldest);
+        answeredAt.delete(oldest);
+      }
+      wait = drive.waiting || (!drive.pending && drive.recording) ? WAIT_MS : POLL_MS;
       watches.filter((watch) => watch.route === route).forEach((watch) => watch.onDrive(drive));
     } catch {
-      // the next try may reach the comma again
+      // Keep any existing timeline visible and retry without blocking other drives.
+      if (refreshing && drives.has(route)) grown.add(route);
+      watches.filter(watch => watch.route === route).forEach(watch => watch.onError?.());
     } finally {
+      clearTimer(timeout);
       busy = false;
       watches.forEach((watch) => { if (watch.route === route) watch.at = Date.now() + wait; });
       schedule();
@@ -67,9 +88,9 @@ export function createTimelineFeed({ load, setTimer = (fn, ms) => setTimeout(fn,
   return {
     get: (route) => drives.get(route) || null,
     // Calls onDrive now if the drive is known, and again with every fuller answer. Returns what stops it.
-    watch(route, onDrive, { first = false } = {}) {
+    watch(route, onDrive, { first = false, onError } = {}) {
       order += 1;
-      const watch = { route, onDrive, at: 0, order: first ? order + 1e9 : -order };
+      const watch = { route, onDrive, onError, at: 0, order: first ? order + 1e9 : -order };
       watches.push(watch);
       const known = drives.get(route);
       if (known) onDrive(known);
