@@ -62,11 +62,36 @@ jobs:
             /tmp/ssikssik-store/ssikssik-scarab
           key: k8-verify-sdk-v1-${{ hashFiles('source/rust/ci/runtime/*.sha256', 'source/rust/tools/ssikssik_toolchain.sh') }}
 
+      - name: 검증 소스 버전 확인
+        id: code
+        run: echo "tree=$(git -C source rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+
+      - name: 이전 검증 빌드에서 컴파일한 파일 복원
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /tmp/ssikssik-target/release
+            /tmp/ssikssik-target/aarch64-unknown-linux-gnu/release
+            /tmp/ssikssik-target/.source-mtimes.json
+          key: k8-verify-cargo-v1-${{ hashFiles('source/rust/Cargo.lock', 'source/rust/tools/ssikssik_build.sh', 'source/rust/tools/ssikssik_toolchain.sh') }}-${{ steps.code.outputs.tree }}
+          restore-keys: |
+            k8-verify-cargo-v1-${{ hashFiles('source/rust/Cargo.lock', 'source/rust/tools/ssikssik_build.sh', 'source/rust/tools/ssikssik_toolchain.sh') }}-
+
+      - name: 내용이 같은 파일만 이전 수정 시각 복원
+        working-directory: source
+        run: |
+          mkdir -p "$CARGO_TARGET_DIR"
+          python3 rust/tools/ci_restore_git_mtime.py restore --repo . --state "$CARGO_TARGET_DIR/.source-mtimes.json"
+
       - name: Rust 기능 테스트
         run: bash kit/build.sh tests
 
       - name: ARM64 패키지 빌드 및 설치기·실행기 검증
         run: bash kit/build.sh package
+
+      - name: 검증된 소스와 빌드 시각 기록
+        working-directory: source
+        run: python3 rust/tools/ci_restore_git_mtime.py save --repo . --state "$CARGO_TARGET_DIR/.source-mtimes.json"
 
       - name: 검증 결과와 바이너리 보관
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
