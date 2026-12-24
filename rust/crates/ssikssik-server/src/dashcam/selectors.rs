@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const RLOG_NAMES: [&str; 3] = ["rlog.zst", "rlog.bz2", "rlog"];
-const QLOG_NAMES: [&str; 3] = ["qlog.zst", "qlog.bz2", "qlog"];
+pub(super) const RLOG_NAMES: [&str; 3] = ["rlog.zst", "rlog.bz2", "rlog"];
+pub(super) const QLOG_NAMES: [&str; 3] = ["qlog.zst", "qlog.bz2", "qlog"];
 const VIDEO_NAMES: [&str; 2] = ["qcamera.mp4", "qcamera.ts"];
 const RECORDED_VIDEO_NAMES: [&str; 2] = ["qcamera.ts", "qcamera.mp4"];
 fn positive_file(path: &Path) -> bool {
@@ -156,32 +156,35 @@ pub fn segment_file_summary(directory: &Path) -> Result<Vec<Value>, Failure> {
     }
     Ok(output)
 }
-pub(super) fn segment_is_complete(root: &Path, segment: &Value) -> Result<bool, Failure> {
+pub(super) fn segment_is_complete(
+    root: &Path,
+    segment: &Value,
+    names: &[&str],
+) -> Result<bool, Failure> {
     let raw = Value::Text(paths::points(segment)?);
     let path = root.join(paths::value_path(&raw)?);
     let Ok(entries) = fs::read_dir(path) else {
         return Ok(false);
     };
-    let mut has_rlog = false;
+    let mut has_log = false;
     for entry in entries.flatten() {
         let name = entry.file_name();
         if name.as_encoded_bytes().ends_with(b".lock") {
             return Ok(false);
         }
-        if !RLOG_NAMES.iter().any(|candidate| name == *candidate) {
+        if !names.iter().any(|candidate| name == *candidate) {
             continue;
         }
         let Ok(kind) = entry.file_type() else {
             continue;
         };
         if !kind.is_file() {
-            has_rlog = false;
             continue;
         }
         let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
             continue;
         };
-        has_rlog = metadata.len() > 0;
+        has_log |= metadata.len() > 0;
     }
-    Ok(has_rlog)
+    Ok(has_log)
 }

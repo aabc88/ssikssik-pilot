@@ -1,0 +1,754 @@
+/* A whole drive as one line, on the cards and in the player (drive_view.js, drive_player.js). */
+.drive-line,
+.drive-player,
+.drive-card__counts {
+  --drive-engaged: var(--md-success-strong);
+  --drive-steering: var(--md-info);
+  --drive-manual: var(--c-fill-press);
+  --drive-critical: var(--c-danger);
+  --drive-warn: var(--md-warning);
+  --drive-brake: #8f6ae0;
+  --drive-bookmark: var(--md-on-surface);
+  --drive-info: var(--c-ink3);
+  --drive-ink: var(--md-on-surface);
+  --drive-edge: var(--c-ink3);
+}
+
+/* --- marks: a dot beside words, a pin on the line. The shape differs too, not only the colour. */
+.drive-mark {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--drive-info);
+}
+
+.drive-mark--critical { background: var(--drive-critical); border-radius: 2px; rotate: 45deg; }
+.drive-mark--warn { background: var(--drive-warn); }
+.drive-mark--brake { background: var(--drive-brake); border-radius: 2px; }
+.drive-mark--bookmark { background: var(--drive-bookmark); clip-path: polygon(12% 0, 88% 0, 88% 100%, 50% 72%, 12% 100%); border-radius: 0; }
+.drive-mark--cruise { background: none; border: 2px solid var(--drive-info); }
+.drive-mark--cruise.is-on { border-color: var(--drive-engaged); background: var(--drive-engaged); }
+
+/* --- the line */
+.drive-line {
+  position: relative;
+  height: 40px;
+  cursor: pointer;
+  touch-action: pan-y;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.drive-line__track {
+  position: absolute;
+  inset: auto 0 6px;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--drive-manual);
+}
+
+.drive-line__span,
+.drive-line__unread {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.drive-line__span--engaged { background: var(--drive-engaged); }
+.drive-line__span--steering { background: var(--drive-steering); }
+
+.drive-line__unread {
+  background: repeating-linear-gradient(135deg, var(--c-line) 0 3px, transparent 3px 7px);
+}
+
+.drive-line .drive-mark {
+  position: absolute;
+  bottom: 19px;
+  width: 4px;
+  height: 10px;
+  margin-left: -2px;
+  border-radius: 2px;
+  rotate: none;
+  clip-path: none;
+}
+
+.drive-line .drive-mark--critical { height: 17px; }
+.drive-line .drive-mark--bookmark { height: 14px; }
+.drive-line .drive-mark--info { height: 6px; }
+
+.drive-line__scene {
+  position: absolute;
+  bottom: 3px;
+  box-sizing: border-box;
+  min-width: 6px;
+  height: 16px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--drive-ink) 22%, transparent);
+  pointer-events: none;
+}
+
+.drive-line__head {
+  position: absolute;
+  bottom: 0;
+  width: 3px;
+  height: 34px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--drive-ink);
+  box-shadow: 0 0 0 2px var(--md-surface);
+  pointer-events: none;
+}
+
+.drive-line:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+/* --- a drive on the logs page */
+#pageLogs .drive-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+#pageLogs .drive-card__when {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+#pageLogs .drive-card .drive-line {
+  height: 36px;
+  margin-top: 4px;
+}
+
+#pageLogs .drive-card__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 18px;
+  color: var(--md-on-surface-var);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.drive-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- the player: a page of its own over the logs page */
+.drive-player {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal) - 1);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font-family: var(--font-sans);
+  opacity: 0;
+  transition: opacity var(--motion-quick) var(--ease-standard);
+}
+
+.drive-player.is-open {
+  opacity: 1;
+}
+
+.drive-player [hidden] {
+  display: none !important;
+}
+
+.drive-player__panel {
+  --drive-gutter: 16px;
+  display: grid;
+  grid-template: auto auto auto minmax(150px, 1fr) / minmax(0, 1fr);
+  box-sizing: border-box;
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  background: var(--md-surface);
+}
+
+.drive-player__panel:focus {
+  outline: none;
+}
+
+.drive-player__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px var(--drive-gutter);
+}
+
+.drive-player__title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drive-key {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--md-on-surface);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.drive-key svg {
+  width: 24px;
+  height: 24px;
+}
+
+.drive-key text {
+  font-size: 7.5px;
+  font-weight: 700;
+}
+
+.drive-key:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.drive-key:active {
+  background: var(--c-fill-press);
+}
+
+.drive-player__head .drive-key {
+  width: 36px;
+  height: 36px;
+  background: var(--c-fill);
+}
+
+.drive-player__head .drive-key svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* the picture */
+.drive-stage {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  max-height: 46vh;
+  aspect-ratio: 526 / 330;
+  background: #000;
+  cursor: pointer;
+}
+
+.drive-stage__videos,
+.drive-stage__video,
+.drive-stage__peek {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.drive-stage__video,
+.drive-stage__peek {
+  object-fit: contain;
+}
+
+.drive-stage__video {
+  visibility: hidden;
+}
+
+.drive-stage__video.is-shown {
+  visibility: visible;
+}
+
+.drive-stage__mode {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(20, 20, 20, 0.62);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.drive-stage__mode:empty { display: none; }
+.drive-stage__mode.is-engaged { background: #1f7f43; }
+.drive-stage__mode.is-steering { background: #2a6f9b; }
+
+.drive-stage__caption {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 120px);
+  padding: 7px 14px;
+  border-radius: 12px;
+  background: rgba(20, 20, 20, 0.78);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  translate: -50% 0;
+}
+
+.drive-stage__caption.is-critical { background: #b3221a; }
+.drive-stage__caption.is-warn { background: #9a5600; }
+.drive-stage__caption.is-brake { background: #5a3aa8; }
+.drive-stage__caption span { font-size: 12px; opacity: 0.86; }
+.drive-stage__caption span:empty { display: none; }
+
+.drive-stage__wait {
+  position: absolute;
+  inset: 0;
+  width: 34px;
+  height: 34px;
+  margin: auto;
+  border: 3px solid rgba(255, 255, 255, 0.28);
+  border-top-color: #fff;
+  border-radius: 999px;
+  animation: driveWait 0.9s linear infinite;
+}
+
+@keyframes driveWait {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drive-stage__wait { animation-duration: 3s; }
+}
+
+.drive-stage__broken {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  background: #000;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 13px;
+}
+
+.drive-key--full {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 40px;
+  height: 40px;
+  color: #fff;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6));
+}
+
+/* time, line, keys, scene */
+.drive-deck {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 10px var(--drive-gutter) 0;
+}
+
+.drive-deck__time {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-deck__time strong {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.drive-deck__time span {
+  flex: 1;
+  color: var(--md-on-surface-var);
+  font-size: 12.5px;
+}
+
+.drive-deck__rate {
+  align-self: center;
+  min-width: 46px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill);
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.drive-deck__ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--md-on-surface-var);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-deck__legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin: 0 3px 0 8px;
+  border-radius: 3px;
+}
+
+.drive-deck__keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(6px, 4vw, 18px);
+  padding: 6px 0 8px;
+}
+
+.drive-key--play {
+  width: 54px;
+  height: 54px;
+  background: var(--md-on-surface);
+  color: var(--md-surface-cont);
+}
+
+.drive-key--play:active {
+  background: var(--md-on-surface-var);
+}
+
+.drive-key--play svg {
+  width: 28px;
+  height: 28px;
+}
+
+.drive-scene {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: var(--c-radius-card);
+  background: var(--md-surface-cont);
+  box-shadow: var(--c-card-shadow);
+}
+
+.drive-scene__label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 10px;
+  color: var(--md-on-surface-var);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-scene__strip {
+  display: block;
+  width: 100%;
+  height: 40px;
+  border-radius: 8px;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.drive-scene__strip:active {
+  cursor: grabbing;
+}
+
+.drive-scene__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.drive-scene__actions .btn {
+  flex: 1;
+  min-height: 42px;
+  white-space: nowrap;
+}
+
+.drive-scene__actions .btn--filled {
+  flex: 2;
+}
+
+/* what came up, in order */
+.drive-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-top: 10px;
+}
+
+.drive-list__filters {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px var(--drive-gutter) 6px;
+  scrollbar-width: none;
+}
+
+.drive-list__filters:empty {
+  display: none;
+}
+
+.drive-list__filters::-webkit-scrollbar {
+  display: none;
+}
+
+.drive-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--md-surface-cont);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  color: var(--md-on-surface-var);
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.drive-chip.is-on {
+  background: var(--md-on-surface);
+  box-shadow: none;
+  color: var(--md-surface-cont);
+  font-weight: 650;
+}
+
+.drive-chip.is-on .drive-mark--bookmark {
+  background: var(--md-surface-cont);
+}
+
+.drive-list__pending {
+  margin: 0;
+  padding: 4px var(--drive-gutter);
+  color: var(--md-on-surface-var);
+  font-size: 12.5px;
+}
+
+.drive-list__items {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: 0 calc(var(--drive-gutter) - 8px) 12px;
+  list-style: none;
+}
+
+.drive-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.drive-item[aria-current] {
+  background: var(--c-fill);
+}
+
+.drive-item:active {
+  background: var(--c-fill-press);
+}
+
+.drive-item:focus-visible,
+.drive-chip:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+.drive-item time {
+  flex: none;
+  color: var(--md-on-surface-var);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drive-item__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.drive-item__text strong {
+  font-weight: 600;
+}
+
+.drive-item__text small {
+  color: var(--md-on-surface-var);
+  font-size: 12.5px;
+}
+
+.drive-list__none {
+  padding: 18px 8px;
+  color: var(--md-on-surface-var);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* a short phone: the page scrolls as one, the picture stays */
+@media (max-width: 719px) and (max-height: 740px) {
+  .drive-player__panel { grid-template-rows: auto auto auto auto; }
+  .drive-stage { position: sticky; top: 0; z-index: 2; max-height: 40vh; }
+  .drive-list__items { overflow: visible; }
+}
+
+/* an unfolded Fold, a tablet, a computer: the list stands beside the picture */
+@media (min-width: 720px) and (min-height: 521px) {
+  .drive-player__panel {
+    --drive-gutter: 20px;
+    --drive-list-width: clamp(270px, 32vw, 400px);
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) var(--drive-list-width);
+  }
+  .drive-player__head { grid-column: 1 / -1; }
+  .drive-stage {
+    /* as tall as the picture is at the column's width, while the line, the keys and the scene still fit under it */
+    width: auto;
+    height: max(220px, min(100dvh - 400px, (100vw - var(--drive-list-width) - var(--drive-gutter)) * 330 / 526));
+    max-height: none;
+    margin-left: var(--drive-gutter);
+    aspect-ratio: auto;
+    border-radius: var(--c-radius-card);
+  }
+  .drive-deck { grid-area: 3 / 1; padding-right: 0; padding-bottom: 16px; }
+  .drive-list { grid-area: 2 / 2 / span 2; padding-top: 0; }
+}
+
+/* a phone held sideways: picture on the left, the rest scrolls on the right */
+@media (min-width: 560px) and (max-height: 520px) {
+  .drive-player__panel {
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr);
+    align-content: start;
+  }
+  .drive-player__head { grid-column: 1 / -1; padding-block: 6px; }
+  .drive-stage {
+    position: sticky;
+    top: 0;
+    grid-area: 2 / 1 / span 2;
+    align-self: start;
+    max-height: calc(100dvh - 60px);
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  }
+  .drive-deck { grid-area: 2 / 2; padding-top: 0; }
+  .drive-list { grid-area: 3 / 2; }
+  .drive-list__items { overflow: visible; }
+}
+
+/* the whole screen: only the picture, with the line and the keys over it */
+.drive-player.is-full {
+  /* the picture is dark in the light theme too: the dark theme's colours */
+  --md-on-surface: #fff;
+  --md-on-surface-var: rgba(255, 255, 255, 0.78);
+  --md-success-strong: #4fd18b;
+  --md-info: #7dd3fc;
+  --md-warning: #ffc94a;
+  --c-danger: #ff6a5c;
+  --c-ink3: rgba(255, 255, 255, 0.6);
+  --c-fill-press: rgba(255, 255, 255, 0.3);
+}
+
+.is-full .drive-player__panel {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.is-full :is(.drive-player__head, .drive-list, .drive-scene, .drive-line__scene) {
+  display: none;
+}
+
+.is-full .drive-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+
+.is-full .drive-stage__caption {
+  bottom: 170px;
+  font-size: 16px;
+}
+
+.is-full .drive-key--full {
+  top: max(8px, env(safe-area-inset-top, 0px));
+  right: max(8px, env(safe-area-inset-right, 0px));
+  bottom: auto;
+}
+
+.is-full .drive-deck {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 34px max(20px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72) 40%);
+  color: #fff;
+}
+
+.is-full .drive-deck .drive-key { color: #fff; }
+.is-full .drive-deck .drive-key--play { background: #fff; color: #111; }
+.is-full .drive-deck__rate { background: rgba(255, 255, 255, 0.18); color: #fff; }
+.is-full .drive-line__head { box-shadow: none; }
+
+.is-full :is(.drive-deck, .drive-key--full, .drive-stage__mode) {
+  transition: opacity var(--motion-quick) var(--ease-standard);
+}
+
+.is-full.is-idle {
+  cursor: none;
+}
+
+.is-full.is-idle :is(.drive-deck, .drive-key--full, .drive-stage__mode) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.is-full.is-idle .drive-stage { cursor: none; }
+.is-full.is-idle .drive-stage__caption { bottom: 24px; }

@@ -64,7 +64,10 @@ impl Catalog {
         Ok(())
     }
     pub fn segment_is_complete(&self, segment: &Value) -> Result<bool, Failure> {
-        selectors::segment_is_complete(&self.root, segment)
+        selectors::segment_is_complete(&self.root, segment, &selectors::RLOG_NAMES)
+    }
+    pub(super) fn segment_has_qlog(&self, segment: &Value) -> Result<bool, Failure> {
+        selectors::segment_is_complete(&self.root, segment, &selectors::QLOG_NAMES)
     }
     pub fn build_routes(&self) -> Result<Vec<Value>, Failure> {
         if !self.root.is_dir() {

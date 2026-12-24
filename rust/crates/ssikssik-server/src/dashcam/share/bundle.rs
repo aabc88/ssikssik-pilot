@@ -221,7 +221,8 @@ pub(super) fn build(job: &Job, root: &Path, cached: Option<PathBuf>) -> Result<B
     if count < FPS {
         return Err("1초보다 길게 골라 주세요.");
     }
-    if count > MAX_FRAMES as f64 {
+    // In seconds: a whole minute that starts between two frames touches one more, cut off below.
+    if clip.end - clip.start > MAX_FRAMES as f64 / FPS + 1e-3 {
         return Err("최대 60초까지 공유할 수 있어요.");
     }
 
@@ -252,7 +253,10 @@ pub(super) fn build(job: &Job, root: &Path, cached: Option<PathBuf>) -> Result<B
             let player = if regular(&own).is_some() {
                 &own
             } else {
-                cached.as_ref().ok_or(BAD_PLAYER)?
+                cached
+                    .as_ref()
+                    .filter(|copy| super::super::paths::take_from_cache(copy))
+                    .ok_or(BAD_PLAYER)?
             };
             timeline::read(player, packets.len()).ok_or(BAD_PLAYER)?
         } else {

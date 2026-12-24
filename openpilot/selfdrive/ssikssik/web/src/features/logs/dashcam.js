@@ -7,16 +7,13 @@ import { loadScreenrecordVideos } from "./screenrecord.js";
 import { openRouteSummary } from "./route_summary/index.js";
 import {
   formatLogBytes,
-  formatRelativeEpoch,
   getLogsScroller,
   hydrateLogsLazyImages,
   isLogsPageActive,
-  localizeRelativeLabel,
   logsActiveTab,
   logsEmptyStateHtml,
   logsLoadingSkeletonHtml,
   logsScrollTops,
-  openLogsVideoPlayer,
   restoreLogsScrollTop,
   syncLogsMenu,
   unobserveLogsLazyImages,
@@ -27,11 +24,15 @@ import {
 } from "./upload_progress.js";
 import { dashcamUploadStats } from "./upload_summary.js";
 import { bindUploadReasonForm, uploadProblemAt, uploadReasonFormHtml } from "./upload_reason.js";
-import { openClipShareSheet } from "./share_clip.js";
+import { openClipShareSheet, scenePlace } from "./share_clip.js";
+import { epochAt, formatElapsed, momentAt, timeIn } from "./drive_timeline.js";
+import { clockLabel, dayLabel, driveCountsHtml, driveLineHtml, lengthLabel, pendingText } from "./drive_view.js";
+import { MARK_REACH_PX, openDrivePlayer } from "./drive_player.js";
+import { createTimelineFeed } from "./timeline_feed.js";
 
 // Logs page — Dashcam tab.
-// Route + segment virtual listing, FFmpeg thumb/preview lazy load,
-// segment selection, web upload (with cancel/resume), segment menu, player.
+// A card per drive with what came up on it (user request 2026-12-24: whole drives, not segments), its one-minute segments
+// only when asked for, FFmpeg thumb/preview lazy load, segment selection, web upload (with cancel/resume), menus, player.
 
 const DASHCAM_UPLOAD_JOB_STORAGE_KEY = "carrot_dashcam_upload_job_id";
 const DASHCAM_SORT_STORAGE_KEY = "carrot_dashcam_segment_sort";
@@ -48,11 +49,19 @@ const DASHCAM_UPLOAD_POLL_INTERVAL_MS = 160;
 const DASHCAM_UPLOAD_PROGRESS_MIN_VISIBLE_MS = 800;
 const DASHCAM_UPLOAD_PROGRESS_FINISH_HOLD_MS = 240;
 const DASHCAM_UPLOAD_RESULT_VISIBLE_LIMIT = 5;
+const DASHCAM_SCENE_SHARE_SECONDS = 60;
+const DASHCAM_VIDEO_LENGTH_WAIT_MS = 15000;
 let dashcamUploadActiveJobId = null;
 let dashcamUploadResumePromise = null;
 let dashcamReadStateLoadPromise = null;
 let dashcamReadStateWritePromise = Promise.resolve();
 let dashcamReadStateInteracted = false;
+let dashcamPlayerSeq = 0;
+
+const dashcamTimelines = createTimelineFeed({
+  load: (route) => getJson(`/api/dashcam/timeline/${encodeURIComponent(route)}`),
+});
+const dashcamCardWatches = new Map();     // route -> what stops its card from being kept up to date
 
 const dashcamState = {
   initialized: false,
@@ -104,22 +113,6 @@ function dashcamSegmentIndex(segment) {
   return Number.isFinite(n) ? n : 0;
 }
 
-// The segment right after `segment` when it is on the device. The route list holds segment names a page at a time, so
-// the one after the last loaded name is looked up: segment numbers rise with their place in the route, so it is within
-// a few places of its number (fewer when earlier segments were deleted).
-async function dashcamNextSegmentOnDevice(route, segment) {
-  const number = dashcamSegmentIndex(segment) + 1;
-  const want = `${route}--${number}`;
-  const span = 16;
-  const offset = Math.max(0, number - span + 1);
-  try {
-    const json = await getJson(`/api/dashcam/segments/${encodeURIComponent(route)}?offset=${offset}&limit=${span}&sort=asc`);
-    return (Array.isArray(json?.segments) ? json.segments : []).includes(want) ? want : "";
-  } catch {
-    return "";
-  }
-}
-
 function dashcamRouteTitle(route) {
   return String(route || "").replace(/^0+(?=\d{3})/, "");
 }
@@ -154,7 +147,7 @@ function dashcamRoutesSignature(routes) {
 }
 
 function dashcamDefaultRouteHeight() {
-  return isCompactLandscapeMode() ? 210 : 310;
+  return isCompactLandscapeMode() ? 200 : 340;
 }
 
 function dashcamLayoutKey() {
@@ -168,7 +161,7 @@ function dashcamRouteHeightFor(route) {
   const cached = Number(dashcamState.routeHeights?.[key]);
   if (Number.isFinite(cached) && cached > 0) return cached;
   const fallback = Number(dashcamState.routeHeight) || dashcamDefaultRouteHeight();
-  if (key && dashcamState.expanded.has(key) && !isCompactLandscapeMode()) {
+  if (key && dashcamState.expanded.has(key)) {
     return Math.max(560, fallback);
   }
   return Math.max(120, fallback);
@@ -299,13 +292,10 @@ function dashcamRouteRenderKey(entry) {
   const selected = dashcamSelectedForRoute(entry || { segmentFolders: [] }).join(",");
   const segments = dashcamSegmentsForRoute(entry).join(",");
   return [
-    isCompactLandscapeMode() ? "landscape" : "portrait",
     dashcamState.expanded.has(route) ? "expanded" : "collapsed",
     typeof LANG !== "undefined" ? LANG : "",
     entry?.title || "",
-    entry?.dateLabel || "",
-    entry?.latestModifiedEpoch || "",
-    entry?.latestModifiedLabel || "",
+    dashcamRouteWhen(entry),
     entry?.routeStartEpoch || "",
     entry?.routeEndEpoch || "",
     dashcamSegmentCountForRoute(entry),
@@ -379,7 +369,7 @@ function measureDashcamRouteHeights(host) {
     const index = Number.parseInt(card.dataset.routeIndex || "0", 10) || 0;
     const height = Math.max(120, card.getBoundingClientRect().height + (index > 0 ? gap : 0));
     if (!route || !Number.isFinite(height)) return;
-    if (!dashcamState.expanded.has(route) || isCompactLandscapeMode()) {
+    if (!dashcamState.expanded.has(route)) {
       total += height;
       measured += 1;
     }
@@ -504,54 +494,30 @@ function formatDashcamTimeRange(startEpoch, endEpoch, options = {}) {
     : `${start.date} ${start.time} – ${end.date} ${end.time}`;
 }
 
-function dashcamPlayerGroup(entry, route) {
-  const start = dashcamDateParts(entry?.routeStartEpoch);
-  const end = dashcamDateParts(entry?.routeEndEpoch);
-  const sameDate = start && end && start.date === end.date;
-  return {
-    route,
-    title: entry?.title || dashcamRouteTitle(route),
-    dateLabel: sameDate ? start.date : "",
-    timeRange: start && end
-      ? (sameDate ? `${start.time} – ${end.time}` : `${start.date} ${start.time} – ${end.date} ${end.time}`)
-      : String(entry?.dateLabel || ""),
-    segmentCount: dashcamSegmentCountForRoute(entry),
-  };
+// "Today 08:12 – 08:56": what tells one drive from another. Its name only when the comma's clock was not set yet.
+function dashcamRouteWhen(entry) {
+  const start = Number(entry?.routeStartEpoch || 0);
+  const end = Number(entry?.routeEndEpoch || 0);
+  if (!(start > 0 && end > 0)) return entry?.title || dashcamRouteTitle(entry?.route);
+  return `${dayLabel(start)} ${clockLabel(start, { seconds: false })} – ${clockLabel(end, { seconds: false })}`;
 }
 
-function dashcamPlayerSegmentTimeLabel(entry, segment) {
-  const time = dashcamSegmentTime(entry, segment);
-  const start = dashcamDateParts(time?.startEpoch);
-  const end = dashcamDateParts(time?.endEpoch);
-  if (start && end) {
-    return start.date === end.date
-      ? `${start.time}–${end.time}`
-      : `${start.date} ${start.time}–${end.date} ${end.time}`;
-  }
-  return formatDashcamSegmentTimeLabel(entry, segment);
+function dashcamRouteEntry(route) {
+  return (dashcamState.routes || []).find((item) => item.route === route) || null;
 }
 
-function dashcamPlayerSegment(entry, route, segment) {
-  const segmentIndex = dashcamSegmentIndex(segment);
-  const time = dashcamSegmentTime(entry, segment);
-  return Object.freeze({
-    id: segment,
-    name: `${getUIText("segment_label", "Segment")} ${segmentIndex}`,
-    timeLabel: dashcamPlayerSegmentTimeLabel(entry, segment),
-    title: `${dashcamRouteTitle(route)} · ${getUIText("segment_label", "Segment")} ${segmentIndex}`,
-    subtitle: formatDashcamTimeRange(time?.startEpoch, time?.endEpoch),
-    src: dashcamApiPath("video", segment),
-    thumbnailSrc: dashcamApiPath("thumbnail", segment),
-  });
-}
-
-function dashcamPlayerSegments(entry, route, segments) {
-  return (segments || []).map((segment) => dashcamPlayerSegment(entry, route, segment));
+function dashcamDriveCountsHtml(drive) {
+  if (!drive) return "";
+  const pending = pendingText(drive);
+  return driveCountsHtml(drive) + (pending ? `<span class="drive-count">${escapeHtml(pending)}</span>` : "");
 }
 
 function dashcamSegmentTime(entry, segment) {
   const value = entry?.segmentTimes?.[segment];
-  return value && typeof value === "object" ? value : null;
+  if (value && typeof value === "object") return value;
+  // The list comes a page at a time; the drive's timeline has every segment.
+  const item = dashcamTimelines.get(entry?.route)?.segments.find((candidate) => candidate.segment === segment);
+  return item?.epoch > 0 ? { startEpoch: item.epoch, endEpoch: item.endEpoch || item.epoch + item.duration } : null;
 }
 
 function formatDashcamClock(epochSeconds) {
@@ -756,24 +722,16 @@ function loadDashcamReadState() {
 
 function dashcamSegmentTileHtml(route, segment, segmentIndex, options = {}) {
   const entry = options.entry || (dashcamState.routes || []).find((item) => item.route === route);
-  const compactSegments = options.compact === true;
   const animate = options.animate === true;
   const routeAttr = escapeHtml(route);
   const segAttr = escapeHtml(segment);
   const timeLabel = escapeHtml(formatDashcamSegmentTimeLabel(entry, segment));
   const readStatus = dashcamSegmentReadStatusHtml(segment);
   const checked = dashcamState.selected.has(segment) ? " checked" : "";
-  const tileClass = [
-    "dashcam-segment-tile",
-    compactSegments ? "dashcam-segment-tile--compact" : "",
-    animate ? "dashcam-segment-tile--append" : "",
-  ].filter(Boolean).join(" ");
-  const thumbClass = compactSegments ? "dashcam-segment-thumb dashcam-segment-thumb--compact" : "dashcam-segment-thumb";
-  const checkClass = compactSegments ? "dashcam-segment-check dashcam-segment-check--compact" : "dashcam-segment-check";
-  return `<div class="${tileClass}" style="--i:${segmentIndex}" data-action="play" data-route="${routeAttr}" data-segment="${segAttr}">
-    <div class="${thumbClass}">
+  return `<div class="dashcam-segment-tile${animate ? " dashcam-segment-tile--append" : ""}" style="--i:${segmentIndex}" data-action="play" data-route="${routeAttr}" data-segment="${segAttr}">
+    <div class="dashcam-segment-thumb">
       <img class="logs-lazy-img" loading="lazy" decoding="async" fetchpriority="low" data-src="${dashcamApiPath("thumbnail", segment)}" alt="">
-      <label class="${checkClass}" title="${escapeHtml(getUIText("select_all", "Select"))}" onclick="event.stopPropagation()">
+      <label class="dashcam-segment-check" title="${escapeHtml(getUIText("select_all", "Select"))}" onclick="event.stopPropagation()">
         <input type="checkbox" data-action="select-segment" data-segment="${segAttr}"${checked}>
       </label>
     </div>
@@ -797,81 +755,89 @@ function dashcamRouteCardHtml(entry, index = 0, options = {}) {
   const renderKey = escapeHtml(dashcamRouteRenderKey(entry));
   const segments = dashcamSegmentsForRoute(entry);
   const segmentCount = dashcamSegmentCountForRoute(entry);
-  const loadedCount = segments.length;
-  const hasMoreSegments = dashcamRouteHasMoreSegments(entry);
-  const loadingSegments = dashcamState.loadingSegments?.has(route);
   const expanded = dashcamState.expanded.has(route);
-  const compactSegments = isCompactLandscapeMode();
-  const shouldRenderSegments = expanded || compactSegments;
-  const selected = dashcamSelectedForRoute(entry);
-  const allSelected = segmentCount > 0 && selected.length === segmentCount;
-  const selectLabel = allSelected
-    ? getUIText("deselect_all", "Deselect all")
-    : getUIText("select_all", "Select all");
   const representative = segments[0] || "";
   const routeAttr = escapeHtml(route);
-  const title = escapeHtml(entry.title || dashcamRouteTitle(route));
-  const dateLabel = escapeHtml(entry.dateLabel || route);
-  const latest = escapeHtml(formatRelativeEpoch(entry.latestModifiedEpoch) || localizeRelativeLabel(entry.latestModifiedLabel) || "-");
-  const routeTimeRange = formatDashcamTimeRange(entry.routeStartEpoch, entry.routeEndEpoch, { multiline: true });
-  const routeTimestamp = routeTimeRange
-    ? `<div class="dashcam-route-preview__timestamp">${escapeHtml(routeTimeRange).replace("\n", "<br>")}</div>`
-    : "";
+  const drive = dashcamTimelines.get(route);
+  const menuLabel = escapeHtml(getUIText("drive_menu", "Drive menu"));
   const preview = representative
     ? `<div class="dashcam-route-media">
-        <div class="dashcam-route-preview" data-action="play" data-route="${routeAttr}" data-segment="${escapeHtml(representative)}">
+        <div class="dashcam-route-preview" data-action="play" data-route="${routeAttr}">
           <img class="logs-lazy-img" loading="lazy" decoding="async" fetchpriority="low" data-src="${dashcamApiPath("preview", representative)}" data-fallback="${dashcamApiPath("thumbnail", representative)}" onerror="this.onerror=null;if(this.dataset.fallback)this.src=this.dataset.fallback;" alt="">
           <div class="dashcam-route-preview__shade"></div>
-          ${routeTimestamp}
-          <div class="dashcam-route-preview__chips">
-            <span class="dashcam-chip">${escapeHtml(getUIText("segment_count", "{count} segments", { count: segmentCount }))}</span>
-            <span class="dashcam-chip">${latest}</span>
-          </div>
-          <button class="dashcam-menu-btn dashcam-route-preview__menu" type="button" data-action="segment-menu" data-route="${routeAttr}" data-segment="${escapeHtml(representative)}" aria-label="${escapeHtml(getUIText("segment_menu", "Segment menu"))}" title="${escapeHtml(getUIText("segment_menu", "Segment menu"))}">
-            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4m0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4m0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4"/></svg>
+          <button class="dashcam-play-mark" type="button" data-action="play" data-route="${routeAttr}" aria-label="${escapeHtml(getUIText("play", "Play"))}">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
           </button>
-          <div class="dashcam-play-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
-          </div>
-        </div>
-        <div class="dashcam-route-media-info" data-action="toggle-route" data-route="${routeAttr}">
-          <div class="dashcam-route-title">${title}</div>
-          <div class="dashcam-route-subtitle">${dateLabel}</div>
         </div>
       </div>`
     : "";
-  const segmentList = shouldRenderSegments ? segments.map((segment, segmentIndex) => {
-    return dashcamSegmentTileHtml(route, segment, segmentIndex, { compact: compactSegments, entry });
-  }).join("") : "";
-  const segmentLoader = shouldRenderSegments && hasMoreSegments
-    ? `<div class="dashcam-segment-loader${loadingSegments ? " is-loading" : ""}" data-segment-loader="1" data-route="${routeAttr}" aria-hidden="true"></div>`
-    : "";
 
-  return `<article class="dashcam-route-card${animate ? " ui-stagger-item" : ""}"${animate ? ` style="--i:${animateIndex}"` : ""} data-route-card="${routeAttr}" data-route-index="${index}" data-render-key="${renderKey}">
+  return `<article class="dashcam-route-card drive-card${animate ? " ui-stagger-item" : ""}"${animate ? ` style="--i:${animateIndex}"` : ""} data-route-card="${routeAttr}" data-route-index="${index}" data-render-key="${renderKey}">
     ${preview}
     <div class="dashcam-route-main">
-      <div class="dashcam-route-head" data-action="toggle-route" data-route="${routeAttr}">
-        <div class="dashcam-route-titleblock">
-          <div class="dashcam-route-title">${title}</div>
-          <div class="dashcam-route-subtitle">${dateLabel}</div>
+      <div class="drive-card__head">
+        <div class="drive-card__when" data-action="play" data-route="${routeAttr}">
+          <div class="dashcam-route-title">${escapeHtml(dashcamRouteWhen(entry))}</div>
+          <div class="dashcam-route-subtitle">${escapeHtml(`${lengthLabel(segmentCount * DASHCAM_SEGMENT_SECONDS)} · ${dashcamRouteTitle(route)}`)}</div>
         </div>
-        <button class="dashcam-expand-btn" type="button" data-action="toggle-route" data-route="${routeAttr}" aria-expanded="${expanded ? "true" : "false"}" title="${escapeHtml(expanded ? getUIText("collapse", "Collapse") : getUIText("show_segments", "Show segments"))}">
-          <svg viewBox="0 0 24 24"><path fill="currentColor" d="${expanded ? "M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z" : "M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"}"/></svg>
+        <button class="dashcam-menu-btn" type="button" data-action="route-menu" data-route="${routeAttr}" aria-label="${menuLabel}" title="${menuLabel}">
+          <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4m0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4m0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4"/></svg>
         </button>
       </div>
-      <div class="dashcam-segments ${expanded ? "" : "is-collapsed"}">
-        <div class="dashcam-selection-row">
-          <span class="dashcam-selection-count">${escapeHtml(getUIText("selected_count", "{count} selected", { count: selected.length }))}</span>
-          <button class="smallBtn" type="button" data-action="select-route" data-route="${routeAttr}" data-selected="${allSelected ? "1" : "0"}">${escapeHtml(selectLabel)}</button>
-          <button class="smallBtn btn--filled" type="button" data-action="upload-selected" data-route="${routeAttr}" ${selected.length ? "" : "disabled"}>${escapeHtml(getUIText("upload_selected", "Upload selected"))}</button>
-          <button class="smallBtn dashcam-group-menu-btn dashcam-group-menu-btn--row" type="button" data-action="route-menu" data-route="${routeAttr}" aria-label="${escapeHtml(getUIText("group_menu", "Group menu"))}" title="${escapeHtml(getUIText("group_menu", "Group menu"))}">
-            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 10c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m12 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m-6 0c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2"/></svg>
-          </button>
-        </div>
-        <div class="dashcam-segment-list">${segmentList}${segmentLoader}</div>
-      </div>
+      <div class="drive-line" data-action="play-at" data-route="${routeAttr}" data-drive-line aria-hidden="true">${drive ? driveLineHtml(drive) : '<span class="drive-line__track"></span>'}</div>
+      <div class="drive-card__counts" data-drive-counts>${dashcamDriveCountsHtml(drive)}</div>
+      ${expanded ? dashcamSegmentsHtml(entry) : ""}
     </div>
   </article>`;
+}
+
+// The drive minute by minute, for picking files by hand.
+function dashcamSegmentsHtml(entry) {
+  const route = String(entry.route || "");
+  const routeAttr = escapeHtml(route);
+  const selected = dashcamSelectedForRoute(entry);
+  const segmentCount = dashcamSegmentCountForRoute(entry);
+  const allSelected = segmentCount > 0 && selected.length === segmentCount;
+  const tiles = dashcamSegmentsForRoute(entry)
+    .map((segment, segmentIndex) => dashcamSegmentTileHtml(route, segment, segmentIndex, { entry })).join("");
+  const loader = dashcamRouteHasMoreSegments(entry)
+    ? `<div class="dashcam-segment-loader${dashcamState.loadingSegments?.has(route) ? " is-loading" : ""}" data-segment-loader="1" data-route="${routeAttr}" aria-hidden="true"></div>`
+    : "";
+  return `<div class="dashcam-segments">
+        <div class="dashcam-selection-row">
+          <span class="dashcam-selection-count">${escapeHtml(getUIText("selected_count", "{count} selected", { count: selected.length }))}</span>
+          <button class="smallBtn" type="button" data-action="select-route" data-route="${routeAttr}" data-selected="${allSelected ? "1" : "0"}">${escapeHtml(allSelected ? getUIText("deselect_all", "Deselect all") : getUIText("select_all", "Select all"))}</button>
+          <button class="smallBtn" type="button" data-action="select-range" data-route="${routeAttr}">${escapeHtml(getUIText("select_range", "Select range"))}</button>
+          <button class="smallBtn btn--filled" type="button" data-action="upload-selected" data-route="${routeAttr}" ${selected.length ? "" : "disabled"}>${escapeHtml(getUIText("upload_selected", "Upload selected"))}</button>
+          <button class="smallBtn dashcam-segments__fold" type="button" data-action="toggle-route" data-route="${routeAttr}">${escapeHtml(getUIText("collapse", "Collapse"))}</button>
+        </div>
+        <div class="dashcam-segment-list">${tiles}${loader}</div>
+      </div>`;
+}
+
+function dashcamRouteCard(route) {
+  return Array.from(document.querySelectorAll("#dashcamRoutes [data-route-card]"))
+    .find((node) => node.dataset.routeCard === route) || null;
+}
+
+// The cards on screen follow their drives' timelines; the others stop asking the comma.
+function syncDashcamCardWatches() {
+  const shown = new Set(isLogsPageActive()
+    ? Array.from(document.querySelectorAll("#dashcamRoutes [data-route-card]"), (node) => node.dataset.routeCard) : []);
+  dashcamCardWatches.forEach((stop, route) => {
+    if (shown.has(route)) return;
+    dashcamCardWatches.delete(route);
+    stop();
+  });
+  shown.forEach((route) => {
+    if (dashcamCardWatches.has(route)) return;
+    dashcamCardWatches.set(route, dashcamTimelines.watch(route, (drive) => {
+      const card = dashcamRouteCard(route);
+      if (!card) return;
+      card.querySelector("[data-drive-line]").innerHTML = driveLineHtml(drive);
+      card.querySelector("[data-drive-counts]").innerHTML = dashcamDriveCountsHtml(drive);
+    }));
+  });
 }
 
 function renderDashcamRoutes(options = {}) {
@@ -901,6 +867,7 @@ function renderDashcamRoutes(options = {}) {
   const nextSignature = `${dashcamState.signature || dashcamRoutesSignature(routes)}|${dashcamLayoutKey()}|${view.start}:${view.end}|${Math.round(view.topHeight)}:${Math.round(view.bottomHeight)}`;
   if (preserve && host.dataset.signature === nextSignature) {
     hydrateLogsLazyImages(host);
+    syncDashcamCardWatches();
     return;
   }
   patchDashcamWindow(host, routes, view, {
@@ -913,6 +880,7 @@ function renderDashcamRoutes(options = {}) {
   dashcamState.windowStart = view.start;
   dashcamState.windowEnd = view.end;
   hydrateLogsLazyImages(host);
+  syncDashcamCardWatches();
   requestAnimationFrame(() => {
     if (!isLogsPageActive()) return;
     if (measureDashcamRouteHeights(host) && !dashcamState.scrollBusy) scheduleDashcamWindowRender();
@@ -1017,13 +985,12 @@ function appendDashcamSegmentsToRoute(route, newSegments, startIndex = 0) {
   const wasNearBottom = wasScrollable && (list.scrollHeight - list.scrollTop - list.clientHeight <= 48);
   const isScrolling = Boolean(dashcamState.scrollBusy);
   rememberDashcamSegmentScroll(list);
-  const compact = isCompactLandscapeMode();
   const template = document.createElement("template");
   // Don't animate tile entry while the user is actively scrolling — the
   // simultaneous animation + scrollTop adjustment is what causes "shake".
   const animate = !isScrolling;
   template.innerHTML = newSegments
-    .map((segment, offset) => dashcamSegmentTileHtml(route, segment, startIndex + offset, { compact, animate, entry }))
+    .map((segment, offset) => dashcamSegmentTileHtml(route, segment, startIndex + offset, { animate, entry }))
     .join("");
   const loader = list.querySelector("[data-segment-loader]");
   list.insertBefore(template.content, loader || null);
@@ -1135,6 +1102,10 @@ async function loadDashcamRoutes({ silent = false, append = false } = {}) {
     dashcamState.segmentScrollTops = Object.fromEntries(
       Object.entries(dashcamState.segmentScrollTops || {}).filter(([route]) => validRoutes.has(route))
     );
+    routes.forEach((entry) => {
+      const known = existingRoutes.get(entry.route);
+      if (known && dashcamSegmentCountForRoute(known) !== dashcamSegmentCountForRoute(entry)) dashcamTimelines.refresh(entry.route);
+    });
     dashcamState.routes = routes;
     dashcamState.signature = nextSignature;
     dashcamState.total = Number.isFinite(Number(json.total)) ? Number(json.total) : routes.length;
@@ -1191,91 +1162,93 @@ function markDashcamScrollBusy(options = {}) {
   }, 380);
 }
 
-function openDashcamPlayer(route, segment) {
-  const entry = (dashcamState.routes || []).find((item) => item.route === route);
-  const orderedSegments = mergeDashcamSegments(dashcamSegmentsForRoute(entry), [], "asc");
-  const readState = selectDashcamReadSegment(segment).state;
-  const time = dashcamSegmentTime(entry, segment);
-  const endEpoch = Number(time?.endEpoch || 0);
-  const initialSubtitle = formatDashcamTimeRange(time?.startEpoch, endEpoch);
-  // The route list can be replaced while the player is open (segments loaded later): take a segment's time from the
-  // newest entry for the route, then from the one the player opened with (Codex review 2026-12-04).
-  const sendSegmentTime = (target) => {
-    const latest = (dashcamState.routes || []).find((item) => item.route === route);
-    return (latest && dashcamSegmentTime(latest, target)) || dashcamSegmentTime(entry, target);
-  };
-  const playerController = openLogsVideoPlayer(
-    `${dashcamRouteTitle(route)} · ${getUIText("segment_label", "Segment")} ${dashcamSegmentIndex(segment)}`,
-    dashcamApiPath("video", segment),
-    {
-      kind: "dashcam",
-      currentGroup: dashcamPlayerGroup(entry, route),
-      segments: dashcamPlayerSegments(entry, route, orderedSegments),
-      activeSegment: segment,
-      previousSegment: readState.previousSegment,
-      subtitle: initialSubtitle,
-      subtitleForSegmentDuration: (target, duration) => {
-        const targetTime = dashcamSegmentTime(entry, target);
-        const targetEndEpoch = Number(targetTime?.endEpoch || 0);
-        const targetSubtitle = formatDashcamTimeRange(targetTime?.startEpoch, targetEndEpoch);
-        const seconds = Number(duration || 0);
-        if (!Number.isFinite(seconds) || seconds <= 0 || targetEndEpoch <= 0) return targetSubtitle;
-        return formatDashcamTimeRange(targetEndEpoch - seconds, targetEndEpoch);
-      },
-      onSegmentSend: (target, { currentTime, duration } = {}) => uploadDashcamSegments([target], {
-        showProgress: true,
-        showResult: true,
-        showSuccessToast: false,
-        problemAt: uploadProblemAt(target, currentTime, duration, sendSegmentTime(target)),
-      }),
-      onSegmentShare: async (target, { currentTime, duration, isCurrent, segments } = {}) => {
-        // A range may run on into the next segment when that one is on the device and directly follows. Neither the
-        // route list nor the player's list may have loaded its name yet (they come a page at a time): then ask the device.
-        const knownNext = () => {
-          const latest = (dashcamState.routes || []).find((item) => item.route === route) || entry;
-          const playerList = typeof segments === "function" ? segments() : [];
-          const known = mergeDashcamSegments(mergeDashcamSegments(dashcamSegmentsForRoute(latest), orderedSegments, "asc"),
-            Array.isArray(playerList) ? playerList : [], "asc");
-          return known.find((name) => dashcamSegmentIndex(name) === dashcamSegmentIndex(target) + 1) || "";
-        };
-        let next = knownNext();
-        if (!next) {
-          // a list that finished loading during the lookup may have it when the lookup did not
-          next = await dashcamNextSegmentOnDevice(route, target) || knownNext();
-          // The viewer closed the player or moved to another segment meanwhile: no sheet for the old one.
-          if (typeof isCurrent === "function" && !isCurrent()) return undefined;
-        }
-        const latest = (dashcamState.routes || []).find((item) => item.route === route) || entry;
-        return openClipShareSheet({
-          segment: target,
-          nextSegment: next,
-          currentTime,
-          duration,
-          titleFor: (start, end) => {
-            const time = dashcamSegmentTime(latest, target) || dashcamSegmentTime(entry, target);
-            const base = Number(time?.startEpoch || 0);
-            return base > 0 ? formatDashcamTimeRange(base + start, base + end) : "";
-          },
-          host: document.fullscreenElement || document.webkitFullscreenElement || document.body,
-        });
-      },
-      onSegmentMenu: (target, { close } = {}) => {
-        return showDashcamSegmentMenu(route, target, { activePlayerClose: close });
-      },
-      onSegmentChange: (target) => {
-        selectDashcamReadSegment(target);
-      },
-      onClose: () => {
-        finishDashcamReadSegment();
-      },
-    },
-  );
-  fetchAllDashcamSegmentNames(route).then((allSegments) => {
-    if (!playerController?.isOpen?.()) return;
-    const currentEntry = (dashcamState.routes || []).find((item) => item.route === route) || entry;
-    const completeSegments = mergeDashcamSegments(allSegments, orderedSegments, "asc");
-    playerController.updateSegments?.(dashcamPlayerSegments(currentEntry, route, completeSegments));
-  }).catch(() => {});
+/**
+ * Plays a drive as one: from its start, from `segment`, or from the moment under a tap on its line (`share`, how far
+ * along it was, and `reach`, how near a mark counts as on it).
+ */
+async function openDashcamPlayer(route, segment = "", { share = null, reach = 0 } = {}) {
+  const entry = dashcamRouteEntry(route);
+  if (!entry) return;
+  const seq = ++dashcamPlayerSeq;
+  const drive = dashcamTimelines.get(route);
+  let names = dashcamSegmentsForRoute(entry);
+  if (!drive && dashcamRouteHasMoreSegments(entry)) {
+    names = await fetchAllDashcamSegmentNames(route).catch(() => names);
+    if (seq !== dashcamPlayerSeq || !isLogsPageActive()) return;
+  }
+  const times = (dashcamRouteEntry(route) || entry).segmentTimes || {};
+  openDrivePlayer({
+    route,
+    segments: mergeDashcamSegments(names, [], "asc"),
+    startEpochs: Object.fromEntries(Object.entries(times).map(([name, time]) => [name, Number(time?.startEpoch || 0)])),
+    startSegment: segment,
+    startTime: share === null ? 0 : drive ? momentAt(drive, share, reach) : share * names.length * 60,
+    feed: dashcamTimelines,
+    videoUrl: (name) => dashcamApiPath("video", name),
+    thumbnailUrl: (name) => dashcamApiPath("thumbnail", name),
+    onSegment: selectDashcamReadSegment,
+    onClose: finishDashcamReadSegment,
+    onSend: sendDashcamScene,
+    onShare: shareDashcamScene,
+    onMenu: (scene, player) => showDashcamRouteMenu(route, { scene, closePlayer: player.close }),
+  });
+}
+
+function dashcamSceneRange(scene, start = scene.start, end = scene.end) {
+  const [from, to] = [start, end].map((at) => epochAt(scene.drive, at));
+  return from > 0 ? `${dayLabel(from)} ${clockLabel(from)} – ${clockLabel(to)}`
+    : `${formatElapsed(start, scene.drive.duration)} – ${formatElapsed(end, scene.drive.duration)}`;
+}
+
+// The logs of the (at most two) minutes that hold the 30 s on both sides of the moment on screen, with that moment.
+function sendDashcamScene(scene) {
+  const { item } = scene;
+  const time = item.endEpoch > 0 && scene.length > 0 ? { endEpoch: item.endEpoch } : item.epoch > 0 ? { startEpoch: item.epoch } : null;
+  return uploadDashcamSegments(scene.segments, {
+    sceneLabel: dashcamSceneRange(scene),
+    sceneSegment: item.segment,
+    problemAt: uploadProblemAt(item.segment, scene.playedAt, scene.length || item.duration, time),
+  });
+}
+
+// How long the browser plays a segment for. Asking also has the comma make the MP4 a share is cut from.
+function dashcamVideoLength(segment) {
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    const done = (length) => {
+      clearTimeout(timer);
+      video.removeAttribute("src");
+      video.load();
+      resolve(length);
+    };
+    const timer = setTimeout(() => done(0), DASHCAM_VIDEO_LENGTH_WAIT_MS);
+    video.preload = "metadata";
+    video.muted = true;
+    video.addEventListener("loadedmetadata", () => done(Number.isFinite(video.duration) ? video.duration : 0), { once: true });
+    video.addEventListener("error", () => { if (video.getAttribute("src")) done(0); }, { once: true });
+    video.src = dashcamApiPath("video", segment);
+  });
+}
+
+async function shareDashcamScene(scene, { isOpen }) {
+  const { drive, segments } = scene;
+  const lengths = await Promise.all(segments.map((name) => (name === scene.item.segment && scene.length > 0
+    ? scene.length : dashcamVideoLength(name))));
+  if (!isOpen()) return undefined;     // the player was closed meanwhile
+  const place = scenePlace(segments, lengths, scene.item.segment, scene.playedAt);
+  if (!place) throw new Error(getUIText("drive_no_video", "This minute has no video."));
+  const onDrive = (at) => (place.nextSegment && at > place.duration
+    ? timeIn(drive, place.nextSegment, at - place.duration) : timeIn(drive, place.segment, at)).time;
+  return openClipShareSheet({
+    segment: place.segment,
+    nextSegment: place.nextSegment,
+    nextDuration: place.nextDuration,
+    currentTime: place.currentTime,
+    duration: place.duration,
+    length: DASHCAM_SCENE_SHARE_SECONDS,
+    titleFor: (start, end) => dashcamSceneRange(scene, onDrive(start), onDrive(end)),
+    host: document.body,
+  });
 }
 
 dashcamReadStateStore.subscribe(syncDashcamSegmentReadStatusUi);
@@ -1690,7 +1663,7 @@ async function uploadDashcamSegments(segments, options = {}) {
     return;
   }
 
-  const targets = Array.from(new Set(segments || [])).filter(Boolean);
+  let targets = Array.from(new Set(segments || [])).filter(Boolean);
   if (!targets.length) {
     showAppToast(getUIText("no_selected_segments", "No segments selected."), { tone: "error" });
     return;
@@ -1709,7 +1682,8 @@ async function uploadDashcamSegments(segments, options = {}) {
   let reason = null;
   if (options.confirm !== false) {
     let reasonSupported = false;
-    const scope = await openAppDialog({
+    // A scene is always sent as the player offers it; which files to send is asked only for segments picked by hand.
+    const scope = options.sceneLabel ? "default" : await openAppDialog({
       mode: "choice",
       title: getUIText("log_upload", "Upload Logs"),
       message: getUIText("upload_scope_help", "Choose which files to send. All files includes ecamera, fcamera and other files in the selected folders, and may take longer."),
@@ -1722,7 +1696,16 @@ async function uploadDashcamSegments(segments, options = {}) {
     if (scope !== "default" && scope !== "all") return;
     includeAllFiles = scope === "all";
     try {
-      const summary = await postJson("/api/dashcam/upload/summary", { segments: targets, includeAllFiles });
+      const summarize = () => postJson("/api/dashcam/upload/summary", { segments: targets, includeAllFiles });
+      let summary;
+      try {
+        summary = await summarize();
+      } catch (error) {
+        // The minute beside the scene may have no complete log; the scene's own minute still goes.
+        if (!options.sceneSegment || targets.length < 2) throw error;
+        targets = [options.sceneSegment];
+        summary = await summarize();
+      }
       if (!Array.isArray(summary?.summaries) || summary.summaries.length !== targets.length) {
         throw new Error(getUIText("upload_summary_unavailable", "Upload information is unavailable."));
       }
@@ -1747,7 +1730,8 @@ async function uploadDashcamSegments(segments, options = {}) {
     const confirmed = appConfirm("", {
       title: getUIText("log_upload", "Upload Logs"),
       html: true,
-      messageHtml: dashcamUploadConfirmHtml(uploadStats) + reasonHtml + shareOptionHtml(),
+      messageHtml: (options.sceneLabel ? `<p class="drive-send__scene">${escapeHtml(options.sceneLabel)}</p>` : "")
+        + dashcamUploadConfirmHtml(uploadStats) + reasonHtml + shareOptionHtml(),
       confirmLabel: getUIText("upload_send", "Send"),
     });
     // The dialog body is filled synchronously, so the form can be wired before anyone touches it.
@@ -1884,7 +1868,7 @@ async function uploadRecentDashcamSegments(limit) {
 }
 
 async function showDashcamSegmentMenu(route, segment, options = {}) {
-  const entry = (dashcamState.routes || []).find((item) => item.route === route);
+  const entry = dashcamRouteEntry(route);
   const timeLabel = formatDashcamSegmentTimeLabel(entry, segment);
   const fullTime = formatDashcamSegmentFullTime(entry, segment);
   const message = fullTime ? `${segment}\n${fullTime}` : segment;
@@ -1894,7 +1878,7 @@ async function showDashcamSegmentMenu(route, segment, options = {}) {
     message,
     choiceLayout: "list",
     choices: [
-      { label: getUIText("play", "Play"), value: "play" },
+      ...(options.closePlayer ? [] : [{ label: getUIText("play", "Play"), value: "play" }]),
       { label: getUIText("drive_replay", "Replay"), value: "drive_replay" },
       { label: getUIText("log_upload", "Upload Logs"), value: "upload" },
       { label: dashcamDownloadLabel(), value: "download_range" },
@@ -1902,14 +1886,15 @@ async function showDashcamSegmentMenu(route, segment, options = {}) {
       { label: `ecamera ${getUIText("download", "Download")}`, value: "download_wide" },
       { label: `dcamera ${getUIText("download", "Download")}`, value: "download_driver" },
       { label: `qcamera ${getUIText("download", "Download")}`, value: "download_qcamera" },
+      { label: `qcamera MP4 ${getUIText("download", "Download")}`, value: "video_mp4" },
       { label: `rlog ${getUIText("download", "Download")}`, value: "download_rlog" },
       { label: `qlog ${getUIText("download", "Download")}`, value: "download_qlog" },
     ],
   });
   if (selected === "drive_replay") {
-    options.activePlayerClose?.();
+    options.closePlayer?.();
     await openDashcamDriveReplay(route, segment);
-  } else if (selected === "play" && typeof options.activePlayerClose !== "function") openDashcamPlayer(route, segment);
+  } else if (selected === "play") await openDashcamPlayer(route, segment);
   else if (selected === "upload") await uploadDashcamSegments([segment]);
   else if (selected === "download_range") {
     await openDashcamDownload({
@@ -1917,6 +1902,7 @@ async function showDashcamSegmentMenu(route, segment, options = {}) {
       source: segment,
     });
   }
+  else if (selected === "video_mp4") window.open(`${dashcamApiPath("video", segment)}?download=1`, "_blank", "noopener");
   else if (selected?.startsWith?.("download_")) {
     const kind = selected.replace("download_", "");
     window.open(dashcamApiPath(`download/${encodeURIComponent(segment)}`, kind), "_blank", "noopener");
@@ -2054,7 +2040,8 @@ async function setDashcamSort(next) {
   const routes = dashcamState.routes || [];
   const needFull = [];
   routes.forEach((entry) => {
-    const rendered = dashcamState.expanded.has(entry.route) || isCompactLandscapeMode();
+    // One with picked segments keeps them: what is picked is counted in the names that are loaded.
+    const rendered = dashcamState.expanded.has(entry.route) || dashcamSelectedForRoute(entry).length > 0;
     const loaded = dashcamSegmentsForRoute(entry).length;
     if (rendered && loaded > 0) {
       if (dashcamRouteHasMoreSegments(entry)) {
@@ -2146,25 +2133,45 @@ function openSelectedDashcamDownload() {
   });
 }
 
-async function showDashcamRouteMenu(route) {
-  if (!route) return;
+function toggleDashcamSegments(route) {
+  if (dashcamState.expanded.has(route)) dashcamState.expanded.delete(route);
+  else dashcamState.expanded.add(route);
+  delete dashcamState.routeHeights[route];
+  if (!renderDashcamRoute(route)) renderDashcamRoutes({ animate: false });
+}
+
+// What can be done with a whole drive, from its card or, with the scene on screen, from the player.
+async function showDashcamRouteMenu(route, { scene = null, closePlayer = null } = {}) {
+  const entry = dashcamRouteEntry(route);
+  if (!entry) return;
+  const unfold = Boolean(scene) || !dashcamState.expanded.has(route);
   const selected = await openAppDialog({
     mode: "choice",
-    title: getUIText("group_menu", "Group menu"),
+    title: dashcamRouteWhen(entry),
     message: dashcamRouteTitle(route),
     choiceLayout: "list",
     choices: [
       { label: getUIText("route_summary", "주행요약"), value: "summary" },
+      { label: getUIText("drive_send_all", "Send this whole drive"), value: "upload_all" },
       { label: dashcamDownloadLabel(), value: "download_range" },
-      { label: `${getUIText("select_range", "Select range")}…`, value: "range" },
+      ...(scene ? [{ label: getUIText("drive_minute_menu", "The minute on screen…"), value: "minute" }] : []),
+      { label: unfold ? getUIText("drive_minutes_show", "Show minute by minute") : getUIText("drive_minutes_hide", "Hide the minutes"), value: "minutes" },
     ],
   });
-  if (selected === "summary") await openRouteSummary(route);
-  else if (selected === "range") await showDashcamRangeSelect(route);
-  else if (selected === "download_range") {
-    const entry = dashcamState.routes.find((item) => item.route === route);
-    const bound = { startEpoch: entry?.routeStartEpoch, endEpoch: entry?.routeEndEpoch };
+  if (selected === "summary") {
+    closePlayer?.();
+    await openRouteSummary(route);
+  } else if (selected === "upload_all") {
+    await uploadDashcamSegments(mergeDashcamSegments(await fetchAllDashcamSegmentNames(route), [], "asc"));
+  } else if (selected === "download_range") {
+    const bound = { startEpoch: entry.routeStartEpoch, endEpoch: entry.routeEndEpoch };
     await openDashcamDownload({ bounds: dashcamDownloadBounds([bound]), source: dashcamRouteTitle(route) });
+  } else if (selected === "minute") {
+    await showDashcamSegmentMenu(route, scene.item.segment, { closePlayer });
+  } else if (selected === "minutes") {
+    closePlayer?.();
+    if (!scene || !dashcamState.expanded.has(route)) toggleDashcamSegments(route);
+    dashcamRouteCard(route)?.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -2189,10 +2196,13 @@ export {
   scheduleSegmentListScrollPersist,
   setDashcamLoadingMoreUi,
   setDashcamSort,
+  showDashcamRangeSelect,
   showDashcamRouteMenu,
   showDashcamSegmentMenu,
   startDashcamAutoRefresh,
+  syncDashcamCardWatches,
   toggleDashcamRouteSelectAll,
+  toggleDashcamSegments,
   updateDashcamRouteSelectionUi,
   uploadDashcamSegments,
   uploadRecentDashcamSegments,

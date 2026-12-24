@@ -1,12 +1,7 @@
 "use strict";
 
 import { dashcamDownloadLabel } from "./dashcam_download.js";
-import { createDashcamPlayerSession } from "./dashcam_player_session.js";
-import {
-  createLogsPlayerDialog,
-  createLogsPlayerSegmentList,
-  normalizeLogsPlayerSegments,
-} from "./player/components.js";
+import { createLogsPlayerDialog } from "./player/components.js";
 import {
   cancelDashcamRouteRender,
   dashcamDefaultRouteHeight,
@@ -21,21 +16,24 @@ import {
   maybeLoadMoreDashcamRoutes,
   openDashcamPlayer,
   openSelectedDashcamDownload,
-  renderDashcamRoute,
   renderDashcamRoutes,
   resumeDashcamUploadJobIfNeeded,
   scheduleDashcamWindowRender,
   scheduleSegmentListScrollPersist,
   setDashcamLoadingMoreUi,
   setDashcamSort,
+  showDashcamRangeSelect,
   showDashcamRouteMenu,
   showDashcamSegmentMenu,
   startDashcamAutoRefresh,
+  syncDashcamCardWatches,
   toggleDashcamRouteSelectAll,
+  toggleDashcamSegments,
   updateDashcamRouteSelectionUi,
   uploadDashcamSegments,
   uploadRecentDashcamSegments,
 } from "./dashcam.js";
+import { MARK_REACH_PX } from "./drive_player.js";
 import {
   loadScreenrecordVideos,
   openScreenrecordPlayer,
@@ -314,67 +312,16 @@ function logsEmptyStateHtml(type = "dashcam") {
 function openLogsVideoPlayer(title, src, options = {}) {
   const overlay = document.createElement("div");
   const kind = String(options.kind || "video").replace(/[^a-z0-9_-]/gi, "");
-  const playerSegments = normalizeLogsPlayerSegments(options.segments);
-  const segmentSession = playerSegments.length && options.currentGroup
-    ? createDashcamPlayerSession({
-        group: options.currentGroup,
-        segments: playerSegments.map((segment) => segment.id),
-        activeSegment: options.activeSegment,
-        previousSegment: options.previousSegment,
-      })
-    : null;
-  const hasSendAction = typeof options.onSegmentSend === "function" || typeof options.onSend === "function";
-  const hasMenuAction = typeof options.onSegmentMenu === "function" || typeof options.onMenu === "function";
-  const sendButton = hasSendAction
-    ? `<button class="dashcam-menu-btn dashcam-player-action dashcam-player-send" type="button" aria-label="${escapeHtml(getUIText("log_upload", "Upload Logs"))}" title="${escapeHtml(getUIText("log_upload", "Upload Logs"))}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
-      </button>`
-    : "";
-  const hasShareAction = typeof options.onSegmentShare === "function";
-  const shareButton = hasShareAction
-    ? `<button class="dashcam-menu-btn dashcam-player-action dashcam-player-share" type="button" aria-label="${escapeHtml(getUIText("clip_share_title", "Share this stretch"))}" title="${escapeHtml(getUIText("clip_share_title", "Share this stretch"))}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 16.1c-.8 0-1.4.3-2 .8l-7.1-4.2c.1-.2.1-.5.1-.7s0-.5-.1-.7L16 7.2c.5.5 1.2.8 2 .8 1.7 0 3-1.3 3-3s-1.3-3-3-3-3 1.3-3 3c0 .2 0 .5.1.7L8 9.8C7.5 9.3 6.8 9 6 9c-1.7 0-3 1.3-3 3s1.3 3 3 3c.8 0 1.5-.3 2-.8l7.1 4.2c-.1.2-.1.4-.1.6 0 1.6 1.3 2.9 2.9 2.9s2.9-1.3 2.9-2.9-1.2-2.9-2.8-2.9"/></svg>
-      </button>`
-    : "";
-  const menuButton = hasMenuAction
-    ? `<button class="dashcam-menu-btn dashcam-player-action dashcam-player-menu" type="button" aria-label="${escapeHtml(getUIText("segment_menu", "Segment menu"))}" title="${escapeHtml(getUIText("segment_menu", "Segment menu"))}">
-        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4m0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4m0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4"/></svg>
-      </button>`
-    : "";
-  let segmentItems = playerSegments;
-  let segmentItemById = new Map(segmentItems.map((segment) => [segment.id, segment]));
-  const initialSegmentId = segmentSession?.snapshot().activeSegment || "";
-  const fallbackMedia = Object.freeze({
-    id: "",
-    name: title || "Video",
-    timeLabel: "",
-    title: title || "Video",
-    subtitle: String(options.subtitle || ""),
-    src: String(src || ""),
-    thumbnailSrc: "",
-  });
-  let currentMedia = segmentItemById.get(initialSegmentId) || fallbackMedia;
   overlay.className = `dashcam-player-overlay dashcam-player-overlay--${kind}`;
-  const playerDialog = createLogsPlayerDialog({
-    currentGroup: options.currentGroup,
-    labels: {
-      browser: getUIText("segment_browser", "Segments"),
-      currentGroup: getUIText("current_group", "Current group"),
-      segmentCount: getUIText("segment_count", "{count} segments"),
-    },
-  });
+  const playerDialog = createLogsPlayerDialog();
   playerDialog.frame.innerHTML = `
     <video class="dashcam-player-video" playsinline webkit-playsinline disablepictureinpicture disableremoteplayback controlslist="nodownload noplaybackrate noremoteplayback"></video>
     <div class="dashcam-player-toast" aria-live="polite"></div>
     <div class="dashcam-player-transport carrot-media-action-group" role="group" aria-label="${escapeHtml(getUIText("replay_playback_controls", "Playback controls"))}"></div>
     <div class="dashcam-player-top">
       <div class="dashcam-player-heading">
-        <div class="dashcam-player-title">${escapeHtml(currentMedia.title)}</div>
-        <div class="dashcam-player-subtitle"${currentMedia.subtitle ? "" : " hidden"}>${escapeHtml(currentMedia.subtitle)}</div>
+        <div class="dashcam-player-title">${escapeHtml(title || "Video")}</div>
       </div>
-      ${shareButton}
-      ${sendButton}
-      ${menuButton}
       <button class="dashcam-player-close c-close" type="button" aria-label="${escapeHtml(getUIText("close", "Close"))}" title="${escapeHtml(getUIText("close", "Close"))}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
       </button>
@@ -389,44 +336,18 @@ function openLogsVideoPlayer(title, src, options = {}) {
   videoEl.controls = false;
   videoEl.removeAttribute("controls");
   const toastEl = overlay.querySelector(".dashcam-player-toast");
-  const subtitleEl = overlay.querySelector(".dashcam-player-subtitle");
   const downloadUrl = src + (src.includes("?") ? "&" : "?") + "download=1";
   let toastTimer = null;
   let suppressToasts = true;
   let player = null;
-  let topActionPending = false;
   let navigationPending = false;
   let closed = false;
-  let mediaSwitchToken = 0;
   let inputController = null;
-  let segmentList = null;
   const transportEl = overlay.querySelector(".dashcam-player-transport");
   const mediaTransport = window.SsikssikMediaTransport;
   let previousButton = null;
   let transportPlayButton = null;
   let nextButton = null;
-  const downloadUrlFor = (value) => {
-    const target = String(value || "");
-    return target + (target.includes("?") ? "&" : "?") + "download=1";
-  };
-  const activeSegmentId = () => segmentSession?.snapshot().activeSegment || "";
-  const resolveSubtitle = () => {
-    const duration = Number(player?.duration ?? videoEl.duration);
-    if (segmentSession && typeof options.subtitleForSegmentDuration === "function") {
-      return options.subtitleForSegmentDuration(activeSegmentId(), duration) || currentMedia.subtitle;
-    }
-    if (typeof options.subtitleForDuration === "function") {
-      return options.subtitleForDuration(duration) || currentMedia.subtitle;
-    }
-    return currentMedia.subtitle;
-  };
-  const updateSubtitle = () => {
-    if (!subtitleEl) return;
-    const resolved = resolveSubtitle();
-    subtitleEl.textContent = resolved || "";
-    subtitleEl.hidden = !resolved;
-  };
-  videoEl.addEventListener("loadedmetadata", updateSubtitle);
   const showToast = (text) => {
     if (!toastEl || suppressToasts || !text) return;
     toastEl.textContent = text;
@@ -437,8 +358,6 @@ function openLogsVideoPlayer(title, src, options = {}) {
   const close = () => {
     if (closed) return;
     closed = true;
-    try { options.onClose?.(activeSegmentId()); } catch {}
-    mediaSwitchToken += 1;
     if (toastTimer) window.clearTimeout(toastTimer);
     inputController?.dispose?.();
     inputController = null;
@@ -454,17 +373,6 @@ function openLogsVideoPlayer(title, src, options = {}) {
         if (typeof showAppToast === "function") showAppToast(error?.message || String(error), { tone: "error" });
       })
       .finally(() => { navigationPending = false; });
-  };
-  const syncNavigationState = () => {
-    if (!previousButton || !nextButton) return;
-    if (segmentSession) {
-      const state = segmentSession.snapshot();
-      previousButton.disabled = !state.canMovePrevious;
-      nextButton.disabled = !state.canMoveNext;
-      return;
-    }
-    previousButton.disabled = typeof options.onPrevious !== "function";
-    nextButton.disabled = typeof options.onNext !== "function";
   };
   const syncTransportPlayState = () => {
     if (!transportPlayButton || !mediaTransport?.setActionState) return;
@@ -507,78 +415,11 @@ function openLogsVideoPlayer(title, src, options = {}) {
       window.requestAnimationFrame(syncTransportPlayState);
     }
   };
-  const requestCurrentPlayback = (token) => {
-    const start = () => {
-      if (closed || token !== mediaSwitchToken) return;
-      const result = player?.play ? player.play() : videoEl.play();
-      if (result && typeof result.catch === "function") result.catch(() => {});
-    };
-    window.setTimeout(() => {
-      if (closed || token !== mediaSwitchToken) return;
-      const media = player?.media || videoEl;
-      if (media.readyState >= 2) start();
-      else media.addEventListener("canplay", start, { once: true });
-    }, 0);
-  };
-  const applyCurrentMedia = (media, optionsForChange = {}) => {
-    if (!media?.src || closed) return false;
-    const autoplay = optionsForChange.autoplay !== false;
-    currentMedia = media;
-    mediaSwitchToken += 1;
-    const token = mediaSwitchToken;
-    if (playerTitle) playerTitle.textContent = currentMedia.title || currentMedia.name;
-    updateSubtitle();
-    if (player) {
-      player.source = {
-        type: "video",
-        title: currentMedia.title || currentMedia.name,
-        sources: [{ src: currentMedia.src, type: "video/mp4" }],
-      };
-      player.download = downloadUrlFor(currentMedia.src);
-    } else {
-      videoEl.src = currentMedia.src;
-      videoEl.load();
-    }
-    if (autoplay) requestCurrentPlayback(token);
-    return true;
-  };
-  const applySegmentResult = (result, autoplay = true) => {
-    if (!result?.changed) return false;
-    const media = segmentItemById.get(result.state.activeSegment);
-    if (!media) return false;
-    segmentList?.setActive(result.state.activeSegment, true);
-    syncNavigationState();
-    applyCurrentMedia(media, { autoplay });
-    options.onSegmentChange?.(result.state.activeSegment);
-    return true;
-  };
-  const selectPlayerSegment = (segmentId) => {
-    if (!segmentSession) return false;
-    return applySegmentResult(segmentSession.select(segmentId));
-  };
-  const movePlayerSegment = (offset) => {
-    if (!segmentSession) return false;
-    return applySegmentResult(segmentSession.move(offset));
-  };
-  if (segmentSession && playerDialog.segmentHost) {
-    segmentList = createLogsPlayerSegmentList(segmentItems, {
-      activeSegmentId: activeSegmentId(),
-      labels: {
-        segments: getUIText("segment_browser", "Segments"),
-        reading: getUIText("segment_reading", "Reading"),
-        recent: getUIText("segment_recently_read", "Recently viewed"),
-      },
-      onSelect: selectPlayerSegment,
-      statusFor: (segmentId) => segmentSession.statusFor(segmentId),
-    });
-    playerDialog.segmentHost.hidden = false;
-    playerDialog.segmentHost.append(segmentList.element);
-  }
   if (transportEl && mediaTransport?.createActionButton) {
     previousButton = mediaTransport.createActionButton("previous", {
       label: getUIText("replay_previous_segment", "Previous segment"),
-      disabled: segmentSession ? !segmentSession.snapshot().canMovePrevious : typeof options.onPrevious !== "function",
-      onActivate: () => runNavigationAction(segmentSession ? () => movePlayerSegment(-1) : options.onPrevious),
+      disabled: typeof options.onPrevious !== "function",
+      onActivate: () => runNavigationAction(options.onPrevious),
     });
     transportPlayButton = mediaTransport.createActionButton("play", {
       playLabel: getUIText("replay_play", "Play replay"),
@@ -587,8 +428,8 @@ function openLogsVideoPlayer(title, src, options = {}) {
     });
     nextButton = mediaTransport.createActionButton("next", {
       label: getUIText("replay_next_segment", "Next segment"),
-      disabled: segmentSession ? !segmentSession.snapshot().canMoveNext : typeof options.onNext !== "function",
-      onActivate: () => runNavigationAction(segmentSession ? () => movePlayerSegment(1) : options.onNext),
+      disabled: typeof options.onNext !== "function",
+      onActivate: () => runNavigationAction(options.onNext),
     });
     transportEl.append(previousButton, transportPlayButton, nextButton);
     ["pointerdown", "mousedown", "touchstart"].forEach((eventName) => {
@@ -633,54 +474,6 @@ function openLogsVideoPlayer(title, src, options = {}) {
     if (ev.target === overlay) close();
   });
   overlay.querySelector(".dashcam-player-close")?.addEventListener("click", close);
-  const runTopAction = (event, handler, stateClass) => {
-    event.stopPropagation();
-    if (topActionPending || typeof handler !== "function") return;
-    topActionPending = true;
-    const trigger = event.currentTarget;
-    trigger.disabled = true;
-    overlay.classList.add(stateClass);
-    Promise.resolve()
-      .then(() => handler({ close }))
-      .catch((error) => {
-        if (typeof showAppToast === "function") showAppToast(error?.message || String(error), { tone: "error" });
-      })
-      .finally(() => {
-        overlay.classList.remove(stateClass);
-        trigger.disabled = false;
-        topActionPending = false;
-      });
-  };
-  overlay.querySelector(".dashcam-player-send")?.addEventListener("click", (event) => {
-    const targetSegment = activeSegmentId();
-    // Where the viewer stopped: the upload dialog offers it as the moment the problem happened.
-    const currentTime = Number(player?.currentTime ?? videoEl.currentTime);
-    const duration = Number(player?.duration ?? videoEl.duration);
-    const handler = typeof options.onSegmentSend === "function"
-      ? ({ close: closePlayer } = {}) => options.onSegmentSend(targetSegment, { close: closePlayer, currentTime, duration })
-      : options.onSend;
-    pauseCurrentPlayback();
-    runTopAction(event, handler, "is-action-open");
-  });
-  overlay.querySelector(".dashcam-player-share")?.addEventListener("click", (event) => {
-    const targetSegment = activeSegmentId();
-    const currentTime = Number(player?.currentTime ?? videoEl.currentTime);
-    const duration = Number(player?.duration ?? videoEl.duration);
-    // The share sheet may open after a lookup: by then the viewer may have closed the player or moved to another segment.
-    // Moving away and back loads the segment again (a new media token), so the place the viewer pressed share is gone too.
-    const shareToken = mediaSwitchToken;
-    const isCurrent = () => !closed && activeSegmentId() === targetSegment && mediaSwitchToken === shareToken;
-    const segments = () => segmentSession?.snapshot().segments || [];
-    pauseCurrentPlayback();
-    runTopAction(event, () => options.onSegmentShare(targetSegment, { currentTime, duration, close, isCurrent, segments }), "is-action-open");
-  });
-  overlay.querySelector(".dashcam-player-menu")?.addEventListener("click", (event) => {
-    const targetSegment = activeSegmentId();
-    const handler = typeof options.onSegmentMenu === "function"
-      ? ({ close: closePlayer } = {}) => options.onSegmentMenu(targetSegment, { close: closePlayer })
-      : options.onMenu;
-    runTopAction(event, handler, "is-menu-open");
-  });
   document.body.appendChild(overlay);
   requestAnimationFrame(() => {
     if (closed) return;
@@ -694,14 +487,14 @@ function openLogsVideoPlayer(title, src, options = {}) {
         speed: { selected: 1, options: [0.5, 1, 1.5, 2] },
         keyboard: { focused: true, global: false },
         fullscreen: { enabled: true, fallback: true, iosNative: true },
-        urls: { download: downloadUrlFor(currentMedia.src) },
+        urls: { download: downloadUrl },
       });
       videoEl.controls = false;
       videoEl.removeAttribute("controls");
       player.source = {
         type: "video",
-        title: currentMedia.title || currentMedia.name,
-        sources: [{ src: currentMedia.src, type: "video/mp4" }],
+        title: title || "Video",
+        sources: [{ src, type: "video/mp4" }],
       };
       player.once("ready", () => {
         const container = player.elements?.container || overlay;
@@ -729,38 +522,8 @@ function openLogsVideoPlayer(title, src, options = {}) {
       // browser's native video transport as the fallback.
       videoEl.controls = true;
       videoEl.setAttribute("controls", "");
-      videoEl.src = currentMedia.src;
+      videoEl.src = src;
     }
-  });
-  const updateSegments = (values) => {
-    if (!segmentSession || closed) return null;
-    const nextItems = normalizeLogsPlayerSegments(values);
-    if (!nextItems.length) return segmentSession.snapshot();
-    const previousActive = activeSegmentId();
-    const previousSource = currentMedia.src;
-    segmentItems = nextItems;
-    segmentItemById = new Map(segmentItems.map((segment) => [segment.id, segment]));
-    const result = segmentSession.replaceSegments(segmentItems.map((segment) => segment.id), {
-      activeSegment: previousActive,
-    });
-    const nextMedia = segmentItemById.get(result.state.activeSegment);
-    segmentList?.render(segmentItems, result.state.activeSegment);
-    syncNavigationState();
-    if (nextMedia) {
-      if (result.state.activeSegment !== previousActive || nextMedia.src !== previousSource) {
-        applyCurrentMedia(nextMedia, { autoplay: false });
-      } else {
-        currentMedia = nextMedia;
-        if (playerTitle) playerTitle.textContent = currentMedia.title || currentMedia.name;
-        updateSubtitle();
-      }
-    }
-    return result.state;
-  };
-  return Object.freeze({
-    close,
-    isOpen: () => !closed && overlay.isConnected,
-    updateSegments,
   });
 }
 
@@ -821,6 +584,7 @@ function handleLogsPageChange(event) {
   // blocks the navigation that would fire this handler while it is open.
   saveLogsScrollTop(logsActiveTab);
   cancelDashcamRouteRender();
+  syncDashcamCardWatches();
   dashcamState.loadSeq += 1;
   screenrecordState.loadSeq += 1;
   dashcamState.loading = false;
@@ -909,18 +673,21 @@ function bindLogsPage() {
       const route = actionEl.dataset.route || "";
       const segment = actionEl.dataset.segment || "";
       if (action === "toggle-route") {
-        if (dashcamState.expanded.has(route)) dashcamState.expanded.delete(route);
-        else dashcamState.expanded.add(route);
-        if (route && dashcamState.routeHeights) delete dashcamState.routeHeights[route];
-        if (!renderDashcamRoute(route)) renderDashcamRoutes({ animate: false });
+        toggleDashcamSegments(route);
       } else if (action === "play") {
-        openDashcamPlayer(route, segment);
+        openDashcamPlayer(route, segment).catch(() => {});
+      } else if (action === "play-at") {
+        const box = actionEl.getBoundingClientRect();
+        const width = Math.max(1, box.width);
+        openDashcamPlayer(route, "", { share: (ev.clientX - box.left) / width, reach: MARK_REACH_PX / width }).catch(() => {});
       } else if (action === "segment-menu") {
         ev.stopPropagation();
         showDashcamSegmentMenu(route, segment).catch(() => {});
       } else if (action === "route-menu") {
         ev.stopPropagation();
         showDashcamRouteMenu(route).catch(() => {});
+      } else if (action === "select-range") {
+        showDashcamRangeSelect(route).catch(() => {});
       } else if (action === "select-route") {
         const shouldClear = actionEl.dataset.selected === "1";
         toggleDashcamRouteSelectAll(route, shouldClear).catch(() => {});

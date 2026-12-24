@@ -249,12 +249,14 @@ Logs has `Dashcam` and `Screen Record` tabs.
 
 ### Dashcam
 
-- View a card and time range for each drive.
-- Expand a card to see segments of about one minute each.
-- Select a segment to play its road video.
-- The segment menu offers recorded-drive replay, log upload, and `qcamera`, `rlog`, or `qlog` download.
-- `Drive Report` summarizes assisted/manual driving time, distance, speed, hard acceleration/deceleration, interventions, and warnings.
-- Check segments and use `Upload selected`, Select all, or range selection for a multi-segment upload.
+One drive is one card. You watch the whole drive in one go instead of one-minute segments.
+
+- **The line on a card** runs from the start of the drive to its end: green where cruise was on, blue where only steering was assisted, grey where you drove yourself. The marks above it are what came up then: red `Critical`, yellow `Warning`, purple `Hard brake`, grey for notices, with their counts below. Tap a mark or the line to play from that moment.
+- The comma makes the marks by reading the drive's log (`qlog`), once, and keeps the result. It does not read logs while the car is on, not even in P; the card then says `The rest shows up once the car is off`.
+- **The player** plays the whole drive in a row. Drag along the line, jump to the previous or next mark, or go 10 s back or forward. While an alert was up, its text is shown on the video. Tap an entry in the list below (on the right on a wide screen) to go there, and use the buttons above it to see one kind only.
+- **`Send this scene`** uploads the complete logs of the segments that hold the 30 s before and the 30 s after the scene you are looking at, usually two.
+- **`Share`** shares the same 30 s on both sides (60 s) with its driving data as a link. It works only while the car is off.
+- **The drive menu (`⋮`):** `Drive summary` summarizes assisted/manual driving time, distance, speed, hard acceleration/deceleration, interventions, and warnings. `Send this whole drive` uploads all of its logs. `Download dashcam range` downloads the original files of a time range. `Show minute by minute` lists the segments with checkboxes, Select all, range selection, and `Upload selected`. In the player the menu also has the minute on screen (recorded-drive replay, log upload, and file downloads).
 - The top-right Logs menu provides sorting and quick upload of the newest 2, 5, or 10 completed logs.
 
 See [Sending Dashcam Logs for Analysis](dashcam-log-sharing.md) for the complete problem-selection and upload procedure.

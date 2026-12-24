@@ -145,6 +145,9 @@ async fn dispatch_buffered(
     if crate::dashcam::share::matches(request.uri().path()) {
         return Ok(crate::dashcam::share::handle(request, app).await);
     }
+    if crate::dashcam::timeline::matches(request.uri().path()) {
+        return Ok(crate::dashcam::timeline::handle(request, app).await);
+    }
     if crate::dashcam::matches(request.uri().path()) {
         return Ok(crate::dashcam::handle(request, Arc::clone(&app.dashcam)).await);
     }

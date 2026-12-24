@@ -124,7 +124,6 @@
   opacity: .82;
 }
 
-.dashcam-expand-btn,
 .dashcam-menu-btn {
   appearance: none;
   border: 0;
@@ -139,13 +138,11 @@
   box-sizing: border-box;
 }
 
-.dashcam-expand-btn:hover,
 .dashcam-menu-btn:hover {
   background: color-mix(in srgb, var(--md-primary) 10%, transparent);
   color: var(--md-on-surface);
 }
 
-.dashcam-expand-btn svg,
 .dashcam-menu-btn svg {
   width: 22px;
   height: 22px;
@@ -233,14 +230,6 @@
   background: linear-gradient(180deg, var(--md-surface-cont-hh), var(--md-surface-cont));
 }
 
-.dashcam-route-media-info {
-  display: none;
-  padding: 10px 12px 12px;
-  border-top: 1px solid color-mix(in srgb, var(--md-outline-var) 30%, transparent);
-  background: color-mix(in srgb, var(--md-surface-cont-h) 92%, var(--md-surface));
-  cursor: pointer;
-}
-
 .dashcam-route-preview img,
 .dashcam-segment-thumb img {
   width: 100%;
@@ -295,72 +284,16 @@
   pointer-events: none;
 }
 
-.dashcam-route-preview__chips {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 12px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.dashcam-route-preview__timestamp {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 1;
-  padding: 5px 8px;
-  border-radius: 7px;
-  background: rgba(0,0,0,.48);
-  border: 1px solid rgba(255,255,255,.16);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 2px rgba(0,0,0,.45);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-}
-
-.dashcam-route-preview .dashcam-route-preview__menu {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 3;
-  width: 36px;
-  height: 36px;
-  color: #fff;
-  background: rgba(0,0,0,.48);
-  border: 1px solid rgba(255,255,255,.16);
-  box-shadow: 0 3px 12px rgba(0,0,0,.2);
-  backdrop-filter: blur(8px);
-}
-
-.dashcam-route-preview .dashcam-route-preview__menu:hover {
-  background: rgba(0,0,0,.64);
-}
-
-.dashcam-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: rgba(0,0,0,.42);
-  border: 1px solid rgba(255,255,255,.16);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 750;
-  backdrop-filter: blur(10px);
-}
-
 .dashcam-play-mark {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
 
 .dashcam-play-mark svg {
@@ -379,23 +312,6 @@
   /* Symmetric inline padding so all children (title, selection row,
      segment list) align flush on both sides of the card. */
   padding: 12px 14px;
-}
-
-.dashcam-route-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  cursor: pointer;
-  border-radius: 6px;
-}
-
-.dashcam-route-head:hover {
-  background: color-mix(in srgb, var(--md-primary) 7%, transparent);
-}
-
-.dashcam-route-titleblock {
-  min-width: 0;
-  flex: 1;
 }
 
 .dashcam-route-title {
@@ -417,20 +333,8 @@
   text-overflow: ellipsis;
 }
 
-.dashcam-expand-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  flex: 0 0 auto;
-  margin-right: 8px;
-}
-
 .dashcam-segments {
   margin-top: 12px;
-}
-
-.dashcam-segments.is-collapsed {
-  display: none;
 }
 
 .dashcam-selection-row {
@@ -660,28 +564,6 @@
   transform: translateZ(0);
 }
 
-/* Group (route) overflow menu ??range select / sort.
-   Uses the shared boxed control shape in both portrait and landscape.
-   Pushed to the right end in portrait. */
-.dashcam-group-menu-btn {
-  margin-left: auto;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding-inline: 12px;
-}
-
-.dashcam-group-menu-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
-.dashcam-group-menu-btn--row {
-  display: inline-flex;
-  margin-left: auto;
-}
-
 .logs-loading-list {
   display: flex;
   flex-direction: column;
@@ -794,11 +676,6 @@
   opacity: 1;
 }
 
-.dashcam-player-overlay.is-menu-open,
-.dashcam-player-overlay.is-action-open {
-  z-index: calc(var(--z-modal) - 1);
-}
-
 .dashcam-player-dialog {
   width: auto;
   max-width: min(92vw, 960px);
@@ -895,26 +772,6 @@
   margin: auto;
 }
 
-.dashcam-player-overlay--dashcam .dashcam-player-dialog:not(.dashcam-player-dialog--browsable) {
-  width: min(84vw, 760px);
-  max-width: min(96vw, 920px);
-  max-height: min(84vh, 760px);
-}
-
-.dashcam-player-overlay--dashcam .dashcam-player-video {
-  width: 100%;
-  height: auto;
-  max-width: none;
-  max-height: min(84vh, 760px);
-}
-
-.dashcam-player-overlay--dashcam .dashcam-player-frame .plyr,
-.dashcam-player-overlay--dashcam .dashcam-player-frame .plyr video {
-  width: 100%;
-  max-width: none;
-  max-height: min(84vh, 760px);
-}
-
 .dashcam-player-top {
   position: absolute;
   left: 0;
@@ -973,53 +830,10 @@
   flex: 1;
 }
 
-.dashcam-player-subtitle {
-  margin-top: 2px;
-  color: rgba(255,255,255,.8);
-  font-size: 11px;
-  font-weight: 650;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
-}
-
 /* The close button is the shared .c-close atom; it only needs to opt back
    into pointer events since .dashcam-player-top is pointer-events: none. */
 .dashcam-player-close {
   pointer-events: auto;
-}
-
-/* Match the sibling action buttons to the .c-close footprint so the group reads
-   as one control set (same size/radius/surface as the close). */
-.dashcam-player-action {
-  width: var(--close-size, 32px);
-  height: var(--close-size, 32px);
-  border: 1px solid color-mix(in srgb, var(--md-outline-var) 40%, transparent);
-  border-radius: var(--close-radius, 10px);
-  color: #fff;
-  background: color-mix(in srgb, var(--md-surface-cont) 82%, #000);
-  pointer-events: auto;
-  transition: background var(--motion-quick) var(--ease-standard),
-              border-color var(--motion-quick) var(--ease-standard),
-              color var(--motion-quick) var(--ease-standard);
-}
-
-.dashcam-player-action svg {
-  width: var(--close-icon, 16px);
-  height: var(--close-icon, 16px);
-}
-
-.dashcam-player-action:hover {
-  background: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface-cont));
-  border-color: color-mix(in srgb, var(--md-primary) 32%, var(--md-outline-var));
-  color: #fff;
-}
-
-.dashcam-player-action:disabled {
-  opacity: .55;
-  cursor: default;
 }
 
 .screenrecord-list {
@@ -1151,7 +965,8 @@
   border-radius: 8px;
 }
 
-@media (min-width: 900px) {
+/* The side-by-side route card needs about 1000 px; an unfolded Fold stacks it. */
+@media (min-width: 1000px) {
   .logs-shell {
     --logs-content-inline: clamp(18px, 3vw, 34px);
     --logs-route-media-column: minmax(260px, 34%);
@@ -1167,188 +982,8 @@
     width: 100%;
   }
 
-  .dashcam-route-media-info {
-    display: block;
-  }
-
   .dashcam-route-main {
     padding: 10px 14px 12px;
-  }
-
-  .dashcam-route-head {
-    justify-content: flex-end;
-    min-height: 34px;
-  }
-
-  .dashcam-route-head .dashcam-route-titleblock {
-    display: none;
-  }
-}
-
-/* The side-by-side route card needs about 1000 px; an unfolded Fold or a phone held sideways stacks it. */
-@media (min-width: 1000px) and (min-aspect-ratio: 13/10), (min-width: 1000px) and (horizontal-viewport-segments: 2), (min-width: 1000px) and (vertical-viewport-segments: 2), (min-width: 1000px) and (min-height: 650px) {
-  .logs-shell {
-    --logs-route-media-column: minmax(230px, 32%);
-  }
-
-  .dashcam-route-card {
-    display: grid;
-    grid-template-columns: var(--logs-route-media-column) minmax(0, 1fr);
-    align-items: stretch;
-    height: clamp(178px, 45vh, 236px);
-  }
-
-  .dashcam-route-media {
-    min-height: 0;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .dashcam-route-preview {
-    flex: 1 1 auto;
-    min-height: 0;
-    width: 100%;
-    aspect-ratio: auto;
-  }
-
-  .dashcam-route-media-info {
-    display: block;
-    flex: 0 0 auto;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .dashcam-route-main {
-    min-height: 0;
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    padding-top: 8px;
-    padding-right: 0;
-  }
-
-  .dashcam-route-head {
-    display: none;
-  }
-
-  .dashcam-segments,
-  .dashcam-segments.is-collapsed {
-    min-height: 0;
-    flex: 1 1 auto;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 96px;
-    gap: 8px;
-    margin-top: 0;
-  }
-
-  .dashcam-selection-row {
-    grid-column: 2;
-    grid-row: 1;
-    min-height: 0;
-    height: 100%;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    gap: 6px;
-    box-sizing: border-box;
-    overflow-y: auto;
-    padding: 8px;
-    border-left: 1px solid color-mix(in srgb, var(--md-outline-var) 38%, transparent);
-    scrollbar-width: none;
-    text-align: center;
-  }
-
-  .dashcam-selection-row::-webkit-scrollbar {
-    display: none;
-  }
-
-  .dashcam-selection-row .dashcam-group-menu-btn--row {
-    margin-left: 0;
-  }
-
-  .dashcam-segment-list {
-    grid-column: 1;
-    grid-row: 1;
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
-  }
-
-  .dashcam-selection-count {
-    text-align: center;
-    font-size: 12px;
-  }
-
-  .dashcam-selection-row .smallBtn {
-    width: 100%;
-    min-height: 30px;
-    padding-inline: 8px;
-    font-size: 12px;
-    white-space: normal;
-    line-height: 1.15;
-    overflow-wrap: anywhere;
-  }
-
-  .dashcam-selection-row .btn--filled {
-    padding-inline: 8px;
-  }
-
-  .dashcam-segment-tile--compact {
-    min-height: 46px;
-    gap: 8px;
-    padding: 5px 8px 5px 5px;
-    contain-intrinsic-size: 46px 100%;
-  }
-
-  .dashcam-segment-thumb--compact {
-    width: 56px;
-    height: 36px;
-    flex: 0 0 56px;
-  }
-
-  .dashcam-segment-check--compact input {
-    width: 16px;
-    height: 16px;
-  }
-
-  .dashcam-segment-tile--compact .dashcam-segment-body {
-    min-width: 0;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .dashcam-segment-tile--compact .dashcam-segment-topline {
-    display: contents;
-  }
-
-  .dashcam-segment-tile--compact .dashcam-segment-badge {
-    grid-column: 1;
-    grid-row: 1;
-    min-height: 20px;
-    padding-inline: 7px;
-    font-size: 10.5px;
-  }
-
-  .dashcam-segment-tile--compact .dashcam-segment-name {
-    min-width: 0;
-    grid-column: 2;
-    grid-row: 1;
-    margin-top: 0;
-    font-size: 12.5px;
-  }
-
-  .dashcam-segment-tile--compact .dashcam-segment-read-status {
-    grid-column: 3;
-    grid-row: 1;
-    margin-left: 0;
-  }
-
-  .dashcam-segment-tile--compact .dashcam-menu-btn {
-    width: 26px;
-    height: 26px;
   }
 }
 
@@ -1374,14 +1009,8 @@
 
   .dashcam-route-card {
     display: grid;
-    grid-template-columns: var(--logs-route-media-column) minmax(0, 1fr);
-    align-items: stretch;
-    height: clamp(168px, 46vh, 196px);
-  }
-
-  .dashcam-route-media-info {
-    display: block;
-    padding: 8px 10px 10px;
+    grid-template-columns: minmax(200px, 34%) minmax(0, 1fr);
+    align-items: start;
   }
 
   .dashcam-route-title {
@@ -1390,19 +1019,6 @@
 
   .dashcam-route-subtitle {
     font-size: 11.5px;
-  }
-
-  .dashcam-selection-row {
-    padding: 6px 6px 6px 8px;
-  }
-
-  .dashcam-segments,
-  .dashcam-segments.is-collapsed {
-    grid-template-columns: minmax(0, 1fr) 86px;
-  }
-
-  .dashcam-segment-list {
-    max-height: none;
   }
 
   .dashcam-player-dialog {
