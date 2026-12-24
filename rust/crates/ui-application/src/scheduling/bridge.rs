@@ -5,20 +5,18 @@ pub(super) mod ffi {
         pub error: i32,
     }
 
-    fn errno() -> i32 {
-        std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+    fn result(value: std::io::Result<i32>) -> SchedulerResult {
+        match value {
+            Ok(value) => SchedulerResult { value, error: 0 },
+            Err(error) => SchedulerResult { value: -1, error: error.raw_os_error().unwrap_or(0) },
+        }
     }
 
     pub fn get_policy(tid: i32) -> SchedulerResult {
-        // SAFETY: scalar syscall; retains no memory.
-        let value = unsafe { libc::sched_getscheduler(tid) };
-        SchedulerResult { value, error: if value < 0 { errno() } else { 0 } }
+        result(openpilot_platform::scheduler::policy(tid))
     }
 
     pub fn set_other(tid: i32) -> SchedulerResult {
-        let param = libc::sched_param { sched_priority: 0 };
-        // SAFETY: `param` is a live, initialized struct for this call only.
-        let value = unsafe { libc::sched_setscheduler(tid, libc::SCHED_OTHER, &param) };
-        SchedulerResult { value, error: if value < 0 { errno() } else { 0 } }
+        result(openpilot_platform::scheduler::other(tid).map(|()| 0))
     }
 }

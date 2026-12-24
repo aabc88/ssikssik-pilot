@@ -254,24 +254,14 @@ impl<T: Candidate> Drop for Task<T> {
     }
 }
 pub(crate) fn background_scheduling() -> std::io::Result<()> {
-    // SAFETY: GNU/MUSL sched_param contains only C integers, integer timespecs,
-    // and reserved storage; all-zero is valid for every field.
-    let mut settings: libc::sched_param = unsafe { std::mem::zeroed() };
-    settings.sched_priority = 0;
-    // SAFETY: the current thread drops inherited realtime scheduling before
-    // spawning inference. The parameter points to initialized storage.
-    if unsafe { libc::sched_setscheduler(0, libc::SCHED_OTHER, &settings) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    // The current thread drops inherited realtime scheduling before spawning inference.
+    openpilot_platform::scheduler::other(0)?;
     let mut cores = rustix::thread::CpuSet::new();
     for core in 0..4 {
         cores.set(core);
     }
     rustix::thread::sched_setaffinity(None, &cores).map_err(std::io::Error::from)?;
-    // SAFETY: PRIO_PROCESS with pid zero changes this thread's own nice value.
-    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    rustix::process::setpriority_process(None, 10)?;
     Ok(())
 }
 

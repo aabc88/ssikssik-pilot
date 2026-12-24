@@ -19,13 +19,7 @@ use std::{
 
 pub fn configure() -> Result<(), Error> {
     if std::path::Path::new("/TICI").is_file() {
-        // SAFETY: sched_param contains integers/timespecs; zero initializes musl's additional fields.
-        let mut settings: libc::sched_param = unsafe { std::mem::zeroed() };
-        settings.sched_priority = 54;
-        // SAFETY: sched_setscheduler borrows the initialized parameter only during this call.
-        if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &settings) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        openpilot_platform::scheduler::fifo(54)?;
         let mut cores = rustix::thread::CpuSet::new();
         cores.set(7);
         rustix::thread::sched_setaffinity(None, &cores).map_err(std::io::Error::from)?;

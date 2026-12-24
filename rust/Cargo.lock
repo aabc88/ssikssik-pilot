@@ -2267,11 +2267,11 @@ name = "openpilot-calibrationd"
 version = "0.1.0"
 dependencies = [
  "capnp",
- "libc",
  "openpilot-cereal",
  "openpilot-managed-entry",
  "openpilot-messaging",
  "openpilot-params",
+ "openpilot-platform",
  "rustix",
  "serde",
  "serde_json",
@@ -2286,6 +2286,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "openpilot-camerad",
+ "rustix",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -2338,7 +2339,7 @@ dependencies = [
  "capnp",
  "chrono",
  "cmac",
- "libc",
+ "nix 0.31.3",
  "num-bigint",
  "num-traits",
  "openpilot-blink",
@@ -2352,6 +2353,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-runtime-core",
  "openpilot-ssikssik",
  "rustix",
@@ -2485,7 +2487,6 @@ name = "openpilot-controlsd"
 version = "0.1.0"
 dependencies = [
  "capnp",
- "libc",
  "openpilot-beepd",
  "openpilot-calibrationd",
  "openpilot-cereal",
@@ -2495,6 +2496,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-runtime-core",
  "rustix",
  "serde",
@@ -2524,7 +2526,7 @@ dependencies = [
 name = "openpilot-cweb-push"
 version = "0.1.0"
 dependencies = [
- "libc",
+ "nix 0.31.3",
  "openpilot-logging",
  "openpilot-managed-entry",
  "openpilot-params",
@@ -2602,7 +2604,6 @@ name = "openpilot-dmonitoringd"
 version = "0.1.0"
 dependencies = [
  "capnp",
- "libc",
  "openpilot-cereal",
  "openpilot-desire",
  "openpilot-managed-entry",
@@ -2610,6 +2611,7 @@ dependencies = [
  "openpilot-monitoring",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "rustix",
  "signal-hook",
  "tempfile",
@@ -2621,7 +2623,6 @@ name = "openpilot-dmonitoringmodeld"
 version = "0.1.0"
 dependencies = [
  "capnp",
- "libc",
  "openpilot-cereal",
  "openpilot-hardware-info",
  "openpilot-jetlink",
@@ -2632,6 +2633,7 @@ dependencies = [
  "openpilot-modeld",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "rustix",
  "signal-hook",
  "thiserror 2.0.21",
@@ -2642,7 +2644,6 @@ name = "openpilot-driving-modeld"
 version = "0.1.0"
 dependencies = [
  "capnp",
- "libc",
  "openpilot-cereal",
  "openpilot-desire",
  "openpilot-jetlink",
@@ -2654,6 +2655,7 @@ dependencies = [
  "openpilot-modeld",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-ssikssik",
  "openpilot-usbgpu",
  "rustix",
@@ -2672,12 +2674,14 @@ dependencies = [
  "capnp",
  "ffmpeg-next",
  "libc",
+ "nix 0.31.3",
  "openpilot-cereal",
  "openpilot-jpeg",
  "openpilot-logging",
  "openpilot-messaging",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "rustix",
  "serde",
  "serde_json",
@@ -2782,6 +2786,7 @@ dependencies = [
  "capnp",
  "dbus",
  "libc",
+ "nix 0.31.3",
  "openpilot-blink",
  "openpilot-cereal",
  "openpilot-http-transport",
@@ -2793,6 +2798,7 @@ dependencies = [
  "openpilot-modeld",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-runtime-core",
  "openpilot-ssikssik",
  "regex",
@@ -2893,7 +2899,7 @@ dependencies = [
  "capnp",
  "ffmpeg-next",
  "getrandom 0.4.3",
- "libc",
+ "nix 0.31.3",
  "openpilot-cereal",
  "openpilot-logging",
  "openpilot-messaging",
@@ -3144,6 +3150,7 @@ dependencies = [
  "cc",
  "libc",
  "nix 0.31.3",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -3307,7 +3314,6 @@ name = "openpilot-plannerd"
 version = "0.1.0"
 dependencies = [
  "capnp",
- "libc",
  "libloading",
  "num-traits",
  "openpilot-beepd",
@@ -3319,6 +3325,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-runtime-core",
  "rustix",
  "serde",
@@ -3327,6 +3334,14 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openpilot-platform"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "nix 0.31.3",
 ]
 
 [[package]]
@@ -3411,7 +3426,6 @@ dependencies = [
  "capnp",
  "crc32fast",
  "indexmap",
- "libc",
  "libloading",
  "libm",
  "openpilot-beepd",
@@ -3423,6 +3437,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-runtime-core",
  "rustix",
  "serde",
@@ -3440,7 +3455,6 @@ dependencies = [
  "bzip2",
  "capnp",
  "indexmap",
- "libc",
  "libm",
  "num-traits",
  "openpilot-beepd",
@@ -3452,6 +3466,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-params",
  "openpilot-plannerd",
+ "openpilot-platform",
  "openpilot-radarcan",
  "rustix",
  "serde",
@@ -3571,7 +3586,6 @@ name = "openpilot-selfdrived"
 version = "0.1.0"
 dependencies = [
  "capnp",
- "libc",
  "openpilot-beepd",
  "openpilot-calibrationd",
  "openpilot-cereal",
@@ -3585,6 +3599,7 @@ dependencies = [
  "openpilot-msgq",
  "openpilot-params",
  "openpilot-params-typed",
+ "openpilot-platform",
  "openpilot-radard",
  "openpilot-runtime-version",
  "openpilot-ui-framework",
@@ -3644,6 +3659,7 @@ dependencies = [
  "openpilot-opencv-runtime",
  "openpilot-params",
  "openpilot-plannerd",
+ "openpilot-platform",
  "openpilot-runtime-package",
  "openpilot-signal-numerics",
  "rustix",
@@ -4019,13 +4035,13 @@ version = "0.1.0"
 dependencies = [
  "capnp",
  "getrandom 0.4.3",
- "libc",
  "libloading",
  "openpilot-calibrationd",
  "openpilot-cereal",
  "openpilot-managed-entry",
  "openpilot-messaging",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-runtime-core",
  "rustix",
  "serde",
@@ -4070,7 +4086,6 @@ dependencies = [
  "chrono",
  "cookie_store",
  "flate2",
- "libc",
  "num-traits",
  "openpilot-agnos",
  "openpilot-cereal",
@@ -4086,6 +4101,7 @@ dependencies = [
  "openpilot-messaging",
  "openpilot-msgq",
  "openpilot-params",
+ "openpilot-platform",
  "openpilot-process-supervision",
  "openpilot-registration",
  "openpilot-runtime-core",
@@ -4112,9 +4128,9 @@ dependencies = [
 name = "openpilot-ui-core"
 version = "0.1.0"
 dependencies = [
- "libc",
  "num-traits",
  "openpilot-params",
+ "openpilot-platform",
  "rustix",
  "serde",
  "serde_json",

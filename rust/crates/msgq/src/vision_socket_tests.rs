@@ -1,31 +1,20 @@
 use super::*;
 use std::{
     fs::File,
-    os::{fd::AsFd, unix::fs::FileExt},
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::fs::FileExt,
+    },
 };
 
 fn pair() -> (OwnedFd, OwnedFd) {
-    let mut descriptors = [-1; 2];
-    // SAFETY: the array covers both returned FDs; successful socketpair creates
-    // two unique descriptors transferred exactly once into the owners below.
-    assert_eq!(
-        unsafe {
-            libc::socketpair(
-                libc::AF_UNIX,
-                libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                0,
-                descriptors.as_mut_ptr(),
-            )
-        },
-        0
-    );
-    // SAFETY: the successful socketpair call produced these two owned live FDs.
-    unsafe {
-        (
-            OwnedFd::from_raw_fd(descriptors[0]),
-            OwnedFd::from_raw_fd(descriptors[1]),
-        )
-    }
+    rustix::net::socketpair(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -43,11 +32,9 @@ fn transferred_descriptor_keeps_storage_alive_after_sender_closes() {
     assert_eq!(payload, b"header");
     assert_eq!(descriptors.len(), 1);
     let descriptor = descriptors.pop().unwrap();
-    // SAFETY: fcntl F_GETFD only inspects the borrowed descriptor's flags.
-    assert_ne!(
-        unsafe { libc::fcntl(descriptor.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
-        0
-    );
+    assert!(rustix::io::fcntl_getfd(&descriptor)
+        .unwrap()
+        .contains(rustix::io::FdFlags::CLOEXEC));
     let file = File::from(descriptor);
     let mut bytes = [0; 6];
     file.read_exact_at(&mut bytes, 0).unwrap();

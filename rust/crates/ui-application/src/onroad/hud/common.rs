@@ -574,6 +574,7 @@ mod tests {
             active: true,
             fresh: true,
             sha256: None,
+            noo_v8: false,
             preparation: serde_json::Value::Null,
         };
         assert_eq!(

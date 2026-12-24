@@ -6,8 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-[lints.rust]
-unsafe_op_in_unsafe_fn = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 openpilot-radard = { path = "../radard", default-features = false }
@@ -21,7 +21,7 @@ openpilot-runtime-version = { path = "../runtime-version" }
 openpilot-hardware-info = { path = "../hardware-info" }
 rustix = { version = "1", features = ["thread", "time"] }
 signal-hook = "0.3"
-libc = "0.2"
+openpilot-platform = { path = "../platform" }
 openpilot-beepd = { path = "../beepd" }
 openpilot-calibrationd = { path = "../calibrationd", default-features = false }
 openpilot-cereal = { path = "../cereal" }

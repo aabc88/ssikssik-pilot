@@ -7,7 +7,7 @@ use std::{
     env,
     fs::{File, OpenOptions},
     io::Read as _,
-    os::fd::{AsFd, AsRawFd},
+    os::fd::AsFd,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
@@ -96,11 +96,9 @@ fn publisher_lock(path: &Path) -> Result<File, Error> {
         .mode(0o600)
         .open(lock_path)
         .map_err(|error| Error::Io("open publisher lock", error))?;
-    // SAFETY: file owns this live FD; flock has no pointer argument and the
-    // exclusive nonblocking lock is retained by keeping file alive in Queue.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(Error::last("another Rust publisher owns this endpoint"));
-    }
+    // The lock is retained by keeping file alive in Queue.
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+        .map_err(|error| Error::Io("another Rust publisher owns this endpoint", error.into()))?;
     Ok(file)
 }
 
@@ -132,9 +130,10 @@ fn uid() -> Result<u64, Error> {
     File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut random))
         .map_err(|error| Error::Io("read msgq registration entropy", error))?;
-    // SAFETY: gettid has no pointer arguments and identifies the calling thread.
-    let tid = unsafe { libc::syscall(libc::SYS_gettid) };
-    let tid = u32::try_from(tid).map_err(|_| Error::last("read thread ID"))?;
+    let tid = rustix::thread::gettid()
+        .as_raw_nonzero()
+        .get()
+        .unsigned_abs();
     Ok((u64::from(u32::from_ne_bytes(random)) << 32) | u64::from(tid))
 }
 

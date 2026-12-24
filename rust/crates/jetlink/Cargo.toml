@@ -6,9 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-[lints.rust]
-unsafe_code = "deny"
-unsafe_op_in_unsafe_fn = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 openpilot-ssikssik = { path = "../ssikssik" }
@@ -22,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror = "2"
 libc = "0.2"
+nix = { version = "0.31.3", default-features = false, features = ["signal"] }
+openpilot-platform = { path = "../platform" }
 openpilot-params = { path = "../params" }
 openpilot-logging = { path = "../logging" }
 signal-hook = "0.3"

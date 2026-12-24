@@ -8,13 +8,14 @@ publish = false
 
 [features]
 default = ["native-skip-miri"]
-native-skip-miri = ["dep:libc", "dep:nix"]
+native-skip-miri = ["dep:libc", "dep:nix", "dep:rustix"]
 visionipc-ion = ["native-skip-miri"]
 webcam-inactive-stream = ["native-skip-miri"]
 
 [dependencies]
 libc = { version = "0.2", optional = true }
 nix = { version = "0.31.3", optional = true, features = ["poll", "signal"] }
+rustix = { version = "1", features = ["event", "fs", "net", "thread"], optional = true }
 thiserror = "2"
 
 [build-dependencies]

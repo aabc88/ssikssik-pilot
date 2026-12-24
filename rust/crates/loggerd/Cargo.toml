@@ -13,13 +13,13 @@ static-ffmpeg = ["ffmpeg-next/static"]
 capnp = "=0.27.2"
 ffmpeg-next = { version = "=8.1.0", default-features = false, features = ["codec", "format"] }
 getrandom = "0.4"
-libc = "0.2"
+nix = { version = "0.31.3", default-features = false, features = ["fs"] }
 openpilot-cereal = { path = "../cereal" }
 openpilot-logging = { path = "../logging" }
 openpilot-messaging = { path = "../messaging" }
 openpilot-msgq = { path = "../msgq" }
 openpilot-params = { path = "../params" }
-rustix = { version = "1", features = ["time", "fs", "process", "thread", "try_close"] }
+rustix = { version = "1", features = ["time", "fs", "process", "thread"] }
 signal-hook = "0.3"
 thiserror = "2"
 zstd = "0.13"

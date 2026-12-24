@@ -225,8 +225,10 @@ pub fn watch_parent_progress(progress: Option<std::path::PathBuf>) -> bool {
     if parent.is_none_or(|pid| pid.as_raw_nonzero().get() == 1) {
         return false;
     }
+    // The caller is the worker thread, whose record the watchdog thread samples.
+    let words = crate::worker_progress::current();
     std::thread::spawn(move || {
-        let mut watchdog = crate::worker_progress::Watchdog::new(progress);
+        let mut watchdog = crate::worker_progress::Watchdog::new(progress, words);
         while rustix::process::getppid() == parent {
             watchdog.tick();
             std::thread::sleep(std::time::Duration::from_millis(50));

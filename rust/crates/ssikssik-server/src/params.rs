@@ -296,7 +296,7 @@ impl Backend {
                     .map_err(|_| Error::Source("value too large to convert to int".into()))?;
                 number.to_string()
             }
-            Some(3) => native::float_text(python_float(value)? as f32)?,
+            Some(3) => native::float_text(python_float(value)? as f32),
             Some(4) => {
                 return Err(crate::param_native::mismatch(
                     name,

@@ -6,8 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 openpilot-managed-entry = { path = "../managed-entry" }
@@ -23,7 +23,7 @@ url = "=2.5.8"
 rustix = { version = "1", features = ["time", "system"] }
 rand = "0.9"
 signal-hook = "0.3"
-libc = "0.2"
+nix = { version = "0.31.3", default-features = false, features = ["net"] }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -1,45 +1,48 @@
-#![expect(unsafe_code, reason = "approved system zlib C ABI encoder boundary")]
 use super::error;
 use crate::Error;
-use libc::{c_int, c_ulong};
-use libloading::Library;
+use zlib_rs::{Deflate, DeflateFlush, Status};
 
-type Bound = unsafe extern "C" fn(c_ulong) -> c_ulong;
-type Compress = unsafe extern "C" fn(*mut u8, *mut c_ulong, *const u8, c_ulong, c_int) -> c_int;
-
+/// A level 9 zlib stream, as the source's `zlib.compress(raw, 9)`. The bytes
+/// can differ from the C library's, but any zlib decoder restores the input.
 pub(crate) fn compress(source: &[u8]) -> Result<Vec<u8>, Error> {
-    // SAFETY: libz.so.1 is the system zlib ABI from zlib.h; it retains no Rust
-    // callbacks. The handle remains alive until the calls below finish.
-    let library =
-        unsafe { Library::new("libz.so.1") }.map_err(|failure| error(failure.to_string()))?;
-    // SAFETY: these two symbol signatures use the exact zlib.h C ABI widths.
-    let bound = unsafe { library.get::<Bound>(b"compressBound\0") }
-        .map_err(|failure| error(failure.to_string()))?;
-    // SAFETY: compress2 matches zlib.h and is called while its Library lives.
-    let compress = unsafe { library.get::<Compress>(b"compress2\0") }
-        .map_err(|failure| error(failure.to_string()))?;
-    let source_size =
-        c_ulong::try_from(source.len()).map_err(|_| error("zlib source size overflow"))?;
-    // SAFETY: compressBound accepts every uLong size and retains no pointers.
-    let capacity = usize::try_from(unsafe { bound(source_size) })
-        .map_err(|_| error("zlib compressed size overflow"))?;
-    let mut output = vec![0; capacity];
-    let mut size =
-        c_ulong::try_from(capacity).map_err(|_| error("zlib compressed size overflow"))?;
-    // SAFETY: source is readable for source_size bytes; output is exclusively
-    // writable for size bytes; size is initialized and valid. Level9 is valid.
-    let status = unsafe {
-        compress(
-            output.as_mut_ptr(),
-            &mut size,
-            source.as_ptr(),
-            source_size,
-            9,
-        )
-    };
-    if status != 0 || size as u128 > output.len() as u128 {
-        return Err(error(format!("Error {status} while compressing data")));
+    let mut state = Deflate::new(9, true, 15);
+    let mut output = Vec::new();
+    loop {
+        let consumed = state.total_in() as usize;
+        let before = state.total_out();
+        let mut chunk = [0_u8; 16384];
+        let result = state.compress(&source[consumed..], &mut chunk, DeflateFlush::Finish);
+        let produced = (state.total_out() - before) as usize;
+        output.extend_from_slice(&chunk[..produced]);
+        match result {
+            Ok(Status::StreamEnd) => return Ok(output),
+            // Finish reports a full output chunk this way until the stream ends.
+            Ok(Status::Ok | Status::BufError) if produced != 0 => {}
+            result => {
+                return Err(error(format!("Error while compressing data: {result:?}")));
+            }
+        }
     }
-    output.truncate(size as usize);
-    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::compression, compress};
+
+    #[test]
+    fn every_size_roundtrips_across_output_chunks() {
+        let mut word = 1_u32;
+        let noise: Vec<u8> = (0..100_000)
+            .map(|_| {
+                word = word.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (word >> 24) as u8
+            })
+            .collect();
+        for size in [0, 1, 100, 16_383, 16_384, 16_385, 100_000] {
+            for source in [&noise[..size], &vec![7; size][..]] {
+                let encoded = compress(source).unwrap();
+                assert_eq!(compression::zlib(&encoded).unwrap(), source);
+            }
+        }
+    }
 }

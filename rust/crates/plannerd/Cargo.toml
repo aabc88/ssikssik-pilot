@@ -9,14 +9,14 @@ publish = false
 [features]
 signal-validation = ["native-skip-miri"]
 default = ["native-skip-miri"]
-native-skip-miri = ["dep:libloading", "dep:sha2", "dep:openpilot-beepd", "dep:openpilot-calibrationd", "dep:openpilot-params", "dep:libc", "dep:rustix", "dep:signal-hook", "dep:openpilot-messaging", "dep:openpilot-logging"]
+native-skip-miri = ["dep:libloading", "dep:sha2", "dep:openpilot-beepd", "dep:openpilot-calibrationd", "dep:openpilot-params", "dep:openpilot-platform", "dep:rustix", "dep:signal-hook", "dep:openpilot-messaging", "dep:openpilot-logging"]
 
 [lints.rust]
 unsafe_code = "deny"
 
 [dependencies]
 openpilot-managed-entry = { path = "../managed-entry" }
-libc = { version = "0.2", optional = true }
+openpilot-platform = { path = "../platform", optional = true }
 rustix = { version = "1", features = ["thread", "time"], optional = true }
 signal-hook = { version = "0.3", optional = true }
 openpilot-messaging = { path = "../messaging", optional = true }

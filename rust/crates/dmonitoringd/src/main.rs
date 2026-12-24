@@ -42,13 +42,7 @@ fn options() -> Result<Option<Option<u64>>, Error> {
 
 fn configure() -> Result<(), Error> {
     if std::path::Path::new("/TICI").is_file() {
-        // SAFETY: integer/timespec fields allow zero, including musl's additional sched_param fields.
-        let mut settings: libc::sched_param = unsafe { std::mem::zeroed() };
-        settings.sched_priority = 5;
-        // SAFETY: sched_setscheduler borrows the initialized parameter for this call only.
-        if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &settings) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        openpilot_platform::scheduler::fifo(5)?;
         let mut cores = rustix::thread::CpuSet::new();
         for core in 0..4 {
             cores.set(core);

@@ -6,47 +6,25 @@ pub fn open() -> Result<Params, Error> {
     Ok(Params::for_runtime()?)
 }
 
-fn terminated(params: &Params, key: &str) -> Result<Option<Vec<u8>>, Error> {
-    let Some(mut bytes) = params.get(key)?.filter(|bytes| !bytes.is_empty()) else {
-        return Ok(None);
-    };
-    bytes.push(0);
-    Ok(Some(bytes))
+fn present(params: &Params, key: &str) -> Result<Option<Vec<u8>>, Error> {
+    Ok(params.get(key)?.filter(|bytes| !bytes.is_empty()))
 }
 
 pub fn float(params: &Params, key: &str) -> Result<f64, Error> {
-    let Some(bytes) = terminated(params, key)? else {
+    let Some(bytes) = present(params, key)? else {
         return Ok(0.0);
     };
-    let start = bytes.as_ptr().cast();
-    let mut end = std::ptr::null_mut();
-    // SAFETY: the terminated input and writable end pointer outlive strtof; errno is thread-local.
-    let (value, error) = unsafe {
-        *libc::__errno_location() = 0;
-        let value = libc::strtof(start, &mut end);
-        (value, *libc::__errno_location())
-    };
-    if start == end || error == libc::ERANGE {
-        return Err(Error::Contract("invalid float parameter"));
-    }
-    Ok(f64::from(value))
+    openpilot_platform::number::strtof(&bytes)
+        .map(f64::from)
+        .ok_or(Error::Contract("invalid float parameter"))
 }
 
 pub fn integer(params: &Params, key: &str) -> Result<i32, Error> {
-    let Some(bytes) = terminated(params, key)? else {
+    let Some(bytes) = present(params, key)? else {
         return Ok(0);
     };
-    let start = bytes.as_ptr().cast();
-    let mut end = std::ptr::null_mut();
-    // SAFETY: the terminated input and writable end pointer outlive strtol; errno is thread-local.
-    let (value, error) = unsafe {
-        *libc::__errno_location() = 0;
-        let value = libc::strtol(start, &mut end, 10);
-        (value, *libc::__errno_location())
-    };
-    if start == end || error == libc::ERANGE {
-        return Err(Error::Contract("invalid integer parameter"));
-    }
+    let value = openpilot_platform::number::strtol(&bytes)
+        .ok_or(Error::Contract("invalid integer parameter"))?;
     i32::try_from(value).map_err(|_| Error::Contract("integer parameter out of range"))
 }
 
@@ -63,14 +41,14 @@ pub(crate) fn bool_or_default(params: &Params, key: &str, default: bool) -> Resu
 }
 
 pub fn jetlink_join_driving(params: &Params) -> Result<bool, Error> {
-    if terminated(params, "JetlinkJoinDriving")?.is_none() {
+    if present(params, "JetlinkJoinDriving")?.is_none() {
         return Ok(false);
     }
     Ok(integer(params, "JetlinkJoinDriving")? == 1)
 }
 
 fn float_or_default(params: &Params, key: &str, default: f64) -> Result<f64, Error> {
-    if terminated(params, key)?.is_none() {
+    if present(params, key)?.is_none() {
         return Ok(default);
     }
     float(params, key)
@@ -83,7 +61,7 @@ fn clamped_int_or_default(
     min: i32,
     max: i32,
 ) -> Result<i32, Error> {
-    if terminated(params, key)?.is_none() {
+    if present(params, key)?.is_none() {
         return Ok(default.clamp(min, max));
     }
     match integer(params, key) {
@@ -95,7 +73,7 @@ fn clamped_int_or_default(
 
 /// Match common/stopping_params.py without writing to Params on the frame thread.
 pub fn stopping_speed(params: &Params) -> Result<f64, Error> {
-    if terminated(params, "VEgoStopping")?.is_none() {
+    if present(params, "VEgoStopping")?.is_none() {
         return Ok(0.5);
     }
     match float(params, "VEgoStopping") {

@@ -21,7 +21,6 @@ pub mod peer;
 pub mod phase;
 pub mod physical;
 pub mod plan_hypothesis;
-#[allow(unsafe_code, reason = "Linux pthread signal mask and scheduling ABI")]
 pub mod platform;
 pub mod protocol_choice;
 pub mod recovery;

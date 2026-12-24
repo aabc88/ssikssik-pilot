@@ -1,12 +1,16 @@
 //! Optional source-compatible 48-byte worker progress record.
-//! The worker writes only its private mapping; the supervisor reads before termination.
+//! The worker replaces the whole record; the supervisor reads before termination.
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom},
+    os::unix::fs::FileExt,
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
 };
 
 mod watchdog;
@@ -37,67 +41,71 @@ fn seconds(clock: rustix::time::ClockId) -> f64 {
     value.tv_sec as f64 + value.tv_nsec as f64 * 1e-9
 }
 
-struct Mapping {
-    address: *mut std::ffi::c_void,
+/// One record: generation, stage, frame, stage start, thread CPU and thread ID.
+type Words = [AtomicU64; SIZE / 8];
+
+/// The worker thread publishes each stage twice: to `words` for the watchdog in
+/// this process, and to the file for the supervisor. One positioned write of an
+/// even generation replaces the whole file record.
+struct Record {
+    file: File,
+    words: Arc<Words>,
     generation: u64,
     frame: u64,
 }
-impl Mapping {
+impl Record {
     fn open(path: &Path) -> std::io::Result<Self> {
         let file = OpenOptions::new()
             .create(true)
             .truncate(true)
-            .read(true)
             .write(true)
             .open(path)?;
         file.set_len(SIZE as u64)?;
-        // SAFETY: this owned fixed-size temporary file remains 48 bytes throughout the
-        // worker's lifetime. Only this thread writes, through aligned atomic words.
-        let address = unsafe {
-            rustix::mm::mmap(
-                std::ptr::null_mut(),
-                SIZE,
-                rustix::mm::ProtFlags::READ | rustix::mm::ProtFlags::WRITE,
-                rustix::mm::MapFlags::SHARED,
-                &file,
-                0,
-            )?
-        };
         Ok(Self {
-            address,
+            file,
+            words: Arc::default(),
             generation: 0,
             frame: 0,
         })
     }
     fn mark(&mut self, stage: usize) {
         self.generation = self.generation.wrapping_add(2).max(2);
-        // SAFETY: mmap is page aligned and contains six initialized u64 slots;
-        // all access within this process uses atomics and the mapping outlives them.
-        let words = unsafe { std::slice::from_raw_parts(self.address.cast::<AtomicU64>(), 6) };
-        words[0].store((self.generation - 1).to_le(), Ordering::SeqCst);
-        for (slot, value) in words[1..].iter().zip([
+        let record = [
+            self.generation,
             stage as u64,
             self.frame,
             seconds(rustix::time::ClockId::Monotonic).to_bits(),
             seconds(rustix::time::ClockId::ThreadCPUTime).to_bits(),
             rustix::thread::gettid().as_raw_nonzero().get() as u64,
-        ]) {
-            slot.store(value.to_le(), Ordering::SeqCst);
+        ];
+        self.words[0].store(self.generation - 1, Ordering::SeqCst);
+        for (slot, value) in self.words.iter().zip(record).skip(1) {
+            slot.store(value, Ordering::SeqCst);
         }
-        words[0].store(self.generation.to_le(), Ordering::SeqCst);
+        self.words[0].store(self.generation, Ordering::SeqCst);
+        let mut bytes = [0; SIZE];
+        for (target, value) in bytes.chunks_exact_mut(8).zip(record) {
+            target.copy_from_slice(&value.to_le_bytes());
+        }
+        // Diagnostics are optional: a full or failing disk never stops inference.
+        let _ = self.file.write_all_at(&bytes, 0);
     }
 }
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        // SAFETY: this is the sole owner of the original mapping and exact length.
-        let _ = unsafe { rustix::mm::munmap(self.address, SIZE) };
-    }
-}
-thread_local! { static PROGRESS: RefCell<Option<Mapping>> = const { RefCell::new(None) }; }
+thread_local! { static PROGRESS: RefCell<Option<Record>> = const { RefCell::new(None) }; }
 
-/// Diagnostics are optional: failure to map must never prevent inference.
+/// The record this thread is publishing, for a watchdog on another thread.
+pub(crate) fn current() -> Option<Arc<Words>> {
+    PROGRESS.with(|value| {
+        value
+            .borrow()
+            .as_ref()
+            .map(|record| Arc::clone(&record.words))
+    })
+}
+
+/// Diagnostics are optional: failure to open must never prevent inference.
 pub fn initialize(path: &Path) {
-    PROGRESS.with(|value| *value.borrow_mut() = Mapping::open(path).ok());
+    PROGRESS.with(|value| *value.borrow_mut() = Record::open(path).ok());
     mark("starting");
 }
 pub fn mark(stage: &str) {

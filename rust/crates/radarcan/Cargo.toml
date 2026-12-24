@@ -20,7 +20,7 @@ openpilot-messaging = { path = "../messaging", default-features = false }
 openpilot-msgq = { path = "../msgq" }
 openpilot-logging = { path = "../logging" }
 rustix = { version = "1", features = ["thread", "time", "process"] }
-libc = "0.2"
+openpilot-platform = { path = "../platform" }
 signal-hook = "0.3"
 indexmap = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }

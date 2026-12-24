@@ -1,6 +1,7 @@
 use super::{Buffer, CallResult, Device, Session};
 use openpilot_camerad::{ioctl::DEQUEUE_EVENT_IOCTL, requests::FrameEvent};
-use std::os::fd::{AsRawFd, BorrowedFd};
+use rustix::event::{PollFd, PollFlags, Timespec};
+use std::os::fd::BorrowedFd;
 
 #[derive(Debug)]
 pub struct PollResult {
@@ -26,6 +27,28 @@ pub struct CameraEvent {
     pub frame: FrameEvent,
 }
 
+/// poll(2): a negative timeout waits indefinitely. The first descriptor is the camera.
+fn poll(descriptors: &mut [PollFd<'_>], timeout_ms: i32) -> PollResult {
+    let timeout = u64::try_from(timeout_ms).ok().map(|ms| Timespec {
+        tv_sec: (ms / 1000) as _,
+        tv_nsec: (ms % 1000 * 1_000_000) as _,
+    });
+    let result = match rustix::event::poll(descriptors, timeout.as_ref()) {
+        Ok(count) => CallResult {
+            code: count as i32,
+            errno: 0,
+        },
+        Err(error) => CallResult {
+            code: -1,
+            errno: error.raw_os_error(),
+        },
+    };
+    PollResult {
+        result,
+        revents: descriptors[0].revents().bits() as i16,
+    }
+}
+
 impl Device {
     pub fn poll_frames(
         &self,
@@ -33,54 +56,28 @@ impl Device {
         timeout_ms: i32,
     ) -> (PollResult, Vec<bool>) {
         let mut descriptors = Vec::with_capacity(completions.len() + 1);
-        descriptors.push(libc::pollfd {
-            fd: self.raw_fd(),
-            events: libc::POLLPRI,
-            revents: 0,
-        });
-        descriptors.extend(completions.iter().map(|fd| libc::pollfd {
-            fd: fd.as_ref().map_or(-1, AsRawFd::as_raw_fd),
-            events: libc::POLLIN,
-            revents: 0,
-        }));
-        // SAFETY: Every descriptor is initialized and each borrowed FD outlives poll.
-        let code = unsafe {
-            libc::poll(
-                descriptors.as_mut_ptr(),
-                descriptors.len() as libc::nfds_t,
-                timeout_ms,
-            )
-        };
-        let result = PollResult {
-            result: CallResult {
-                code,
-                errno: std::io::Error::last_os_error().raw_os_error().unwrap_or(0),
-            },
-            revents: descriptors[0].revents,
-        };
-        (
-            result,
-            descriptors[1..]
+        descriptors.push(PollFd::new(self, PollFlags::PRI));
+        descriptors.extend(
+            completions
                 .iter()
-                .map(|fd| fd.revents & libc::POLLIN != 0)
-                .collect(),
-        )
+                .flatten()
+                .map(|fd| PollFd::new(fd, PollFlags::IN)),
+        );
+        let result = poll(&mut descriptors, timeout_ms);
+        let mut polled = descriptors[1..].iter();
+        let ready = completions
+            .iter()
+            .map(|fd| {
+                fd.is_some()
+                    && polled
+                        .next()
+                        .is_some_and(|fd| fd.revents().contains(PollFlags::IN))
+            })
+            .collect();
+        (result, ready)
     }
     pub fn poll_priority(&self, timeout_ms: i32) -> PollResult {
-        let mut descriptor = libc::pollfd {
-            fd: self.raw_fd(),
-            events: libc::POLLPRI,
-            revents: 0,
-        };
-        // SAFETY: FFI: poll receives exactly one initialized mutable descriptor for this call.
-        let code = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
-        PollResult {
-            result: CallResult {
-                code,
-                errno: std::io::Error::last_os_error().raw_os_error().unwrap_or(0),
-            },
-            revents: descriptor.revents,
-        }
+        poll(&mut [PollFd::new(self, PollFlags::PRI)], timeout_ms)
     }
 
     pub fn dequeue_event(&self) -> (CallResult, CameraEvent) {

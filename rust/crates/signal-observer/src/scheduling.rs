@@ -4,19 +4,6 @@ use rustix::{
     thread::{sched_getaffinity, sched_setaffinity, CpuSet},
 };
 use std::{fs, io};
-#[allow(unsafe_code)]
-fn set_other(tid: i32) -> io::Result<()> {
-    // SAFETY: GNU/MUSL sched_param contains only C integers, integer timespecs,
-    // and reserved storage; all-zero is valid for every field.
-    let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
-    param.sched_priority = 0;
-    // SAFETY: tid is a parsed positive Linux task ID; the initialized parameter
-    // is borrowed for this synchronous syscall and contains no pointers.
-    if unsafe { libc::sched_setscheduler(tid, libc::SCHED_OTHER, &param) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
 fn select_little_cores(current: &CpuSet) -> io::Result<CpuSet> {
     // Keep the nice-19 signal observer off core 3 (pandad CAN/SPI) when cores 0..2 are permitted.
     let mut allowed = CpuSet::new();
@@ -49,7 +36,7 @@ pub fn configure() -> io::Result<()> {
         let pid = Pid::from_raw(tid).ok_or_else(|| io::Error::other("invalid task ID"))?;
         let apply = || -> io::Result<()> {
             sched_setaffinity(Some(pid), &little)?;
-            set_other(tid)?;
+            openpilot_platform::scheduler::other(tid)?;
             setpriority_process(Some(pid), 19)?;
             Ok(())
         };

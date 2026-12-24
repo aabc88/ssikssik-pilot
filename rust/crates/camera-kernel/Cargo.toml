@@ -11,11 +11,12 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [features]
 default = []
-native-skip-miri = ["dep:libc"]
+native-skip-miri = ["dep:libc", "dep:rustix"]
 
 [dependencies]
 libc = { version = "0.2", optional = true }
 openpilot-camerad = { path = "../camerad" }
+rustix = { version = "1", features = ["event"], optional = true }
 thiserror = "2"
 
 [dev-dependencies]

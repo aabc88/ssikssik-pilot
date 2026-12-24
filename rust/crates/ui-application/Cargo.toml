@@ -14,8 +14,8 @@ path = "src/bin/agnos_updater.rs"
 name = "openpilot-ui"
 path = "src/bin/ui.rs"
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true
 
 [dependencies]
 openpilot-ui-core = { path = "../ui-core" }
@@ -39,7 +39,7 @@ flate2 = "1"
 openpilot-registration = { path = "../registration" }
 openpilot-uploader = { path = "../uploader" }
 openpilot-timed = { path = "../timed" }
-libc = "0.2"
+openpilot-platform = { path = "../platform" }
 qrcodegen = "=1.8.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 openpilot-ui-framework = { path = "../ui-framework" }

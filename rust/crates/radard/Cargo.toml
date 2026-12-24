@@ -8,7 +8,7 @@ publish = false
 
 [features]
 default = ["native-skip-miri"]
-native-skip-miri = ["dep:libc", "dep:rustix", "dep:signal-hook", "dep:openpilot-params", "dep:openpilot-logging", "dep:openpilot-beepd"]
+native-skip-miri = ["dep:openpilot-platform", "dep:rustix", "dep:signal-hook", "dep:openpilot-params", "dep:openpilot-logging", "dep:openpilot-beepd"]
 
 [dependencies]
 openpilot-can = { path = "../can" }
@@ -16,7 +16,7 @@ openpilot-managed-entry = { path = "../managed-entry" }
 openpilot-cereal = { path = "../cereal" }
 openpilot-messaging = { path = "../messaging", default-features = false }
 capnp = "=0.27.2"
-libc = { version = "0.2", optional = true }
+openpilot-platform = { path = "../platform", optional = true }
 rustix = { version = "1", features = ["thread", "time", "fs"], optional = true }
 signal-hook = { version = "0.3", optional = true }
 openpilot-params = { path = "../params", optional = true }
@@ -35,8 +35,8 @@ num-traits = "0.2"
 libm = "0.2"
 indexmap = { version = "2", features = ["serde"] }
 
-[lints.rust]
-unsafe_code = "deny"
+[lints]
+workspace = true
 
 [build-dependencies]
 sha2 = "0.10"
