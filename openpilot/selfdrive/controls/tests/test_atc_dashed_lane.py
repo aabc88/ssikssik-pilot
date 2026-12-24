@@ -39,7 +39,8 @@ def drive(monkeypatch):
         cs.laneLineInfoMonoTime = int((state.now - (1.0 if state.stale_line else 0.01)) * 1e9)
       if state.stock_tbt_age is not None:
         cs.vehicleNaviStockTbtMonoTime = int((state.now - state.stock_tbt_age) * 1e9)
-      helper.update(cs, md, state.lateral, probability, nav, radar, atc_valid=state.valid, indicator_valid=state.indicator_valid)
+      helper.update(cs, md, state.lateral, probability, nav, radar, atc_valid=state.valid, indicator_valid=state.indicator_valid,
+                    long_active=getattr(state, "long_active", False))
     return helper.lane_change_state
 
   monkeypatch.setattr('openpilot.selfdrive.controls.lib.desire_helper.time.monotonic', lambda: state.now)
@@ -505,8 +506,10 @@ def city_light(d, side, request):
 
 @pytest.mark.parametrize(('speed', 'wait_ticks'), [(20., 39), (10., 59)])
 @pytest.mark.parametrize(('atc_type', 'side'), [('atc right', 2), ('turn left prepare', 1)])
-def test_city_waits_for_its_actual_lamp_time_and_distance(city_drive, speed, wait_ticks, atc_type, side):
+@pytest.mark.parametrize('require_long', [False, True])
+def test_city_waits_for_its_actual_lamp_time_and_distance(city_drive, speed, wait_ticks, atc_type, side, require_long):
   d = city_drive
+  d.nav.vehicleNaviAtcRequiresLong = d.long_active = require_long
   d.cs.vEgo = speed
   d.nav.atcType, d.nav.xTurnInfo = atc_type, side
   request = city_request(d, side)
@@ -519,6 +522,37 @@ def test_city_waits_for_its_actual_lamp_time_and_distance(city_drive, speed, wai
   assert d.step(3) == LCS.laneChangeStarting
   assert d.h.city_lane_signal.request_ns == 0 and d.h.auto_turn_signal == side
   assert d.h.auto_turn_signal_lane_change
+
+
+def test_stock_prepare_requires_long_control_even_with_earlier_atc_message(city_drive):
+  d = city_drive
+  d.nav.vehicleNaviAtcRequiresLong = True
+  assert d.step(30) == LCS.off and not d.h.city_lane_signal.request_ns
+  d.long_active = True
+  req = city_request(d, 2)
+  city_light(d, 2, req)
+  d.long_active = False
+  assert d.step(10) == LCS.off and not d.h.city_lane_signal.request_ns
+  assert d.h.auto_turn_signal == 0
+  d.cs.blinkerLever = d.cs.turnSignalDriverDirection = 2
+  assert d.step() == LCS.preLaneChange and d.h.driver_blinker_state == 2
+
+
+@pytest.mark.parametrize('cue', ['fork right prepare', 'fork right', 'atc right', 'turn right'])
+@pytest.mark.parametrize('long_active,fresh', [(False, True), (True, False)])
+def test_stock_navigation_cannot_start_with_inactive_or_stale_long_control(drive, cue, long_active, fresh):
+  d = drive
+  d.h.atcPreLaneChange = d.nav.vehicleNaviAtcRequiresLong = d.nav.vehicleNaviAtcActive = True
+  d.nav.atcType, d.nav.xTurnInfo, d.nav.xDistToTurn = cue, 2, 100.
+  d.cs.vehicleNaviControlledAccessRoad = cue.startswith('fork')
+  d.cs.vehicleNaviCurrentLane, d.cs.vehicleNaviLaneCount, d.cs.rightLaneLine = 2, 4, 15
+  d.long_active, d.indicator_valid = long_active, fresh
+  for _ in range(35):
+    assert d.step() == LCS.off
+    assert d.h.desire == log.Desire.none and not d.h.auto_turn_signal and not d.h.atc_pre_lane_move
+  d.long_active = d.indicator_valid = True
+  d.step(3)
+  assert d.h.atc_type == cue and d.h.atc_active == 1
 
 
 def test_city_can_indicate_while_waiting_for_front_gap(city_drive):

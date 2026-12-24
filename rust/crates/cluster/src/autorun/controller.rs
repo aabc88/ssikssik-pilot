@@ -48,7 +48,7 @@ pub fn run(
             return Err(Error::Interrupted);
         }
         platform.offroad()?;
-        let settings = params.settings();
+        let mut settings = params.settings();
         let Some(mut expected) = product_id(settings.hud_mode) else {
             println!(
                 "[cluster_autorun] ClusterHud={}; stopping cluster HUD",
@@ -92,6 +92,11 @@ pub fn run(
             let Some(found) = super::wait::supported_device(params, platform, expected) else {
                 continue;
             };
+            // The panel and encoder selection may have changed while unplugged.
+            settings = params.settings();
+            if product_id(settings.hud_mode) != Some(found) || !params.output_allowed() {
+                continue;
+            }
             expected = found;
         }
         println!(
@@ -166,6 +171,7 @@ mod tests {
         find_results: VecDeque<Option<u16>>,
         find_calls: Vec<u16>,
         event_rx: Option<UnixDatagram>,
+        change_encoder_on_wait: Option<Params>,
     }
 
     impl Platform for FakePlatform {
@@ -192,6 +198,9 @@ mod tests {
         }
 
         fn events(&mut self) -> Events {
+            if let Some(params) = self.change_encoder_on_wait.take() {
+                params.put("ClusterHudEncoder", b"1").unwrap();
+            }
             self.event_rx
                 .take()
                 .map_or_else(Events::default, |socket| Events::from_socket(socket.into()))
@@ -239,6 +248,7 @@ mod tests {
                     find_results: VecDeque::from([Some(0x0092)]),
                     find_calls: Vec::new(),
                     event_rx: None,
+                    change_encoder_on_wait: None,
                 };
                 let mut entrypoint = RecordingEntrypoint {
                     params,
@@ -293,6 +303,7 @@ mod tests {
                     find_results: VecDeque::from([None, Some(0x0092)]),
                     find_calls: Vec::new(),
                     event_rx: Some(rx),
+                    change_encoder_on_wait: None,
                 };
                 let mut entrypoint = RecordingEntrypoint {
                     params,
@@ -308,5 +319,37 @@ mod tests {
                 assert!(matches!(entrypoint.requests[0].output, Output::Usb));
             });
         }
+    }
+
+    #[test]
+    fn late_usb_node_starts_once_with_the_current_encoder() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = Params::open(dir.path(), "d").unwrap();
+        params.put("ClusterHud", b"1").unwrap();
+        params.put("ClusterHudDebug", b"1").unwrap();
+        params.put("ClusterHudEncoder", b"0").unwrap();
+        let reader = Reader::new(params.clone());
+        let (tx, rx) = UnixDatagram::pair().unwrap();
+        rx.set_nonblocking(true).unwrap();
+        tx.send(b"add@/devices/usb\0SUBSYSTEM=usb\0PRODUCT=1cbe/92/100\0")
+            .unwrap();
+        let mut platform = FakePlatform {
+            board: true,
+            startup_calls: 0,
+            find_results: VecDeque::from([None, None, Some(0x0092)]),
+            find_calls: vec![],
+            event_rx: Some(rx),
+            change_encoder_on_wait: Some(params.clone()),
+        };
+        let mut entrypoint = RecordingEntrypoint {
+            params,
+            requests: vec![],
+        };
+        run(&reader, &mut platform, &mut entrypoint).unwrap();
+        assert_eq!(platform.find_calls, vec![0x0092; 3]);
+        assert_eq!(entrypoint.requests.len(), 1);
+        let request = entrypoint.requests[0];
+        assert!(matches!(request.output, Output::Usb));
+        assert!(matches!(request.active_encoder, Encoder::Jpeg));
     }
 }

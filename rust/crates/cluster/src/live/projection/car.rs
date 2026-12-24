@@ -69,6 +69,13 @@ impl Projection {
             self.state.recorded_cutin_active,
             self.state.recorded_cutin_sound,
         ) = self.radar.recorded(time);
+        self.state.surround = self.stock.read(car, time, &self.state);
+        self.state.surround.assist = self
+            .assist
+            .filter(|(t, _)| (0.0..=0.30).contains(&(time - *t)))
+            .map(|(_, a)| a);
+        let radar = self.radar.detection_time;
+        self.state.surround.radar_time = (0.0..=0.30).contains(&(time - radar)).then_some(radar);
         self.state.clone()
     }
     fn movement(&mut self, car: Data<'_>) -> f64 {

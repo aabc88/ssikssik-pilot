@@ -260,7 +260,7 @@ impl DeltaAssetV3 {
     pub fn url(&self, default_base: &str) -> String {
         match &self.release_tag {
             Some(tag) => format!(
-                "https://github.com/ssikssik/ssikssik-pilot/releases/download/{tag}/{}",
+                "https://github.com/aabc88/ssikssik-pilot/releases/download/{tag}/{}",
                 self.asset
             ),
             None => format!("{default_base}/{}", self.asset),
@@ -333,7 +333,7 @@ impl BundleArchive {
 
     pub fn url(&self) -> String {
         format!(
-            "https://github.com/ssikssik/ssikssik-pilot/releases/download/{}/{}",
+            "https://github.com/aabc88/ssikssik-pilot/releases/download/{}/{}",
             self.release_tag, self.name
         )
     }

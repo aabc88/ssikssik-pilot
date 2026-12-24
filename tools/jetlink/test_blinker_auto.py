@@ -286,7 +286,8 @@ def test_audio_cue_schema_roundtrip():
 
 
 @pytest.mark.parametrize('stopped_speed', [0., -.003020115/3.6])
-def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch, stopped_speed):
+@pytest.mark.parametrize('long_check', ['off', 'active', 'release', 'stale'])
+def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch, stopped_speed, long_check):
   import blink_source as source
   from opendbc.car.hyundai.values import HyundaiSafetyFlags
   import json
@@ -298,7 +299,7 @@ def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch,
   clock,sent=[10.],[]
   sm=Vehicle()
   sm['modelV2']=NS(meta=NS(desire='none',autoTurnSignal='none',autoTurnSignalLaneChange=False))
-  sm['carrotMan']=NS(atcType='none',xDistToTurn=0)
+  sm['carrotMan']=NS(atcType='none',xDistToTurn=0,vehicleNaviAtcRequiresLong=long_check!='off')
   sm['livePose']=NS(inputsOK=True,sensorsOK=True,posenetOK=True,orientationNED=NS(valid=True,z=0.))
   sm.services=list(sm);sm.valid=dict.fromkeys(sm,True);sm.alive=dict.fromkeys(sm,True)
   def tick(_):
@@ -307,6 +308,16 @@ def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch,
     sm['selfdriveState'].atcTurnStartMonoTime=10100000000 if i else 0
     sm['selfdriveState'].atcTurnDirection='left' if i else 'none'
     sm['carrotMan'].atcType='turn left' if i else 'none'
+    sm['carControl'].longActive = long_check != 'off' and not (long_check == 'release' and i == 3)
+    if i == 3 and long_check == 'stale':
+      sm.recv_time['carControl'] -= .36
+    if i >= 2 and long_check in ('release', 'stale'):
+      # Queue a second turn before losing long control. The old cue must not
+      # initiate a second hold when controls return one sample later.
+      sm['selfdriveState'].atcTurnStartMonoTime = 10200000000
+      sm['selfdriveState'].atcTurnDirection = 'right'
+      sm['carrotMan'].atcType = 'turn right'
+      sm['carrotMan'].xDistToTurn = 50
     sm['modelV2'].meta.desire='turnLeft' if i==2 else 'none'
     sm['carState'].vEgo=stopped_speed if 3<=i<=5 else 5.
     sm['carState'].standstill=3<=i<=5
@@ -335,6 +346,9 @@ def test_actual_source_loop_starts_from_audio_cue_before_model_turn(monkeypatch,
   assert sent[0]['hold'] is None
   assert sent[1]['hold']['source']=='turn' and sent[1]['hold']['direction']=='left'
   assert sent[2]['hold']['id']==sent[1]['hold']['id']
+  if long_check in ('release', 'stale'):
+    assert all(s['hold'] is None for s in sent[3:])
+    return
   assert all(s['hold']['id']==sent[1]['hold']['id'] for s in sent[2:7])
   # Stopped approach survives, but measured turn + wheel return ends at i=7.
   assert all(s['hold'] is None for s in sent[7:])

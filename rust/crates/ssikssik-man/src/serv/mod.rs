@@ -63,6 +63,7 @@ pub struct CarrotServ {
     pub mapbox_nav_active: bool,
     #[serde(skip)]
     pub vehicle_navi_tbt_active: bool,
+    last_atc_from_stock: bool,
     #[serde(skip)]
     pub vehicle_navi_tbt_display_type: u8,
     #[serde(skip)]
@@ -131,6 +132,7 @@ impl CarrotServ {
             turn_floor_until: 0.,
             mapbox_nav_active: false,
             vehicle_navi_tbt_active: false,
+            last_atc_from_stock: false,
             vehicle_navi_tbt_display_type: 0,
             vehicle_navi_tbt_distance_unconfirmed: false,
             vehicle_navi_guidance: None,

@@ -354,6 +354,11 @@ impl Worker {
             event::Which::CarrotMan(v) => v.ok(),
             _ => None,
         });
+        // A held turn and the TBT right-lane helper can outlive the last cue.
+        // Keep manual, voice and observation permissions independent.
+        let nav_allowed = !carrot.is_some_and(|cm| cm.get_vehicle_navi_atc_requires_long())
+            || (ok && control.is_some_and(|cc| cc.get_long_active()));
+        let nav_valid = auto_valid && nav_allowed;
         let snapshot = model_reader.map(snapshot::model).transpose()?;
         let heading = topic("livePose")
             .filter(|t| fresh_topic(t, now, 0.35))
@@ -383,7 +388,7 @@ impl Worker {
             auto = self.automatic.update(AutomaticInput {
                 now,
                 mode,
-                valid: auto_valid,
+                valid: nav_valid,
                 cue: ss.get_atc_turn_start_mono_time() as f64 / 1e9,
                 direction: side(ss.get_atc_turn_direction()?),
                 atc_type: &atc_type,
@@ -437,7 +442,8 @@ impl Worker {
             crate::setting_int(settings, "AutoTurnControlRightLaneChange"),
             highway,
         );
-        let tbt_enabled = !spas
+        let tbt_enabled = nav_allowed
+            && !spas
             && mode == 2
             && matches!(crate::setting_int(settings, "AutoTurnControl"), 1 | 2)
             && tbt_distance > 0;
@@ -490,7 +496,7 @@ impl Worker {
         let tbt_auto = self.tbt.update(TbtInput {
             now,
             enabled: tbt_enabled,
-            valid: auto_valid
+            valid: nav_valid
                 && carrot_short
                 && lat_active
                 && crate::setting_int(settings, "LaneChangeNeedTorque") == 0,
@@ -725,7 +731,7 @@ impl Worker {
                 self.activated_id.as_deref(),
                 acknowledged && !peer_override,
                 (left, right),
-                auto_valid && self.automatic.direction.is_some() && feedback.state == "ready",
+                nav_valid && self.automatic.direction.is_some() && feedback.state == "ready",
             )
         {
             hold.clone_from(&self.policy.hold);
@@ -783,7 +789,7 @@ impl Worker {
             tbt_enabled: tbt_enabled && auto_fresh,
             front_clear,
             observed_source: &observed_source,
-            auto_valid,
+            auto_valid: nav_valid,
             atc_type: if auto_fresh {
                 nav.as_ref().map_or("", |n| n.atc_type.as_str())
             } else {

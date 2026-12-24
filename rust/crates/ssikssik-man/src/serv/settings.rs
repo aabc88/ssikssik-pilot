@@ -41,6 +41,8 @@ pub struct Settings {
     pub vehicle_junction_assist: bool,
     #[serde(default)]
     pub vehicle_navi_route_drive: bool,
+    #[serde(default)]
+    pub vehicle_navi_atc_require_long_active: bool,
     pub camera_control_mode: i64,
     pub safety_factor: f64,
     pub deceleration: f64,
@@ -205,6 +207,7 @@ impl Settings {
             vehicle_curve_control_end: value_or("VehicleNaviCurveCtrlEnd", 3)?.max(0.),
             vehicle_junction_assist: bool_or("VehicleNaviJunctionAssist", false)?,
             vehicle_navi_route_drive: opt_bool("VehicleNaviRouteDrive"),
+            vehicle_navi_atc_require_long_active: opt_bool("VehicleNaviAtcRequireLongActive"),
             camera_control_mode: integer_or("VehicleSpeedCameraControlMode", 1)?.clamp(0, 3),
             safety_factor: value_or("AutoNaviSpeedSafetyFactor", 105)? * 0.01,
             deceleration: value_or("AutoNaviSpeedDecelRate", 120)? * 0.01,

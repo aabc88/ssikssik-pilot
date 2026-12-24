@@ -49,7 +49,7 @@ impl Download for CurlDownload {
         max_bytes: u64,
         cancel: &AtomicBool,
     ) -> Result<()> {
-        if !url.starts_with("https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-")
+        if !url.starts_with("https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-")
         {
             return Err(invalid(
                 "download origin is outside runtime release repository",

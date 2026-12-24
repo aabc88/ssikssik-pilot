@@ -10,7 +10,7 @@
 //! into the vertex colours ([`vehicle::bake`]); the sprites are made once.
 mod park;
 mod reverse;
-mod vehicle;
+pub(super) mod vehicle;
 pub mod weather;
 
 use super::{ClusterUiRenderer, Result};
@@ -173,7 +173,15 @@ impl ClusterUiRenderer {
                 .gear
                 .park_sprite
                 .as_ref()
-                .is_none_or(|(key, _)| key != name);
+                .is_none_or(|(key, sprite)| key != name || sprite.is_none());
+            if self
+                .gear
+                .park_sprite
+                .as_ref()
+                .is_some_and(|(key, _)| key != name)
+            {
+                self.gear.park_retry = None;
+            }
             if outdated && retry_due(self.gear.park_retry) {
                 self.gear.park_retry = Some(retry_later());
                 let sprite = self.render_vehicle_sprite(name, vehicle::View::Park);

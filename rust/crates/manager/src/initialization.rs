@@ -47,6 +47,7 @@ pub fn initialize(
     }
     crate::parameters::configure_monitoring(params)?;
     crate::parameters::migrate_atc(params)?;
+    crate::parameters::migrate_cluster_hud_fps(params)?;
     crate::parameters::migrate_lateral_geometry(params)?;
     crate::parameters::migrate_steer_actuator_delay(params)?;
     crate::parameters::migrate_cruise_accel_defaults(params)?;

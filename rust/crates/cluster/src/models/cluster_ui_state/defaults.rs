@@ -180,6 +180,7 @@ impl Default for ClusterUiState {
             vehicle_navi_curve_is_ramp: false,
             vehicle_navi_junction_badge: String::new(),
             car_fingerprint: String::new(),
+            surround: super::super::Surround::default(),
             weather_position: None,
             recorded_cutin_active: false,
             recorded_cutin_sound: false,

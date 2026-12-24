@@ -136,7 +136,7 @@ fn run_with_cache(options: &Options, download: &impl Download, persistent: Optio
         .tempdir_in(&packages)?;
     let descriptor_path = staging.path().join(".runtime-release.json");
     let base =
-        format!("https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-{sha}");
+        format!("https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-{sha}");
     match &options.offline {
         Some((_, descriptor)) => copy_bounded(descriptor, &descriptor_path, MAX_JSON_BYTES)?,
         None => download.download(

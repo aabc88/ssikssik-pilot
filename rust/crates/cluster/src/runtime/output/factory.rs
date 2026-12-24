@@ -20,7 +20,7 @@ impl Spec {
             .unwrap_or(preferences.brightness)
             .clamp(0, 100);
         let brightness = if brightness == 0 && !args.rate_presence.usb_brightness_from_cli {
-            80
+            preferences.lighting.brightness(None, None)
         } else {
             brightness
         };

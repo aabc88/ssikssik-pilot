@@ -149,6 +149,17 @@ pub fn migrate_atc(params: &impl Parameters) -> Result<(), Error> {
     Ok(())
 }
 
+/// Migrate the former default once, preserving later explicit choices of 15 FPS.
+pub fn migrate_cluster_hud_fps(params: &impl Parameters) -> Result<(), Error> {
+    if !params.boolean("ClusterHudSurroundFpsMigrated")? {
+        if parse_int_param(params.get("ClusterHudSurroundFps")?.as_deref()) == Some(15) {
+            params.put("ClusterHudSurroundFps", b"30")?;
+        }
+        params.put("ClusterHudSurroundFpsMigrated", b"1")?;
+    }
+    Ok(())
+}
+
 /// carrot's `migrate_lateral_geometry_params`: retire the enable switch
 /// without activating a value that was switched off. The ratio is written
 /// before the switch is removed so an interruption leaves it retryable.
@@ -363,6 +374,22 @@ mod tests {
         fn clear(&self, _flags: u32) -> Result<(), Error> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn old_surround_default_migrates_once() {
+        let store = Store::with(&[("ClusterHudSurroundFps", b"15")]);
+        super::migrate_cluster_hud_fps(&store).unwrap();
+        assert_eq!(
+            store.value("ClusterHudSurroundFps").as_deref(),
+            Some(&b"30"[..])
+        );
+        store.put("ClusterHudSurroundFps", b"15").unwrap();
+        super::migrate_cluster_hud_fps(&store).unwrap();
+        assert_eq!(
+            store.value("ClusterHudSurroundFps").as_deref(),
+            Some(&b"15"[..])
+        );
     }
 
     #[test]

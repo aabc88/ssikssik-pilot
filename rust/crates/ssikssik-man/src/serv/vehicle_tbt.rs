@@ -1543,6 +1543,7 @@ mod tests {
             now: *now,
             car: Some(car.clone()),
             selfdrive_alive: true,
+            long_active_at: None,
             distance_traveled: *odo,
             vision_speed: 250.,
             route_speed: 250.,

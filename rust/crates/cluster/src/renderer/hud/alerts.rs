@@ -21,7 +21,11 @@ impl ClusterUiRenderer {
         let result = (|| {
             self.gfx
                 .scale(self.width / 1920.0, self.height / 480.0, 1.0)?;
-            let center = self.driving_panel_offset_design_x() + CAMERA_BACKGROUND_W * 0.5;
+            let center = if self.screen_mode == crate::config::CLUSTER_SCREEN_MODE_SURROUND {
+                960.0
+            } else {
+                self.driving_panel_offset_design_x() + CAMERA_BACKGROUND_W * 0.5
+            };
             let (width, title_size, detail_size) = if alert.size >= CLUSTER_ALERT_SIZE_FULL {
                 (CAMERA_BACKGROUND_W - 100.0, 56.0, 32.0)
             } else if alert.size == CLUSTER_ALERT_SIZE_MID {

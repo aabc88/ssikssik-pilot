@@ -12,7 +12,7 @@ use std::{
 
 pub const MAX_CANDIDATES: usize = 16;
 const RELEASE_BASE: &str =
-    "https://github.com/ssikssik/ssikssik-pilot/releases/download/runtime-";
+    "https://github.com/aabc88/ssikssik-pilot/releases/download/runtime-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {

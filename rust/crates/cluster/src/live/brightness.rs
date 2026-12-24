@@ -11,25 +11,26 @@ fn rounded(value: f64) -> Option<i32> {
 
 impl Input {
     /// # Errors
-    /// Returns a malformed subscribed Cereal event or subscription-state failure.
-    pub fn brightness(&self) -> Result<Option<i32>, Error> {
-        let wide = self.subscriber.state.topic("wideRoadCameraState")?;
-        if wide.alive && wide.valid {
-            if let event::WideRoadCameraState(data) = wide.event()?.which()? {
-                let exposure = f64::from(data?.get_exposure_val_percent());
-                if exposure.is_finite() {
-                    let lightness = (100.0 - exposure).clamp(0.0, 100.0);
-                    let normalized = if lightness <= 8.0 {
-                        lightness / 903.3
-                    } else {
-                        ((lightness + 16.0) / 116.0).powi(3)
-                    };
-                    return Ok(rounded(30.0 + normalized.clamp(0.0, 1.0) * 70.0));
-                }
+    /// Returns errors for malformed live car events.
+    pub fn ambient(&self) -> Result<Option<(u16, bool)>, Error> {
+        let car = self.subscriber.state.topic("carState")?;
+        if car.alive && car.valid {
+            if let event::CarState(data) = car.event()?.which()? {
+                let state = data?;
+                return Ok(Some((
+                    state.get_stock_ambient_level(),
+                    state.get_stock_ambient_dark(),
+                )));
             }
         }
+        Ok(None)
+    }
+
+    /// # Errors
+    /// Returns malformed device-state events or subscription errors.
+    pub fn brightness(&self) -> Result<Option<i32>, Error> {
         let device = self.subscriber.state.topic("deviceState")?;
-        if !device.alive {
+        if !device.alive || !device.valid {
             return Ok(None);
         }
         match device.event()?.which()? {

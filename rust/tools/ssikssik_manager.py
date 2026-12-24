@@ -24,6 +24,7 @@ def definitions(path, names, **bindings):
 
 
 HYUNDAI = definitions("opendbc_repo/opendbc/car/hyundai/values.py", {"HyundaiFlags", "is_hda1_ccnc"}, IntFlag=IntFlag)
+HUD = definitions("openpilot/common/external_hud.py", {"EXTERNAL_HUD_PARAM", "external_hud_enabled"})
 MODEM = definitions("openpilot/common/modem.py", {"uses_qmi_modem"})
 LANE = definitions("openpilot/selfdrive/ssikssik/lane_type/marking.py", {"RATES"})
 SIGNAL = definitions("openpilot/selfdrive/ssikssik/signal_mode.py", {"read_mode"}, PARAM="SignalAssistMode")
@@ -49,14 +50,14 @@ def python_plan(case):
   device = case["device"]
   pc = device in ("linux", "darwin")
   frame = case["frames"][0]
-  params = SimpleNamespace(get_bool=lambda k: values.get(k, 0) == 1, get_int=lambda k: values.get(k, 0),
+  params = SimpleNamespace(get=lambda k: values.get(k), get_bool=lambda k: values.get(k, 0) == 1, get_int=lambda k: values.get(k, 0),
                            put_bool=lambda k, v: values.update({k: int(v)}))
   api = SimpleNamespace(should_run=lambda *args: True)
   jet = definitions("openpilot/jetlink_adapter.py", {"OWNER", "USB_KEY", "should_run"},
                     hooks=lambda: api if frame["jetlink"] else None)
   config = {"PC": pc, "TICI": not pc, "WEBCAM": case["webcam"], "BODYTELEOP_AVAILABLE": case["bodyteleop"],
             "SSIKSSIK_WEB_EXTERNAL": case["external"], "HARDWARE": SimpleNamespace(get_device_type=lambda: device),
-            "uses_qmi_modem": MODEM.uses_qmi_modem,
+            "uses_qmi_modem": MODEM.uses_qmi_modem, "external_hud_enabled": HUD.external_hud_enabled,
             "sys": sys, "platform": SimpleNamespace(system=lambda: "Darwin" if device == "darwin" else "Linux"),
             "time": SimpleNamespace(monotonic=lambda: frame["now"] / 1000),
             "os": SimpleNamespace(path=SimpleNamespace(exists=lambda path: {
@@ -92,7 +93,7 @@ def cases():
       for i in range(96):
         # Pairwise variation plus explicit parked/update transitions.
         params = {k: ((i * 37 + j * 13 + variant * 7) >> (j % 6)) & 1 for j, k in enumerate(keys)}
-        params.update(SignalAssistMode=i % 5-1, ClusterHud=i % 3, CcncLaneTypeDetection=i % 5)
+        params.update(SignalAssistMode=i % 5-1, ClusterHud=i % 3, ExternalHudEnabled=i % 2, CcncLaneTypeDetection=i % 5)
         frames.append({"now": i * 5000, "started": 8 <= i < 55, "not_car": i % 7 == 0,
                        "brand": "hyundai" if i % 6 else "other", "flags": (0, 8200, 8201, 8192)[i % 4],
                        "tty": bool(i & 1), "quectel": bool(i & 2), "jetlink": i % 3 != 0,
@@ -228,7 +229,12 @@ def check_plans(release):
     for frame, (running, _) in zip(case["frames"], rust["decisions"], strict=True):
       check_owners(case, frame, running)
     if case["device"] == "mici":
-      for running, _ in rust["decisions"]:
+      for frame, (running, _) in zip(case["frames"], rust["decisions"], strict=True):
+        params = frame["params"]
+        if "ClusterHud" in params:
+          expected = params["ClusterHud"] == 1 and params["ExternalHudEnabled"] == 1
+          if ("ssikssik_cluster" in running) != expected:
+            raise ValueError(f"external HUD selection mismatch: {params}")
         c4_selected.update(running)
     comparisons += len(python["entries"]) * len(python["decisions"])
   names = [name for name, _, _ in python["entries"]]

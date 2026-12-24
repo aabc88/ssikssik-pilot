@@ -95,6 +95,17 @@ fn distance(raw: u32, scale: u8, decimal: u8) -> Option<u32> {
 }
 
 impl Turn {
+    /// Read-only decoration of an existing ADASIS turn on the external monitor.
+    pub(in crate::brands::hyundai) fn display_point(&self) -> (bool, Option<(u8, f64, f64)>) {
+        (
+            self.adasis.explicit_tbt_seen,
+            self.adasis
+                .points
+                .first()
+                .map(|p| (p.side, p.target, p.angle)),
+        )
+    }
+
     pub(super) fn anchor(&self) -> Option<(i8, u8, u32, bool)> {
         self.anchor
     }

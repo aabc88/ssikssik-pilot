@@ -17,6 +17,12 @@ pub(super) struct SceneCache {
     entry: Option<Entry>,
 }
 impl SceneCache {
+    pub fn set_surround(&mut self, enabled: bool) {
+        if self.builder.surround != enabled {
+            self.builder.surround = enabled;
+            self.clear();
+        }
+    }
     pub fn get(
         &mut self,
         state: &ClusterUiState,

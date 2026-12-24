@@ -306,6 +306,11 @@ pub struct LaneObservation {
 #[serde(default)]
 pub struct Indicator {
     pub navigation_valid: bool,
+    /// Re-evaluate the stock maneuver gate on each model frame, between navigation updates.
+    pub long_active: bool,
+    pub stock_nav_blocked: bool,
+    /// Matching CAN-FD steering-only feedback. Never a driver request.
+    pub crossing_lamp: u8,
     /// `time.monotonic()` seconds.
     pub now: f64,
     /// modelV2 valid and carState/carControl fresh.

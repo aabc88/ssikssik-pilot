@@ -339,7 +339,7 @@ def metadata(root, commit):
   version = (root / "openpilot/common/version.h").read_text().split('"')[1]
   notes = (root / "RELEASES.md").read_text().split("\n\n", 1)[0]
   details = {"version": version, "git_commit": commit, "git_commit_date": git("show", "-s", "--format=%cI", commit),
-             "git_origin": "https://github.com/ssikssik/ssikssik-pilot", "build_style": "ssikssik-rust", "release_notes": notes}
+             "git_origin": "https://github.com/aabc88/ssikssik-pilot", "build_style": "ssikssik-rust", "release_notes": notes}
   (root / "build.json").write_text(json.dumps({"channel": git("branch", "--show-current") or "detached", "openpilot": details}) + "\n")
 
 

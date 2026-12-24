@@ -21,6 +21,7 @@ use std::time::Instant;
 
 #[derive(Default)]
 pub struct SceneBuilder {
+    pub(crate) surround: bool,
     geometry: GeometryCache,
     styles: StyleCache,
     edges: RoadEdgeCache,
@@ -88,14 +89,18 @@ impl SceneBuilder {
         let road_edges = self.build_road_edges(&state, route_mode, &span, theme, &mut profile);
         record(&mut profile, "scene.build.road_edges", started);
         let started = Instant::now();
-        let planned_path = planned_path_strips(
-            &mut self.geometry,
-            &state,
-            width,
-            &vehicles.blockers,
-            theme,
-            &mut profile,
-        );
+        let planned_path = if self.surround {
+            surround_path(&state, width, &vehicles.blockers, theme)
+        } else {
+            planned_path_strips(
+                &mut self.geometry,
+                &state,
+                width,
+                &vehicles.blockers,
+                theme,
+                &mut profile,
+            )
+        };
         record(&mut profile, "scene.build.planned_path", started);
         let started = Instant::now();
         let hidden = marker_hidden_points(
@@ -122,7 +127,15 @@ impl SceneBuilder {
         record(&mut profile, "scene.build.radar_points", started);
         let started = Instant::now();
         let scene = ClusterScene {
-            camera,
+            camera: if self.surround && !state.surround_view_active {
+                super::CameraSpec {
+                    position: super::Vec3::new(0., -9.3, 6.2),
+                    target: super::Vec3::new(0., 10., 0.),
+                    fovy_deg: 34.,
+                }
+            } else {
+                camera
+            },
             scene_shift_x_m: -anchor,
             road_surface,
             road_edges,
@@ -172,7 +185,11 @@ impl SceneBuilder {
         theme: &ClusterTheme,
         profile: &mut ProfileAdd<'_>,
     ) -> Vec<MeshStrip> {
-        let offsets = bsd_lane_marking_offsets(state);
+        let offsets = if self.surround {
+            Default::default()
+        } else {
+            bsd_lane_marking_offsets(state)
+        };
         let mut strips = Vec::new();
         let mut model_ms = 0.0;
         let mut offset_ms = 0.0;
@@ -186,6 +203,26 @@ impl SceneBuilder {
                     0.044,
                 ),
             ];
+            let mut specs = specs;
+            if self.surround {
+                let c = specs[1].1;
+                let rgb = [c[0], c[1], c[2]];
+                if rgb == crate::config::BLUE
+                    || rgb == crate::config::BLUE_SOFT
+                    || rgb.iter().max().unwrap_or(&0) - rgb.iter().min().unwrap_or(&0) <= 18
+                {
+                    specs[1].1 = if theme.is_dark {
+                        [171, 173, 177, 153]
+                    } else {
+                        [236, 232, 225, 176]
+                    };
+                }
+            }
+            let specs = if self.surround {
+                &specs[1..]
+            } else {
+                &specs[..]
+            };
             let mut groups = None;
             if !marking.model_points.is_empty() {
                 let started = Instant::now();
@@ -202,7 +239,7 @@ impl SceneBuilder {
                     .model_line_groups(
                         &marking.model_points,
                         &model_span,
-                        &specs,
+                        specs,
                         &marking.style,
                         &mut ModelProfile {
                             callback: profile,
@@ -213,7 +250,7 @@ impl SceneBuilder {
                         let started = Instant::now();
                         let groups =
                             self.styles
-                                .style(&groups, &specs, marking.model_lateral_shift_m);
+                                .style(&groups, specs, marking.model_lateral_shift_m);
                         record(profile, "scene.lane_model.style", started);
                         groups
                     });
@@ -223,8 +260,8 @@ impl SceneBuilder {
                 let started = Instant::now();
                 let groups =
                     self.geometry
-                        .lane_offset_groups(marking.offset, span, &specs, &marking.style);
-                let groups = self.styles.style(&groups, &specs, 0.0);
+                        .lane_offset_groups(marking.offset, span, specs, &marking.style);
+                let groups = self.styles.style(&groups, specs, 0.0);
                 offset_ms += started.elapsed().as_secs_f64() * 1000.0;
                 groups
             });
@@ -242,4 +279,35 @@ impl SceneBuilder {
         record(profile, "scene.build.lane_markings.merge", started);
         strips
     }
+}
+
+fn surround_path(
+    state: &ClusterUiState,
+    width: f64,
+    blockers: &[super::PathBlocker],
+    theme: &ClusterTheme,
+) -> Vec<MeshStrip> {
+    let mut points = super::model_path_centerline(state, width, blockers);
+    points.retain(|p| p.y <= crate::config::PATH_START_M + 20.);
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return Vec::new();
+    };
+    let span = last.y - first.y;
+    if span <= 0. {
+        return Vec::new();
+    }
+    let tint = if state.lfa_active == Some(true) {
+        theme.path_body
+    } else {
+        [148, 150, 153, 120]
+    };
+    let mut path = super::strip_from_centerline(&points, 1.35, tint);
+    for edge in [&mut path.left, &mut path.right] {
+        for (point, center) in std::sync::Arc::make_mut(edge).iter_mut().zip(&points) {
+            let factor = 1. - 0.78 * ((center.y - first.y) / span).clamp(0., 1.);
+            point.x = center.x + (point.x - center.x) * factor;
+            point.y = center.y + (point.y - center.y) * factor;
+        }
+    }
+    vec![path]
 }

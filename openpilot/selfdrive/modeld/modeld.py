@@ -759,6 +759,7 @@ def main(demo=False):
                                  for k in ('selfdriveState', 'carrotMan')) and
                              (sm['selfdriveState'].active or params.get_bool("AlwaysLateral")))
       DH.update(sm['carState'], modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob, sm['carrotMan'], sm['radarState'],
+                long_active=sm['carControl'].longActive,
                 commanded_lamps=int(sm['carControl'].leftBlinker) | (int(sm['carControl'].rightBlinker) << 1),
                 indicator_valid=indicator_valid, indicator_curvature=sm['carControl'].actuators.curvature,
                 indicator_yaw_rate=indicator_yaw_rate,

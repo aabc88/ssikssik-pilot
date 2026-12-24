@@ -15,6 +15,8 @@ pub(super) struct Poll {
     brightness: f64,
     mirror: f64,
     fps: f64,
+    ambient: crate::config::Ambient,
+    resolved_theme: Option<&'static str>,
 }
 impl Poll {
     pub fn new(now: f64) -> Self {
@@ -23,6 +25,8 @@ impl Poll {
             brightness: now,
             mirror: now + 1.0,
             fps: now + 1.0,
+            ambient: crate::config::Ambient::default(),
+            resolved_theme: None,
         }
     }
     fn mirror(&mut self, now: f64, reader: &Reader, resources: &mut Resources) {
@@ -56,9 +60,6 @@ impl Poll {
                 return Ok(false);
             }
             let options = resources::renderer_options(args, &next, output.geometry, *rate)?;
-            if args.theme.is_none() && resources.active.theme != next.theme {
-                resources.renderer.set_theme_mode(next.theme);
-            }
             if resources.renderer.language != options.language
                 || resources.renderer.is_metric != options.is_metric
             {
@@ -86,11 +87,43 @@ impl Poll {
             }
             self.preferences = now + 1.0;
         }
+        let light = resources.active.lighting;
+        let mut ambient = None;
+        if now >= self.brightness {
+            if light.vehicle_brightness || light.vehicle_theme {
+                ambient = self.ambient.sample(resources.input.ambient()?, now);
+            } else {
+                self.ambient = crate::config::Ambient::default();
+            }
+            if args.theme.is_none() {
+                let theme = if resources.active.theme == "auto" {
+                    let day = ambient.filter(|_| light.vehicle_theme).map_or_else(
+                        || light.scheduled_light(crate::config::local_minute()),
+                        |(_, dark)| !dark,
+                    );
+                    if day {
+                        "light"
+                    } else {
+                        "dark"
+                    }
+                } else {
+                    resources.active.theme
+                };
+                if self.resolved_theme != Some(theme) {
+                    resources.renderer.set_theme_mode(theme);
+                    self.resolved_theme = Some(theme);
+                }
+            }
+        }
         if args.usb_output() && now >= self.brightness {
             let orientation = reader.orientation();
             let setting = args.usb_brightness.unwrap_or_else(|| reader.brightness());
             let brightness = if setting == 0 && !args.rate_presence.usb_brightness_from_cli {
-                i64::from(resources.input.brightness()?.unwrap_or(80))
+                if resources.input.onroad()? == Some(false) {
+                    0
+                } else {
+                    light.brightness(ambient, resources.input.brightness()?)
+                }
             } else {
                 setting
             };
@@ -113,15 +146,15 @@ impl Poll {
             self.brightness = now + 0.1;
         }
         if rate.fixed_usb_policy && now >= self.fps {
-            let active = reader.usb_fps().to_bits() == 5.0_f64.to_bits();
-            let target = args.output_rate(true, active)?.target_fps;
+            let next = resources.active.output_rate(args, true)?;
+            let target = next.target_fps;
             if target.to_bits() != rate.target_fps.to_bits() {
                 let encoder = u32::try_from(crate::rate::encoder_fps(target, args.usb_h264_fps)?)
                     .map_err(|error| Error::Invalid(error.to_string()))?;
                 if output.fps().is_some_and(|fps| fps != encoder) {
                     return Ok(false);
                 }
-                rate.target_fps = target;
+                *rate = next;
                 resources.renderer.set_target_fps(
                     target
                         .round_ties_even()

@@ -6,6 +6,7 @@ mod plan;
 mod points;
 mod radar;
 mod risk;
+mod surround;
 mod trip;
 mod value;
 mod vehicle;
@@ -36,6 +37,8 @@ pub struct Projection {
     model_detections: Vec<DetectedVehicle>,
     model_detection_time: f64,
     radar: radar::Radar,
+    stock: surround::Stock,
+    assist: Option<(f64, [bool; 2])>,
 }
 
 impl Default for Projection {
@@ -57,6 +60,8 @@ impl Default for Projection {
             model_detections: Vec::new(),
             model_detection_time: -999.0,
             radar: radar::Radar::default(),
+            stock: surround::Stock::default(),
+            assist: None,
         }
     }
 }
@@ -116,7 +121,10 @@ impl Projection {
     pub fn apply_data(&mut self, name: &str, data: Reader<'_>, time: f64, valid: bool) {
         let value = Data(data);
         match name {
-            "modelV2" => self.model(value, time),
+            "modelV2" => {
+                self.stock.model_time = if valid { time } else { f64::NEG_INFINITY };
+                self.model(value, time);
+            }
             "drivingModelData" => self.driving_model(value),
             "controlsState" => self.controls(value),
             "selfdriveState" => {
@@ -125,7 +133,18 @@ impl Projection {
             }
             "radarState" => self.radar.update(value, time, self.state.speed_kph),
             "liveTracks" => self.radar.tracks(value, time, self.state.speed_kph),
-            "carControl" => self.state.lfa_active = value.field("latActive").boolean(),
+            "carControl" => {
+                self.state.lfa_active = value.field("latActive").boolean();
+                self.assist = valid.then(|| {
+                    (
+                        time,
+                        [
+                            value.flag("latActive", false),
+                            value.flag("longActive", false),
+                        ],
+                    )
+                });
+            }
             "longitudinalPlan" => self.longitudinal(value, valid),
             "lateralPlan" => self.lateral(value),
             "cameraOdometry" => self.odometry(value, valid),

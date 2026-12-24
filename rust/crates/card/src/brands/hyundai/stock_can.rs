@@ -5,6 +5,7 @@ use openpilot_can::{dbc::Dbc, parser::Decoded, state::MessageState, Frame};
 use openpilot_cereal::car_capnp::car_state::{self, stock_display_icon::Kind};
 use std::{collections::BTreeMap, sync::Arc};
 
+mod display;
 mod road;
 
 pub(super) struct Profile {
@@ -12,6 +13,8 @@ pub(super) struct Profile {
     dbc: Arc<Dbc>,
     fallback: BTreeMap<u32, MessageState>,
     road: road::Burst,
+    pub(super) display: Option<Box<display::Display>>,
+    last_config: Option<u64>,
     light: Signals<2>,
     brake: Signals<2>,
     blink: Signals<4>,
@@ -78,6 +81,8 @@ impl Profile {
             dbc: Arc::clone(dbc),
             fallback: BTreeMap::new(),
             road: road::Burst::default(),
+            display: None,
+            last_config: None,
             light: Signals::new(dbc, 0x41c, ["LIGHT_LEVEL", "IS_DARK"]),
             brake: Signals::new(
                 dbc,
@@ -145,6 +150,21 @@ impl Profile {
         }
     }
 
+    pub(super) fn refresh_display(&mut self, now: u64, enabled: impl FnOnce() -> bool) {
+        if self
+            .last_config
+            .is_some_and(|last| now >= last && now - last < 1_000_000_000)
+        {
+            return;
+        }
+        self.last_config = Some(now);
+        if enabled() {
+            self.display.get_or_insert_with(Box::default);
+        } else {
+            self.display = None;
+        }
+    }
+
     pub(super) fn begin_cycle(&mut self) {
         self.road.clear();
     }
@@ -159,8 +179,16 @@ impl Profile {
         let bus = match frame.address {
             0x161 | 0x162 => self.bus.cam,
             0x1b5 | 0x412 | 0x413 | 0x41c => self.bus.cam / 4 * 4,
-            0x4b9 | 0x4ba | 0x4be | 0x4bf | 0x4dc => {
-                self.road.observe(self.bus.ecan, now, ts, frame, decoded);
+            0x4c1 if self.display.is_none() => return,
+            0x4b9 | 0x4ba | 0x4be | 0x4bf | 0x4dc | 0x4c1 => {
+                self.road.observe(
+                    self.bus.ecan,
+                    now,
+                    ts,
+                    frame,
+                    decoded,
+                    self.display.as_deref_mut(),
+                );
                 return;
             }
             _ => return,
@@ -345,6 +373,18 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../opendbc_repo/opendbc/dbc/hyundai_canfd_generated.dbc");
         Arc::new(Dbc::load(&path).unwrap())
+    }
+
+    #[test]
+    fn turning_monitor_off_discards_horizon_and_polling_is_throttled() {
+        let mut profile = Profile::new(&dbc(), CanBus::with_offset(0, false, 1));
+        profile.refresh_display(10, || false);
+        assert!(profile.display.is_none());
+        profile.refresh_display(100, || panic!("unexpected settings read"));
+        profile.refresh_display(1_000_000_010, || true);
+        assert!(profile.display.is_some());
+        profile.refresh_display(2_000_000_010, || false);
+        assert!(profile.display.is_none());
     }
 
     #[test]

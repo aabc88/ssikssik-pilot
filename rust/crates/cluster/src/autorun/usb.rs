@@ -2,13 +2,14 @@ use crate::{
     usb::{Display, Options, ParamsRuntime},
     Error,
 };
-use openpilot_usbgpu::{bus_lock::BusLock, native_usb::Scanner};
+use openpilot_usbgpu::{bus_lock::BusLock, hardware::SYSFS, native_usb::Scanner};
 use std::path::{Path, PathBuf};
+
+mod discovery;
 
 pub struct Usb {
     lock: PathBuf,
     bus: Option<BusLock>,
-    scanner: Option<Scanner>,
 }
 
 #[must_use]
@@ -26,7 +27,6 @@ impl Usb {
         Self {
             lock: lock.to_owned(),
             bus: None,
-            scanner: None,
         }
     }
 
@@ -39,15 +39,11 @@ impl Usb {
             .as_ref()
             .ok_or(Error::Contract("USB bus lock missing"))?;
         let _guard = bus.enter()?;
-        if self.scanner.is_none() {
-            self.scanner = Some(Scanner::new()?);
-        }
-        let found = self
-            .scanner
-            .as_ref()
-            .ok_or(Error::Contract("USB scanner missing"))?
-            .find(0x1cbe, expected)?;
-        Ok(found.map(|device| device.product))
+        // AGNOS can deliver kernel uevents without running udevd. A libusb
+        // context created before plug-in can then keep an obsolete device list.
+        discovery::probe(Path::new(SYSFS), expected, |vendor, product| {
+            Ok(Scanner::new()?.find(vendor, product)?.map(|d| d.product))
+        })
     }
 
     #[must_use]

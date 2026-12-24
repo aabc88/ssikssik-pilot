@@ -13,7 +13,7 @@ pub(super) struct Radar {
     pub can_detections: [Vec<DetectedVehicle>; 2],
     pub can_time: [f64; 2],
     detections: Vec<DetectedVehicle>,
-    detection_time: f64,
+    pub(super) detection_time: f64,
     held_cutins: Vec<DetectedVehicle>,
     cutin_ids: BTreeSet<i64>,
     cutin_time: f64,

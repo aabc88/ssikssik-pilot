@@ -3,7 +3,7 @@ name: Rust 100% ARM64 Runtime Release
 on:
   push:
     branches:
-      - ssikssik-rust
+      - ssikK8-rust
   workflow_dispatch:
     inputs:
       model:
@@ -16,10 +16,6 @@ on:
           - dtr6
           - scarab
           - k-model
-      keep_commits:
-        description: "Number of recent per-commit runtime-* releases to retain"
-        type: string
-        default: "8"
 
 permissions:
   contents: write
@@ -30,6 +26,7 @@ concurrency:
 
 jobs:
   build-and-publish:
+    if: github.repository == 'aabc88/ssikssik-pilot' && github.ref == 'refs/heads/ssikK8-rust'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -331,17 +328,3 @@ jobs:
             --clobber \
             --repo "${{ github.repository }}"
           echo "Published ${TAG} successfully."
-
-      - name: Prune expired runtime releases and unreferenced pool assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          KEEP_COMMITS="${{ inputs.keep_commits || '8' }}"
-          BINS_TAG="$(cat "$RELEASE_OUT/bins-pool-tag.txt")"
-          python3 rust/tools/ssikssik_release_prune.py prune \
-            --repo "${{ github.repository }}" \
-            --keep-commits "$KEEP_COMMITS" \
-            --keep-tag "runtime-${{ github.sha }}" \
-            --keep-descriptor "$RELEASE_OUT/runtime-release.json" \
-            --active-bins-pool "$BINS_TAG"

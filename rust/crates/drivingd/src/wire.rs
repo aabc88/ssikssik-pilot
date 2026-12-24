@@ -34,8 +34,17 @@ pub fn desire_input(
     lane: Option<&crate::bus::NavLane>,
     radar: radar_state::Reader<'_>,
     lateral_active: bool,
-    indicator: Indicator,
+    mut indicator: Indicator,
 ) -> Result<Input, Error> {
+    // Navigation is slower than control. Suppress a held stock cue immediately
+    // on stale/inactive long control while retaining TBT data for the display.
+    indicator.stock_nav_blocked = navigation.get_vehicle_navi_atc_requires_long()
+        && !(indicator.valid && indicator.long_active);
+    indicator.crossing_lamp = if car.get_auto_turn_signal_status()?.to_str()? == "driver_crossing" {
+        car.get_auto_turn_signal_direction()
+    } else {
+        0
+    };
     let lanes = model.get_lane_lines()?;
     let edges = model.get_road_edges()?;
     let probs = model.get_lane_line_probs()?;
@@ -127,7 +136,11 @@ pub fn desire_input(
             desire_prediction: floats(meta.get_desire_prediction()?),
         },
         navigation: Navigation {
-            atc_type: navigation.get_atc_type()?.to_str()?.to_owned(),
+            atc_type: if indicator.stock_nav_blocked {
+                "none".into()
+            } else {
+                navigation.get_atc_type()?.to_str()?.to_owned()
+            },
             command_index: navigation.get_carrot_cmd_index().into(),
             command: navigation.get_carrot_cmd()?.to_str()?.to_owned(),
             argument: navigation.get_carrot_arg()?.to_str()?.to_owned(),
@@ -307,9 +320,10 @@ mod tests {
                 (true, 4, 4, 3, (0, 0, false, 0)),
                 (true, 2, 3, 4, (2, 0, false, 0)),
                 (true, 2, 4, 4, (2, 4, false, 100)),
-                (false, 1, 2, 2, (2, 4, true, 65)),
-                (true, 3, 15, 0, (2, 4, true, 65)),
-                (true, 0, 0, 0, (2, 4, true, 65)),
+                // Both road edges (35 + 30) and the measured right radar extent (+5).
+                (false, 1, 2, 2, (2, 4, true, 70)),
+                (true, 3, 15, 0, (2, 4, true, 70)),
+                (true, 0, 0, 0, (2, 4, true, 70)),
                 (true, 1, 3, 3, (1, 3, false, 100)),
             ] {
                 let mut c = car.get_root::<car_state::Builder>()?;
@@ -538,6 +552,57 @@ mod tests {
         assert!(
             (non_ev4_curve.ev4.as_ref().unwrap().speed_cap.unwrap() - 80. / 3.6).abs() < 1e-6
         );
+        Ok(())
+    }
+
+    #[test]
+    fn stock_long_gate_rechecks_each_model_frame_and_preserves_manual_inputs() -> Result<(), Error> {
+        use capnp::message::Builder;
+        let mut model = Builder::new_default();
+        let mut md = model.init_root::<model_data_v2::Builder>();
+        md.reborrow().init_lane_lines(4);
+        md.reborrow().init_lane_line_probs(4);
+        md.reborrow().init_road_edges(2);
+        md.init_meta().init_desire_state(8);
+        let mut radar = Builder::new_default();
+        radar.init_root::<radar_state::Builder>();
+        let mut car = Builder::new_default();
+        let mut cs = car.init_root::<car_state::Builder>();
+        cs.set_right_blinker(true);
+        cs.set_right_blinker_stalk_count(5);
+        let mut nav = Builder::new_default();
+        let mut cm = nav.init_root::<carrot_man::Builder>();
+        cm.set_x_turn_info(4);
+        cm.set_x_dist_to_turn(125);
+        cm.set_atc_type("fork right");
+        cm.set_carrot_cmd("LANECHANGE");
+        for (requires, long_active, valid, blocked) in [
+            (false, false, true, false),
+            (true, true, true, false),
+            (true, false, true, true),
+            (true, true, false, true),
+            (true, false, false, true),
+        ] {
+            cm.set_vehicle_navi_atc_requires_long(requires);
+            let input = desire_input(
+                false,
+                car.get_root_as_reader()?,
+                model.get_root_as_reader()?,
+                cm.reborrow_as_reader(),
+                None,
+                radar.get_root_as_reader()?,
+                true,
+                Indicator { valid, long_active, ..Default::default() },
+            )?;
+            assert_eq!(input.indicator.stock_nav_blocked, blocked);
+            assert_eq!(input.navigation.atc_type, if blocked { "none" } else { "fork right" });
+            assert_eq!(input.navigation.x_dist_to_turn, 125.);
+            assert_eq!(input.navigation.x_turn_info, 4);
+            assert_eq!(input.navigation.command, "LANECHANGE");
+            assert!(input.car.right_blinker);
+            assert_eq!(input.car.stalk_counts[1], 5);
+            assert_eq!(input.indicator.crossing_lamp, 0);
+        }
         Ok(())
     }
 

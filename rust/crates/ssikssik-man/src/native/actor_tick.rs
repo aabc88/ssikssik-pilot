@@ -219,6 +219,7 @@ pub(super) fn tick(context: Tick<'_>) -> Result<(), Error> {
         now: mono,
         car: inputs.car.clone(),
         selfdrive_alive: inputs.selfdrive_alive,
+        long_active_at: inputs.long_active_at,
         distance_traveled: inputs.distance_traveled,
         vision_speed: vturn,
         route_speed: preview.speed,

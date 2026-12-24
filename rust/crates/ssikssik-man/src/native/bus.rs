@@ -17,6 +17,7 @@ mod navi;
 pub struct Inputs {
     pub car: Option<CarState>,
     pub selfdrive_alive: bool,
+    pub long_active_at: Option<f64>,
     pub distance_traveled: f64,
     pub selfdrive_active: bool,
     pub model: ModelPath,
@@ -259,7 +260,12 @@ pub fn read(state: &State, gps_service: &str) -> Result<Inputs, Error> {
         gps_speed: f64::from(gps_reader.get_speed()),
         gps_v_ned_down,
     };
+    let control = state.topic("carControl")?;
+    let long_active_at = (control.valid && control.alive
+        && topic!(state, "carControl", CarControl).get_long_active())
+        .then_some(control.receive_time);
     Ok(Inputs {
+        long_active_at,
         car,
         selfdrive_alive,
         distance_traveled: f64::from(selfdrive.get_distance_traveled()),
