@@ -89,6 +89,10 @@ jobs:
       - name: ARM64 패키지 빌드 및 설치기·실행기 검증
         run: bash kit/build.sh package
 
+      - name: CAN 레이더 정의 2종과 패키지 명세의 해시 대조
+        working-directory: source
+        run: python3 ../kit/radar_assets.py "$RELEASE_OUT/runtime-manifest.json"
+
       - name: 검증된 소스와 빌드 시각 기록
         working-directory: source
         run: python3 rust/tools/ci_restore_git_mtime.py save --repo . --state "$CARGO_TARGET_DIR/.source-mtimes.json"
