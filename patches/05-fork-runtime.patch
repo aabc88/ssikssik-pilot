@@ -1,5 +1,5 @@
 diff --git a/.github/workflows/rust-runtime-release.yaml b/.github/workflows/rust-runtime-release.yaml
-index 5fe8e5fdd3c389ab8b354eebbf75a217e9b193b0..5e75edf6c60a4ca88156067fc3fd7151dce185c7 100644
+index 5fe8e5fdd3c389ab8b354eebbf75a217e9b193b0..53d1fb34664a2eba053bbe4c546d23cba90d0fde 100644
 --- a/.github/workflows/rust-runtime-release.yaml
 +++ b/.github/workflows/rust-runtime-release.yaml
 @@ -3,7 +3,7 @@ name: Rust 100% ARM64 Runtime Release
@@ -22,15 +22,119 @@ index 5fe8e5fdd3c389ab8b354eebbf75a217e9b193b0..5e75edf6c60a4ca88156067fc3fd7151
  
  permissions:
    contents: write
-@@ -30,6 +26,7 @@ concurrency:
+@@ -30,9 +26,14 @@ concurrency:
  
  jobs:
    build-and-publish:
 +    if: github.repository == 'aabc88/ssikssik-pilot' && github.ref == 'refs/heads/ssikK8-rust'
      runs-on: ubuntu-24.04-arm
      timeout-minutes: 60
++    defaults:
++      run:
++        working-directory: source
      env:
-@@ -331,17 +328,3 @@ jobs:
++      PYTHONDONTWRITEBYTECODE: '1'
+       OPENPILOT_BUILD_STORE: /tmp/ssikssik-store
+       CARGO_TARGET_DIR: /tmp/ssikssik-target
+       RELEASE_OUT: /tmp/ssikssik-release-out
+@@ -41,6 +42,8 @@ jobs:
+       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+         with:
+           fetch-depth: 0
++          path: source
++          persist-credentials: false
+ 
+       - name: Install ARM64 build, media, UI, and Panda firmware dependencies
+         run: |
+@@ -59,8 +62,11 @@ jobs:
+           python3 -c "from Crypto.PublicKey import RSA; print('Crypto.PublicKey OK')"
+           dpkg-query -W -f='${Package}=${Version}\n' gcc-13 g++-13 libc6-dev binutils libx264-164 gcc-arm-none-eabi scons
+ 
+-      - name: Cache Rust SDK, upstream companion assets, Adreno local models and Scarab
+-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
++      # Match the verification checkout path, SDK, Cargo fingerprints and archive paths.
++      # Only the main verification workflow writes to the shared cache namespace.
++      - name: 검증용 Rust SDK와 모델 캐시 복원
++        id: sdk
++        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+         with:
+           path: |
+             /tmp/ssikssik-store/sdk
+@@ -68,23 +74,48 @@ jobs:
+             /tmp/ssikssik-store/egpu-test
+             /tmp/ssikssik-store/ssikssik-models
+             /tmp/ssikssik-store/ssikssik-scarab
+-          key: ssikssik-rust-sdk-v1-${{ hashFiles('rust/ci/runtime/ssikssik-assets.sha256', 'rust/ci/runtime/ssikssik-local-models.sha256', 'rust/ci/runtime/ssikssik-scarab.sha256', 'rust/ci/runtime/ssikssik-k-model.sha256', 'rust/ci/runtime/egpu-test.sha256', 'rust/tools/ssikssik_build.sh') }}
++          key: k8-verify-sdk-v1-${{ hashFiles('source/rust/ci/runtime/*.sha256', 'source/rust/tools/ssikssik_toolchain.sh') }}
++
++      - name: 배포 소스와 검증 캐시 키 확인
++        id: code
++        env:
++          TOOLS: ${{ hashFiles('source/rust/Cargo.lock', 'source/rust/tools/ssikssik_build.sh', 'source/rust/tools/ssikssik_toolchain.sh') }}
++        run: |
++          set -euo pipefail
++          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
++          test -n "$TOOLS"
++          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
++          echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
++
++      # Do not put partial fallback keys here. A branch-local prefix could shadow
++      # the exact verified entry on main when both branches have the same tree.
++      - name: 동일 소스의 검증 Cargo 캐시 복원
++        id: verified
++        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
++        with:
++          path: |
++            /tmp/ssikssik-target/release
++            /tmp/ssikssik-target/aarch64-unknown-linux-gnu/release
++            /tmp/ssikssik-target/.source-mtimes.json
++          key: k8-verify-cargo-v1-${{ steps.code.outputs.tools }}-${{ steps.code.outputs.tree }}
+ 
+-      - name: Cache Cargo ARM64 release target and host build scripts
++      - name: 검증 캐시 미일치 시 배포 전용 캐시 사용
++        if: steps.verified.outputs.cache-hit != 'true'
+         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+         with:
+           path: |
+             /tmp/ssikssik-target/release
+             /tmp/ssikssik-target/aarch64-unknown-linux-gnu/release
+             /tmp/ssikssik-target/.source-mtimes.json
+-          key: ssikssik-rust-target-v2-${{ hashFiles('rust/Cargo.lock') }}-${{ github.sha }}
++          key: k8-release-cargo-v1-${{ steps.code.outputs.tools }}-${{ steps.code.outputs.tree }}
+           restore-keys: |
+-            ssikssik-rust-target-v2-${{ hashFiles('rust/Cargo.lock') }}-
+-            ssikssik-rust-target-v2-
++            k8-release-cargo-v1-${{ steps.code.outputs.tools }}-
+ 
+       - name: Restore unchanged source mtimes for incremental Cargo cache
+         run: |
+           set -euo pipefail
++          echo "검증 캐시 일치 · SDK ${{ steps.sdk.outputs.cache-hit == 'true' }} / Cargo ${{ steps.verified.outputs.cache-hit == 'true' }}" >> "$GITHUB_STEP_SUMMARY"
++          echo "소스 트리 ${{ steps.code.outputs.tree }}" >> "$GITHUB_STEP_SUMMARY"
+           mkdir -p "$CARGO_TARGET_DIR"
+           python3 rust/tools/ci_restore_git_mtime.py restore \
+             --repo . \
+@@ -111,6 +142,7 @@ jobs:
+           export CARGO_BUILD_JOBS=$(nproc)
+           MODEL="${{ inputs.model || 'scarab' }}"
+           DL_BASE="https://github.com/${{ github.repository }}/releases/download"
++          start=$SECONDS
+           bash rust/tools/ssikssik_build.sh release-pack \
+             --schema 3 \
+             --output "$RELEASE_OUT" \
+@@ -118,7 +150,10 @@ jobs:
+             --reuse-companions-url-base "$DL_BASE" \
+             --reuse-metadata-url-base "$DL_BASE" \
+             --reuse-bins-pools-json "$BINS_POOLS_JSON" \
+-            --verify
++            --verify 2>&1 | tee "$RUNNER_TEMP/k8-release-build.log"
++          count=$(awk '$1=="Compiling" {n++} END {print n+0}' "$RUNNER_TEMP/k8-release-build.log")
++          echo "배포용 패키지 생성 및 검증 $((SECONDS-start))초 · Cargo 컴파일 $count건" >> "$GITHUB_STEP_SUMMARY"
++          jq -es --arg sha "$GITHUB_SHA" 'length == 2 and all(.[]; .source_commit == $sha)' "$RELEASE_OUT/runtime-manifest.json" "$RELEASE_OUT/runtime-release.json" >/dev/null
+           python3 rust/tools/ci_restore_git_mtime.py save \
+             --repo . \
+             --state "$CARGO_TARGET_DIR/.source-mtimes.json"
+@@ -331,17 +366,3 @@ jobs:
              --clobber \
              --repo "${{ github.repository }}"
            echo "Published ${TAG} successfully."
@@ -242,3 +346,189 @@ index 4a5abc1cc56bcd10156b32805d62b9255bb5c2ad..5722214a1516db6eafba3eea0cbac524
    require(base_url.startswith("https://"), "prebuilt download requires HTTPS")
    url = f"{base_url}/{release_tag}/{asset_name}"
    part = prebuilt_dir / f".{archive_sha256}.part.{os.getpid()}"
+diff --git a/rust/tools/ci_restore_git_mtime.py b/rust/tools/ci_restore_git_mtime.py
+index 520721c1d40b018b185561d3a7ebbd81c5302d3c..e61b57f34ea3aa5203ca96015ffbda25c94fc865 100644
+--- a/rust/tools/ci_restore_git_mtime.py
++++ b/rust/tools/ci_restore_git_mtime.py
+@@ -13,9 +13,53 @@ import argparse
+ import json
+ import os
+ from pathlib import Path
++import stat
+ import subprocess
+ 
+ 
++# Cargo also checks the directory mtimes of these recursive rerun-if-changed inputs.
++WATCHED = ("msgq_repo/msgq/", "third_party/linux/include/", "rust/crates/jpeg/native/vendor/")
++
++
++def watched_directories(repo: Path, prefix: str, files: set[str]) -> list[Path]:
++  """Return only clean, fully tracked trees, without following directory symlinks."""
++  expected = {repo / path for path in files}
++  parents = {parent for path in expected for parent in path.parents if parent.is_relative_to(repo / prefix)}
++  try:
++    root = repo
++    for part in Path(prefix).parts:
++      root /= part
++      if not stat.S_ISDIR(root.lstat().st_mode):
++        return []
++    pending = [root]
++    directories = []
++    while pending:
++      directory = pending.pop()
++      directories.append(directory)
++      for path in directory.iterdir():
++        mode = path.lstat().st_mode
++        if stat.S_ISDIR(mode) and path in parents:
++          pending.append(path)
++        elif stat.S_ISREG(mode) and path in expected:
++          expected.remove(path)
++        else:
++          return []  # Symlink, special file or extra entry (including ignored files).
++    if expected or subprocess.run(["git", "-C", str(repo), "diff", "--quiet", "--", prefix]).returncode:
++      return []
++    return directories
++  except OSError:
++    return []
++
++
++def checked_inputs(repo: Path, blobs: dict[str, str]) -> dict[str, tuple[set[str], list[Path]]]:
++  result = {}
++  for prefix in WATCHED:
++    files = {name for name in blobs if name.startswith(prefix)}
++    if files:
++      result[prefix] = files, watched_directories(repo, prefix, files)
++  return result
++
++
+ def git_tracked_blobs(repo: Path) -> dict[str, str]:
+   """Return `{rel_path: blob_sha}` for every tracked regular file in the Git index."""
+   raw = subprocess.check_output(
+@@ -52,12 +96,15 @@ def restore_mtimes(repo: Path, state_file: Path) -> dict[str, int]:
+     return {"restored": 0, "changed": 0, "total": 0}
+ 
+   blobs = git_tracked_blobs(repo)
+-  restored = 0
++  watched = checked_inputs(repo, blobs)
++  unsafe = tuple(prefix for prefix, (_, dirs) in watched.items() if not dirs)
++  restored = set()
+   changed = 0
+   for rel, blob_sha in blobs.items():
+     rec = saved.get(rel)
+     if (
+-      isinstance(rec, list)
++      not rel.startswith(unsafe)
++      and isinstance(rec, list)
+       and len(rec) == 2
+       and rec[0] == blob_sha
+       and type(rec[1]) is int
+@@ -72,17 +119,29 @@ def restore_mtimes(repo: Path, state_file: Path) -> dict[str, int]:
+         continue
+       if st.st_mtime_ns != rec[1]:
+         os.utime(target, ns=(rec[1], rec[1]))
+-      restored += 1
++      restored.add(rel)
+     else:
+       changed += 1
+-  return {"restored": restored, "changed": changed, "total": len(blobs)}
++  for prefix, (files, dirs) in watched.items():
++    if not dirs or not files <= restored or files != {rel for rel in saved if rel.startswith(prefix)}:
++      continue
++    # File-only caches predate directory tracking. Cargo uses the newest timestamp
++    # in the tree, so keep the newest unchanged input as its upper bound.
++    stamp = max(saved[rel][1] for rel in files)
++    for directory in dirs:
++      if stat.S_ISDIR(directory.lstat().st_mode):
++        os.utime(directory, ns=(stamp, stamp), follow_symlinks=os.utime not in os.supports_follow_symlinks)
++  return {"restored": len(restored), "changed": changed, "total": len(blobs)}
+ 
+ 
+ def save_mtimes(repo: Path, state_file: Path) -> dict[str, int]:
+   """Save current `(blob_sha, st_mtime_ns)` for all tracked regular files."""
+   blobs = git_tracked_blobs(repo)
++  unsafe = tuple(prefix for prefix, (_, dirs) in checked_inputs(repo, blobs).items() if not dirs)
+   data: dict[str, list] = {}
+   for rel, blob_sha in sorted(blobs.items()):
++    if rel.startswith(unsafe):
++      continue
+     target = repo / rel
+     try:
+       st = target.lstat()
+diff --git a/rust/tools/ssikssik_build.sh b/rust/tools/ssikssik_build.sh
+index 5983f69b7eec239e0917503793a4c381c9cf2b1d..ce2b2ed33ff6ef27be5c35771719b20432aea848 100755
+--- a/rust/tools/ssikssik_build.sh
++++ b/rust/tools/ssikssik_build.sh
+@@ -70,7 +70,8 @@ cleanup_x264() {
+     x264_stage=""
+   fi
+ }
+-if [[ $mode == offline || $mode == offline-test || $mode == release-pack ]]; then
++# Keep target Rust flags identical when verifying and packaging on the ARM64 runner.
++if [[ $mode == offline || $mode == offline-test || $mode == verify || $mode == release-pack ]]; then
+   x264_required=1
+   if [[ $mode == offline && -n ${SSIKSSIK_UPDATE_OUT:-} ]]; then
+     if ! ssikssik_offline_needs_x264 "${SSIKSSIK_UPDATE_BINS:-}"; then
+diff --git a/rust/tools/test_ci_restore_git_mtime.py b/rust/tools/test_ci_restore_git_mtime.py
+index 48e7fa24443bc5f56d020810ffc4172adcfcd90e..bea6bd13c846f5186a9376f1ab1e8bbc0d489f24 100644
+--- a/rust/tools/test_ci_restore_git_mtime.py
++++ b/rust/tools/test_ci_restore_git_mtime.py
+@@ -11,6 +11,59 @@ class CiRestoreGitMtimeTests(unittest.TestCase):
+   def _git(self, repo: Path, *args: str) -> None:
+     subprocess.run(["git", "-C", str(repo), *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+ 
++  def _watched_repo(self, prefix="msgq_repo/msgq"):
++    tmp = tempfile.TemporaryDirectory()
++    self.addCleanup(tmp.cleanup)
++    repo = Path(tmp.name) / "repo"
++    folder = repo / prefix
++    (folder / "nested").mkdir(parents=True)
++    self._git(repo, "init")
++    self._git(repo, "config", "core.autocrlf", "false")
++    for filename in ("a.h", "nested/b.h"):
++      path = folder / filename
++      path.write_bytes(b"v1\n")
++      os.utime(path, (1700000000, 1700000000))
++    self._git(repo, "add", "--", prefix)
++    state = repo.parent / "state.json"
++    self.assertEqual(mtime_tool.save_mtimes(repo, state)["saved"], 2)
++    return repo, folder, state
++
++  def test_matching_trees_restore_nested_directory_times(self):
++    for prefix in mtime_tool.WATCHED:
++      with self.subTest(prefix=prefix):
++        repo, folder, state = self._watched_repo(prefix)
++        for path in (folder, folder / "nested", folder / "nested/b.h"):
++          os.utime(path, (1750000000, 1750000000))
++        mtime_tool.restore_mtimes(repo, state)
++        for path in (folder, folder / "nested", folder / "nested/b.h"):
++          self.assertEqual(path.stat().st_mtime, 1700000000)
++
++  def test_modified_trees_keep_directory_times(self):
++    for case in ("added", "modified", "deleted", "unstaged", "untracked", "empty_dir", "symlink"):
++      with self.subTest(case=case):
++        repo, folder, state = self._watched_repo()
++        path = folder / "nested/b.h"
++        if case in ("modified", "unstaged"):
++          path.write_bytes(b"v2\n")
++        elif case in ("added", "untracked"):
++          (folder / "new.h").write_bytes(b"new")
++        elif case == "deleted":
++          path.unlink()
++        elif case == "symlink":
++          sibling = repo.parent / "other"
++          (folder / "nested").rename(sibling)
++          os.symlink(sibling, folder / "nested", target_is_directory=True)
++          os.utime(path, (1750000000, 1750000000))
++        else:
++          (folder / "empty").mkdir()
++        if case in ("added", "modified", "deleted"):
++          self._git(repo, "add", "--", "msgq_repo/msgq")
++        os.utime(folder, (1750000000, 1750000000))
++        mtime_tool.restore_mtimes(repo, state)
++        self.assertEqual(folder.stat().st_mtime, 1750000000)
++        if case == "symlink":
++          self.assertEqual(path.stat().st_mtime, 1750000000)
++
+   def test_restore_preserves_exact_mtime_for_unchanged_and_keeps_new_mtime_for_modified(self):
+     with tempfile.TemporaryDirectory() as tmp:
+       root = Path(tmp)

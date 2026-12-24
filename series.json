@@ -30,8 +30,8 @@
       "file": "05-fork-runtime.patch",
       "title": "포크용 ARM64 빌드와 설치 경로",
       "source": "0c2a70a7548214392660b2a2b43d4d13432e2931",
-      "sha256": "34d0543182ac984bf61ff9f25082c67f0f2503d408d66535ed8027806395b86a"
+      "sha256": "401fd675407d4677a34d95df3280fed169041b6a7bb343c0c718b228b3c6e2df"
     }
   ],
-  "base_result_tree": "ac00f6cb33e852b53b935c5e1b092d854c4d9b18"
+  "base_result_tree": "55423a1009ca2f582c4e803d24ca016c2ed5fbed"
 }

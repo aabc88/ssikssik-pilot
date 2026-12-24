@@ -6,13 +6,20 @@ test "$(uname -m)" = aarch64
 test "$(git rev-parse HEAD)" = "$(cat "$out/candidate.txt")"
 mkdir -p "$OPENPILOT_BUILD_STORE" "$CARGO_TARGET_DIR" "$RELEASE_OUT"
 export CARGO_BUILD_JOBS=$(nproc)
+run_cargo_step() {
+  local label=$1 log="$RUNNER_TEMP/k8-$1.log" start=$SECONDS count
+  shift
+  bash rust/tools/ssikssik_build.sh "$@" 2>&1 | tee "$log"
+  count=$(awk '$1=="Compiling" {n++} END {print n+0}' "$log")
+  echo "$label $((SECONDS-start))초 · Cargo 컴파일 $count건" >> "$GITHUB_STEP_SUMMARY"
+}
 case "$1" in
   tests)
-    bash rust/tools/ssikssik_build.sh verify
+    run_cargo_step 테스트 verify
     ;;
   package)
     git diff --exit-code HEAD
-    bash rust/tools/ssikssik_build.sh release-pack --schema 3 --model scarab \
+    run_cargo_step 패키징 release-pack --schema 3 --model scarab \
       --output "$RELEASE_OUT" --verify
     python3 - "$RELEASE_OUT" "$out" <<'PY'
 import json, sys
