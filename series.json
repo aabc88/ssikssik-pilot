@@ -18,7 +18,7 @@
       "file": "03-cluster.patch",
       "title": "K8 서라운드 화면과 외부 모니터 밝기·프레임 설정",
       "source": "4bee63e65d465d3e82646f2b28dd46d5755d5344",
-      "sha256": "4d1bec3fc0b633e793d9911a7c4d14938143b5517c01406b719abb98a7505484"
+      "sha256": "274fcbfe2d498d5536f01035d46bd58a11872189d75ac2f5a167423b3cd9c1a1"
     },
     {
       "file": "04-usb-hotplug.patch",
@@ -33,5 +33,5 @@
       "sha256": "9422efe81474fdda50248ffb9f0d086f3b795496cefb2c0578c29c8dfde31e22"
     }
   ],
-  "base_result_tree": "bcf01a1d0617925d86ddf817dd808e1625013fbc"
+  "base_result_tree": "ac07a9de190b15e0690cbc4d688b15b91c5a2670"
 }
