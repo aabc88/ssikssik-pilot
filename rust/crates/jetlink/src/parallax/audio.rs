@@ -1,4 +1,4 @@
-//! Parallax V4.2.13 masked acoustic attention (parallax/audio.py::read).
+//! Parallax V4.2.14 masked acoustic attention (parallax/audio.py::read).
 use super::head::{silu, softmax_in_place, take_f32, take_linear, Linear};
 use super::npz::NpyArray;
 use std::collections::HashMap;
@@ -103,7 +103,7 @@ pub fn read(ask: &[f32; 32], audio: &[f32]) -> Result<[f32; 96], String> {
 mod tests {
     use super::*;
     #[test]
-    fn audio_matches_numpy_v4213_with_mask_and_null_key() {
+    fn audio_matches_numpy_v4214_with_mask_and_null_key() {
         let ask = std::array::from_fn(|i| (i as f32 - 16.) / 8.);
         let mut input = [0f32; 2064];
         for (i, v) in input[..2048].iter_mut().enumerate() {
@@ -114,33 +114,33 @@ mod tests {
             (
                 false,
                 [
-                    1.40604961,
-                    1.40925336,
-                    1.62059343,
-                    0.686060786,
-                    -1.83476043,
-                    -1.76123524,
-                    3.07869792,
-                    1.24232149,
-                    0.275481105,
-                    -1.64713669,
-                    1.58532774,
+                    -0.304715991,
+                    0.269625008,
+                    3.48366499,
+                    1.68233752,
+                    -3.08446193,
+                    -1.92009628,
+                    -0.718980551,
+                    3.05180573,
+                    0.190349802,
+                    -1.86391938,
+                    2.65821314,
                 ],
             ),
             (
                 true,
                 [
-                    1.03706646,
-                    1.03714788,
-                    1.22776151,
-                    0.502319872,
-                    -1.37778914,
-                    -1.29426813,
-                    2.29425812,
-                    0.933761299,
-                    0.24822475,
-                    -1.23883402,
-                    1.1517787,
+                    -0.350134999,
+                    0.295584261,
+                    3.93728113,
+                    1.8966434,
+                    -3.48497725,
+                    -2.15767646,
+                    -0.832933962,
+                    3.42505407,
+                    0.226816013,
+                    -2.09325409,
+                    2.98371363,
                 ],
             ),
         ] {
