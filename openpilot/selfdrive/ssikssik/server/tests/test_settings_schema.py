@@ -69,7 +69,8 @@ def test_c4_only_hides_unused_display_and_lite_settings(settings, device_type):
     groups, counts, categories, "", hda1_ccnc=True, device_type=device_type,
   )
   expected = {"ShowTpms", "ShowDeviceState", "SsikssikTireTrajectory", "HardwareC3xLite"}
-  assert hidden == (expected if device_type == "mici" else set())
+  # tici/tizi have no stop timer to switch.
+  assert hidden == {"mici": expected, "tici": {"ShowStopTimer"}}.get(device_type, set())
   names = {p["name"] for items in filtered.values() for p in items}
   menu_names = {k for cat in menu for g in cat["groups"] for section in g["sections"] for k in section["items"]}
   assert names == menu_names == set(by_name) - hidden

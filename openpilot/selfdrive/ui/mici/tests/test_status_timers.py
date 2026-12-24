@@ -400,11 +400,11 @@ def test_wayon_countdown_remains_above_timer_and_yields_to_alert(clear, timer):
   assert ('parallax' in calls) == (clear and not timer)
 
 
-@pytest.mark.parametrize('face', ['clock_ui', 'robot_ui'])
+@pytest.mark.parametrize('face,on,off', [('clock_ui', True, False), ('robot_ui', True, False), ('show_stop_timer', False, True)])
 @pytest.mark.parametrize('kind', ['parking', 'hold'])
-def test_clock_ui_hides_stop_timers_and_the_notice_they_cover(monkeypatch, kind, face):
+def test_faces_and_the_setting_hide_stop_timers_and_the_notice_they_cover(monkeypatch, kind, face, on, off):
   renderer, ns, cs, sm, draws = make_renderer(monkeypatch)
-  setattr(ns['ui_state'], face, True)
+  setattr(ns['ui_state'], face, on)
   if kind == 'parking':
     cs.parkingBrake = True
     covered = ns['Alert']('주차 브레이크', '', size=1, alert_type='parkBrake/noEntry')
@@ -412,6 +412,7 @@ def test_clock_ui_hides_stop_timers_and_the_notice_they_cover(monkeypatch, kind,
     cs.brakeHoldActive = True
     covered = ns['Alert']('브레이크 홀드', '', size=1, alert_type='brakeHold/warning')
   renderer.get_alert = lambda _: covered
+  renderer._prev_alert = covered  # the real get_alert keeps the notice for its fade-out
   assert renderer.will_render() == (None, True)
   assert not renderer.timer_visible
   renderer._render(renderer.rect)
@@ -420,16 +421,28 @@ def test_clock_ui_hides_stop_timers_and_the_notice_they_cover(monkeypatch, kind,
   # The stop is still timed behind the clock: switching back shows the real elapsed time.
   monkeypatch.setattr(ns['time'], 'monotonic', lambda: 15.)
   sm.recv_time = dict.fromkeys(sm.recv_time, 15.)
-  setattr(ns['ui_state'], face, False)
+  setattr(ns['ui_state'], face, off)
   renderer.will_render()
   renderer._render(renderer.rect)
   assert draws[-1][1].kind == kind and draws[-1][1].elapsed == pytest.approx(5.)
 
 
-@pytest.mark.parametrize('alert_type', ['steerSaturated/warning', 'driverDistracted2/warning'])
-def test_clock_ui_still_shows_other_alerts_while_stopped(monkeypatch, alert_type):
+def test_low_speed_steering_warning_returns_when_the_timer_is_off(monkeypatch):
   renderer, ns, cs, _, draws = make_renderer(monkeypatch)
-  ns['ui_state'].clock_ui = True
+  ns['ui_state'].show_stop_timer = False
+  cs.brakeHoldActive = True
+  alert = ns['Alert']('조향 보조 꺼짐', '', size=1, alert_type='belowSteerSpeed/warning')
+  renderer.get_alert = lambda _: alert
+  assert renderer.will_render() == (alert, False)
+  renderer._render(renderer.rect)
+  assert draws == [] and renderer._alert_text1_label.text == alert.text1
+
+
+@pytest.mark.parametrize('alert_type', ['steerSaturated/warning', 'driverDistracted2/warning'])
+@pytest.mark.parametrize('setting,value', [('clock_ui', True), ('show_stop_timer', False)])
+def test_other_alerts_still_show_while_the_timer_is_hidden(monkeypatch, alert_type, setting, value):
+  renderer, ns, cs, _, draws = make_renderer(monkeypatch)
+  setattr(ns['ui_state'], setting, value)
   cs.parkingBrake = True
   alert = ns['Alert']('경고', '핸들을 잡아주세요', size=1, alert_type=alert_type)
   renderer.get_alert = lambda _: alert

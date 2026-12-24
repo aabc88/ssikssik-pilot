@@ -433,6 +433,7 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 | 중분류 | 파라미터 | 용도 |
 |---|---|---|
 | C4 주행 화면 | `NewUi`, `NewUiLeadInfo` | 주행 화면 모드와 Wayon 화면의 앞차 상대속도·거리 |
+| C4 정차 타이머 | `ShowStopTimer` | 주차 브레이크·오토홀드로 멈춘 시간. 끄면 타이머와 그 자리의 주차·홀드 안내를 숨기고 다른 경고는 그대로 표시. 기본값 켜짐, 바로 적용 |
 | 정보 표시 | `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowRadarInfo`, `ParallaxHorn`, `ShowPathEnd`, `SsikssikTireTrajectory` | 차량·기기 정보, 웹 목표 차간거리 표시와 타이어 궤적 |
 | 밝기·주행화면 | `ShowCustomBrightness`, `ScreenOn`, `ShowModelView` | 밝기, 화면 켜기·끄기, 카메라와 주행 경로 표시 |
 | 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마 |

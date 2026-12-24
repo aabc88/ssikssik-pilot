@@ -639,6 +639,7 @@
           "params": [
             "NewUi",
             "NewUiLeadInfo",
+            "ShowStopTimer",
             "ShowPathEnd",
             "ShowTpms",
             "ShowDateTime",
@@ -3491,6 +3492,27 @@
       "max": 3,
       "default": 1,
       "unit": 1
+    },
+    {
+      "group": "화면",
+      "name": "ShowStopTimer",
+      "title": "정차 타이머 표시",
+      "descr": "주차 브레이크나 오토홀드로 멈춰 있는 시간을 C4 화면에 표시함.\n끄면 타이머와 그 자리의 주차·홀드 안내가 나오지 않음. 다른 경고는 그대로 표시됨.",
+      "egroup": "DISP",
+      "etitle": "Show stop timer",
+      "edescr": "Show how long the car has been held by the parking brake or auto hold on the C4 screen.\nOff: hides the timer and the parking or hold notice it covers. Other alerts still show.",
+      "cgroup": "显示设置",
+      "ctitle": "显示停车计时",
+      "cdescr": "在 C4 屏幕上显示驻车制动或自动驻车的停车时间。\n关闭后，不显示计时和该位置的驻车提示。其他警告照常显示。",
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "hidden_devices": [
+        "tici",
+        "tizi"
+      ]
     },
     {
       "group": "화면",

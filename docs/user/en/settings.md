@@ -445,6 +445,7 @@ With `SsikssikVisionEnabled` on, the external HUD and web camera view can be use
 | Group | Parameters | Purpose |
 |---|---|---|
 | C4 driving screen | `NewUi`, `NewUiLeadInfo` | Driving view and lead relative speed and distance in Wayon mode |
+| C4 stop timer | `ShowStopTimer` | Time held by the parking brake or auto hold. Off hides the timer and the parking or hold notice it covers; other alerts still show. On by default, applies right away |
 | Information | `ShowTpms`, `ShowDateTime`, `ShowDeviceState`, `ShowRadarInfo`, `ParallaxHorn`, `ShowPathEnd`, `SsikssikTireTrajectory` | Vehicle and device information, web target following distance and tire trajectory |
 | Brightness/on-road view | `ShowCustomBrightness`, `ScreenOn`, `ShowModelView` | Brightness, screen power, camera and driving path display |
 | External HUD | `ClusterHud`, `ShowCameraWithCluster`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options |
